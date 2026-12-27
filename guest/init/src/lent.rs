@@ -237,20 +237,22 @@ impl<K: Kernel> Keeper<K> {
 
 /// Which processors are lent, as the worker says.
 pub struct Lent {
-    said: watch::Sender<Vec<u32>>,
-    done: watch::Receiver<Vec<u32>>,
+    /// The last word, and how many came before it.
+    said: watch::Sender<(u64, Vec<u32>)>,
+    /// How many are done with: a later one stands for those before it.
+    done: watch::Receiver<u64>,
 }
 
 impl Lent {
     /// Begins with the processors that were lent as the library before this one
     /// handed over.
     pub fn start(lent: Vec<u32>) -> Arc<Self> {
-        let (said, mut says) = watch::channel(lent);
-        let (does, done) = watch::channel(Vec::new());
+        let (said, mut says) = watch::channel((0, lent));
+        let (does, done) = watch::channel(0);
         tokio::spawn(async move {
             let keeper = Arc::new(Mutex::new(Keeper::new(Here::new())));
             loop {
-                let lent = says.borrow_and_update().clone();
+                let (number, lent) = says.borrow_and_update().clone();
                 let (keeper_now, now) = (Arc::clone(&keeper), lent.clone());
                 let _ = tokio::task::spawn_blocking(move || {
                     let mut keeper = keeper_now.lock().unwrap_or_else(PoisonError::into_inner);
@@ -263,7 +265,7 @@ impl Lent {
                 })
                 .await;
                 let idle = lent.is_empty();
-                let _ = does.send(lent);
+                let _ = does.send(number);
                 let changed = async {
                     match idle {
                         true => says.changed().await,
@@ -279,7 +281,7 @@ impl Lent {
     }
 
     pub fn now(&self) -> Vec<u32> {
-        self.said.borrow().clone()
+        self.said.borrow().1.clone()
     }
 
     /// These processors are lent from now on, and no others: once what the
@@ -287,8 +289,13 @@ impl Lent {
     pub async fn are(&self, processors: Vec<u32>) {
         tracing::info!(?processors, "processors of the machine are lent by another worker");
         let mut done = self.done.clone();
-        self.said.send_replace(processors.clone());
-        let _ = done.wait_for(|done| *done == processors).await;
+        let mut mine = 0;
+        self.said.send_modify(|(number, lent)| {
+            *number += 1;
+            mine = *number;
+            *lent = processors;
+        });
+        let _ = done.wait_for(|done| *done >= mine).await;
     }
 }
 
