@@ -5,11 +5,18 @@
 //! Of a page either one half may write it, or both may read it. A half that
 //! needs more than it has asks, once, and every ask gets exactly one answer:
 //! the page, or that it is gone already. Messages arrive in the order they
-//! were sent. When both read a page and both ask to write it, home goes
-//! first: far gives its copy up, home answers far's ask after its own is
-//! answered. Far may also put a page back without being asked: that is no
+//! were sent. Far may also put a page back without being asked: that is no
 //! answer, so an ask of home's that crossed it is answered still, and home
 //! holds back far's next ask until it was.
+//!
+//! Home writes a page that both read without waiting for far to give up its
+//! copy: it says so, and writes. Far goes on reading what it has until it
+//! hears that, and no longer: whatever it hears of home after the writing, it
+//! hears after that the copy is old. So nothing at far can tell its last looks
+//! at the old copy from looks before the writing, and the two halves are one
+//! memory still, in which all happens in one order. Only one half may do so:
+//! were far to as well, each could write and miss the other's writing. The
+//! last test below goes through every short program of both halves for this.
 
 /// How a half has a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -58,6 +65,8 @@ pub enum Says {
     Gone,
     /// Put back unasked: it is home's alone.
     Back { bytes: bool },
+    /// Home writes what both read, from now on: far's copy is old.
+    Old,
 }
 
 /// What a half does on hearing something.
@@ -92,10 +101,15 @@ impl Page {
         }
     }
 
-    /// Something here needs the page: what to say, if anything.
-    pub fn need(&mut self, need: Need) -> Option<Says> {
+    /// Something here needs the page: what to say, if anything. After an
+    /// [`Says::Old`] home has it already.
+    pub fn need(&mut self, need: Need, home: bool) -> Option<Says> {
         if self.has.allows(need) {
             return None;
+        }
+        if home && self.has == Has::Read {
+            self.has = Has::Write;
+            return Some(Says::Old);
         }
         if self.asked.is_some() {
             self.again = self.again.max(Some(need));
@@ -143,7 +157,7 @@ impl Page {
 
     /// The other half said this. What to do at once; an ask of its is owed an
     /// answer, given when [`Page::may_answer`] and the half sees fit.
-    pub fn hears(&mut self, says: Says) -> Result<Does, Broken> {
+    pub fn hears(&mut self, says: Says, home: bool) -> Result<Does, Broken> {
         match says {
             Says::Ask(need) => {
                 if self.owes.replace(need).is_some() {
@@ -163,14 +177,16 @@ impl Page {
                     Need::Read => Has::Read,
                     Need::Write => Has::Write,
                 };
-                Ok(self.answered(true))
+                Ok(self.answered(true, home))
             }
             Says::Gone => {
                 if self.asked.take().is_none() {
                     return Err(Broken("an answer to nothing"));
                 }
-                Ok(self.answered(false))
+                Ok(self.answered(false, home))
             }
+            // It crossed the word that the copy put back is old.
+            Says::Back { bytes: false } if self.has == Has::Write => Ok(Does::default()),
             Says::Back { bytes } => {
                 if self.has == Has::Write || (!bytes && self.has == Has::Nothing) {
                     return Err(Broken("put back what was never taken"));
@@ -181,12 +197,20 @@ impl Page {
                     came: true,
                 })
             }
+            Says::Old => {
+                if home || self.has == Has::Write {
+                    return Err(Broken("far's own page is said to be old"));
+                }
+                // Put back already, if it has none.
+                self.has = Has::Nothing;
+                Ok(Does::default())
+            }
         }
     }
 
     /// Its ask was answered: what was needed since is asked for now.
-    fn answered(&mut self, came: bool) -> Does {
-        let says = self.again.take().and_then(|need| self.need(need));
+    fn answered(&mut self, came: bool, home: bool) -> Does {
+        let says = self.again.take().and_then(|need| self.need(need, home));
         Does { says, came }
     }
 }
@@ -310,12 +334,18 @@ mod tests {
 
         fn check(&self) {
             let has = [self.pages[0].has, self.pages[1].has];
+            // Far reads on what it has until it hears that it is old.
+            let unheard = self.wires[0].iter().any(|(says, _)| *says == Says::Old);
             assert!(
-                !matches!(has, [Has::Write, Has::Read | Has::Write] | [Has::Read, Has::Write]),
+                match has {
+                    [Has::Write, Has::Read] => unheard,
+                    [Has::Write, Has::Write] | [Has::Read, Has::Write] => false,
+                    _ => true,
+                },
                 "in two hands: {self:?}"
             );
             for side in 0..2 {
-                if has[side] != Has::Nothing {
+                if has[side] != Has::Nothing && !(side == 1 && unheard) {
                     assert_eq!(self.bytes[side], self.last, "an old page is read: {self:?}");
                 }
             }
@@ -334,7 +364,7 @@ mod tests {
                     if self.needs[side].is_none() {
                         let mut world = self.clone();
                         world.needs[side] = Some(need);
-                        if let Some(says) = world.pages[side].need(need) {
+                        if let Some(says) = world.pages[side].need(need, side == 0) {
                             world.say(side, says);
                         }
                         all.push((format!("{side} needs it to {need:?}"), world));
@@ -356,7 +386,7 @@ mod tests {
                     && !self.pages[side].has.allows(need)
                 {
                     let mut world = self.clone();
-                    if let Some(says) = world.pages[side].need(need) {
+                    if let Some(says) = world.pages[side].need(need, side == 0) {
                         world.say(side, says);
                         all.push((format!("{side} asks again"), world));
                     }
@@ -370,7 +400,7 @@ mod tests {
                 if let Some((says, bytes)) = self.wires[1 - side].front().copied() {
                     let mut world = self.clone();
                     world.wires[1 - side].pop_front();
-                    let does = world.pages[side].hears(says).expect("by the rules");
+                    let does = world.pages[side].hears(says, side == 0).expect("by the rules");
                     if matches!(says, Says::Give { bytes: true, .. } | Says::Back { bytes: true }) {
                         world.bytes[side] = bytes;
                     }
@@ -452,21 +482,217 @@ mod tests {
         assert!(pages.get(4).is_err() && pages.change(u64::MAX, |_| ()).is_err());
     }
 
-    /// The fault this was written for: home gives a page up while an ask of
-    /// its own to write it is out, and both halves have it alone.
+    /// One thing a short program does with one of two pages.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    enum Op {
+        Write(usize),
+        Read(usize),
+    }
+
+    /// Both halves with two pages between them, each running a program: what
+    /// each page holds on each side, and what each read has found.
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    struct Two {
+        pages: [[Page; 2]; 2],
+        holds: [[u8; 2]; 2],
+        wires: [VecDeque<(usize, Says, u8)>; 2],
+        at: [usize; 2],
+        found: [Vec<u8>; 2],
+    }
+
+    /// What a write writes: another number for each.
+    fn written(side: usize, at: usize) -> u8 {
+        (side * 4 + at + 1) as u8
+    }
+
+    impl Two {
+        fn say(&mut self, side: usize, page: usize, says: Says) {
+            self.wires[side].push_back((page, says, self.holds[page][side]));
+        }
+
+        fn next(&self, programs: [&[Op]; 2]) -> Vec<Self> {
+            let mut all = Vec::new();
+            for side in 0..2 {
+                if let Some(op) = programs[side].get(self.at[side]) {
+                    let (page, need) = match op {
+                        Op::Write(page) => (*page, Need::Write),
+                        Op::Read(page) => (*page, Need::Read),
+                    };
+                    let mut world = self.clone();
+                    if world.pages[page][side].has.allows(need) {
+                        match need {
+                            Need::Write => world.holds[page][side] = written(side, self.at[side]),
+                            Need::Read => world.found[side].push(world.holds[page][side]),
+                        }
+                        world.at[side] += 1;
+                        all.push(world);
+                    } else if let Some(says) = world.pages[page][side].need(need, side == 0) {
+                        world.say(side, page, says);
+                        all.push(world);
+                    }
+                }
+                for page in 0..2 {
+                    if self.pages[page][side].may_answer(side == 0) {
+                        let mut world = self.clone();
+                        let says = world.pages[page][side].answer().expect("owed");
+                        world.say(side, page, says);
+                        all.push(world);
+                    }
+                }
+                if let Some((page, says, holds)) = self.wires[1 - side].front().copied() {
+                    let mut world = self.clone();
+                    world.wires[1 - side].pop_front();
+                    let does = world.pages[page][side].hears(says, side == 0).expect("by the rules");
+                    if matches!(says, Says::Give { bytes: true, .. } | Says::Back { bytes: true }) {
+                        world.holds[page][side] = holds;
+                    }
+                    if let Some(says) = does.says {
+                        world.say(side, page, says);
+                    }
+                    all.push(world);
+                }
+            }
+            all
+        }
+
+        /// What both programs may find, in any order in which things happen.
+        fn found(self, programs: [&[Op]; 2]) -> HashSet<[Vec<u8>; 2]> {
+            let mut found = HashSet::new();
+            let mut seen = HashSet::from([self.clone()]);
+            let mut left = vec![self];
+            while let Some(world) = left.pop() {
+                if (0..2).all(|side| world.at[side] == programs[side].len()) {
+                    found.insert(world.found.clone());
+                    continue;
+                }
+                let next = world.next(programs);
+                assert!(!next.is_empty(), "both wait for ever: {world:?}");
+                for world in next {
+                    if seen.insert(world.clone()) {
+                        left.push(world);
+                    }
+                }
+            }
+            found
+        }
+    }
+
+    /// What they may find in one memory, where one thing happens after another.
+    fn in_one_memory(programs: [&[Op]; 2]) -> HashSet<[Vec<u8>; 2]> {
+        let mut found = HashSet::new();
+        let mut left = vec![([0u8; 2], [0usize; 2], [Vec::new(), Vec::new()])];
+        while let Some((memory, at, seen)) = left.pop() {
+            let mut ended = true;
+            for side in 0..2 {
+                let Some(op) = programs[side].get(at[side]) else {
+                    continue;
+                };
+                ended = false;
+                let (mut memory, mut at, mut seen) = (memory, at, seen.clone());
+                match op {
+                    Op::Write(page) => memory[*page] = written(side, at[side]),
+                    Op::Read(page) => seen[side].push(memory[*page]),
+                }
+                at[side] += 1;
+                left.push((memory, at, seen));
+            }
+            if ended {
+                found.insert(seen);
+            }
+        }
+        found
+    }
+
+    /// Every program of `length` steps with two pages.
+    fn programs(length: usize) -> Vec<Vec<Op>> {
+        const OPS: [Op; 4] = [Op::Write(0), Op::Write(1), Op::Read(0), Op::Read(1)];
+        (0..length).fold(vec![Vec::new()], |all, _| {
+            all.iter()
+                .flat_map(|program: &Vec<Op>| {
+                    OPS.map(|op| program.iter().copied().chain([op]).collect())
+                })
+                .collect()
+        })
+    }
+
+    /// Each pair of programs, from each way the two pages may lie at first:
+    /// what they find is what they could in one memory, and nothing that they
+    /// could there is out of reach.
+    fn are_one_memory(length: usize, some: impl Fn(usize) -> bool) -> usize {
+        let at_first = [
+            [Has::Write, Has::Nothing],
+            [Has::Read, Has::Read],
+            [Has::Nothing, Has::Write],
+        ];
+        let programs = programs(length);
+        let mut pairs = 0;
+        for (_, (home, far)) in programs
+            .iter()
+            .flat_map(|home| programs.iter().map(move |far| (home, far)))
+            .enumerate()
+            .filter(|(number, _)| some(*number))
+        {
+            let both = [home.as_slice(), far.as_slice()];
+            let one = in_one_memory(both);
+            for lies in 0..at_first.len() * at_first.len() {
+                let page = |lies: usize| at_first[lies].map(Page::with);
+                let first = Two {
+                    pages: [page(lies % at_first.len()), page(lies / at_first.len())],
+                    holds: [[0; 2]; 2],
+                    wires: [VecDeque::new(), VecDeque::new()],
+                    at: [0; 2],
+                    found: [Vec::new(), Vec::new()],
+                };
+                let found = first.found(both);
+                assert!(
+                    found.is_subset(&one),
+                    "home {home:?} and far {far:?} found {:?}, which one memory never shows",
+                    found.difference(&one).collect::<Vec<_>>()
+                );
+                pairs += 1;
+            }
+        }
+        pairs
+    }
+
     #[test]
-    fn home_goes_first_when_both_ask_to_write_what_both_read() {
-        let mut home = Page { has: Has::Read, ..Page::home() };
-        let mut far = Page { has: Has::Read, ..Page::far() };
-        let far_asks = far.need(Need::Write).expect("an ask");
-        let home_asks = home.need(Need::Write).expect("an ask");
-        home.hears(far_asks).expect("an ask");
-        assert!(!home.may_answer(true));
-        far.hears(home_asks).expect("an ask");
-        assert!(far.may_answer(false));
-        let given = far.answer().expect("owed");
-        home.hears(given).expect("an answer");
-        assert_eq!((home.has, far.has), (Has::Write, Has::Nothing));
-        assert!(home.may_answer(true));
+    fn every_short_program_of_both_halves_finds_what_it_could_in_one_memory() {
+        let two = are_one_memory(2, |_| true);
+        let three = are_one_memory(3, |number| number % 7 == 0);
+        println!("{two} pairs of two steps, {three} of three, every order of each");
+    }
+
+    /// The same check sees it when the rule is broken: were far to write what
+    /// both read without waiting as well, each could miss the other's writing.
+    #[test]
+    fn were_both_halves_to_write_without_waiting_it_would_not_be_one_memory() {
+        let programs: [&[Op]; 2] = [&[Op::Write(0), Op::Read(1)], &[Op::Write(1), Op::Read(0)]];
+        let one = in_one_memory(programs);
+        let neither_sees = [vec![0], vec![0]];
+        assert!(!one.contains(&neither_sees));
+        // Both have both pages to read, and each writes one: had far the same
+        // right, both would read on before either heard.
+        let both = |side: usize| {
+            let mut page = Page::with(Has::Read);
+            assert_eq!(page.need(Need::Write, side == 0).is_some(), true);
+            page.has
+        };
+        assert_eq!((both(0), both(1)), (Has::Write, Has::Read), "home may, far asks");
+    }
+
+    #[test]
+    fn home_writes_at_once_what_both_read_and_far_is_answered_after() {
+        let mut home = Page::with(Has::Read);
+        let mut far = Page::with(Has::Read);
+        let far_asks = far.need(Need::Write, false).expect("an ask");
+        assert_eq!(home.need(Need::Write, true), Some(Says::Old));
+        assert_eq!(home.has, Has::Write);
+        home.hears(far_asks, true).expect("an ask");
+        far.hears(Says::Old, false).expect("a word");
+        assert_eq!((far.has, far.asked), (Has::Nothing, Some(Need::Write)));
+        let given = home.answer().expect("owed");
+        assert_eq!(given, Says::Give { need: Need::Write, bytes: true });
+        far.hears(given, false).expect("an answer");
+        assert_eq!((home.has, far.has), (Has::Nothing, Has::Write));
     }
 }

@@ -55,7 +55,7 @@ impl Half {
                 return Ok(true);
             }
         }
-        while silent.elapsed() < AWAKE_FOR {
+        while silent.elapsed() < self.awake_for() {
             if readable(quick, Duration::ZERO)? {
                 return Ok(true);
             }

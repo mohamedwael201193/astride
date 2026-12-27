@@ -31,6 +31,7 @@ pub enum Kind {
     Alone,
     Beat,
     Back,
+    Old,
 }
 
 impl Kind {
@@ -42,6 +43,7 @@ impl Kind {
                 | Self::Give
                 | Self::Gone
                 | Self::Back
+                | Self::Old
                 | Self::Twin
                 | Self::Untwin
                 | Self::Changed
@@ -72,6 +74,7 @@ impl Kind {
             19 => Self::Alone,
             20 => Self::Beat,
             21 => Self::Back,
+            22 => Self::Old,
             _ => return None,
         })
     }
@@ -172,7 +175,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=21 {
+        for code in 1..=22 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,
@@ -183,6 +186,6 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(22).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(23).is_none());
     }
 }

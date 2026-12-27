@@ -26,6 +26,10 @@ fn need_of(code: u32) -> anyhow::Result<Need> {
     }
 }
 
+/// How the host module says that a page came for a fault that has not used it
+/// yet.
+const WAITED_FOR: u32 = 8 | 16;
+
 /// What came of an ask of the other half's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Answer {
@@ -91,7 +95,7 @@ impl Half {
                 beat = Instant::now();
                 self.beat()?;
             }
-            let count = match self.memory.wants(&mut wants, Duration::from_millis(100)) {
+            let count = match self.memory.wants(&mut wants, Duration::from_millis(100), self.awake_for()) {
                 Ok(count) => count,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error).context("the host module gives no asks"),
@@ -134,22 +138,37 @@ impl Half {
         // A page may have become a twin after a fault asked for it, which has
         // gone on.
         if !talk.twins.is_twin(page) {
-            let says = talk.pages.change(page, |page| page.need(need))?;
-            self.asks(talk, page, says);
+            let home = self.side == Side::Home;
+            let says = talk.pages.change(page, |page| page.need(need, home))?;
+            self.says(talk, page, says)?;
         }
         Ok(())
     }
 
-    fn asks(&self, talk: &mut Talk, page: u64, says: Option<Says>) {
-        if let Some(Says::Ask(need)) = says {
-            self.counts.asked.fetch_add(1, Ordering::Relaxed);
-            talk.since.insert(page, Instant::now());
-            let head = Head {
-                how: Holds::from(need).code(),
-                at: page,
-                ..Head::new(Kind::Want)
-            };
-            talk.say(head, &[]);
+    fn says(&self, talk: &mut Talk, page: u64, says: Option<Says>) -> anyhow::Result<()> {
+        match says {
+            None => Ok(()),
+            Some(Says::Ask(need)) => {
+                self.counts.asked.fetch_add(1, Ordering::Relaxed);
+                talk.since.insert(page, Instant::now());
+                let head = Head {
+                    how: Holds::from(need).code(),
+                    at: page,
+                    ..Head::new(Kind::Want)
+                };
+                talk.say(head, &[]);
+                Ok(())
+            }
+            // It is said before the page may be written here: this step ends
+            // before anything else can be said.
+            Some(Says::Old) => {
+                self.counts.old.fetch_add(1, Ordering::Relaxed);
+                talk.say(Head { at: page, ..Head::new(Kind::Old) }, &[]);
+                self.memory
+                    .come(page, Holds::Sole, &Came::AsItIs)
+                    .with_context(|| format!("page {page:#x} cannot be written here"))
+            }
+            Some(other) => anyhow::bail!("{other:?} for a page that is needed"),
         }
     }
 
@@ -320,7 +339,7 @@ impl Half {
                     talk.mark(|| format!("home asks {page:x} {need:?}"));
                     talk.habit.wanted(page);
                 }
-                talk.pages.change(page, |page| page.hears(Says::Ask(need)))??;
+                talk.pages.change(page, |page| page.hears(Says::Ask(need), self.side == Side::Home))??;
                 self.owes(talk, page, left, room)
             }
             Kind::Give | Kind::Back => {
@@ -341,7 +360,10 @@ impl Half {
                     }
                     (other, _) => anyhow::bail!("a page of {other} bytes"),
                 };
-                let does = talk.pages.change(page, |page| page.hears(says))??;
+                let does = talk.pages.change(page, |page| page.hears(says, self.side == Side::Home))??;
+                if !does.came && head.kind == Kind::Back {
+                    return self.owes(talk, page, left, room);
+                }
                 anyhow::ensure!(does.came, "page {page:#x} came and is not had ({had:?})");
                 self.memory
                     .come(page, holds, &what)
@@ -349,14 +371,35 @@ impl Half {
                 if head.kind == Kind::Give {
                     self.came(talk, page, need);
                 }
-                self.asks(talk, page, does.says);
+                self.says(talk, page, does.says)?;
                 self.owes(talk, page, left, room)
             }
+            Kind::Old => {
+                if talk.twins.is_twin(page) {
+                    return Ok(());
+                }
+                // What came for a processor that waits for it is left until
+                // it had one look: this half hears nothing meanwhile, so it
+                // is a look before the writing.
+                let until = Instant::now() + LEFT_FOR;
+                while talk.pages.get(page)?.has == Has::Read
+                    && self.memory.look(page, &mut room.goes)? & WAITED_FOR == WAITED_FOR
+                    && Instant::now() < until
+                {
+                    std::hint::spin_loop();
+                }
+                let had = talk.pages.get(page)?.has;
+                talk.pages.change(page, |page| page.hears(Says::Old, self.side == Side::Home))??;
+                if had != Has::Nothing {
+                    self.memory.lend(page, Holds::Sole, false, &mut room.goes)?;
+                }
+                Ok(())
+            }
             Kind::Gone => {
-                let does = talk.pages.change(page, |page| page.hears(Says::Gone))??;
+                let does = talk.pages.change(page, |page| page.hears(Says::Gone, self.side == Side::Home))??;
                 talk.since.remove(&page);
                 self.arrived(talk, page);
-                self.asks(talk, page, does.says);
+                self.says(talk, page, does.says)?;
                 self.owes(talk, page, left, room)
             }
             Kind::Twin => self.hear_of_twin(talk, head, from, room),
