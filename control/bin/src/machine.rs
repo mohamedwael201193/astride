@@ -5,7 +5,7 @@ use tokio_stream::{Stream, StreamExt};
 use tonic::{Code, Request, Response, Status, Streaming};
 use virtax_cluster::proto::{
     CaptureMachine, CapturedDisk, CreateMachine, HibernateMachine, MoveMachine, NewDevice, NewNet,
-    PauseMachine, Placed, PlugDevice, RemoveMachine, Removed, ResizeMachine, ResumeMachine,
+    LendProcessors, PauseMachine, Placed, PlugDevice, RemoveMachine, Removed, ResizeMachine, ResumeMachine,
     SetEgress, SetNames, StartMachine, StopMachine, UnplugDevice, UpdateMachine, WakeMachine,
     Wanted, change::Change, new_device,
 };
@@ -14,7 +14,7 @@ use virtax_control_api::machine::{
     BackRequest, CaptureRequest, Chunk, ConsoleRequest, CreateRequest, EgressRequest, GetRequest,
     HibernateRequest, ListAnswer, ListRequest, MoveRequest, MovingRequest, NamesRequest,
     NotArriving, NotHeard, NotSettled, PauseRequest, PlugRequest, RemoveAnswer, RemoveRequest,
-    ResizeRequest, ResumeRequest, StartRequest, StopRequest, UnplugRequest, UpdateRequest,
+    LendRequest, ResizeRequest, ResumeRequest, StartRequest, StopRequest, UnplugRequest, UpdateRequest,
     WakeRequest, console_request,
 };
 use virtax_machine::proto::{
@@ -386,6 +386,17 @@ pub(crate) async fn unplugged(
         .propose(Change::UnplugDevice(UnplugDevice {
             machine: request.machine,
             name: request.name,
+        }))
+        .await
+}
+
+/// A lending as the cluster decides it.
+pub(crate) async fn lent(agrees: &impl Agrees, request: LendRequest) -> Result<Placed, Status> {
+    agrees
+        .propose(Change::LendProcessors(LendProcessors {
+            machine: request.machine,
+            by: request.from.unwrap_or_default(),
+            cpus: request.cpus,
         }))
         .await
 }
@@ -820,6 +831,12 @@ impl Service for Api {
         let request = request.into_inner();
         crate::given::Given::given(&request)?;
         resized(self, request).await.map(crate::answered::answer)
+    }
+
+    async fn lend(&self, request: Request<LendRequest>) -> Result<Response<Placed>, Status> {
+        let request = request.into_inner();
+        crate::given::Given::given(&request)?;
+        lent(self, request).await.map(crate::answered::answer)
     }
 
     async fn plug(&self, request: Request<PlugRequest>) -> Result<Response<Placed>, Status> {

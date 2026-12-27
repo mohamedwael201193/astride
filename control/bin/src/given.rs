@@ -318,6 +318,13 @@ impl Given for machine::ResizeRequest {
     }
 }
 
+impl Given for machine::LendRequest {
+    fn given(&self) -> Result<(), Status> {
+        filled(&self.machine, &of("machine"))?;
+        some_filled(self.from.as_ref(), &of("from"))
+    }
+}
+
 impl Given for machine::PlugRequest {
     fn given(&self) -> Result<(), Status> {
         filled(&self.machine, &of("machine"))?;
