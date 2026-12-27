@@ -153,6 +153,11 @@ fn machines() -> Vec<cluster::Placed> {
             at: at(),
         }),
         held_still_at_most: None,
+        lent: Some(cluster::Lent {
+            by: "worker-3".into(),
+            cpus: 2,
+            asked: true,
+        }),
     };
     let mut efi = everything.clone();
     efi.id = "mch_2".into();

@@ -871,6 +871,24 @@ impl m::machine_server::Machine for Fake {
         Ok(Response::new(placed))
     }
 
+    async fn lend(
+        &self,
+        request: Request<m::LendRequest>,
+    ) -> Result<Response<cluster::Placed>, Status> {
+        self.state.asked("Machine.Lend", request.get_ref())?;
+        let request = request.into_inner();
+        self.state
+            .change(&request.machine, |placed| {
+                placed.lent = (request.cpus > 0).then(|| cluster::Lent {
+                    by: request.from.clone().unwrap_or_else(|| "worker-2".into()),
+                    cpus: request.cpus,
+                    asked: true,
+                });
+            })
+            .map(Response::new)
+            .ok_or_else(|| not_found(&request.machine))
+    }
+
     async fn resize(
         &self,
         request: Request<m::ResizeRequest>,
