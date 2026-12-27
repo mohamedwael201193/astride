@@ -29,7 +29,13 @@ enum What {
         again: bool,
     },
     /// Have a machine of this worker be on the other one too.
-    Part { machine: String, with: String },
+    Part {
+        machine: String,
+        with: String,
+        /// How many of its processors may go there, as the vmm judges; none
+        /// goes but by `send`, unless given.
+        most: Option<u32>,
+    },
     /// Send one of its processors over, while the others run.
     Send { machine: String, cpu: u32 },
     /// Fetch one of its processors back.
@@ -37,15 +43,7 @@ enum What {
     /// Bring all of it back to this worker.
     Gather { machine: String },
     /// Say where its processors are, and what has crossed.
-    Look {
-        machine: String,
-        /// Have both halves write where each processor is to their logs.
-        #[arg(long)]
-        places: bool,
-        /// And how each holds the page at this address of the machine, in hexadecimal.
-        #[arg(long, value_parser = |at: &str| u64::from_str_radix(at.trim_start_matches("0x"), 16), default_value = "0")]
-        at: u64,
-    },
+    Look { machine: String },
 }
 
 async fn find(vmms: &Path, machine: &str) -> anyhow::Result<VmmClient<tonic::transport::Channel>> {
@@ -107,7 +105,7 @@ async fn asked(vmm: &mut VmmClient<tonic::transport::Channel>, order: Order) -> 
 async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
     let mut vmm = find(vmms, machine).await?;
     if let Order::Send(cpu) = order {
-        let look = Order::Look(proto::HalvesLook { places: false, at: 0 });
+        let look = Order::Look(proto::HalvesLook {});
         let mut lent = asked(&mut vmm, look).await?.away;
         if !lent.contains(&cpu) {
             lent.push(cpu);
@@ -155,17 +153,18 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                 }
             }
         }
-        What::Part { machine, with } => (
+        What::Part { machine, with, most } => (
             machine,
             Order::Part(proto::HalvesPart {
                 with,
                 key: key()?,
+                most,
             }),
         ),
         What::Send { machine, cpu } => (machine, Order::Send(cpu)),
         What::Fetch { machine, cpu } => (machine, Order::Fetch(cpu)),
         What::Gather { machine } => (machine, Order::Gather(proto::HalvesGather {})),
-        What::Look { machine, places, at } => (machine, Order::Look(proto::HalvesLook { places, at })),
+        What::Look { machine } => (machine, Order::Look(proto::HalvesLook {})),
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

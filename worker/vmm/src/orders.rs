@@ -1,4 +1,7 @@
 use std::path::PathBuf;
+#[cfg(target_arch = "x86_64")]
+mod lent;
+
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1402,7 +1405,15 @@ impl vmm_server::Vmm for Orders {
             };
             let mut took = None;
             match order {
-                Order::Part(part) => vm.part(&part.with, &part.key).map_err(refused)?,
+                Order::Part(part) => {
+                    vm.part(&part.with, &part.key).map_err(refused)?;
+                    if let (Some(most), Some(half)) = (part.most, vm.half()) {
+                        half.may_lend(most as usize);
+                        tokio::runtime::Handle::current()
+                            .spawn(lent::keeps(shared.clone(), held.run, half));
+                    }
+                }
+                Order::Most(most) => half()?.may_lend(most as usize),
                 Order::Send(cpu) => took = Some(half()?.send(cpu as usize).map_err(refused)?),
                 Order::Fetch(cpu) => took = Some(half()?.fetch(cpu as usize).map_err(refused)?),
                 Order::Gather(_) if vm.half().is_some() => {

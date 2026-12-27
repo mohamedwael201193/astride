@@ -35,8 +35,8 @@ impl Half {
     /// Sends processor `cpu`, wherever it is by now, the interrupt that its
     /// stand-in on the other side took.
     pub(super) fn interrupt(&self, cpu: usize, vector: u8) -> anyhow::Result<()> {
-        self.hears_vector(vector);
         let seat = self.seat(cpu)?;
+        self.hears_vector(seat, vector);
         let mut turn = lock(&seat.turn);
         if turn.arriving {
             turn.held.push(vector);
@@ -55,6 +55,9 @@ impl Half {
             // SAFETY: pthread_self has no preconditions.
             seat.thread
                 .store(unsafe { libc::pthread_self() } as u64, Ordering::Release);
+            // SAFETY: gettid has none either.
+            seat.task
+                .store(unsafe { libc::gettid() } as u64, Ordering::Release);
         }
     }
 
@@ -62,6 +65,9 @@ impl Half {
     /// runs again.
     pub fn before_run(self: &Arc<Self>, id: usize, vcpu: &mut VcpuFd) {
         let Ok(seat) = self.seat(id) else { return };
+        if let Err(error) = self.has_halts(id, vcpu) {
+            tracing::debug!(id, %error, "how much the processor sleeps is not known");
+        }
         if seat.kicked.swap(false, Ordering::AcqRel)
             && let Ok(state) = vcpu.get_mp_state()
             && state.mp_state == kvm_bindings::KVM_MP_STATE_HALTED
@@ -255,6 +261,8 @@ impl Half {
     /// At home: has processor `cpu` go on on the other side. How long it
     /// stood still, from here to there.
     pub fn send(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
+        let _moving = lock(&self.moving);
+        anyhow::ensure!(!self.is_done(), "the machine is on one worker");
         anyhow::ensure!(!self.is_away(cpu), "processor {cpu} is away already");
         *lock(&self.seat(cpu)?.answer) = None;
         let began = Instant::now();
@@ -265,6 +273,11 @@ impl Half {
 
     /// At home: has processor `cpu` come back.
     pub fn fetch(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
+        let _moving = lock(&self.moving);
+        self.fetched(cpu)
+    }
+
+    pub(super) fn fetched(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
         anyhow::ensure!(self.is_away(cpu), "processor {cpu} is at home");
         let seat = self.seat(cpu)?;
         let began = Instant::now();

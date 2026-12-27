@@ -150,8 +150,9 @@ impl Half {
     /// At home: one machine on one worker again. Every processor comes back,
     /// then every page that is not here alone.
     pub fn gather(self: &Arc<Self>) -> anyhow::Result<u64> {
+        let _moving = lock(&self.moving);
         for cpu in self.away() {
-            self.fetch(cpu as usize)?;
+            self.fetched(cpu as usize)?;
         }
         let mut brought = 0;
         loop {

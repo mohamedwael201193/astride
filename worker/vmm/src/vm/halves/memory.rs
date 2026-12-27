@@ -73,7 +73,9 @@ impl Half {
         let mut wants = [0u64; 64];
         let mut runs = Runs::default();
         let mut beat = Instant::now();
+        let mut seen: std::collections::HashMap<u64, [u32; 3]> = Default::default(); let mut told = Instant::now(); // DEBUG
         while !self.is_done() {
+            if told.elapsed() > Duration::from_secs(2) { told = Instant::now(); let mut all: Vec<_> = seen.drain().collect(); all.sort_by_key(|(_, n)| std::cmp::Reverse(n.iter().sum::<u32>())); let sum = |at: usize| all.iter().map(|(_, n)| n[at]).sum::<u32>(); let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed); let (came, us) = (take(&self.counts.came), take(&self.counts.came_us)); eprintln!("HOT {:?} pages {} read {} write {} in ticks {} | came {came} each {} us rounds {} missed {} old {} habit {} | {}", self.side, all.len(), sum(0), sum(1), sum(2), us / came.max(1), take(&self.counts.rounds), take(&self.counts.missed), take(&self.counts.old), self.line.lock().habit.pages().len(), all.iter().take(30).map(|(page, n)| format!("{page:x}:{}r{}w{}t", n[0], n[1], n[2])).collect::<Vec<_>>().join(" ")); } // DEBUG
             if beat.elapsed() > BEATS {
                 beat = Instant::now();
                 self.beat()?;
@@ -90,6 +92,7 @@ impl Half {
                 for want in &wants[..count] {
                     let (page, need) = (want >> 1, if want & 1 == 1 { Need::Write } else { Need::Read });
                     self.need(talk, page, need)?;
+                    seen.entry(page).or_default()[if talk.during.is_some() { 2 } else { usize::from(need == Need::Write) }] += 1; // DEBUG
                     match &mut talk.during {
                         Some(during) => during.push((page, need)),
                         None => talk.habit.stays(page),

@@ -13,6 +13,7 @@
 //! - [`processors`]: how one goes over, and who gets its interrupts.
 //! - [`rounds`], [`ahead`]: the ticks of processors that are away, and what is
 //!   fetched before it is needed.
+//! - [`need`], [`usage`]: which processors are away, by what each does.
 //! - [`home`], [`far`]: how each half begins and ends.
 
 mod ahead;
@@ -21,12 +22,14 @@ pub mod far;
 mod hears;
 mod home;
 mod memory;
+pub mod need;
 pub mod pages;
 mod processors;
 mod rounds;
 mod standin;
 mod talk;
 pub mod twins;
+mod usage;
 mod wire;
 
 use std::net::TcpStream;
@@ -160,6 +163,8 @@ struct Seat {
     changed: Condvar,
     kicked: AtomicBool,
     thread: AtomicU64,
+    /// The same thread, by the number the kernel counts its time under.
+    task: AtomicU64,
     /// On the far side: how its timer is kept.
     clock: rounds::Clock,
     /// Its thread is out of the machine for good: the machine ends.
@@ -176,6 +181,7 @@ impl Seat {
             changed: Condvar::new(),
             kicked: AtomicBool::new(false),
             thread: AtomicU64::new(0),
+            task: AtomicU64::new(0),
             clock: rounds::Clock::default(),
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
@@ -227,6 +233,11 @@ pub struct Half {
     woken: AtomicBool,
     /// How far ahead of this host's count of time the machine's is.
     time: rounds::Time,
+    usage: Mutex<usage::Usage>,
+    /// Held while processors go or come, one order of them at a time.
+    moving: Mutex<()>,
+    /// How many processors may be away.
+    most: std::sync::atomic::AtomicUsize,
     pub counts: Counts,
     /// Runs the accesses that the other half's processors make of the
     /// devices, which are here.
@@ -268,6 +279,9 @@ impl Half {
             falling: AtomicBool::new(false),
             woken: AtomicBool::new(false),
             time: rounds::Time::new(offset),
+            usage: Mutex::default(),
+            moving: Mutex::default(),
+            most: std::sync::atomic::AtomicUsize::new(0),
             counts: Counts::default(),
             accesses: Mutex::new(None),
             fallen,
@@ -415,6 +429,20 @@ impl Half {
 
     fn fallen(&self) -> Option<String> {
         lock(&self.ended).clone()
+    }
+
+    /// Whether the machine is on two workers still, and goes on.
+    pub fn is_split(&self) -> bool {
+        !self.is_done()
+    }
+
+    /// How many processors may be away: [`need`] judges which are.
+    pub fn most(&self) -> usize {
+        self.most.load(Ordering::Acquire)
+    }
+
+    pub fn may_lend(&self, most: usize) {
+        self.most.store(most, Ordering::Release);
     }
 
     /// Whether nothing is left to do for its threads: the machine is whole

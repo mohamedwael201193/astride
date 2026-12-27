@@ -278,7 +278,7 @@ async fn what_a_machine_gained_is_seen_under_a_new_name_and_carries_on() {
     assert_eq!(seen_now(&orders).await, after);
     let held_as = match &*lock(&orders.shared.holding) {
         Holding::Busy(held) => held.assets.as_ref().map(|shown| shown.name().to_string()),
-        Holding::Spare => None,
+        Holding::Spare | Holding::Lending(_) => None,
     };
     assert_eq!(
         held_as.as_deref(),
@@ -763,13 +763,13 @@ async fn a_device_its_machine_let_go_of_late_leaves_the_record_and_the_change_is
                 .iter()
                 .map(|block| block.name.as_str().to_owned())
                 .collect(),
-            Holding::Spare => Vec::new(),
+            Holding::Spare | Holding::Lending(_) => Vec::new(),
         }
     };
     assert_eq!(blocks(&orders), ["boot", "late"]);
     let run = match &*lock(&orders.shared.holding) {
         Holding::Busy(held) => held.run,
-        Holding::Spare => unreachable!(),
+        Holding::Spare | Holding::Lending(_) => unreachable!(),
     };
     let mut changes = orders.shared.changes.subscribe();
     changes.mark_unchanged();

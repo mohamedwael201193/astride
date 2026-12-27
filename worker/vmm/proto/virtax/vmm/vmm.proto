@@ -57,6 +57,9 @@ message HalvesRequest {
     uint32 fetch = 3;
     HalvesGather gather = 4;
     HalvesLook look = 5;
+    // How many processors may be on the other worker from now on: which of
+    // them are, and when, the vmm judges by what they do.
+    uint32 most = 6;
   }
 }
 
@@ -64,6 +67,8 @@ message HalvesPart {
   // The address the other worker's half waits at, and the key it was given.
   string with = 1;
   string key = 2;
+  // As `most` of the request. Left out, only `send` and `fetch` move any.
+  optional uint32 most = 3;
 }
 
 // The machine is on two workers, with these processors on the other one.
@@ -73,12 +78,7 @@ message InHalves {
 
 message HalvesGather {}
 
-message HalvesLook {
-  // Have each processor's place written to the logs of both halves.
-  bool places = 1;
-  // And how each half holds the page at this address of the machine.
-  uint64 at = 2;
-}
+message HalvesLook {}
 
 message HalvesAnswer {
   bool parted = 1;

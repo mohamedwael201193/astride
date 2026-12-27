@@ -76,7 +76,10 @@ impl Half {
     /// What is not of a page: false when the machine is whole again.
     fn hear_of_the_rest(self: &Arc<Self>, head: &Head, from: &mut impl std::io::Read) -> anyhow::Result<bool> {
         match head.kind {
-            Kind::Beat => {}
+            Kind::Beat => {
+                let said = wire::body(from, head)?;
+                self.hear_did(&said);
+            }
             Kind::Time => self.hear_of_time(head)?,
             Kind::Interrupt => self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?,
             Kind::Kick => {

@@ -68,6 +68,8 @@ pub(super) struct Clock {
     runs: AtomicU64,
     /// It ran something else than at the tick before.
     changed: AtomicBool,
+    /// It slept when it was looked at last: what comes to it wakes it.
+    sleeps: AtomicBool,
 }
 
 /// When the next round is. A tick has the kernel see whether another program
@@ -93,6 +95,16 @@ impl Pace {
         }
         .min(self.seldom);
         self.every
+    }
+}
+
+impl Clock {
+    pub fn halts(&self) -> u64 {
+        self.halts.get().map_or(0, Halts::count)
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.sleeps.load(Ordering::Acquire)
     }
 }
 
@@ -154,8 +166,9 @@ impl Timer {
         let halted = clock.halts.get().map_or(0, Halts::count);
         // One that was looked at as it fell asleep sleeps on: its time comes
         // with no other halt.
-        let sleeps = halted != self.halted
-            || vcpu.get_mp_state()?.mp_state == kvm_bindings::KVM_MP_STATE_HALTED;
+        let asleep = vcpu.get_mp_state()?.mp_state == kvm_bindings::KVM_MP_STATE_HALTED;
+        clock.sleeps.store(asleep, Ordering::Release);
+        let sleeps = asleep || halted != self.halted;
         self.halted = halted;
         let vector = arch::hush_timer(vcpu)?;
         let now = arch::time_here().wrapping_add(clock.offset.load(Ordering::Acquire));
@@ -212,15 +225,22 @@ impl Half {
         Ok(())
     }
 
-    /// A processor that is here is sent `vector` by one at home.
-    pub(super) fn hears_vector(&self, vector: u8) {
-        if self.side == Side::Far && WAKES.contains(&vector) {
+    /// A processor that is here is sent `vector` by one at home. One that
+    /// sleeps is woken by it, and needs no tick to see what is new.
+    pub(super) fn hears_vector(&self, seat: &Seat, vector: u8) {
+        if self.side == Side::Far
+            && WAKES.contains(&vector)
+            && !seat.clock.sleeps.load(Ordering::Acquire)
+        {
             self.woken.store(true, Ordering::Release);
         }
     }
 
     pub(super) fn has_halts(&self, id: usize, vcpu: &VcpuFd) -> anyhow::Result<()> {
-        let _ = self.seat(id)?.clock.halts.set(Halts::of(vcpu)?);
+        let clock = &self.seat(id)?.clock;
+        if clock.halts.get().is_none() {
+            let _ = clock.halts.set(Halts::of(vcpu)?);
+        }
         Ok(())
     }
 
@@ -280,7 +300,7 @@ impl Half {
             .flatten()
             .filter(|seat| seat.here.load(Ordering::Acquire))
             .collect();
-        if here.is_empty() {
+        if !self.any_computes(&here) {
             return Ok(());
         }
         self.counts.rounds.fetch_add(1, Ordering::Relaxed);
@@ -288,6 +308,21 @@ impl Half {
         self.line.lock().during = Some(Vec::new());
         self.tick(&here);
         self.give_back(&fetched, room)
+    }
+
+    /// Whether one of these processors does: those that slept are looked at
+    /// again first. A round is for those that compute alone.
+    fn any_computes(&self, here: &[&Seat]) -> bool {
+        let computes = |seat: &&Seat| !seat.clock.sleeps.load(Ordering::Acquire);
+        if here.iter().any(computes) {
+            return true;
+        }
+        for seat in here {
+            seat.clock.look.store(true, Ordering::Release);
+            seat.nudge();
+        }
+        std::thread::sleep(LOOK_AT_TICK);
+        here.iter().any(computes)
     }
 
     /// Asks for the pages that ticks are known to use, all at once, and waits
@@ -434,6 +469,7 @@ impl Half {
                 Ok(())
             });
         }
+        self.say_did()?;
         *lock(&self.time.asks) = Asks {
             left: ASKS,
             best: None,
