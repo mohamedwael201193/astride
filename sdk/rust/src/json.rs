@@ -12,8 +12,8 @@ use crate::error::{
 use crate::gateways::{Gateway, HostKey, SshKey};
 use crate::hosts::{Host, HostDns, HostTarget};
 use crate::machine::{
-    Block, CalledOff, Device, Egress, Ended, EnvValue, Inside, Machine, Most, Net, Ports, Rule,
-    SecretFile, SecretRef, Shape, UsesService, Wanted,
+    Block, CalledOff, Device, Egress, Ended, EnvValue, Inside, Lent, Machine, Most, Net, Ports,
+    Rule, SecretFile, SecretRef, Shape, UsesService, Wanted,
 };
 use crate::network::{EvpnSeen, ExternSeen, Network};
 use crate::point::{Point, PointDisk, PointState};
@@ -287,6 +287,7 @@ impl Serialize for Machine {
         out.maybe("gently", self.gently.map(Seconds))?;
         out.maybe("calledOff", self.called_off.as_ref())?;
         out.field("needs", &self.needs)?;
+        out.maybe("lent", self.lent.as_ref())?;
         out.end()
     }
 }
@@ -481,6 +482,17 @@ impl Serialize for Point {
         out.maybe("doubtful", self.doubtful.as_ref())?;
         out.field("needs", &self.needs)?;
         out.maybe("pinned", self.pinned.as_ref())?;
+        out.end()
+    }
+}
+
+/// The processors another worker runs for a machine, as JSON.
+impl Serialize for Lent {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut out = object(serializer)?;
+        out.field("by", &self.by)?;
+        out.field("cpus", &self.cpus)?;
+        out.field("asked", &self.asked)?;
         out.end()
     }
 }

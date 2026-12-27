@@ -1188,6 +1188,20 @@ pub struct Machine {
     pub called_off: Option<CalledOff>,
     /// What it needs of the worker it runs on.
     pub needs: Needs,
+    /// The processors another worker runs for it.
+    pub lent: Option<Lent>,
+}
+
+/// Processors that one worker lends a machine of another ([`MachineHandle::lend`](crate::MachineHandle::lend)).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Lent {
+    /// The worker that lends them.
+    pub by: NodeName,
+    /// How many of the machine's processors it runs.
+    pub cpus: u32,
+    /// Whether someone asked for it; else the machine has more processors than the worker it is on.
+    pub asked: bool,
 }
 
 impl Machine {
@@ -1221,6 +1235,11 @@ impl Machine {
                 why: off.why,
             }),
             needs: Needs::from_wire(placed.needs),
+            lent: placed.lent.map(|lent| Lent {
+                by: NodeName::from(lent.by),
+                cpus: lent.cpus,
+                asked: lent.asked,
+            }),
         })
     }
 }

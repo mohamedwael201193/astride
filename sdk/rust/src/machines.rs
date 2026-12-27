@@ -505,6 +505,19 @@ impl MachineHandle {
         }
     }
 
+    /// Has another worker run this many of the machine's processors, while it runs: the one the cluster picks, unless
+    /// [`Lend::from`] names it. The machine sees nothing of it. Its memory comes and goes between the two workers as
+    /// its processors use it, so what gains by it computes on data of its own; and the machine ends if either worker
+    /// does. 0 brings them back.
+    pub fn lend(&self, cpus: u32) -> Lend {
+        Lend {
+            client: self.client.clone(),
+            id: self.id.clone(),
+            from: None,
+            cpus,
+        }
+    }
+
     /// Gives the machine one more block or net; a running machine sees it appear.
     ///
     /// # Errors
@@ -1470,6 +1483,34 @@ sends!(Resize => Machine, |this| {
         memory: this.memory.map(|memory| memory.sent("memory")).transpose()?,
     };
     let placed = this.client.services.machine.clone().resize(request).await?;
+    Machine::from_wire(placed.into_inner())
+});
+
+/// Has another worker run some of a machine's processors: [`MachineHandle::lend`].
+#[derive(Clone, Debug)]
+#[must_use = "nothing is lent until this is awaited"]
+pub struct Lend {
+    client: Client,
+    id: MachineId,
+    from: Option<NodeName>,
+    cpus: u32,
+}
+
+impl Lend {
+    /// The worker that lends them.
+    pub fn from(mut self, worker: impl Into<NodeName>) -> Self {
+        self.from = Some(worker.into());
+        self
+    }
+}
+
+sends!(Lend => Machine, |this| {
+    let request = api::LendRequest {
+        machine: this.id.into(),
+        from: this.from.map(String::from),
+        cpus: this.cpus,
+    };
+    let placed = this.client.services.machine.clone().lend(request).await?;
     Machine::from_wire(placed.into_inner())
 });
 

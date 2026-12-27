@@ -72,11 +72,11 @@ pub use inside::{Exec, KeptInput, Line, LineStream, Signal, Terminal, TunnelTo, 
 pub use license::{Feature, License, LicenseSeen, Licensed, Licenses, Rejection, Standing, Terms};
 pub use machine::{
     Action, Architecture, Block, CalledOff, Device, Doing, Egress, Ended, EnvValue, Environment,
-    Has, Inside, InterruptController, Kind, Lacking, Machine, Most, Needs, Net, Phase, Ports,
+    Has, Inside, InterruptController, Kind, Lacking, Lent, Machine, Most, Needs, Net, Phase, Ports,
     Protocol, Rule, Run, SecretFile, SecretRef, Shape, Size, UsesService, Wanted, WhenItEnds,
 };
 pub use machines::{
-    AddBlock, AddNet, Back, Capture, CreateEfi, CreateFromPoint, CreateOci, Lifecycle,
+    AddBlock, AddNet, Back, Capture, CreateEfi, CreateFromPoint, CreateOci, Lend, Lifecycle,
     ListMachines, MachineHandle, Machines, Move, RemoveDisks, RemoveMachine, Removed, Resize, Stop,
     UpdateMachine,
 };
