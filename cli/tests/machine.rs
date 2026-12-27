@@ -546,6 +546,10 @@ impl m::machine_server::Machine for Fake {
         }))
     }
 
+    async fn lend(&self, _: Request<m::LendRequest>) -> Result<Response<Placed>, Status> {
+        Err(Status::unimplemented("this test lends nothing"))
+    }
+
     async fn resize(&self, _: Request<m::ResizeRequest>) -> Result<Response<Placed>, Status> {
         let what = "changing a running machine's processors and memory is not built yet";
         Err(virtax_program::failure(
