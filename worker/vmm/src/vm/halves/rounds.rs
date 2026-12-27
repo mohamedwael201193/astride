@@ -7,8 +7,8 @@
 //! and has home wait for them in its turn.
 //!
 //! So this vmm keeps the timers of the processors away. One that sleeps is
-//! woken when it asked to be. Those that compute tick together, in rounds, a
-//! few times a second: the pages the ticks are known to use ([`ahead::Habit`])
+//! woken when it asked to be. Those that compute tick together, in rounds, as
+//! often as it does something ([`Pace`]): the pages the ticks are known to use ([`ahead::Habit`])
 //! are fetched first, all at once and while the processors still compute, then
 //! each is sent its tick, and right after that the pages go back before home
 //! has asked for them. A tick that comes late counts for those it stands for:
@@ -26,8 +26,15 @@ use std::sync::atomic::AtomicU8;
 use super::memory::Room;
 use super::*;
 
-/// How often the processors away that compute tick.
-const ROUNDS: Duration = Duration::from_millis(20);
+/// How often the processors away that compute tick: while one of them has more
+/// than one program to run, and at least.
+const OFTEN: Duration = Duration::from_millis(20);
+const SELDOM: Duration = Duration::from_millis(500);
+/// How soon after another processor woke something on one that is away it
+/// ticks, whatever else it does: the scheduler looks at it then.
+const WOKEN: Duration = Duration::from_millis(10);
+/// The vectors by which Linux has another processor run something new.
+const WAKES: [u8; 2] = [0xfb, 0xfd];
 /// How often it is looked whether a processor has slept since.
 const LOOK: Duration = Duration::from_millis(2);
 /// How long the pages of a tick are waited for before it is sent anyway.
@@ -56,6 +63,36 @@ pub(super) struct Clock {
     next: Mutex<Option<Instant>>,
     /// How far ahead its own count of time was set last.
     offset: AtomicU64,
+    /// What it ran as it ticked last: its address space and its thread.
+    runs: AtomicU64,
+    /// It ran something else than at the tick before.
+    changed: AtomicBool,
+}
+
+/// When the next round is. A tick has the kernel see whether another program
+/// waits for the processor. While each goes on with what it ran before, there
+/// is none, and the next round is twice as far; once one does not, they are
+/// frequent, as each program's turn ends with one.
+#[derive(Debug)]
+struct Pace {
+    every: Duration,
+    seldom: Duration,
+}
+
+impl Pace {
+    fn new(seldom: Duration) -> Self {
+        Self { every: OFTEN.min(seldom), seldom }
+    }
+
+    /// A round is over: how long until the next.
+    fn next(&mut self, changed: bool) -> Duration {
+        self.every = match changed {
+            true => OFTEN,
+            false => self.every * 2,
+        }
+        .min(self.seldom);
+        self.every
+    }
 }
 
 /// It has no part in a round, or is through with its own.
@@ -122,6 +159,12 @@ impl Timer {
         let due = due(arch::deadline(vcpu)?, now, slept, round == TICK, self.per_ms);
         *lock(&clock.next) = match due {
             Due::Now => {
+                if round == TICK {
+                    let sregs = vcpu.get_sregs()?;
+                    let runs = sregs.cr3 ^ sregs.fs.base.rotate_left(20);
+                    let changed = clock.runs.swap(runs, Ordering::AcqRel) != runs;
+                    clock.changed.store(changed, Ordering::Release);
+                }
                 arch::set_deadline(vcpu, 0)?;
                 half.vm.signal_msi(processors::message(vector, id))?;
                 half.line.lock().mark(|| format!("cpu {id} ticks (round {round})")); // DEBUG
@@ -172,6 +215,13 @@ impl Half {
         Ok(())
     }
 
+    /// A processor that is here is sent `vector` by one at home.
+    pub(super) fn hears_vector(&self, vector: u8) {
+        if self.side == Side::Far && WAKES.contains(&vector) {
+            self.woken.store(true, Ordering::Release);
+        }
+    }
+
     pub(super) fn has_halts(&self, id: usize, vcpu: &VcpuFd) -> anyhow::Result<()> {
         let _ = self.seat(id)?.clock.halts.set(Halts::of(vcpu)?);
         Ok(())
@@ -184,12 +234,16 @@ impl Half {
         let every = std::env::var("VIRTAX_HALVES_TICK_MS")
             .ok()
             .and_then(|every| every.parse().ok())
-            .map_or(ROUNDS, Duration::from_millis);
+            .map_or(SELDOM, Duration::from_millis);
+        let mut pace = Pace::new(every);
         let mut halted = vec![0; self.seats.len()];
         let mut room = Room::new();
-        let mut round = Instant::now() + every;
+        let mut round = Instant::now() + pace.every;
         while !self.is_done() {
             let now = Instant::now();
+            if self.woken.swap(false, Ordering::AcqRel) {
+                round = round.min(now + WOKEN);
+            }
             let mut wake = round.min(now + LOOK);
             for (seat, halted) in self.seats.iter().zip(&mut halted) {
                 let Some(seat) = seat.as_ref().filter(|seat| seat.here.load(Ordering::Acquire)) else {
@@ -207,7 +261,12 @@ impl Half {
             }
             if now >= round {
                 self.round(&mut room)?;
-                round = Instant::now() + every;
+                let changed = self
+                    .seats
+                    .iter()
+                    .flatten()
+                    .any(|seat| seat.clock.changed.swap(false, Ordering::AcqRel));
+                round = Instant::now() + pace.next(changed);
                 continue;
             }
             std::thread::sleep(wake.saturating_duration_since(Instant::now()));
@@ -480,6 +539,16 @@ mod tests {
         assert_eq!(due(now + 2 * ms, true, false), Due::In(Duration::from_millis(2)));
         assert_eq!(due(now + 2 * ms, false, true), Due::WithTheRest);
         assert_eq!(due(0, true, true), Due::WithTheRest, "the timer is stopped");
+    }
+
+    #[test]
+    fn rounds_are_frequent_while_programs_take_turns_and_seldom_else() {
+        let mut pace = Pace::new(SELDOM);
+        let waits: Vec<u128> = (0..7).map(|_| pace.next(false).as_millis()).collect();
+        assert_eq!(waits, [40, 80, 160, 320, 500, 500, 500]);
+        assert_eq!(pace.next(true), OFTEN);
+        assert_eq!(pace.next(true), OFTEN);
+        assert_eq!(Pace::new(Duration::from_millis(5)).next(true).as_millis(), 5);
     }
 
     #[test]

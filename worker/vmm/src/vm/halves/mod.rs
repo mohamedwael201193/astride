@@ -57,10 +57,12 @@ const LEFT_FOR: Duration = Duration::from_millis(1);
 /// processor writes under a lock is several words, and a reader on the other
 /// side that waits for the last of them would else take the page at the first.
 const KEPT_FOR: Duration = Duration::from_micros(150);
-/// How long the thread that hears the other half looks for more after a
-/// message before it sleeps: pages come in quick succession, and each wait of
-/// a processor is a few of these threads' waking up.
-const AWAKE_FOR: Duration = Duration::from_micros(50);
+/// How long the threads that pass pages look for the next before they sleep:
+/// pages come in quick succession, and each wait of a processor is a few of
+/// these threads' waking up. Home has no processor to spare, that is why it
+/// borrows; the worker that lends has.
+const AWAKE_AT_HOME: Duration = Duration::from_micros(50);
+const AWAKE_AWAY: Duration = Duration::from_micros(800);
 /// How often a processor asked to leave is interrupted until it can.
 const NUDGE: Duration = Duration::from_micros(200);
 /// How long an order of one processor may take.
@@ -182,6 +184,8 @@ impl Seat {
 #[derive(Debug, Default)]
 pub struct Counts {
     pub asked: AtomicU64,
+    /// The pages home wrote without asking, that far had read.
+    pub old: AtomicU64,
     pub lent: AtomicU64,
     pub interrupts: AtomicU64,
     pub accesses: AtomicU64,
@@ -208,6 +212,8 @@ pub struct Half {
     ended: Mutex<Option<String>>,
     over: AtomicBool,
     falling: AtomicBool,
+    /// Something was woken on a processor that is on the far side.
+    woken: AtomicBool,
     /// How far ahead of this host's count of time the machine's is.
     time: rounds::Time,
     pub counts: Counts,
@@ -249,6 +255,7 @@ impl Half {
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
             falling: AtomicBool::new(false),
+            woken: AtomicBool::new(false),
             time: rounds::Time::new(offset),
             counts: Counts::default(),
             accesses: Mutex::new(None),
@@ -283,6 +290,13 @@ impl Half {
                 }
             })?;
         Ok(())
+    }
+
+    fn awake_for(&self) -> Duration {
+        match self.side {
+            Side::Home => AWAKE_AT_HOME,
+            Side::Far => AWAKE_AWAY,
+        }
     }
 
     fn seat(&self, id: usize) -> anyhow::Result<&Seat> {
