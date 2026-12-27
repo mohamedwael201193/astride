@@ -1,0 +1,124 @@
+#include <linux/sched/signal.h>
+#include <linux/slab.h>
+#include <linux/spinlock.h>
+#include <linux/uaccess.h>
+#include <linux/wait.h>
+
+#include "abi.h"
+#include "virtax.h"
+
+/*
+ * What the faults of a memory in two halves wait on, and the pages they ask
+ * of the other side, for its vmm to read. Each fault that waits asks for one
+ * page at most, and a page is asked for once until it comes, so the ring is
+ * full only with more faults waiting than it holds; those try again.
+ */
+#define VIRTAX_WANTS 4096
+#define VIRTAX_CAME 64
+
+struct virtax_apart {
+	spinlock_t lock;
+	u32 first;
+	u32 count;
+	bool ended;
+	wait_queue_head_t wants;
+	wait_queue_head_t came[VIRTAX_CAME];
+	atomic_t arrivals[VIRTAX_CAME];
+	u64 ring[VIRTAX_WANTS];
+};
+
+void *virtax_apart_new(void)
+{
+	struct virtax_apart *apart = kvzalloc(sizeof(*apart), GFP_KERNEL);
+	u32 at;
+
+	if (!apart)
+		return NULL;
+	spin_lock_init(&apart->lock);
+	init_waitqueue_head(&apart->wants);
+	for (at = 0; at < VIRTAX_CAME; at++)
+		init_waitqueue_head(&apart->came[at]);
+	return apart;
+}
+
+void virtax_apart_free(struct virtax_apart *apart)
+{
+	kvfree(apart);
+}
+
+bool virtax_apart_ended(struct virtax_apart *apart)
+{
+	return smp_load_acquire(&apart->ended);
+}
+
+void virtax_apart_end(struct virtax_apart *apart)
+{
+	u32 at;
+
+	smp_store_release(&apart->ended, true);
+	wake_up_all(&apart->wants);
+	for (at = 0; at < VIRTAX_CAME; at++) {
+		atomic_inc(&apart->arrivals[at]);
+		wake_up_all(&apart->came[at]);
+	}
+}
+
+bool virtax_apart_want(struct virtax_apart *apart, u64 want)
+{
+	bool room;
+
+	spin_lock(&apart->lock);
+	room = apart->count < VIRTAX_WANTS;
+	if (room)
+		apart->ring[(apart->first + apart->count++) % VIRTAX_WANTS] = want;
+	spin_unlock(&apart->lock);
+	if (room)
+		wake_up(&apart->wants);
+	return room;
+}
+
+void virtax_apart_came(struct virtax_apart *apart, u64 page)
+{
+	atomic_inc(&apart->arrivals[page % VIRTAX_CAME]);
+	wake_up_all(&apart->came[page % VIRTAX_CAME]);
+}
+
+u32 virtax_apart_seen(struct virtax_apart *apart, u64 page)
+{
+	return atomic_read(&apart->arrivals[page % VIRTAX_CAME]);
+}
+
+/*
+ * Waits until a page of this page's queue came since `seen` was read, under
+ * the page's bucket, or a second passed: the fault is then taken again. A
+ * signal ends the wait, so that a processor's thread is stopped as ever.
+ */
+void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen)
+{
+	u32 at = page % VIRTAX_CAME;
+
+	wait_event_interruptible_timeout(apart->came[at],
+					 atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended), HZ);
+}
+
+/* The pages asked for, oldest first: waits up to `wait_ms` for the first. */
+long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants)
+{
+	u64 taken[64];
+	u32 at = 0;
+	long left;
+
+	left = wait_event_interruptible_timeout(apart->wants, READ_ONCE(apart->count) || READ_ONCE(apart->ended),
+						msecs_to_jiffies(wants->wait_ms));
+	if (left < 0)
+		return -EINTR;
+	spin_lock(&apart->lock);
+	while (apart->count && at < ARRAY_SIZE(taken) && at < wants->capacity) {
+		taken[at++] = apart->ring[apart->first];
+		apart->first = (apart->first + 1) % VIRTAX_WANTS;
+		apart->count--;
+	}
+	spin_unlock(&apart->lock);
+	wants->count = at;
+	return copy_to_user((void __user *)wants->pages, taken, at * sizeof(taken[0])) ? -EFAULT : 0;
+}
