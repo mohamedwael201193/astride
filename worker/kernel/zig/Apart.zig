@@ -19,10 +19,13 @@ here: [*]u64,
 sole: [*]u64,
 /// The pages asked of the other side and not yet come.
 asked: [*]u64,
-/// The pages that came and that no fault has used yet: the other side is
-/// asked to wait for these a moment, or two sides that write one page could
-/// pass it to and fro with neither ever writing it.
+/// The pages that came and that no fault has used yet.
 fresh: [*]u64,
+/// Of those, the ones a fault here waited for: the other side is asked to wait
+/// for these a moment, or two sides that write one page could pass it to and
+/// fro with neither ever writing it. A page that came unasked, given back or
+/// fetched ahead, keeps nobody waiting.
+awaited: [*]u64,
 waits: *kernel.apart.Waits,
 
 pub const State = enum(u32) { there = 0, shared = 1, sole = 2 };
@@ -49,7 +52,7 @@ fn put(words: [*]u64, index: u64, set: bool) void {
 fn create(pages: u64, all_here: bool) ?*Apart {
     const words = (pages + 63) / 64;
     const apart = kernel.heap.make(Apart) orelse return null;
-    const bits = kernel.heap.words(4 * words) orelse {
+    const bits = kernel.heap.words(5 * words) orelse {
         kernel.heap.free(apart);
         return null;
     };
@@ -64,6 +67,7 @@ fn create(pages: u64, all_here: bool) ?*Apart {
         .sole = bits + words,
         .asked = bits + 2 * words,
         .fresh = bits + 3 * words,
+        .awaited = bits + 4 * words,
         .waits = waits,
     };
     if (all_here) @memset(bits[0 .. 2 * words], ~@as(u64, 0));
@@ -120,7 +124,7 @@ export fn virtax_memory_part(memory: *Memory, all_here: bool) callconv(.c) c_int
         const words = (before.pages + 63) / 64;
         const mark: u64 = if (all_here) ~@as(u64, 0) else 0;
         for (0..2 * words) |at| @atomicStore(u64, &before.here[at], mark, .monotonic);
-        for (0..2 * words) |at| @atomicStore(u64, &before.asked[at], 0, .monotonic);
+        for (0..3 * words) |at| @atomicStore(u64, &before.asked[at], 0, .monotonic);
         kernel.apart.again(before.waits);
         return 0;
     }
@@ -164,8 +168,8 @@ export fn virtax_memory_waits(memory: *Memory) callconv(.c) ?*kernel.apart.Waits
 /// Lets the other side have the page: to read (`State.shared`), when both
 /// keep it, or to write (`State.sole`), when this side gives it up. `page_out`
 /// is the page to send, held for the caller, or null when it reads as
-/// zeros. Answers 0; 1 when the page is not here; 2 when it came a moment ago and
-/// no fault has used it yet.
+/// zeros. Answers 0; 1 when the page is not here; 2 when it came a moment ago for
+/// a fault that has not used it yet.
 export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool, page_out: *?*kernel.Page) callconv(.c) c_int {
     page_out.* = null;
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
@@ -176,7 +180,7 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
     kernel.lock.holdBucket(region.table, bucket);
     defer kernel.lock.releaseBucket(region.table, bucket);
     if (how == @intFromEnum(State.there)) {
-        // Only looked at: 4 and up says how it is held, asked for and fresh.
+        // Only looked at: how it is held, asked for, fresh and waited for.
         const chain = @atomicLoad(*Chain, &region.chain, .acquire);
         if (chain.below(index, chain.depth) catch null) |which| {
             if (which != kernel.page.zero()) {
@@ -184,11 +188,11 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
                 page_out.* = which;
             }
         }
-        return 16 | @as(c_int, @intFromBool(has(apart.here, page))) | @as(c_int, @intFromBool(has(apart.sole, page))) << 1 |
+        return 32 | @as(c_int, @intFromBool(has(apart.awaited, page))) << 4 | @as(c_int, @intFromBool(has(apart.here, page))) | @as(c_int, @intFromBool(has(apart.sole, page))) << 1 |
             @as(c_int, @intFromBool(has(apart.asked, page))) << 2 | @as(c_int, @intFromBool(has(apart.fresh, page))) << 3;
     }
     if (!has(apart.here, page)) return 1;
-    if (patient and has(apart.fresh, page)) return 2;
+    if (patient and has(apart.fresh, page) and has(apart.awaited, page)) return 2;
     const chain = @atomicLoad(*Chain, &region.chain, .acquire);
     const held = chain.below(index, chain.depth) catch return -E.IO;
     if (held) |which| {
@@ -232,6 +236,7 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
         put(apart.here, page, true);
         put(apart.sole, page, how == @intFromEnum(State.sole));
         put(apart.fresh, page, true);
+        put(apart.awaited, page, has(apart.asked, page));
     }
     put(apart.asked, page, false);
     kernel.lock.releaseBucket(region.table, bucket);

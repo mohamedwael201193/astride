@@ -172,7 +172,7 @@ long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants)
 	long left;
 
 	/* Asks come in quick succession: it looks for the next a moment before it sleeps. */
-	until = ktime_get_ns() + 50 * NSEC_PER_USEC;
+	until = ktime_get_ns() + (u64)min_t(u32, wants->awake_us, 1000) * NSEC_PER_USEC;
 	while (!READ_ONCE(apart->count) && !READ_ONCE(apart->ended) && ktime_get_ns() < until) {
 		if (need_resched() || signal_pending(current))
 			break;

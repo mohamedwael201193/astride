@@ -72,7 +72,8 @@ struct virtax_wants {
 	u32 capacity;
 	u32 count;
 	u32 wait_ms;
-	u32 reserved;
+	/* How long it looks for the next ask before it sleeps. */
+	u32 awake_us;
 };
 
 /* A page lent out or come: buffer is its 4 KiB, or 0. answer: 0 done, 1 not here, 2 came a moment ago. */

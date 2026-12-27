@@ -152,12 +152,13 @@ impl Memory {
     }
 
     /// The pages this half's faults wait for, each with whether it is to be
-    /// written: waits up to `wait` for the first.
-    pub fn wants(&self, into: &mut [u64], wait: std::time::Duration) -> io::Result<usize> {
+    /// written: waits up to `wait` for the first, awake for `awake` of it.
+    pub fn wants(&self, into: &mut [u64], wait: std::time::Duration, awake: std::time::Duration) -> io::Result<usize> {
         let mut argument = abi::Wants {
             pages: into.as_mut_ptr().addr() as u64,
             capacity: u32::try_from(into.len()).unwrap_or(u32::MAX),
             wait_ms: u32::try_from(wait.as_millis()).unwrap_or(u32::MAX),
+            awake_us: u32::try_from(awake.as_micros()).unwrap_or(u32::MAX),
             ..Default::default()
         };
         // SAFETY: the argument is the struct this ioctl takes, and `into` holds as many as it says.
@@ -191,7 +192,7 @@ impl Memory {
     }
 
     /// How the page is held (bit 0 here, 1 alone, 2 asked for, 3 not yet used
-    /// since it came) and what this half's copy of it holds, changing
+    /// since it came, 4 a fault waited for it) and what this half's copy of it holds, changing
     /// nothing: for a log.
     pub fn look(&self, page: u64, into: &mut PageBuffer) -> io::Result<u32> {
         into.0.fill(0);
@@ -203,7 +204,7 @@ impl Memory {
         };
         // SAFETY: the argument is the struct this ioctl takes, and the buffer is a whole page.
         unsafe { abi::lend(self.file.as_raw_fd(), &mut argument) }?;
-        Ok(argument.answer & 15)
+        Ok(argument.answer & 31)
     }
 
     /// Takes in a page that the other half lent, and wakes what waits for it.

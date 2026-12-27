@@ -281,7 +281,7 @@ pub struct Wants {
     pub capacity: u32,
     pub count: u32,
     pub wait_ms: u32,
-    pub reserved: u32,
+    pub awake_us: u32,
 }
 
 #[repr(C)]
