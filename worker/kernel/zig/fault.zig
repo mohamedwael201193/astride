@@ -122,7 +122,18 @@ fn elsewhere(halves: *Apart, region: *Region, bucket: u32, index: u64, page: u64
     kernel.lock.releaseBucket(region.table, bucket);
     if (current != null) return @intCast(kernel.fault.nopage());
     switch (kernel.fault.waiting(fault)) {
-        .not_at_all => return @intCast(kernel.fault.retry()),
+        .not_at_all => {
+            // KVM asks so to let the machine's kernel run something else
+            // meanwhile (an asynchronous page fault): that touches what the
+            // processors have in common, and fetches more pages than it saves
+            // time. The page takes about as long as a switch: it is waited
+            // for here, the caller's lock of the process held. Whoever brings
+            // the page may need that lock, behind one that waits to write
+            // under it: so only for a moment, and then the fault says that it
+            // would wait, which has the caller let go of the lock.
+            if (kernel.apart.waitBriefly(waits, page, seen)) return @intCast(kernel.fault.nopage());
+            return @intCast(kernel.fault.retry());
+        },
         .after_release => {
             // The memory stays while the file that took it is open, which a
             // mapping of it keeps so: `waits` outlives the wait.

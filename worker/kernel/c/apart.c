@@ -111,6 +111,20 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen)
 					 atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended), HZ);
 }
 
+/*
+ * As virtax_apart_wait, for a fault whose caller holds a lock of the process
+ * and was told not to wait: 4 ms at most. Whether a page came.
+ */
+bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen)
+{
+	u32 at = page % VIRTAX_CAME;
+
+	return wait_event_interruptible_timeout(apart->came[at],
+						atomic_read(&apart->arrivals[at]) != seen ||
+							READ_ONCE(apart->ended),
+						msecs_to_jiffies(4)) > 0;
+}
+
 /* The pages asked for, oldest first: waits up to `wait_ms` for the first. */
 long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants)
 {
