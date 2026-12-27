@@ -1,0 +1,150 @@
+//! What the two halves say to each other, on one TCP connection: in order,
+//! so that a page given up is never overtaken by an ask for it.
+
+use std::io::{self, IoSlice, Read, Write};
+use std::net::TcpStream;
+
+pub const HEAD: usize = 32;
+pub const PAGE: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Kind {
+    Hello = 1,
+    Welcome,
+    Time,
+    Want,
+    Give,
+    Interrupt,
+    Kick,
+    Io,
+    IoDone,
+    Processor,
+    Arrived,
+    Recall,
+    End,
+}
+
+impl Kind {
+    fn of(code: u32) -> Option<Self> {
+        Some(match code {
+            1 => Self::Hello,
+            2 => Self::Welcome,
+            3 => Self::Time,
+            4 => Self::Want,
+            5 => Self::Give,
+            6 => Self::Interrupt,
+            7 => Self::Kick,
+            8 => Self::Io,
+            9 => Self::IoDone,
+            10 => Self::Processor,
+            11 => Self::Arrived,
+            12 => Self::Recall,
+            13 => Self::End,
+            _ => return None,
+        })
+    }
+}
+
+/// The head of a message; `bytes` of body follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Head {
+    pub kind: Kind,
+    pub cpu: u32,
+    pub how: u32,
+    pub bytes: u32,
+    pub at: u64,
+    pub more: u64,
+}
+
+impl Head {
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            cpu: 0,
+            how: 0,
+            bytes: 0,
+            at: 0,
+            more: 0,
+        }
+    }
+
+    fn encode(&self) -> [u8; HEAD] {
+        let mut head = [0; HEAD];
+        head[0..4].copy_from_slice(&(self.kind as u32).to_le_bytes());
+        head[4..8].copy_from_slice(&self.cpu.to_le_bytes());
+        head[8..12].copy_from_slice(&self.how.to_le_bytes());
+        head[12..16].copy_from_slice(&self.bytes.to_le_bytes());
+        head[16..24].copy_from_slice(&self.at.to_le_bytes());
+        head[24..32].copy_from_slice(&self.more.to_le_bytes());
+        head
+    }
+
+    fn decode(head: &[u8; HEAD]) -> io::Result<Self> {
+        let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+        let long = |at: usize| u64::from(word(at)) | u64::from(word(at + 4)) << 32;
+        Ok(Self {
+            kind: Kind::of(word(0)).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("a message of kind {}", word(0)))
+            })?,
+            cpu: word(4),
+            how: word(8),
+            bytes: word(12),
+            at: long(16),
+            more: long(24),
+        })
+    }
+}
+
+pub fn send(to: &mut TcpStream, mut head: Head, body: &[u8]) -> io::Result<()> {
+    head.bytes = u32::try_from(body.len()).map_err(io::Error::other)?;
+    let encoded = head.encode();
+    let sent = to.write_vectored(&[IoSlice::new(&encoded), IoSlice::new(body)])?;
+    if sent < HEAD {
+        to.write_all(&encoded[sent..])?;
+        return to.write_all(body);
+    }
+    to.write_all(&body[sent - HEAD..])
+}
+
+pub fn receive(from: &mut impl Read) -> io::Result<Head> {
+    let mut head = [0; HEAD];
+    from.read_exact(&mut head)?;
+    Head::decode(&head)
+}
+
+/// The most a body may hold: the machine's assets go in pieces below it.
+pub const MOST: u32 = 4 << 20;
+
+pub fn body(from: &mut impl Read, head: &Head) -> io::Result<Vec<u8>> {
+    if head.bytes > MOST {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("a message of {} bytes", head.bytes),
+        ));
+    }
+    let mut body = vec![0; head.bytes as usize];
+    from.read_exact(&mut body)?;
+    Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_head_reads_back_as_it_was_written() {
+        for code in 1..=13 {
+            let head = Head {
+                kind: Kind::of(code).expect("a kind"),
+                cpu: 7,
+                how: 2,
+                bytes: 9,
+                at: 1 << 40 | 3,
+                more: u64::MAX - 1,
+            };
+            assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
+        }
+        assert!(Kind::of(0).is_none() && Kind::of(14).is_none());
+    }
+}
