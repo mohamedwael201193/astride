@@ -260,6 +260,7 @@ fn inside_make_given_up() {
             largest: 1500,
             name_servers: Vec::new(),
             routes: Vec::new(),
+            former: String::new(),
         }];
         (mounts, files, nets)
     };

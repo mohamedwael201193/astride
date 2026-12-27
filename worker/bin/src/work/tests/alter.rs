@@ -101,6 +101,14 @@ async fn running(most: Option<crate::state::Most>) -> Trial {
 /// its own for each test, since what holds a machine back is one map for
 /// the whole process, by machine.
 async fn running_named(name: &str, most: Option<crate::state::Most>) -> Trial {
+    let trial = started_named(name, most).await;
+    want(&trial.local, phase_of(name, Phase::Running)).await;
+    trial
+}
+
+/// [`running_named`], not waited for to run: its worker is started over
+/// it, and nothing more.
+async fn started_named(name: &str, most: Option<crate::state::Most>) -> Trial {
     let directory = tempfile::tempdir().unwrap();
     let local = Arc::new(
         Local::open(
@@ -192,7 +200,6 @@ async fn running_named(name: &str, most: Option<crate::state::Most>) -> Trial {
     })
     .unwrap();
     let working = tokio::spawn(worker.work(stop.clone()));
-    want(&local, phase_of(name, Phase::Running)).await;
     Trial {
         directory,
         local,
@@ -2068,5 +2075,57 @@ async fn a_paused_machine_whose_net_is_taken_is_hibernated_as_held_and_loses_it_
         did.contains(&Did::Unplugged("eth2".into()))
     })
     .await;
+    trial.end().await;
+}
+
+/// A capture asked of a machine that is only starting, its init not yet
+/// begun on what it runs, is taken only once it has begun: a point taken
+/// before would carry on a machine that never begins.
+#[tokio::test]
+async fn a_capture_asked_as_a_machine_starts_is_taken_only_once_it_has_begun() {
+    let name = "captured-as-it-starts";
+    super::ended::begin_later(name, true);
+    let trial = started_named(name, None).await;
+    trial.local.at_the_tenth_rules();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !trial
+            .processes
+            .running
+            .lock()
+            .unwrap()
+            .values()
+            .any(|(_, vmm)| {
+                vmm.0
+                    .lock()
+                    .unwrap()
+                    .holding
+                    .as_ref()
+                    .is_some_and(|(held, _)| held.id == name)
+            })
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a vmm holds the machine");
+    captured(&trial, name, "p-as-it-starts").await;
+    names_its_disks(&trial, "p-as-it-starts");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let before = did_of(&trial.processes, name);
+    assert!(
+        !before.iter().any(|did| matches!(did, Did::Saved(_))),
+        "the point was taken before its machine began: {before:?}"
+    );
+    super::ended::begin_later(name, false);
+    let did = until_did(&trial.processes, name, |did| {
+        did.iter().any(|did| matches!(did, Did::Saved(_)))
+    })
+    .await;
+    let began = did.iter().position(|did| matches!(did, Did::Began { .. }));
+    let saved = did.iter().position(|did| matches!(did, Did::Saved(_)));
+    assert!(
+        began.is_some_and(|began| saved.is_some_and(|saved| began < saved)),
+        "taken only once begun: {did:?}"
+    );
     trial.end().await;
 }

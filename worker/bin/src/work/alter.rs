@@ -73,6 +73,21 @@ enum Told {
     Pending,
 }
 
+/// The point `wanted` is started from when it is another machine's: a
+/// machine carried on from it, whose nets were the other machine's at the
+/// point. None for a wake (a point of its own), a move or a boot.
+pub(super) fn carried_from<'s>(
+    state: &'s State,
+    id: &MachineId,
+    wanted: &Machine,
+) -> Option<&'s Point> {
+    wanted
+        .from
+        .as_ref()
+        .and_then(|point| state.points.get(point))
+        .filter(|point| point.of != *id)
+}
+
 impl Told {
     fn without(&self, device: &Device<'_>) -> bool {
         match (self, device) {
@@ -404,8 +419,17 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
     }
 
-    pub(super) fn told(&self, wanted: &Machine) -> Option<anyhow::Result<init::BeginRequest>> {
+    pub(super) fn told(
+        &self,
+        id: &MachineId,
+        wanted: &Machine,
+    ) -> Option<anyhow::Result<init::BeginRequest>> {
         let begin = wanted.begin.as_ref()?;
+        // A machine carried on from a point of another machine: each net's
+        // address there, which its device is still named for.
+        let former = carried_from(&self.parts.cluster.state(), id, wanted)
+            .map(|point| point.shape.nets.clone())
+            .unwrap_or_default();
         let has = &self.running.as_ref()?.has;
         // In the order the machine has them, the nets it started with and then
         // those plugged since, whatever order the cluster lists them in: init
@@ -418,7 +442,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .cloned()
             .collect();
         Some(
-            crate::inside::told(begin, self.parts.nets.settings(&nets)).map(|mut told| {
+            crate::inside::told(begin, self.parts.nets.settings(&nets, &former)).map(|mut told| {
                 // A mount is told only of the disk the record has under its
                 // block's name: one held under that name that has not left
                 // yet is not the record's, and init is told to let it go.

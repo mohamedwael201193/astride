@@ -195,6 +195,11 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+/// The bytes the kernel could hand out now without swapping.
+pub fn memory_available() -> Option<u64> {
+    bytes(&read("/proc/meminfo"), "MemAvailable:")
+}
+
 pub fn host_memory() -> u64 {
     memory_total(&read("/proc/meminfo")).unwrap_or(0)
 }

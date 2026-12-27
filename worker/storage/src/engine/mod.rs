@@ -109,6 +109,11 @@ pub enum EngineError {
     NoSuchPool(PoolName),
     #[error("{0}")]
     Invalid(String),
+    /// What the worker's disk holds of a layer could not be read: the disk
+    /// waits until it reads, and is tried again. Said in the worker's log
+    /// once, as it is found, not at each try.
+    #[error("{0}")]
+    Unread(String),
     #[error("volume {0} is not released: its live layer takes writes here and is not given up")]
     TakesWrites(VolumeName),
     #[error("{0} in the pool is not readable: {1}")]

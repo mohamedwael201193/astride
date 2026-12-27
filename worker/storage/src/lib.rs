@@ -14,6 +14,8 @@ mod pools;
 #[doc(hidden)]
 pub mod vhost;
 #[cfg(feature = "testing")]
+pub use blocks::socket_removed_after;
+#[cfg(feature = "testing")]
 pub use vhost::ending as vhost_ending;
 #[cfg(feature = "testing")]
 pub use vhost::reserve_for_tests;
@@ -370,6 +372,10 @@ pub async fn serve(
         pieces: engine::PIECES,
     })?;
     engine.keep_identity(identity);
+    tracing::info!(
+        most_mib = engine.packed_assets().1 >> 20,
+        "the assets a point's state is kept with are packed once a seen file and kept for the next, at most this much, each let go after ten minutes unused"
+    );
     let watcher = vhost::Watcher::start(
         Arc::new(vhost::FileSystem(config.local.clone())),
         vhost::BUDGET,
@@ -408,6 +414,14 @@ pub async fn serve(
             .with_callback(move |observer| {
                 observer.observe(engine.left_to_push().len() as u64, &[])
             })
+            .build()
+    };
+    let _packed_assets = {
+        let engine = engine.clone();
+        storage_meter
+            .u64_observable_gauge(virtax_program::telemetry::metrics::storage::PACKED_ASSETS)
+            .with_unit("By")
+            .with_callback(move |observer| observer.observe(engine.packed_assets().0, &[]))
             .build()
     };
     let _local_tight = {

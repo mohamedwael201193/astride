@@ -1384,6 +1384,71 @@ fn a_neighbour_mapped_with_a_page_brought_back_is_told_written_once_written_and_
     stop_putting_away(&control);
 }
 
+/// A neighbour that a page brought back maps, in a region started from a point (whose pages the region maps from below
+/// only as it reads them, or as they are brought back): it is unmapped where it is mapped before a write through
+/// another mapping of the same memory copies it up, so the first mapping reads that write.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_neighbour_mapped_with_a_page_brought_back_is_unmapped_before_a_write_through_another_mapping()
+{
+    const REGION: u64 = 16 * MIB / PAGE;
+    let run = std::process::id();
+    let control = crate::common::open().unwrap();
+    let file = File::made("neighbour-again", 128 * MIB);
+    let (source, source_mapping) =
+        mapped(&control, REGION, &[], &format!("neighbour-source-{run}"));
+    for index in 0..REGION {
+        fill(&source_mapping, 3, index);
+    }
+    let source = freeze(&control, &source);
+    let point = frozen_layer(&source);
+    removed(&control, vec![(source, source_mapping)]);
+    let (region, mapping) = mapped(
+        &control,
+        REGION,
+        std::slice::from_ref(&point),
+        &format!("neighbour-again-{run}"),
+    );
+    let away = put_away(&control, &file, 2 * MIB);
+    let now = settled(&control, Asked::PutAway(12 * MIB));
+    assert!(
+        now.put_away.0 >= 12 * MIB,
+        "the point's pages are put away: {now:?}"
+    );
+    let first = 64;
+    assert!(
+        reads_as(mapping.page(first), 3, first),
+        "the page brought back reads as written"
+    );
+    let before = minor_faults();
+    assert!(
+        reads_as(mapping.page(first + 6), 3, first + 6),
+        "a neighbour reads as written"
+    );
+    assert_eq!(
+        minor_faults() - before,
+        0,
+        "the neighbours are mapped with the page brought back"
+    );
+    let written = first + 5;
+    let again = crate::freeze::mapped_again(&mapping);
+    // SAFETY: the first byte of a page of the live, writable second mapping.
+    unsafe { again.0.add((written * PAGE) as usize).write_volatile(0x99) };
+    let through_first = mapping.page(written)[0];
+    crate::freeze::unmap(again, &mapping);
+    assert_eq!(
+        through_first, 0x99,
+        "the neighbour mapped with the page brought back reads a write through another mapping"
+    );
+    println!(
+        "virtax-try: a neighbour mapped with a page brought back is unmapped before a write through another mapping copies it up"
+    );
+    removed(&control, vec![(region, mapping)]);
+    forgotten(&control, [&point]);
+    drop(away);
+    stop_putting_away(&control);
+}
+
 /// The module's read of a region and a merge of its layers, each right after
 /// its pages begin to be put away, so that a page may be in memory, in a
 /// batch not yet written back, or in the file: each reads as written.
@@ -2455,6 +2520,7 @@ pub(crate) fn test_hooks() {
     hook("hold_zap_at");
     hook("hold_freeze_protect");
     hook("hold_copied");
+    hook("hold_freeze_faults");
     hook("hold_looked");
 }
 
@@ -3125,7 +3191,7 @@ fn pinned_to(cpu: usize) {
     }
 }
 
-fn hold_zap_flush() -> u32 {
+pub(crate) fn hold_zap_flush() -> u32 {
     std::fs::read_to_string(hook("hold_zap_flush"))
         .expect("the module says how its zap is held")
         .trim()

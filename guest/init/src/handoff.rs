@@ -1,4 +1,4 @@
-use virtax_init_proto::init::{BeginRequest, Line, Mount};
+use virtax_init_proto::init::{BeginRequest, Line, Mount, NetSettings};
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Handoff {
@@ -44,8 +44,38 @@ pub struct Handoff {
     #[prost(bool, tag = "16")]
     pub last_end_goes_off: bool,
     /// Which processors another worker lends the machine.
-    #[prost(uint32, repeated, tag = "17")]
+    #[prost(uint32, repeated, tag = "100")]
     pub lent: Vec<u32>,
+    /// What the library knew of the machine's nets: none from a library
+    /// before it was handed.
+    #[prost(message, optional, tag = "17")]
+    pub nets: Option<Nets>,
+}
+
+/// What init knows of the machine's nets (nets::Known).
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Nets {
+    /// Which of the machine's interfaces each net is, by its index.
+    #[prost(message, repeated, tag = "1")]
+    pub interfaces: Vec<NetIndex>,
+    /// What each net was last set to.
+    #[prost(message, repeated, tag = "2")]
+    pub set: Vec<NetSettings>,
+    /// The machine's first net.
+    #[prost(string, optional, tag = "3")]
+    pub first: Option<String>,
+    /// The master of each net whose interface the machine made a port of
+    /// its own.
+    #[prost(message, repeated, tag = "4")]
+    pub masters: Vec<NetIndex>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct NetIndex {
+    #[prost(string, tag = "1")]
+    pub net: String,
+    #[prost(uint32, tag = "2")]
+    pub index: u32,
 }
 
 /// What init knows of a disk it mounted (disks::Mark), by its path.
@@ -142,6 +172,23 @@ mod tests {
             heard: 2,
             last_end_goes_off: true,
             lent: vec![2, 3],
+            nets: Some(Nets {
+                interfaces: vec![NetIndex {
+                    net: "eth0".into(),
+                    index: 2,
+                }],
+                set: vec![NetSettings {
+                    net: "eth0".into(),
+                    address: "10.64.0.3".into(),
+                    gateway: "10.64.0.1".into(),
+                    largest: 1500,
+                    name_servers: vec!["10.64.0.1".into()],
+                    routes: vec!["10.80.0.0/16".into()],
+                    former: "10.64.0.2".into(),
+                }],
+                first: Some("eth0".into()),
+                masters: Vec::new(),
+            }),
         };
         let bytes = handoff.encode_to_vec();
         assert_eq!(Handoff::decode(bytes.as_slice()).unwrap(), handoff);

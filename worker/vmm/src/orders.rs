@@ -1729,10 +1729,10 @@ impl vmm_server::Vmm for Orders {
                     return Err(wrong_phase(held.phase));
                 };
                 let run = held.run;
-                let connector = vm.connector();
+                let (connector, paused) = (vm.connector(), vm.paused());
                 let channel = held
                     .connections
-                    .of(own, run, || crate::call::channel(connector));
+                    .of(own, run, || crate::call::channel(connector, paused));
                 Ok((run, channel))
             })
             .await?;

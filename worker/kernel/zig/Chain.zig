@@ -23,8 +23,8 @@ pub fn below(chain: *const Chain, index: u64, depth: u32) Layer.Error!?*kernel.P
 pub const Owned = struct { page: *kernel.Page, displaced: ?*kernel.Page };
 
 /// The own layer's page at `index`, copied up from the layers below when it
-/// has none: `copying.before(original)` is called with the page below just
-/// before it is copied, so that what may still write it lets go of it first.
+/// has none: `copying.before()` is called just before the page below
+/// is copied, so that what may still write it lets go of it first.
 pub fn owned(chain: *const Chain, index: u64, copying: anytype) Layer.Error!Owned {
     const top_layer = chain.top();
     if (try top_layer.lookup(index)) |page| {
@@ -40,7 +40,7 @@ pub fn owned(chain: *const Chain, index: u64, copying: anytype) Layer.Error!Owne
         return failure;
     };
     if (from) |original| {
-        copying.before(original);
+        copying.before();
         kernel.page.copy(page, original);
     }
     const found = (try top_layer.keep(index, page)) orelse return error.OutOfMemory;

@@ -648,6 +648,72 @@ async fn from_the_eleventh_rules_a_machine_whose_vmm_faults_while_it_runs_says_s
             ),
             false => assert!(off.is_empty(), "{name}: {off:?}"),
         }
+        assert_eq!(
+            *ending.processes.ended_as_asked.lock().unwrap(),
+            Vec::<PathBuf>::new(),
+            "{name}: the vmm of a machine that faulted is not ended as asked: its log is kept"
+        );
+        ending.end().await;
+    }
+}
+
+/// Has the host end the vmm of the machine that runs with `signal`, as the
+/// kernel's OOM killer ends one with SIGKILL: its process is gone at once,
+/// saying nothing.
+fn killed(ending: &Ending, signal: i32) {
+    let mut running = ending.processes.running.lock().unwrap();
+    let sockets: Vec<PathBuf> = running.keys().cloned().collect();
+    for socket in sockets {
+        if let Some((stop, _)) = running.remove(&socket) {
+            ending
+                .processes
+                .signalled
+                .lock()
+                .unwrap()
+                .insert(socket, signal);
+            stop.cancel();
+        }
+    }
+}
+
+/// From the eleventh rules, a machine whose vmm the host ended with a
+/// signal the worker did not send is stopped and says so; one the host's
+/// OOM killer ended says that it may have been out of memory.
+#[tokio::test]
+async fn from_the_eleventh_rules_a_machine_whose_vmm_the_host_kills_says_so() {
+    for (name, signal, why) in [
+        (
+            "killed-nine",
+            libc::SIGKILL,
+            "the host ended the machine's process (SIGKILL); the host may have run out of memory",
+        ),
+        (
+            "killed-term",
+            libc::SIGTERM,
+            "the host ended the machine's process (SIGTERM)",
+        ),
+    ] {
+        let ending = Ending::with(name, |_| {}).await;
+        ending.local.at_the_eleventh_rules();
+        ending
+            .processes
+            .silent
+            .store(false, std::sync::atomic::Ordering::Release);
+        runs(&ending).await;
+        killed(&ending, signal);
+        let stopped = tokio::time::timeout(Duration::from_secs(10), async {
+            while ending.local.state().machines[&ending.id].phase != Phase::Stopped {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(stopped.is_ok(), "{name}: the machine is stopped");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            called_off(&ending.local, &ending.id),
+            [(crate::state::Doing::Run, String::from(why))],
+            "{name}"
+        );
         ending.end().await;
     }
 }

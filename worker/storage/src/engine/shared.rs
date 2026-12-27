@@ -127,6 +127,23 @@ pub fn said_droppable(droppable: &Droppable) {
 }
 
 impl Shared {
+    /// Refuses to open the store of layer `name` while its dir on this
+    /// worker's disk cannot be read: an open may clear or write the dir,
+    /// and nothing is cleared or written that could not be read.
+    pub fn refuse_unread_store(&self, name: &str) -> Result<(), super::EngineError> {
+        let dir = super::store::LayerStore::dir_of(&self.layers_root, name);
+        if self.followers.unread_why(&dir).is_none() {
+            return Ok(());
+        }
+        self.followers.read_unread_again(&self.layers_root);
+        match self.followers.unread_why(&dir) {
+            None => Ok(()),
+            Some(why) => Err(super::EngineError::Unread(format!(
+                "layer {name} on this worker's disk cannot be read ({why}): it is not opened here until it reads, and nothing in it is touched"
+            ))),
+        }
+    }
+
     pub fn new(
         layers_root: PathBuf,
         memory_root: PathBuf,

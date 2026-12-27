@@ -969,3 +969,152 @@ async fn a_still_copy_asked_back_is_brought_back_and_reports_nothing_of_the_mach
     worker_1.cancel();
     worker.end().await;
 }
+
+/// A wanted stop whose vmm cannot be ended yet neither lets the machine's
+/// disks go nor says it stopped; a later pass ends it, and then it is.
+#[tokio::test]
+async fn a_stop_whose_vmm_does_not_end_is_said_only_once_a_later_pass_ends_it() {
+    let worker = Restartable::new().await;
+    worker.create("end-fails").await;
+    worker.processes.ends_fail.store(true, Ordering::SeqCst);
+    want(
+        &worker.local,
+        Want::Want {
+            machine: "end-fails".into(),
+            phase: Phase::Stopped,
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_ne!(
+        worker.local.state().machines[&MachineId::from("end-fails")].phase,
+        Phase::Stopped,
+        "not said stopped while its vmm does not end"
+    );
+    assert_eq!(
+        holders(&worker.processes, "end-fails"),
+        1,
+        "its vmm is there"
+    );
+    let volume = String::from("end-fails.root");
+    let let_go = |worker: &Restartable| {
+        let here = worker.here.lock().unwrap();
+        here.dropped.contains(&volume) || here.disks.iter().any(|(_, disk)| *disk == volume)
+    };
+    assert!(
+        !let_go(&worker),
+        "its disks are not let go while its vmm may still write"
+    );
+    worker.processes.ends_fail.store(false, Ordering::SeqCst);
+    want(&worker.local, phase_of("end-fails", Phase::Stopped)).await;
+    assert!(let_go(&worker), "and then its disks are let go");
+    assert_eq!(
+        holders(&worker.processes, "end-fails"),
+        0,
+        "a later pass ends it"
+    );
+    worker.end().await;
+}
+
+/// A vmm there that says nothing at all is hung whole: a machine wanted
+/// stopped is given up from it after as many looks as a vmm may take no
+/// connection, and is said stopped.
+#[tokio::test]
+async fn a_machine_wanted_stopped_whose_vmm_says_nothing_is_given_up_from_it() {
+    let worker = Restartable::new().await;
+    worker.create("hung-stop").await;
+    worker
+        .processes
+        .starts
+        .holding_fails
+        .store(usize::MAX, Ordering::SeqCst);
+    want(
+        &worker.local,
+        Want::Want {
+            machine: "hung-stop".into(),
+            phase: Phase::Stopped,
+        },
+    )
+    .await;
+    want(&worker.local, phase_of("hung-stop", Phase::Stopped)).await;
+    assert_eq!(
+        holders(&worker.processes, "hung-stop"),
+        0,
+        "its vmm is ended"
+    );
+    worker
+        .processes
+        .starts
+        .holding_fails
+        .store(0, Ordering::SeqCst);
+    worker.end().await;
+}
+
+/// A machine wanted running whose vmm says nothing keeps its vmm: it is
+/// looked at again, however many looks find it silent.
+#[tokio::test]
+async fn a_machine_wanted_running_whose_vmm_says_nothing_keeps_it() {
+    let worker = Restartable::new().await;
+    worker.create("hung-run").await;
+    let starts = &worker.processes.starts;
+    let before = starts.holdings.load(Ordering::SeqCst);
+    starts.holding_fails.store(usize::MAX, Ordering::SeqCst);
+    for nudge in 0..6 {
+        worker.nudge(&format!("hung-run-nudge-{nudge}")).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    eventually("several looks find it silent", || {
+        starts.holdings.load(Ordering::SeqCst) >= before + 4
+    })
+    .await;
+    assert_eq!(
+        holders(&worker.processes, "hung-run"),
+        1,
+        "the vmm is not ended"
+    );
+    assert_eq!(
+        worker.local.state().machines[&MachineId::from("hung-run")].phase,
+        Phase::Running
+    );
+    starts.holding_fails.store(0, Ordering::SeqCst);
+    worker.end().await;
+}
+
+/// A vmm that answers what it holds with an error is not hung, however many
+/// looks it answers so: a machine wanted stopped is not given up from it.
+#[tokio::test]
+async fn a_vmm_that_answers_with_an_error_is_not_taken_for_one_hung() {
+    let worker = Restartable::new().await;
+    worker.create("refuses").await;
+    let starts = &worker.processes.starts;
+    starts.holding_refuses.store(true, Ordering::SeqCst);
+    let before = starts.holdings.load(Ordering::SeqCst);
+    want(
+        &worker.local,
+        Want::Want {
+            machine: "refuses".into(),
+            phase: Phase::Stopped,
+        },
+    )
+    .await;
+    for nudge in 0..6 {
+        worker.nudge(&format!("refuses-nudge-{nudge}")).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    eventually("several looks are answered with an error", || {
+        starts.holdings.load(Ordering::SeqCst) >= before + 4
+    })
+    .await;
+    assert_eq!(
+        holders(&worker.processes, "refuses"),
+        1,
+        "its vmm is not ended as one hung"
+    );
+    assert_ne!(
+        worker.local.state().machines[&MachineId::from("refuses")].phase,
+        Phase::Stopped
+    );
+    starts.holding_refuses.store(false, Ordering::SeqCst);
+    want(&worker.local, phase_of("refuses", Phase::Stopped)).await;
+    worker.end().await;
+}

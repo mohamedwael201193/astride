@@ -204,6 +204,10 @@ impl Engine {
                     return None;
                 }
                 let path = entry.path();
+                // Nothing is dropped of a dir whose links cannot be read.
+                if self.shared.followers.unread_why(&path).is_some() {
+                    return None;
+                }
                 let state = LayerState::decode(&fs::read(path.join("layer")).ok()?).ok()?;
                 (state.local_from == u64::MAX || self.shared.told_whole(&name))
                     .then(|| (newest(&path), name, path))
@@ -261,6 +265,8 @@ impl Engine {
         // The pins' copies from before the start that no pin claimed yet go
         // first: room that is no one's.
         let mut freed = self.free_unclaimed();
+        // Parts set aside past a log's end go before anything served.
+        freed += super::store::free_set_aside(&self.shared.layers_root);
         for (_, name, path) in self.closed_and_whole() {
             if freed >= want {
                 return freed;
@@ -320,6 +326,9 @@ impl Engine {
                             .0;
                     }
                     *asked = 0;
+                }
+                if let Some(engine) = weak.upgrade() {
+                    engine.seen_packed.let_go_idle();
                 }
                 let Some(disk) = *kept.seen.lock().unwrap_or_else(PoisonError::into_inner)
                 else {

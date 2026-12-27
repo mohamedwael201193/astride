@@ -1244,6 +1244,9 @@ struct StartsOf {
     /// How many of the next calls asking a vmm that holds a machine what it
     /// holds fail as a broken channel would, while the vmm lives on.
     holding_fails: std::sync::atomic::AtomicUsize,
+    /// While set, the vmm answers a question of what it holds with an
+    /// error of its own: it answers, and is not hung.
+    holding_refuses: std::sync::atomic::AtomicBool,
     /// How many times any vmm was asked what it holds.
     holdings: std::sync::atomic::AtomicUsize,
     /// The machines whose ring a bench guest has started on these vmms'
@@ -1360,6 +1363,13 @@ impl Vmm for FakeVmm {
         self.6
             .holdings
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self
+            .6
+            .holding_refuses
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Status::failed_precondition("this vmm cannot say now"));
+        }
         if self.0.lock().unwrap().holding.is_some()
             && self
                 .6
@@ -1719,7 +1729,9 @@ impl Vmm for FakeVmm {
                     &vmm::NoAssets {},
                 )
             })?;
-        let directory = std::env::temp_dir().join("virtax-fake-seen");
+        let directory = std::env::temp_dir()
+            .join("virtax-fake-seen")
+            .join(virtax_vmm::assets::seen::SEEN);
         let file = directory.join(format!("{assets}.assets"));
         if !file.exists() {
             std::fs::create_dir_all(&directory)
@@ -2044,6 +2056,8 @@ impl Vmm for FakeVmm {
 #[derive(Clone, Default)]
 struct FakeProcesses {
     running: Arc<Mutex<BTreeMap<PathBuf, (CancellationToken, FakeVmm)>>>,
+    /// The signals that ended vmms the worker did not end, by their sockets.
+    signalled: Arc<Mutex<BTreeMap<PathBuf, i32>>>,
     begun: Begun,
     silent: Silent,
     stops: Stops,
@@ -2056,6 +2070,11 @@ struct FakeProcesses {
     prepared_unsaid: Arc<std::sync::atomic::AtomicBool>,
     serving: Option<tokio::runtime::Handle>,
     ended_within: Arc<Mutex<Vec<Duration>>>,
+    /// The vmms the worker ended as asked, for good: their logs go.
+    ended_as_asked: Arc<Mutex<Vec<PathBuf>>>,
+    /// While set, every end fails, as one of a vmm there that cannot be
+    /// reached does.
+    ends_fail: Arc<std::sync::atomic::AtomicBool>,
     taps: Arc<Mutex<BTreeSet<String>>>,
     /// How many taps it was asked to make.
     taps_made: Arc<std::sync::atomic::AtomicUsize>,
@@ -2208,7 +2227,19 @@ impl Processes for FakeProcesses {
         Ok(())
     }
 
+    fn signalled(&self, socket: &Path) -> Option<i32> {
+        self.signalled.lock().unwrap().remove(socket)
+    }
+
+    async fn end_as_asked(&self, socket: &Path, within: Duration) -> anyhow::Result<()> {
+        self.ended_as_asked.lock().unwrap().push(socket.to_owned());
+        self.end(socket, within).await
+    }
+
     async fn end(&self, socket: &Path, within: Duration) -> anyhow::Result<()> {
+        if self.ends_fail.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("the vmm is there but takes no connection to be ended");
+        }
         self.ended_within.lock().unwrap().push(within);
         let ended = self.running.lock().unwrap().remove(socket);
         if let Some((stop, _)) = ended {
@@ -4325,7 +4356,20 @@ fn settings(address: &str) -> Vec<init::NetSettings> {
         largest: 1450,
         name_servers: vec!["10.64.0.1".into()],
         routes: Vec::new(),
+        former: String::new(),
     }]
+}
+
+/// [`settings`] of a machine carried on from a point of another machine,
+/// whose net was at `former` there.
+fn carried_settings(address: &str, former: &str) -> Vec<init::NetSettings> {
+    settings(address)
+        .into_iter()
+        .map(|net| init::NetSettings {
+            former: former.into(),
+            ..net
+        })
+        .collect()
 }
 
 fn begun_of(begun: &Begun, machine: &str) -> Vec<init::BeginRequest> {
@@ -4503,8 +4547,10 @@ async fn init_is_told_the_nets_after_each_start_and_again_only_when_what_it_is_t
         })
         .unwrap();
     want(&local, phase_of("n", Phase::Running)).await;
+    // Carried on from a point of m, its net is told with its address at
+    // that point, which its device is still named for.
     let carried = told_times(&processes.begun, "n", 1).await;
-    assert_eq!(carried[0].nets, settings("10.64.0.4"));
+    assert_eq!(carried[0].nets, carried_settings("10.64.0.4", "10.64.0.3"));
     assert_eq!(processes.taken_with_state(), 1);
 
     want(
@@ -4537,7 +4583,11 @@ async fn init_is_told_the_nets_after_each_start_and_again_only_when_what_it_is_t
         .unwrap();
     let changed = told_times(&processes.begun, "n", 2).await;
     assert_eq!(changed[1].run.as_ref().unwrap().args, vec!["-c", "true"]);
-    assert_eq!(changed[1].nets, settings("10.64.0.4"));
+    assert_eq!(
+        changed[1].nets,
+        carried_settings("10.64.0.4", "10.64.0.3"),
+        "told again while it is still carried on from m's point, as at its start"
+    );
     assert_eq!(begun_of(&processes.begun, "m").len(), 2);
 
     stop.cancel();
@@ -7299,6 +7349,11 @@ async fn a_stopped_machine_is_said_stopped_only_once_its_disks_are_let_go() {
             .contains(&"m.root".to_owned()),
         "its disk was let go before it was said stopped"
     );
+    assert_eq!(
+        bench.processes.ended_as_asked.lock().unwrap().len(),
+        1,
+        "a machine stopped as wanted has its vmm ended as asked: its log goes"
+    );
     bench.end().await;
 }
 
@@ -7448,6 +7503,7 @@ async fn a_layer_of_memory_held_already_from_an_earlier_try_is_brought_again_who
         why_ended: None,
         faulted: false,
         ended: None,
+        forget_again: None,
     };
     hand.bring(None, std::slice::from_ref(&layer))
         .await

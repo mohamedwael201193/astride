@@ -22,7 +22,10 @@ use virtax_storage::storage_link_client::StorageLinkClient;
 
 use super::*;
 
+mod fits;
+mod named;
 mod order;
+mod run;
 mod store;
 use crate::real::{Fitted, Real};
 
@@ -122,6 +125,9 @@ pub(super) struct Memories {
     saves_begun: Arc<AtomicUsize>,
     holding_brings: Arc<AtomicBool>,
     brings_begun: Arc<AtomicUsize>,
+    /// What the host has available for machines' memory, as a host whose
+    /// module puts nothing away says it: none, as one that puts memory away.
+    pub(super) available: Arc<Mutex<Option<u64>>>,
 }
 
 impl Memories {
@@ -135,6 +141,10 @@ impl Memories {
 }
 
 impl Memory for Memories {
+    fn available(&self) -> Option<u64> {
+        *self.available.lock().unwrap()
+    }
+
     fn create(
         &self,
         size: u64,
@@ -229,11 +239,11 @@ impl Memory for Memories {
     }
 
     fn write(&self, _: &str, _: u64, _: &[u8]) -> anyhow::Result<()> {
-        bail!("pages are not written here")
+        Ok(())
     }
 
     fn zero(&self, _: &str, _: u64, _: u64) -> anyhow::Result<()> {
-        bail!("pages are not written here")
+        Ok(())
     }
 
     fn unmap(&self, _: &str) {}

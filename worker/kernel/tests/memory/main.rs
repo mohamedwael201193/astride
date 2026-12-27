@@ -5,6 +5,7 @@ mod away;
 mod bringing;
 mod common;
 mod dirty;
+mod doubled;
 mod fault_lock;
 mod faults;
 mod freeze;

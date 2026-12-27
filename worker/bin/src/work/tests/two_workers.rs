@@ -3542,3 +3542,324 @@ async fn a_spare_plugged_and_taken_out_at_once_is_let_go_and_removed() {
 async fn below_the_eleventh_rules_a_spare_plugged_and_taken_out_at_once_is_let_go_and_removed() {
     the_sdk_stage(Some(cluster::Applies { from: 5, to: 10 }), 8).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_to_a_worker_with_too_little_memory_for_the_machine_is_called_off_saying_so_and_it_runs_on()
+ {
+    let bench = Bench::up(4, None).await;
+    bench.machine("mch-fit-move", "worker-0").await;
+    *bench.sides[1].memories.available.lock().unwrap() = Some(32 << 20);
+    if let Err(why) = bench
+        .move_to("mch-fit-move", "worker-1", Hold::Generous)
+        .await
+    {
+        panic!("the move is refused: {why}");
+    }
+    let off = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(off) = bench
+                .placed("mch-fit-move")
+                .and_then(|placed| placed.called_off)
+            {
+                return off;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the move is called off");
+    assert_eq!(off.doing(), cluster::Doing::Move);
+    assert!(
+        off.why.starts_with(
+            "worker-1 does not expect the machine: the host has too little memory for it: it may take 0.06 GiB, 0.06 GiB of its own and "
+        ) && off.why.ends_with(", and the host has 0.03 GiB available"),
+        "the machine says why, and the figures: {}",
+        off.why
+    );
+    bench
+        .until_on("mch-fit-move", "worker-0", model::Phase::Running)
+        .await;
+    bench.down().await;
+}
+
+/// A move asked of a machine whose process on the worker it moves from is
+/// gone, as after that worker started again: the machine runs again from
+/// its disks where it was, and that run is moved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_asked_of_a_run_that_ended_unseen_moves_the_run_started_again_from_its_disks() {
+    let mut bench = Bench::up(5, None).await;
+    let machine = "mch-move-ended";
+    bench.machine(machine, "worker-0").await;
+    {
+        let side = &mut bench.sides[0];
+        if let Some(running) = side.worker.take() {
+            running.stop.cancel();
+            let _ = running.working.await;
+            running.runtime.shutdown_background();
+        }
+        let socket = {
+            let mut running = side.processes.running.lock().unwrap();
+            let socket = running
+                .iter()
+                .find(|(_, (_, vmm))| {
+                    vmm.0
+                        .lock()
+                        .unwrap()
+                        .holding
+                        .as_ref()
+                        .is_some_and(|(held, _)| held.id == machine)
+                })
+                .map(|(socket, _)| socket.clone())
+                .expect("its vmm");
+            let (stop, _) = running.remove(&socket).expect("there");
+            stop.cancel();
+            socket
+        };
+        while socket.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    bench
+        .move_to(machine, "worker-1", Hold::Generous)
+        .await
+        .expect("the move is asked");
+    // worker-0's own node holds the move before the worker starts again: one
+    // that applies it only later starts the machine again from its disks
+    // first, the late case the release after 0.1.24 mends.
+    tokio::time::timeout(PATIENCE, async {
+        while crate::cluster::Cluster::state(&*bench.sides[0].real)
+            .machines
+            .get(&MachineId::from(machine))
+            .is_none_or(|placed| placed.moving.is_none())
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("worker-0's node holds the move");
+    let side = &mut bench.sides[0];
+    side.start_worker(&bench.common, &bench.stop);
+    let settled = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(placed) = bench.placed(machine).filter(|placed| {
+                placed.moving.is_none()
+                    && placed.arriving.is_none()
+                    && placed.phase() == model::Phase::Running
+            }) {
+                return placed;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the move ends and the machine runs");
+    assert_eq!(settled.on.as_deref(), Some("worker-1"), "{settled:?}");
+    assert_eq!(settled.wanted(), model::Phase::Running, "{settled:?}");
+    bench.down().await;
+}
+
+/// Leaves `point` of `machine`, on worker-0, never to be taken there: the
+/// machine's vmm ends while worker-0 is down, the capture is asked then, and
+/// worker-0 starts the machine again from its disks.
+async fn left_untaken(bench: &mut Bench, machine: &str, point: &str) {
+    let side = &mut bench.sides[0];
+    if let Some(running) = side.worker.take() {
+        running.stop.cancel();
+        let _ = running.working.await;
+        running.runtime.shutdown_background();
+    }
+    let socket = {
+        let mut running = side.processes.running.lock().unwrap();
+        let socket = running
+            .iter()
+            .find(|(_, (_, vmm))| {
+                vmm.0
+                    .lock()
+                    .unwrap()
+                    .holding
+                    .as_ref()
+                    .is_some_and(|(held, _)| held.id == machine)
+            })
+            .map(|(socket, _)| socket.clone())
+            .expect("its vmm");
+        let (stop, _) = running.remove(&socket).expect("there");
+        stop.cancel();
+        socket
+    };
+    while socket.exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    bench
+        .try_propose(cluster::change::Change::CaptureMachine(
+            cluster::CaptureMachine {
+                machine: machine.into(),
+                point: point.into(),
+                made: None,
+                described: None,
+                disks: vec![cluster::CapturedDisk {
+                    name: "boot".into(),
+                    disk: format!("dsk-{point}"),
+                    live: format!("lyr-{point}"),
+                }],
+            },
+        ))
+        .await
+        .expect("the capture is asked");
+    // worker-0's own view holds the capture before it starts again: one that
+    // applies it only after it has started the machine again cannot tell it
+    // from a capture of the run that follows.
+    tokio::time::timeout(PATIENCE, async {
+        while !crate::cluster::Cluster::state(&*bench.sides[0].real)
+            .points
+            .contains_key(&PointId::from(point))
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("worker-0 applies the capture");
+    let side = &mut bench.sides[0];
+    side.start_worker(&bench.common, &bench.stop);
+    bench
+        .until_on(machine, "worker-0", model::Phase::Running)
+        .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let open = bench
+        .agreed()
+        .table::<virtax_cluster::state::Points>()
+        .get(&String::from(point))
+        .cloned()
+        .expect("the point is there");
+    assert!(
+        !open.ready && open.failed.is_none(),
+        "the point is left open, never taken of the run after: {open:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn below_the_thirteenth_a_move_waits_for_a_point_never_taken_says_so_and_goes_once_it_is_removed()
+ {
+    let mut bench = Bench::up(6, None).await;
+    let machine = "mch-move-untaken";
+    bench.machine(machine, "worker-0").await;
+    left_untaken(&mut bench, machine, "pnt-move-untaken").await;
+    bench
+        .move_to(machine, "worker-1", Hold::Generous)
+        .await
+        .expect("the move is asked");
+    let said = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(why) = crate::waiting::reason(
+                &MachineId::from(machine),
+                crate::waiting::Source::PointFirst,
+            ) {
+                return why;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the move says what it waits for");
+    assert_eq!(
+        said,
+        "its move to worker-1 waits for as long as point pnt-move-untaken is open: the point is never taken, as the run it was asked of ended before it; removing the point lets the machine move"
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let placed = bench.placed(machine).expect("there");
+    assert_eq!(
+        (placed.on.as_deref(), placed.moving.as_deref()),
+        (Some("worker-0"), Some("worker-1")),
+        "the move waits: the point is taken on no worker"
+    );
+    bench
+        .try_propose(cluster::change::Change::RemovePoint(cluster::RemovePoint {
+            point: "pnt-move-untaken".into(),
+        }))
+        .await
+        .expect("the point is removed");
+    bench
+        .until_on(machine, "worker-1", model::Phase::Running)
+        .await;
+    bench.down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn below_the_thirteenth_a_capture_asked_after_a_point_never_taken_is_taken() {
+    let mut bench = Bench::up(6, None).await;
+    let machine = "mch-later";
+    bench.machine(machine, "worker-0").await;
+    left_untaken(&mut bench, machine, "pnt-later-untaken").await;
+    bench.capture(machine, "pnt-later").await;
+    bench.until_ready("pnt-later").await;
+    bench.down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_from_a_point_taken_elsewhere_the_host_has_too_little_memory_for_brings_nothing_of_it()
+ {
+    let bench = Bench::up(5, None).await;
+    bench.machine("mch-fit-far", "worker-0").await;
+    bench.capture("mch-fit-far", "pnt-fit-far").await;
+    bench.until_ready("pnt-fit-far").await;
+    bench
+        .propose(cluster::change::Change::CopyDisk(cluster::CopyDisk {
+            id: "dsk-fit-far-new".into(),
+            made: None,
+            disk: "pnt-fit-far-boot".into(),
+            described: None,
+            live: "dsk-fit-far-new-live".into(),
+            source_live: String::new(),
+        }))
+        .await;
+    *bench.sides[1].memories.available.lock().unwrap() = Some(32 << 20);
+    bench
+        .propose(cluster::change::Change::CreateMachine(
+            cluster::CreateMachine {
+                id: "mch-fit-far-new".into(),
+                made: None,
+                start: Some(model::Start {
+                    from: Some(model::start::From::Point(model::FromPoint {
+                        point: "pnt-fit-far".into(),
+                        disk: "dsk-fit-far-new".into(),
+                    })),
+                }),
+                described: None,
+                devices: Vec::new(),
+                on: "worker-1".into(),
+            },
+        ))
+        .await;
+    let off = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(off) = bench
+                .placed("mch-fit-far-new")
+                .and_then(|placed| placed.called_off)
+            {
+                return off;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the start is called off");
+    assert_eq!(off.doing(), cluster::Doing::Start);
+    assert!(
+        off.why
+            .starts_with("the host has too little memory for it: it may take ")
+            && off.why.ends_with(", and the host has 0.03 GiB available"),
+        "the machine says why: {}",
+        off.why
+    );
+    let fetched = bench.sides[1]
+        .shared
+        .lock()
+        .unwrap()
+        .as_ref()
+        .expect("worker-1 runs")
+        .parts
+        .link
+        .heard
+        .read(|heard| heard.fetched.contains_key(&PointId::from("pnt-fit-far")));
+    assert!(!fetched, "nothing of the point was brought to worker-1");
+    bench.down().await;
+}

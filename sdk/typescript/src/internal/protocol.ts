@@ -762,7 +762,7 @@ export const messages: Record<string, MessageTable> = {
   "virtax.init.File": {"fields":[["path",1,"string",null,0],["bytes",2,"bytes",null,0],["mode",3,"uint32",null,4],["user",4,"string",null,4]],"oneofs":[["_mode",["mode"],true],["_user",["user"],true]]},
   "virtax.init.Mount": {"fields":[["block",1,"string",null,0],["at",2,"string",null,0]],"oneofs":[]},
   "virtax.init.UsesService": {"fields":[["service",1,"string",null,0],["config",2,"string",null,4]],"oneofs":[["_config",["config"],true]]},
-  "virtax.init.NetSettings": {"fields":[["net",1,"string",null,0],["address",2,"string",null,0],["gateway",3,"string",null,0],["largest",4,"uint32",null,0],["name_servers",5,"string",null,1],["routes",6,"string",null,1]],"oneofs":[]},
+  "virtax.init.NetSettings": {"fields":[["net",1,"string",null,0],["address",2,"string",null,0],["gateway",3,"string",null,0],["largest",4,"uint32",null,0],["name_servers",5,"string",null,1],["routes",6,"string",null,1],["former",7,"string",null,0]],"oneofs":[]},
   "virtax.init.BeginRequest": {"fields":[["run",1,"message","virtax.init.Run",0],["env",2,"bytes",null,2],["files",3,"message","virtax.init.File",1],["mounts",4,"message","virtax.init.Mount",1],["services",5,"message","virtax.init.UsesService",1],["machine",6,"string",null,0],["nets",7,"message","virtax.init.NetSettings",1],["name",8,"string",null,4]],"oneofs":[["_name",["name"],true]]},
   "virtax.init.BeginAnswer": {"fields":[["began",1,"string",null,0],["unset",2,"string",null,1]],"oneofs":[]},
   "virtax.init.Terminal": {"fields":[["columns",1,"uint32",null,0],["rows",2,"uint32",null,0]],"oneofs":[]},

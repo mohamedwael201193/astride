@@ -407,7 +407,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 crate::waiting::Source::Moved,
                 super::not_run_there(to, &why),
             );
-        } else if let Err(error) = self.give_up_machine(id, Leaving::Leaves).await {
+        } else if let Err(error) = self
+            .give_up_machine(id, Leaving::Leaves, super::VmmLog::Goes)
+            .await
+        {
             tracing::warn!(%id, %to, "what this worker had of the machine that moved is not given up yet: {error:#}");
         }
         Switched::Agreed(Took {

@@ -989,7 +989,7 @@ fn stage_file_whole(
 }
 
 impl Machine {
-    pub fn resume(handoff: Handoff) -> Arc<Self> {
+    pub fn resume(mut handoff: Handoff) -> Arc<Self> {
         let children = Children::start(
             handoff
                 .command
@@ -1014,12 +1014,16 @@ impl Machine {
             .last_end
             .filter(|_| handoff.ends > 0)
             .map(|status| (handoff.ends, Ending::of(status), handoff.last_end_goes_off));
+        let known = crate::nets::Known::taken_or_rebuilt(
+            handoff.nets.take(),
+            handoff.begun.as_ref().map_or(&[][..], |begun| &begun.nets),
+        );
         let machine = Arc::new(Self {
             told: Told::new(last, handoff.heard, handoff.asked),
             lent: crate::lent::Lent::start(handoff.lent.clone()),
             state: Mutex::new(State {
                 begun: handoff.begun,
-                known: crate::nets::Known::default(),
+                known,
                 dropped: handoff.dropped,
                 marks: handoff
                     .marks
@@ -1162,6 +1166,7 @@ impl Machine {
                 .is_some_and(|(_, _, goes_off)| goes_off),
             asked: self.told.asked(),
             unanswered_counted: true,
+            nets: Some(state.known.handed()),
             heard: *self.told.heard.borrow(),
         }
     }

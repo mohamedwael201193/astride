@@ -45,6 +45,10 @@ static inline void virtax_hold_freeze_protect(void)
 {
 }
 
+static inline void virtax_hold_freeze_faults(void)
+{
+}
+
 static inline void virtax_hold_copied(void)
 {
 }

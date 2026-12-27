@@ -21,6 +21,8 @@ struct Seen {
     library: Option<String>,
     asked_which: usize,
     replaced: Vec<String>,
+    /// The library init used when each begin came, in order.
+    begun_under: Vec<String>,
     /// The machine's init is the build before's: it answers with that proto,
     /// and a call that proto has not is unimplemented.
     before: bool,
@@ -206,6 +208,14 @@ impl Vmm for ServicesVmm {
                     began: begun.machine.clone(),
                     unset: Vec::new(),
                 };
+                {
+                    let mut seen = self.0.lock().unwrap();
+                    let under = seen
+                        .library
+                        .clone()
+                        .unwrap_or_else(|| "init-old".to_owned());
+                    seen.begun_under.push(under);
+                }
                 self.1.lock().unwrap().push(begun);
                 Ok(Self::answer(answer.encode_to_vec()))
             }
@@ -928,6 +938,90 @@ async fn a_running_machine_whose_init_is_another_version_gains_this_workers_libr
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (_, replaced, asked) = seen(&processes).unwrap();
     assert_eq!((replaced.len(), asked), (1, 1));
+    trial.end(working).await;
+}
+
+/// Issue 2454: a machine carried on from a point whose init is another
+/// version has its library replaced before it is told to begin, so that its
+/// nets' new addresses are set by this worker's library; a machine booted is
+/// begun first and its library checked after, as before.
+#[tokio::test]
+async fn a_machine_carried_on_has_its_library_replaced_before_it_is_begun() {
+    let trial = Trial::new(Vec::new());
+    let processes = Arc::new(ServicesProcesses::default());
+    want(
+        &trial.local,
+        Want::Volume {
+            volume: "m.root".into(),
+            size: 64 * MIB,
+            over: Vec::new(),
+        },
+    )
+    .await;
+    trial.create("m", "m.root", Some("/assets".into())).await;
+    begin(&trial.local, "m", &[]);
+    let library = crate::services::library::Library::in_assets(Path::new("/assets"), "init-new");
+    let worker = trial
+        .worker(
+            &processes,
+            FakeMemory::default(),
+            Some(Arc::new(FakeMaker)),
+            crate::services::Guests::default(),
+        )
+        .with_library(Some(library));
+    let working = tokio::spawn(worker.work(trial.stop.clone()));
+    want(&trial.local, phase_of("m", Phase::Running)).await;
+    want(
+        &trial.local,
+        Want::Capture {
+            machine: "m".into(),
+            point: "p".into(),
+        },
+    )
+    .await;
+    want(&trial.local, until(Awaited::Ready { point: "p".into() })).await;
+    want(
+        &trial.local,
+        Want::CarryOn {
+            point: "p".into(),
+            machine: "n".into(),
+        },
+    )
+    .await;
+    begin(&trial.local, "n", &[]);
+    want(&trial.local, phase_of("n", Phase::Running)).await;
+    let begun_under = |machine: &str| {
+        processes
+            .running
+            .lock()
+            .unwrap()
+            .values()
+            .find_map(|(_, vmm)| {
+                let seen = vmm.0.lock().unwrap();
+                seen.holding
+                    .as_ref()
+                    .filter(|(id, _)| id == machine)
+                    .map(|_| seen.begun_under.clone())
+            })
+            .unwrap_or_default()
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while begun_under("n").is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the carried machine is begun");
+    assert_eq!(
+        begun_under("n").first().map(String::as_str),
+        Some("init-new"),
+        "the carried machine is begun by this worker's library"
+    );
+    assert_eq!(
+        begun_under("m").first().map(String::as_str),
+        Some("init-old"),
+        "a booted machine is begun first, as before"
+    );
     trial.end(working).await;
 }
 

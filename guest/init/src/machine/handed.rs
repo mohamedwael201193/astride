@@ -730,6 +730,21 @@ fn a_start_finishes_across_the_hand_off() {
     });
 }
 
+/// Issue 2454: the next library knows which of the machine's interfaces
+/// each net is, as the library that handed off knew it, so that a net given
+/// another address (a machine carried on from a point) is changed where it
+/// is at once.
+#[test]
+fn the_next_library_knows_which_interface_each_net_is() {
+    runtime().block_on(async {
+        let machine = Machine::resume(Handoff::default());
+        machine.state().known.remember("eth0", 2);
+        let handoff = machine.hand_off().await;
+        let next = Machine::resume(handoff);
+        assert_eq!(next.state().known.interface_of("eth0"), Some(2));
+    });
+}
+
 macro_rules! alone {
     ($test:ident, $inside:ident, $scenario:ident) => {
         #[test]

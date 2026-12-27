@@ -1500,7 +1500,8 @@ impl Layer {
                 !live.contains(ordinal)
                     && !reached.contains(ordinal)
                     && !given_back.contains(ordinal)
-                    && (self.store.has_ordinal(*ordinal) || self.store.place(*ordinal).is_some())
+                    && (self.store.has_ordinal(*ordinal).unwrap_or(true)
+                        || self.store.place(*ordinal).is_some())
             })
             .count() as u64
     }
@@ -2892,18 +2893,28 @@ impl Layer {
 /// Where a replay reads a layer's log: this worker's store, or the pool's
 /// places of a layer another worker writes.
 pub trait LogBytes {
-    fn has(&self, ordinal: u32) -> bool;
+    fn has(&self, ordinal: u32) -> Result<bool, StoreError>;
     fn read(&self, at: u64, into: &mut [u8]) -> Result<(), StoreError>;
     /// Reads the payload of a batch whose descriptor read back whole: where
     /// a reader may read on ahead, as more batches likely follow.
     fn read_payload(&self, at: u64, into: &mut [u8]) -> Result<(), StoreError> {
         self.read(at, into)
     }
+    /// Whether `len` bytes at `at` lie wholly in what the log's part there
+    /// holds: false where the part ends before them, as a part made and not
+    /// yet given its size, or cut short, does when its server ended.
+    fn reads_whole(&self, _at: u64, _len: u64) -> Result<bool, StoreError> {
+        Ok(true)
+    }
 }
 
 impl LogBytes for Arc<LayerStore> {
-    fn has(&self, ordinal: u32) -> bool {
+    fn has(&self, ordinal: u32) -> Result<bool, StoreError> {
         self.has_ordinal(ordinal)
+    }
+
+    fn reads_whole(&self, at: u64, len: u64) -> Result<bool, StoreError> {
+        self.holds_locally(at, len)
     }
 
     fn read(&self, at: u64, into: &mut [u8]) -> Result<(), StoreError> {
@@ -2928,6 +2939,9 @@ enum Batch {
     Unpushed,
     Torn,
     Absent,
+    /// The part of the log ends before what would be read next: made and
+    /// not yet sized, or cut short, when its server ended.
+    Short,
 }
 
 /// A replay of a layer's log that can be taken further as the log grows.
@@ -2937,6 +2951,8 @@ pub struct Replay {
     pub seq: u64,
     pub ends: BTreeMap<u32, u64>,
     pub from: u64,
+    /// Whether the read back ended at a part of the log that ends early.
+    pub ended_short: bool,
     tag: u64,
     segment: u64,
 }
@@ -2957,6 +2973,7 @@ impl Replay {
             seq,
             ends: BTreeMap::new(),
             from: at,
+            ended_short: false,
             tag: layer_tag,
             segment,
         }
@@ -2967,8 +2984,12 @@ impl Replay {
     }
 
     fn batch(&self, log: &dyn LogBytes, through: Option<u64>) -> Result<Batch, StoreError> {
-        if !log.has(self.ordinal(self.at)) {
+        if !log.has(self.ordinal(self.at))? {
             return Ok(Batch::Absent);
+        }
+        // A part that ends before a descriptor holds none: the log's end.
+        if !log.reads_whole(self.at, BLOCK_U64)? {
+            return Ok(Batch::Short);
         }
         let mut block = vec![0; BLOCK];
         log.read(self.at, &mut block)?;
@@ -2986,6 +3007,10 @@ impl Replay {
             return Ok(Batch::Unpushed);
         }
         let mut payload = vec![0; descriptor.payload_blocks as usize * BLOCK];
+        // A batch whose payload goes past the part's end was cut short.
+        if !log.reads_whole(self.at + BLOCK_U64, payload.len() as u64)? {
+            return Ok(Batch::Short);
+        }
         log.read_payload(self.at + BLOCK_U64, &mut payload)?;
         let mut offset = 0usize;
         let sound = descriptor.entries.iter().all(|entry| match entry.kind {
@@ -3029,18 +3054,24 @@ impl Replay {
     /// in the next.
     pub fn through_end(&mut self, log: &dyn LogBytes) -> Result<(), StoreError> {
         let mut turned = false;
+        let mut short = false;
         loop {
             match self.batch(log, None)? {
                 Batch::Whole(descriptor) => {
                     self.apply(&descriptor);
                     turned = false;
+                    short = false;
                 }
-                Batch::Unpushed | Batch::Torn | Batch::Absent if turned => {
+                missed @ (Batch::Unpushed | Batch::Torn | Batch::Absent | Batch::Short)
+                    if turned =>
+                {
                     let ordinal = self.ordinal(self.at) - 1;
                     self.at = self.ends.remove(&ordinal).unwrap_or(self.at);
+                    self.ended_short = short || matches!(missed, Batch::Short);
                     return Ok(());
                 }
-                Batch::Unpushed | Batch::Torn | Batch::Absent => {
+                missed @ (Batch::Unpushed | Batch::Torn | Batch::Absent | Batch::Short) => {
+                    short = matches!(missed, Batch::Short);
                     let ordinal = self.ordinal(self.at);
                     self.ends.insert(ordinal, self.at);
                     self.at = (u64::from(ordinal) + 1) * self.segment + BLOCK_U64;
@@ -3058,14 +3089,14 @@ impl Replay {
                 return Ok(Stopped::Caught);
             }
             let ordinal = self.ordinal(self.at);
-            if !log.has(ordinal) {
+            if !log.has(ordinal)? {
                 return Ok(Stopped::Lacks(ordinal));
             }
             match self.batch(log, Some(through))? {
                 Batch::Whole(descriptor) => self.apply(&descriptor),
                 Batch::Unpushed => return Ok(Stopped::Caught),
                 Batch::Torn => return Ok(Stopped::Broken(self.at)),
-                Batch::Absent => {
+                Batch::Absent | Batch::Short => {
                     let next = (u64::from(ordinal) + 1) * self.segment + BLOCK_U64;
                     if through < next {
                         return Ok(Stopped::Broken(self.at));
@@ -3087,6 +3118,7 @@ impl Replay {
             seq: self.seq,
             ends: BTreeMap::new(),
             from: self.at,
+            ended_short: false,
             tag: self.tag,
             segment: self.segment,
         };
@@ -3347,7 +3379,15 @@ pub fn newest_checkpoint(
     let mut found = Vec::new();
     if let Some(dir) = dir {
         for slot in 0..2u8 {
-            let Ok(stream) = fs::read(local_slot(dir, slot)) else {
+            // A slot that cannot be read is said: an older checkpoint would
+            // have the log read back from parts given back since.
+            let path = local_slot(dir, slot);
+            let Some(stream) =
+                super::store::read_unless_gone(&path).map_err(|source| EngineError::Io {
+                    what: format!("reading checkpoint {}", path.display()),
+                    source,
+                })?
+            else {
                 continue;
             };
             found.extend(decoded(layer_tag, slot, |from, into| {
@@ -3527,7 +3567,7 @@ fn write_checkpoint(
     let last = layer.store.ordinal(snapshot.safe.saturating_sub(1));
     for ordinal in first..=last {
         if u64::from(ordinal + 1) * shared.segment > layer.store.local_from()
-            && layer.store.has_ordinal(ordinal)
+            && layer.store.has_ordinal(ordinal)?
         {
             layer
                 .store
@@ -4415,7 +4455,8 @@ fn give_back(shared: &Arc<Shared>, layer: &Arc<Layer>) {
                 !given_back.contains(ordinal)
                     && !live.contains(ordinal)
                     && !newest.ordinals.contains(ordinal)
-                    && (layer.store.has_ordinal(*ordinal) || layer.store.place(*ordinal).is_some())
+                    && (layer.store.has_ordinal(*ordinal).unwrap_or(true)
+                        || layer.store.place(*ordinal).is_some())
             })
             .collect()
     };
@@ -5184,6 +5225,117 @@ fn link_at(dir: &Path) -> std::io::Result<Option<(LayerName, LayerName)>> {
         .map(|(frozen, follower)| (LayerName::from(frozen), LayerName::from(follower))))
 }
 
+/// How often the dirs held as unread are read again, besides at each open.
+pub const SWEEP_UNREAD: Duration = Duration::from_secs(10);
+
+/// The record, in the layers' root, of the layers opened live while a dir
+/// could not be read: lines of the dir's file name and the layer's name,
+/// escaped, a tab between.
+const OPENED_WHILE_UNREAD: &str = "%opened-while-unread";
+
+/// The most pairs the record of what was opened live while a dir could not
+/// be read holds: one a pair of a dir held and a layer opened live meanwhile,
+/// so it grows only while a dir stays unread and new layers are opened live.
+/// Past it, a live open that would add a pair is refused, saying which dir
+/// to mend: the record is rewritten whole at each pair added (about 80
+/// bytes a pair, so at most about 330 KB).
+pub const MOST_OPENED_WHILE_UNREAD: usize = 4096;
+
+fn opened_while_unread(root: &Path) -> Result<BTreeSet<(String, String)>, EngineError> {
+    let path = root.join(OPENED_WHILE_UNREAD);
+    let record = super::store::read_unless_gone(&path).map_err(|source| EngineError::Io {
+        what: format!("reading {}", path.display()),
+        source,
+    })?;
+    Ok(record
+        .map(|record| {
+            String::from_utf8_lossy(&record)
+                .lines()
+                .filter_map(|line| {
+                    let (dir, layer) = line.split_once('\t')?;
+                    Some((dir.to_owned(), super::store::unescaped(layer)?))
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+fn write_opened_while_unread(
+    root: &Path,
+    opened: &BTreeSet<(String, String)>,
+) -> std::io::Result<()> {
+    let path = root.join(OPENED_WHILE_UNREAD);
+    if opened.is_empty() {
+        return match fs::remove_file(&path) {
+            Ok(()) => fs::File::open(root)?.sync_all(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        };
+    }
+    let text: String = opened
+        .iter()
+        .map(|(dir, layer)| format!("{dir}\t{}\n", super::store::escaped(layer)))
+        .collect();
+    let temporary = root.join(format!("{OPENED_WHILE_UNREAD}.new"));
+    fs::write(&temporary, text)?;
+    fs::File::open(&temporary)?.sync_all()?;
+    fs::rename(&temporary, &path)?;
+    fs::File::open(root)?.sync_all()?;
+    crate::durable::synced(&path);
+    Ok(())
+}
+
+/// The record of what was opened live while a dir could not be read, as
+/// last read or written: read from the root once, the first time it is
+/// needed (and again after a read that failed).
+fn record<'a>(
+    kept: &'a mut Option<BTreeSet<(String, String)>>,
+    root: &Path,
+) -> Result<&'a mut BTreeSet<(String, String)>, EngineError> {
+    if kept.is_none() {
+        *kept = Some(opened_while_unread(root)?);
+    }
+    Ok(kept.get_or_insert_with(BTreeSet::new))
+}
+
+/// Writes `opened` as the record, and keeps it as last written once it is.
+fn rewrite(
+    kept: &mut Option<BTreeSet<(String, String)>>,
+    root: &Path,
+    opened: BTreeSet<(String, String)>,
+) -> std::io::Result<()> {
+    // Not known as written until it is: read again at the next need.
+    *kept = None;
+    write_opened_while_unread(root, &opened)?;
+    *kept = Some(opened);
+    Ok(())
+}
+
+/// Takes `dir`'s lines out of the record of what was opened while it could
+/// not be read, once it reads.
+fn settled_unread(
+    kept: &mut Option<BTreeSet<(String, String)>>,
+    root: &Path,
+    dir: &Path,
+) -> Result<(), EngineError> {
+    let Some(file) = dir.file_name().and_then(|file| file.to_str()) else {
+        return Ok(());
+    };
+    let opened = record(kept, root)?;
+    if !opened.iter().any(|(held, _)| held == file) {
+        return Ok(());
+    }
+    let left = opened
+        .iter()
+        .filter(|(held, _)| held != file)
+        .cloned()
+        .collect();
+    rewrite(kept, root, left).map_err(|source| EngineError::Io {
+        what: format!("rewriting {}", root.join(OPENED_WHILE_UNREAD).display()),
+        source,
+    })
+}
+
 fn unread(path: &Path, source: std::io::Error) -> EngineError {
     EngineError::Io {
         what: format!(
@@ -5203,10 +5355,25 @@ fn unread(path: &Path, source: std::io::Error) -> EngineError {
 /// perhaps more: a dir let go takes its link with it, and a link asked for
 /// is read again from its dir, so one gone (or torn) is no link and leaves
 /// the table as it is found. What cannot be read is never taken as no link:
-/// the start, or the open, fails saying so.
+/// its dir is held as unread, and the opens it may matter to fail saying so
+/// until it reads.
 #[derive(Default)]
 pub struct Followers {
     by_frozen: Mutex<BTreeMap<LayerName, BTreeMap<LayerName, PathBuf>>>,
+    /// The layers' dirs whose links could not be read, and why: their links
+    /// are not in the table. While any is here, no layer is gone on in, or
+    /// opened live, on the word that nothing follows it (see
+    /// [`Self::all_known`], [`Self::forget`]); each is read again at every
+    /// open and at the sweep, and leaves once it reads or is gone.
+    unread: Mutex<BTreeMap<PathBuf, String>>,
+    /// The record of the layers opened live while a dir could not be read,
+    /// as last read or written (None until it is needed), held over every
+    /// read and write of it: an open and the sweep never write it over each
+    /// other.
+    marking: Mutex<Option<BTreeSet<(String, String)>>>,
+    /// Whether the record could not be read or written at the last need of
+    /// it: said once until it can be again.
+    record_failed: std::sync::atomic::AtomicBool,
     /// The dirs of links to a layer whose removal was not made safe (its
     /// dir's sync failed): made safe at the next forgetting of the layer,
     /// before its open goes on.
@@ -5218,7 +5385,8 @@ impl Followers {
     /// The dirs are looked in from up to READERS threads at once: on a cold
     /// cache each look is a read of the disk, and the disk answers many at
     /// once faster than one after another. The table is the same in any
-    /// order, and a failure in any one fails the read.
+    /// order. A dir that cannot be read is held as unread (see
+    /// [`Self::hold_unread`]): only a root that cannot be listed fails.
     pub fn read(&self, root: &Path) -> Result<(), EngineError> {
         const READERS: usize = 16;
         let started = Instant::now();
@@ -5237,14 +5405,17 @@ impl Followers {
                 let reader = std::thread::Builder::new()
                     .name(format!("virtax-links-{at}"))
                     .spawn_scoped(scope, move || {
-                        dirs.iter().try_for_each(|dir| self.add_dir(dir))
+                        for dir in dirs {
+                            self.add_dir_or_hold(root, dir);
+                        }
+                        Ok::<(), EngineError>(())
                     });
                 let reader = match reader {
                     Ok(reader) => reader,
                     // No thread for these: they are read here.
                     Err(_) => {
-                        if let Err(error) = dirs.iter().try_for_each(|dir| self.add_dir(dir)) {
-                            failed.get_or_insert(error);
+                        for dir in dirs {
+                            self.add_dir_or_hold(root, dir);
                         }
                         continue;
                     }
@@ -5269,13 +5440,225 @@ impl Followers {
         Ok(())
     }
 
-    /// Adds the link of the layer whose dir is `dir`, if it has one: a dir
-    /// put back into the layers' root.
-    pub fn add_dir(&self, dir: &Path) -> Result<(), EngineError> {
-        if let Some((frozen, follower)) = link_at(dir).map_err(|source| unread(dir, source))? {
-            self.add(&frozen, &follower, dir.to_path_buf());
+    /// Adds the link of the dir `dir`, or, if it cannot be read (nor
+    /// settled with what was opened live while it could not), holds the dir
+    /// as unread: one dir that cannot be read fails nothing but the opens it
+    /// may matter to. A dir that reads is no longer held (one put back at
+    /// the start is read again by the start's read), and has its lines taken
+    /// out of the record
+    /// of what was opened live while it could not be read (a dir unread in
+    /// an earlier life, read at this start): they are applied, and needed no
+    /// more.
+    pub fn add_dir_or_hold(&self, root: &Path, dir: &Path) {
+        let added = match link_at(dir) {
+            Ok(Some((frozen, follower))) => self.add_unless_older(root, dir, &frozen, &follower),
+            Ok(None) => Ok(()),
+            Err(source) => Err(unread(dir, source)),
+        };
+        if let Err(why) = added {
+            self.hold_unread(dir, &why);
+            return;
         }
+        // Read now, its link is known: no longer held, as at a read again.
+        self.unread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(dir);
+        let settled = {
+            let mut marking = self
+                .marking
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            settled_unread(&mut marking, root, dir)
+        };
+        if let Err(error) = settled {
+            tracing::warn!(dir = %dir.display(), %error, "the record of the layers opened live while a dir could not be read is kept: it is settled again once the dir is read again");
+        }
+    }
+
+    /// Adds the link of `follower`, in `dir`, to `frozen`, unless `frozen`
+    /// was opened live here while `dir` could not be read: the link is then
+    /// of an older life of it, and is taken away for good as an open live
+    /// takes it away (see [`Self::forget`]).
+    fn add_unless_older(
+        &self,
+        root: &Path,
+        dir: &Path,
+        frozen: &LayerName,
+        follower: &LayerName,
+    ) -> Result<(), EngineError> {
+        let mut marking = self
+            .marking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let opened = record(&mut marking, root)?;
+        let older = dir
+            .file_name()
+            .and_then(|file| file.to_str())
+            .is_some_and(|file| opened.contains(&(file.to_owned(), frozen.to_string())));
+        if !older {
+            self.add(frozen, follower, dir.to_path_buf());
+            return Ok(());
+        }
+        tracing::warn!(layer = %frozen, %follower, "a layer whose dir could not be read follows a layer opened live here meanwhile: its link is taken away, as an open live takes it away; the layer is left on this worker's disk, never told and never served");
+        super::store::forget_link(dir).map_err(|source| EngineError::Io {
+            what: format!(
+                "taking away the record that layer {follower} follows layer {frozen}, which was opened live here while it could not be read"
+            ),
+            source,
+        })?;
         Ok(())
+    }
+
+    /// Holds `dir` as unread, saying so once.
+    fn hold_unread(&self, dir: &Path, why: &EngineError) {
+        let mut unread = self
+            .unread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if unread.insert(dir.to_path_buf(), why.to_string()).is_none() {
+            tracing::error!(dir = %dir.display(), %why, "a layer's dir on this worker's disk cannot be read: its layer is not opened, and no disk this worker had open is opened again, nor any layer opened live without a record of it, until it reads; nothing in it is touched, and it is read again at each open and every {} s", SWEEP_UNREAD.as_secs());
+        }
+    }
+
+    /// Reads again every dir held as unread: each that reads now has its
+    /// link added, or is gone, and is no longer held.
+    pub fn read_unread_again(&self, root: &Path) {
+        let held: Vec<PathBuf> = self
+            .unread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        for dir in held {
+            let read = match link_at(&dir) {
+                Ok(Some((frozen, follower))) => {
+                    self.add_unless_older(root, &dir, &frozen, &follower)
+                }
+                Ok(None) => Ok(()),
+                Err(_) => continue,
+            };
+            if let Err(error) = read {
+                tracing::warn!(dir = %dir.display(), %error, "a layer's dir that could not be read reads now, and what was opened meanwhile could not be settled with it: it stays held");
+                continue;
+            }
+            self.unread
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&dir);
+            let settled = {
+                let mut marking = self
+                    .marking
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                settled_unread(&mut marking, root, &dir)
+            };
+            if let Err(error) = settled {
+                tracing::warn!(dir = %dir.display(), %error, "the record of the layers opened live while a dir could not be read is kept: it is settled again at the next read");
+            }
+            tracing::info!(dir = %dir.display(), "a layer's dir that could not be read reads again: its layer opens, and what follows which here is known again");
+        }
+    }
+
+    /// Why `dir` is held as unread, if it is.
+    pub fn unread_why(&self, dir: &Path) -> Option<String> {
+        self.unread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(dir)
+            .cloned()
+    }
+
+    /// Whether every link here is known: no dir is held as unread (as last
+    /// read: see [`Self::read_unread_again`]); one still held is said.
+    pub fn all_known(&self) -> Result<(), (PathBuf, String)> {
+        match self
+            .unread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .next()
+        {
+            Some((dir, why)) => Err((dir.clone(), why.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Records, made safe, that `live` is opened live here while dirs are
+    /// held as unread: a link to it any of them is found to hold once it
+    /// reads is of an older life of it, never gone on in. Nothing is
+    /// recorded while every link is known.
+    pub fn opening_live(&self, root: &Path, live: &LayerName) -> Result<(), EngineError> {
+        let held: Vec<String> = self
+            .unread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .filter_map(|dir| dir.file_name()?.to_str().map(str::to_owned))
+            .collect();
+        if held.is_empty() {
+            return Ok(());
+        }
+        let mut marking = self
+            .marking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let recorded = record(&mut marking, root)
+            .map(|opened| {
+                let new: Vec<(String, String)> = held
+                    .iter()
+                    .map(|dir| (dir.clone(), live.to_string()))
+                    .filter(|pair| !opened.contains(pair))
+                    .collect();
+                (opened.clone(), new)
+            })
+            .inspect_err(|error| self.record_failed_once(error))?;
+        let (mut opened, new) = recorded;
+        if new.is_empty() {
+            return Ok(());
+        }
+        if opened.len() + new.len() > MOST_OPENED_WHILE_UNREAD {
+            let (dir, _) = &new[0];
+            return Err(EngineError::Unread(format!(
+                "layer {live} is not opened live here: {MOST_OPENED_WHILE_UNREAD} layers have been opened live while {dir} in the layers' dir on this worker's disk could not be read, and no more are recorded until it reads or is removed"
+            )));
+        }
+        opened.extend(new);
+        let path = root.join(OPENED_WHILE_UNREAD);
+        match rewrite(&mut marking, root, opened) {
+            Ok(()) => {
+                if self
+                    .record_failed
+                    .swap(false, std::sync::atomic::Ordering::AcqRel)
+                {
+                    tracing::info!(record = %path.display(), "the record of the layers opened live while a layer's dir cannot be read is written again: live opens go on");
+                }
+                Ok(())
+            }
+            Err(source) => {
+                let error = EngineError::Io {
+                    what: format!(
+                        "recording, in {}, that layer {live} is opened live while a layer's dir here cannot be read",
+                        path.display()
+                    ),
+                    source,
+                };
+                self.record_failed_once(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Says once that the record of what was opened live while a dir could
+    /// not be read cannot be read or written.
+    fn record_failed_once(&self, error: &EngineError) {
+        if !self
+            .record_failed
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            tracing::error!(%error, "the record of the layers opened live while a layer's dir cannot be read cannot be read or written: a layer not recorded in it is not opened live here until it can be (a disk new to this worker, or one taken over); one recorded already is");
+        }
     }
 
     fn links(
@@ -5346,8 +5729,12 @@ impl Followers {
 
     /// Takes away every link here to `live`, which is opened live and
     /// written again: a layer a freeze made of an older life of it is never
-    /// gone on in.
-    pub fn forget(&self, live: &LayerName) -> Result<(), EngineError> {
+    /// gone on in. A link in a dir that cannot be read cannot be taken away:
+    /// that `live` is opened meanwhile is recorded first, made safe, and the
+    /// link is taken away once the dir reads (see [`Self::opening_live`]).
+    pub fn forget(&self, root: &Path, live: &LayerName) -> Result<(), EngineError> {
+        self.read_unread_again(root);
+        self.opening_live(root, live)?;
         let pending = self
             .unsafe_removals
             .lock()
@@ -5534,12 +5921,17 @@ pub fn not_frozen(layer: &Layer, refused: u64) {
 
 /// Where frozen layer `name`'s freeze recorded it ends, in its `dir`, if it
 /// did.
-pub fn recorded_frozen_at(dir: &Path, name: &str) -> Option<u64> {
-    fs::read(dir.join(FROZEN))
-        .ok()
+/// A failure to read the record but its absence is said.
+pub fn recorded_frozen_at(dir: &Path, name: &str) -> Result<Option<u64>, EngineError> {
+    let path = dir.join(FROZEN);
+    let record = super::store::read_unless_gone(&path).map_err(|source| EngineError::Io {
+        what: format!("reading {}", path.display()),
+        source,
+    })?;
+    Ok(record
         .and_then(|record| Pushed::decode(&record).ok())
         .filter(|marker| marker.tag == tag(name))
-        .map(|marker| marker.through)
+        .map(|marker| marker.through))
 }
 
 fn record_safely(layer: &Layer, file: &str, end: u64) -> Result<(), EngineError> {
@@ -5780,5 +6172,22 @@ mod tests {
                 .expect("a read")
                 .is_none()
         );
+    }
+
+    /// A checkpoint kept on this worker's disk that cannot be read fails the
+    /// look for the newest, never taken as none.
+    #[test]
+    fn a_checkpoint_here_that_cannot_be_read_is_never_taken_as_none() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("a temporary dir");
+        let slot = local_slot(dir.path(), 0);
+        fs::write(&slot, [0u8; 4096]).expect("a write");
+        fs::set_permissions(&slot, fs::Permissions::from_mode(0o000)).expect("a mode");
+        if fs::read(&slot).is_ok() {
+            return;
+        }
+        assert!(newest_checkpoint(Some(dir.path()), &BTreeMap::new(), 4 << 20, 1).is_err());
+        fs::set_permissions(&slot, fs::Permissions::from_mode(0o644)).expect("a mode");
+        assert!(newest_checkpoint(Some(dir.path()), &BTreeMap::new(), 4 << 20, 1).is_ok());
     }
 }

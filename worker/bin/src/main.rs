@@ -5,6 +5,7 @@ mod console;
 mod control;
 mod dns;
 mod ending;
+mod fits;
 mod gic;
 mod inside;
 mod link;
@@ -16,6 +17,7 @@ mod memory;
 mod metered;
 mod names;
 mod net;
+mod oom;
 mod peers;
 mod pinned;
 mod progress;
@@ -24,6 +26,7 @@ mod real;
 mod reported;
 mod resolved;
 mod room;
+mod seen_kept;
 mod services;
 mod speaker;
 mod state;
@@ -1178,6 +1181,14 @@ async fn serve<C: cluster::Cluster>(
         held: flags.held,
         taps: flags.taps,
     };
+    let (seen_cache, seen_guest) = (
+        flags
+            .vmm_assets
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(virtax_vmm::assets::CACHE)),
+        flags.assets.clone(),
+    );
+    let seen_vmms = paths.vmms.clone();
     let processes = Arc::new(vmm::Program {
         program: paths.vmm.clone(),
         blocks: paths.blocks.clone(),
@@ -1283,6 +1294,10 @@ async fn serve<C: cluster::Cluster>(
         async { measure::on_own_thread(cluster.clone(), stop.clone(), putting_away, heard).await },
         async {
             pinned::keep(&*cluster, &pinning, stop.clone()).await;
+            anyhow::Ok(())
+        },
+        async {
+            seen_kept::keep(seen_cache, seen_guest, seen_vmms, stop.clone()).await;
             anyhow::Ok(())
         },
         async {

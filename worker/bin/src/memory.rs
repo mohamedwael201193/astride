@@ -55,6 +55,13 @@ pub trait Memory: Send + Sync + 'static {
 
     fn held(&self, layer: &MemoryLayerName) -> anyhow::Result<u64>;
 
+    /// The bytes the host could still give machines' memory now, where
+    /// nothing puts memory away: None where the host module puts memory away
+    /// and makes room itself, or where it is not known.
+    fn available(&self) -> Option<u64> {
+        None
+    }
+
     /// The pages of `region`, `size` bytes, written since this was last asked:
     /// runs of (start in the region, bytes).
     fn written(&self, region: &RegionName, size: u64) -> anyhow::Result<Vec<(u64, u64)>> {
@@ -845,6 +852,13 @@ impl From<module::Region> for Made {
 }
 
 impl Memory for Module {
+    fn available(&self) -> Option<u64> {
+        match self.put_away {
+            true => None,
+            false => crate::measure::memory_available(),
+        }
+    }
+
     fn create(
         &self,
         size: u64,

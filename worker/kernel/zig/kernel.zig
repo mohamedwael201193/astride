@@ -47,6 +47,10 @@ pub const heap = struct {
 };
 
 extern fn virtax_nap() void;
+extern fn virtax_full_barrier() void;
+/// smp_mb(): every access before it is ordered before every access after it,
+/// loads and stores alike, on every processor.
+pub const fullBarrier = virtax_full_barrier;
 /// Sleeps a millisecond or so.
 pub const nap = virtax_nap;
 
@@ -275,6 +279,12 @@ pub const hooks = struct {
     /// here (c/hooks.h).
     pub const holdFreezeProtect = virtax_hold_freeze_protect;
     pub const holdCopied = virtax_hold_copied;
+    extern fn virtax_hold_freeze_faults() void;
+    /// For the module's tests only (hold_freeze_faults): holds a freeze once
+    /// its new chain is in place, before it waits for the faults on the chain
+    /// before. A module built without the hooks has an empty inline function
+    /// here (c/hooks.h).
+    pub const holdFreezeFaults = virtax_hold_freeze_faults;
     extern fn virtax_hold_looked() void;
     /// For the module's tests only (hold_looked): holds a look for a layer's
     /// page that did not find it in memory, before it goes on. A module built

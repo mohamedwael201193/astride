@@ -695,6 +695,14 @@ impl Link {
         self.fail(order, why, takes_writes, Remembered::Yes);
     }
 
+    /// As [`Self::failed`], for a failure the engine said in its log once
+    /// already (what of the worker's disk could not be read): each try of
+    /// the order is logged only at debug.
+    pub fn failed_said(&self, order: crate::Ordered, why: String) {
+        tracing::debug!(?order, %why, "an order failed, as said");
+        self.tell_failed(order, why, false, Remembered::Yes);
+    }
+
     #[cfg(test)]
     pub fn failures(&self) -> Vec<crate::TellFailed> {
         self.state().said.failed.clone()
@@ -711,6 +719,16 @@ impl Link {
 
     fn fail(&self, order: crate::Ordered, why: String, takes_writes: bool, remembered: Remembered) {
         tracing::warn!(?order, %why, takes_writes, "an order failed");
+        self.tell_failed(order, why, takes_writes, remembered);
+    }
+
+    fn tell_failed(
+        &self,
+        order: crate::Ordered,
+        why: String,
+        takes_writes: bool,
+        remembered: Remembered,
+    ) {
         let failed = crate::TellFailed {
             order: Some(order),
             why,

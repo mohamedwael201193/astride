@@ -193,6 +193,9 @@ pub struct Vm {
     /// How long the last pause took, from the order until every processor
     /// was out of the machine, in microseconds.
     paused_us: std::sync::atomic::AtomicU64,
+    /// Whether the machine's processors are held paused: the connections to
+    /// init count no silence of its while they are ([`crate::call`]).
+    paused: tokio::sync::watch::Sender<bool>,
 }
 
 /// What each step of taking a machine's state took, in microseconds, in
@@ -1227,6 +1230,7 @@ impl Built {
     /// Lets the processors run as `wanted`, tells the machine what `how`
     /// tells it, and hands the running machine over.
     fn finish(self, wanted: Wanted, how: How) -> anyhow::Result<Vm> {
+        let paused = tokio::sync::watch::Sender::new(wanted == Wanted::Pause);
         let Built {
             shape,
             machine,
@@ -1341,6 +1345,7 @@ impl Built {
             #[cfg(target_arch = "x86_64")]
             _ends: Ends(buses.clone()),
             paused_us: std::sync::atomic::AtomicU64::new(0),
+            paused,
             processors,
             root,
             serial,
@@ -1640,6 +1645,9 @@ impl Vm {
     }
 
     pub fn pause(&self) -> vcpu::Paused {
+        // Said before the processors stop, so that an ask of init already on
+        // its way is not taken for silence.
+        self.paused.send_replace(true);
         let started = std::time::Instant::now();
         self.maker.joins.hold();
         let paused = self.processors.pause();
@@ -1676,6 +1684,7 @@ impl Vm {
         {
             tracing::warn!("the machine is resumed without its clock put right: {error:#}");
         }
+        self.paused.send_replace(false);
         self.processors.resume();
         Ok(())
     }
@@ -1927,6 +1936,12 @@ impl Vm {
 
     pub fn connector(&self) -> virtio::vsock::Connector {
         self.connector.clone()
+    }
+
+    /// Whether the machine's processors are held paused, and when that
+    /// changes.
+    pub fn paused(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.paused.subscribe()
     }
 
     pub fn type_in(&self, bytes: &[u8]) -> usize {

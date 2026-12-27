@@ -1662,9 +1662,19 @@ fn calls_held_on_a_key_come_back_apart() {
             })
         })
         .collect();
+    // Each is refused by its deadline: Throttled, or Late where its last try
+    // was still on its way at the deadline (a try sent and not answered may
+    // have landed, so the call does not say the store refused it whole).
+    // Either way the store took no delete of the key, and it is still there.
     for delete in deletes {
-        assert_eq!(delete.join().expect("a delete"), Err(Failure::Throttled));
+        let ended = delete.join().expect("a delete");
+        assert!(
+            matches!(ended, Err(Failure::Throttled | Failure::Late)),
+            "{ended:?}"
+        );
     }
+    assert_eq!(rig.count("p/a", "delete"), 0, "no delete taken");
+    assert!(rig.stand_in.object("p/a").is_some(), "the key is there");
     let refused: Vec<Instant> = rig
         .stand_in
         .landings()
@@ -1843,6 +1853,20 @@ fn ended_after(
     held: Option<Instant>,
     answer: impl Fn(usize) -> Option<Status>,
 ) -> Failure {
+    ended_after_with(zonal, by, None, held, answer)
+}
+
+/// As [`ended_after`], the call's deadline set `after_first` past the end of
+/// its first try where one is given: whatever that try's answer made the
+/// key's slow-down, it was made before, so the deadline is past it however
+/// late the try is answered.
+fn ended_after_with(
+    zonal: &Zonal,
+    by: Instant,
+    after_first: Option<Duration>,
+    held: Option<Instant>,
+    answer: impl Fn(usize) -> Option<Status>,
+) -> Failure {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1851,6 +1875,11 @@ fn ended_after(
         let mut tries = Tries::of_key(&zonal.inner, by, "p/a");
         let mut n = 0;
         loop {
+            if n == 1
+                && let Some(after_first) = after_first
+            {
+                tries.by = Instant::now() + after_first;
+            }
             if n == 1
                 && let Some(held) = held
             {
@@ -1899,11 +1928,20 @@ fn a_call_with_a_sent_try_cut_never_ends_throttled() {
         Failure::Throttled,
         "every try answered RESOURCE_EXHAUSTED"
     );
+    // The deadline is set past the slow-down the first answer made, so the
+    // next try is sent and cut however late that answer was handled; after a
+    // cut, every way the call ends is Late.
     assert_eq!(
-        ended_after(&zonal, soon(), None, |n| match n {
-            0 => exhausted(),
-            _ => None,
-        }),
+        ended_after_with(
+            &zonal,
+            Instant::now() + Duration::from_secs(60),
+            Some(Duration::from_millis(400)),
+            None,
+            |n| match n {
+                0 => exhausted(),
+                _ => None,
+            }
+        ),
         Failure::Late,
         "a slow-down, then tries cut by their time"
     );

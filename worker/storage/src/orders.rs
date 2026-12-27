@@ -544,6 +544,9 @@ impl Orders {
             let waited = queued.queued.elapsed();
             match std::panic::catch_unwind(AssertUnwindSafe(|| self.carry_out(job, waited))) {
                 Ok(Ok(())) => {}
+                Ok(Err(error @ Failed::Engine(EngineError::Unread(_)))) => {
+                    self.link.failed_said(job.ordered(), causes(&error));
+                }
                 Ok(Err(error)) => self.link.failed_as(
                     job.ordered(),
                     causes(&error),

@@ -122,6 +122,9 @@ pub enum InUse {
     Pushed,
     Saved,
     Brought,
+    /// Its dir on this worker's disk cannot be read: nothing of it is
+    /// removed until it reads.
+    Unread,
 }
 
 impl fmt::Display for InUse {
@@ -130,6 +133,7 @@ impl fmt::Display for InUse {
             InUse::Served => "served here",
             InUse::Pinned => "pinned here",
             InUse::Pushed => "being pushed to the pool",
+            InUse::Unread => "not read: its dir on this worker's disk cannot be read",
             InUse::Saved => "being saved to the pool",
             InUse::Brought => "being brought from the pool",
         })
@@ -182,6 +186,8 @@ pub struct Engine {
     forgot: std::sync::atomic::AtomicU64,
     pub(super) memory_work: Mutex<HashMap<MemoryLayerName, InUse>>,
     pub(super) keeping: Mutex<BTreeSet<PointId>>,
+    /// What the seen files were packed as lately, for the next keep on them.
+    pub(super) seen_packed: super::state::SeenPacked,
     /// The keeps of points' states ordered and not ended yet, each counted:
     /// told kept with those under way, as a keep waiting its turn may still
     /// write the state.
@@ -274,6 +280,7 @@ impl Engine {
             forgot: std::sync::atomic::AtomicU64::new(0),
             memory_work: Mutex::new(HashMap::new()),
             keeping: Mutex::new(BTreeSet::new()),
+            seen_packed: super::state::SeenPacked::default(),
             keeps_ordered: Mutex::default(),
             importing: Mutex::new(BTreeSet::new()),
             saves: Mutex::new(HashMap::new()),
@@ -316,11 +323,16 @@ impl Engine {
                 }
             });
         engine.clear_dropped();
-        engine.put_back_held()?;
+        if let Err(error) = engine.put_back_held() {
+            tracing::error!(%error, "the storage server does not start: a copy of a layer held aside by an open a crash cut short cannot be put back, and what follows which here is not known without it");
+            let _ = engine.stop();
+            return Err(error);
+        }
         // Once every copy an open held aside is back: a follower among them
-        // keeps its link.
+        // keeps its link. A dir that cannot be read is held as unread, and
+        // the start goes on; only a root that cannot be listed fails it.
         if let Err(error) = engine.shared.followers.read(&engine.shared.layers_root) {
-            tracing::error!(%error, "the storage server does not start: which layers here follow which could not be read");
+            tracing::error!(%error, "the storage server does not start: the layers' dir on this worker's disk cannot be listed");
             let _ = engine.stop();
             return Err(error);
         }
@@ -624,7 +636,7 @@ impl Engine {
             || !open_here
             || record.left.is_some()
             || identity.is_behind(&live)
-            || LayerStore::exists(&self.shared.layers_root, live.as_str())
+            || LayerStore::exists(&self.shared.layers_root, live.as_str())?
         {
             return Ok(None);
         }
@@ -870,6 +882,10 @@ impl Engine {
             });
         }
         let mut chain = record.chain.clone();
+        // No layer of the disk is opened while its dir here cannot be read.
+        for layer in chain.frozen.iter().chain(chain.live.iter()) {
+            self.refuse_unread(volume, layer)?;
+        }
         // A freeze this storage server made that the cluster never heard of:
         // the disk goes on in the layer the freeze made, which holds every
         // write since, told frozen again as the record would have it.
@@ -1148,8 +1164,22 @@ impl Engine {
         head: Option<&MapHeader>,
     ) -> Result<(), Unfit> {
         let dir = self.shared.layers_root.join(escaped(name.as_str()));
-        let Some(state) = fs::read(dir.join("layer"))
-            .ok()
+        // Only a record that is not there, or that was read and does not
+        // name this layer, makes the copy another's: one that cannot be read
+        // fails the open, and nothing of the copy is touched.
+        let unread = |what: &str, path: &std::path::Path, source: std::io::Error| {
+            Unfit::Unread(EngineError::Io {
+                what: format!("reading {what} {}", path.display()),
+                source,
+            })
+        };
+        let record_path = dir.join("layer");
+        let record = match fs::read(&record_path) {
+            Ok(record) => Some(record),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(unread("the record", &record_path, error)),
+        };
+        let Some(state) = record
             .and_then(|record| LayerState::decode(&record).ok())
             .filter(|state| state.layer == name.as_str() && state.segment == self.shared.segment)
         else {
@@ -1176,16 +1206,23 @@ impl Engine {
             // What the copy wrote of the layer's own log is read without a
             // checksum: only as it was made safe before the layer was told
             // whole.
-            let safe = fs::read(dir.join(super::layer::SAFE))
-                .ok()
-                .and_then(|record| Pushed::decode(&record).ok())
-                .is_some_and(|marker| marker.tag == tag(name.as_str()));
+            let safe_path = dir.join(super::layer::SAFE);
+            let safe = match fs::read(&safe_path) {
+                Ok(record) => {
+                    Pushed::decode(&record).is_ok_and(|marker| marker.tag == tag(name.as_str()))
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(unread("the record made safe", &safe_path, error)),
+            };
             if state.local_from == u64::MAX || safe {
                 return Ok(());
             }
             // A copy of this build that was never recorded safe (a power
             // loss before, or a sync that failed) is not read at all.
-            if super::layer::recorded_frozen_at(&dir, name.as_str()).is_some() {
+            if super::layer::recorded_frozen_at(&dir, name.as_str())
+                .map_err(Unfit::Unread)?
+                .is_some()
+            {
                 return Err(Unfit::Copy(format!(
                     "its copy of the layer's own log, from {}, was not recorded made safe before the layer was told whole",
                     state.local_from
@@ -1229,17 +1266,20 @@ impl Engine {
                     tracing::info!(layer = %name, local_from = state.local_from, safe_below, "this worker's copy of a whole layer, which an older build left without recording it safe, keeps what a checkpoint made safe; the rest is read from the pool");
                     Ok(())
                 }
-                Err(error) => Err(Unfit::Copy(format!(
+                // A failure to rewrite its records is no unfit copy: the
+                // open fails, and the copy is left as it is.
+                Err(error) => Err(Unfit::Unread(EngineError::Invalid(format!(
                     "its copy, which an older build left without recording it safe, could not be made to keep only what was made safe: {error}"
-                ))),
+                )))),
             };
         }
-        let last_local = fs::read_dir(&dir).ok().and_then(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter_map(|entry| entry.file_name().to_str()?.parse::<u64>().ok())
-                .max()
-        });
+        let entries = fs::read_dir(&dir)
+            .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+            .map_err(|error| unread("the parts of", &dir, error))?;
+        let last_local = entries
+            .iter()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u64>().ok())
+            .max();
         match found
             .log
             .keys()
@@ -1259,7 +1299,11 @@ impl Engine {
     /// none when this worker has no copy.
     fn hold(&self, name: &LayerName) -> Result<Option<std::path::PathBuf>, EngineError> {
         let dir = self.shared.layers_root.join(escaped(name.as_str()));
-        if !dir.exists() {
+        let here = dir.try_exists().map_err(|source| EngineError::Io {
+            what: format!("looking for {}", dir.display()),
+            source,
+        })?;
+        if !here {
             return Ok(None);
         }
         let holding = self.shared.layers_root.join(HELD);
@@ -1274,33 +1318,57 @@ impl Engine {
     }
 
     /// Puts this worker's copy of `name` back where it was, as no layer was
-    /// opened in its place.
+    /// opened in its place. Back in the root, its link is added, or, if it
+    /// cannot be read (nor settled with what was opened live while it could
+    /// not), the dir is held as unread, as any dir's at the start.
     fn put_held_back(&self, name: &LayerName, held: &Path) -> Result<(), EngineError> {
         let dir = self.shared.layers_root.join(escaped(name.as_str()));
         fs::rename(held, &dir).map_err(|source| EngineError::Io {
             what: format!("putting {} back", dir.display()),
             source,
         })?;
-        self.shared.followers.add_dir(&dir)
+        self.shared
+            .followers
+            .add_dir_or_hold(&self.shared.layers_root, &dir);
+        Ok(())
+    }
+
+    /// Whether a copy of `name` is held aside by an open that did not finish
+    /// (only an open whose last step failed, and whose putting back failed
+    /// too, leaves one while this engine runs): it is put back only as the
+    /// storage server starts, so nothing of the layer is opened or made here
+    /// meanwhile, or the start would put the older copy over it.
+    fn held_aside(&self, name: &LayerName) -> Result<bool, EngineError> {
+        let held = self
+            .shared
+            .layers_root
+            .join(HELD)
+            .join(escaped(name.as_str()));
+        held.try_exists().map_err(|source| EngineError::Io {
+            what: format!("looking for {}", held.display()),
+            source,
+        })
     }
 
     /// Puts back, as this engine starts, every copy an open that a crash cut
     /// short left held aside, in place of whatever that open made from the
     /// pool: only an open holds a copy aside, and it puts it back or deletes
     /// it before it ends, so nothing else can have been made in its place.
+    /// One that cannot be put back (or listed) fails the start: its link
+    /// moved with it, so what follows which here would not be known.
     fn put_back_held(&self) -> Result<(), EngineError> {
         let holding = self.shared.layers_root.join(HELD);
+        let listing = |source| EngineError::Io {
+            what: format!("listing {}", holding.display()),
+            source,
+        };
         let entries = match fs::read_dir(&holding) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(source) => {
-                return Err(EngineError::Io {
-                    what: format!("listing {}", holding.display()),
-                    source,
-                });
-            }
+            Err(source) => return Err(listing(source)),
         };
-        for entry in entries.filter_map(Result::ok) {
+        for entry in entries {
+            let entry = entry.map_err(listing)?;
             let file = entry.file_name();
             let Some(name) = file.to_str().and_then(unescaped).map(LayerName::from) else {
                 continue;
@@ -1349,27 +1417,44 @@ impl Engine {
         }
     }
 
-    /// Refuses to make live layer `name` of `volume` here while a copy of it
-    /// is held aside: only an open whose last step failed leaves one while
-    /// the engine runs, and it is put back as the engine starts again, so
-    /// nothing may be made or written in its place before then.
+    /// Refuses to open live layer `name` of `volume` here while a copy of it
+    /// is held aside by an open that did not finish (it is put back only as
+    /// the storage server starts), or while its dir cannot be read (see
+    /// [`Self::refuse_unread`]).
     pub(super) fn refuse_while_held(
         &self,
         volume: &VolumeName,
         name: &LayerName,
     ) -> Result<(), EngineError> {
-        let held = self
-            .shared
-            .layers_root
-            .join(HELD)
-            .join(escaped(name.as_str()));
-        if !held.exists() {
+        if self.held_aside(name)? {
+            tracing::error!(%volume, layer = %name, "this worker's copy of a live layer is held aside by an open that did not finish; the layer is not opened here until the storage server starts again");
+            return Err(EngineError::Invalid(format!(
+                "this worker's copy of live layer {name} of volume {volume} is held aside by an open that did not finish; it is opened here again once the storage server has started again"
+            )));
+        }
+        self.refuse_unread(volume, name)
+    }
+
+    /// Refuses to open layer `name` of `volume` here while its dir on this
+    /// worker's disk cannot be read: nothing of it is guessed, made or
+    /// written in its place. Read again first.
+    pub(super) fn refuse_unread(
+        &self,
+        volume: &VolumeName,
+        name: &LayerName,
+    ) -> Result<(), EngineError> {
+        let root = &self.shared.layers_root;
+        let dir = LayerStore::dir_of(root, name.as_str());
+        if self.shared.followers.unread_why(&dir).is_none() {
             return Ok(());
         }
-        tracing::error!(%volume, layer = %name, "this worker's copy of a live layer is held aside by an open that did not finish; the layer is not opened here until the storage server starts again");
-        Err(EngineError::Invalid(format!(
-            "this worker's copy of live layer {name} of volume {volume} is held aside by an open that did not finish; it is opened here again once the storage server has started again"
-        )))
+        self.shared.followers.read_unread_again(root);
+        match self.shared.followers.unread_why(&dir) {
+            None => Ok(()),
+            Some(why) => Err(EngineError::Unread(format!(
+                "layer {name} of volume {volume} on this worker's disk cannot be read ({why}): the disk is not opened here until it reads; it is tried again at each open, and nothing in it is touched"
+            ))),
+        }
     }
 
     /// Sets aside this worker's copy of `name` when it may not be read as the
@@ -1381,7 +1466,7 @@ impl Engine {
         live: bool,
         head: Option<&MapHeader>,
     ) -> Result<bool, EngineError> {
-        if !LayerStore::exists(&self.shared.layers_root, name.as_str()) {
+        if !LayerStore::exists(&self.shared.layers_root, name.as_str())? {
             return Ok(false);
         }
         match self.local_store_fits(name, found, live, head) {
@@ -1404,6 +1489,7 @@ impl Engine {
         head: &MapHeader,
     ) -> Result<bool, EngineError> {
         let segment = self.shared.segment;
+        self.shared.refuse_unread_store(name.as_str())?;
         let store = LayerStore::open(
             &self.shared.layers_root,
             name.as_str(),
@@ -1421,7 +1507,7 @@ impl Engine {
         let whole = read.is_ok() && reading.at == head.log_end && reading.seq == head.next_seq;
         let synced = whole
             && (store.ordinal(store.local_from())..=store.ordinal(head.log_end.saturating_sub(1)))
-                .filter(|ordinal| store.has_ordinal(*ordinal))
+                .filter(|ordinal| store.has_ordinal(*ordinal).unwrap_or(true))
                 .all(|ordinal| store.sync(ordinal).is_ok())
             && !store.sync_failed();
         let dir = store.dir().to_path_buf();
@@ -1855,6 +1941,12 @@ impl Engine {
             }
             return Ok(layer);
         }
+        if self.held_aside(name)? {
+            tracing::error!(layer = %name, "this worker's copy of a frozen layer is held aside by an open that did not finish; the layer is not opened here until the storage server starts again");
+            return Err(EngineError::Invalid(format!(
+                "this worker's copy of frozen layer {name} is held aside by an open that did not finish; it is opened here again once the storage server has started again"
+            )));
+        }
         let any = AnyLayer::Disk(name.clone());
         if read.is_none()
             && let Some(layer) = self.open_as_pinned(name, segments)
@@ -1894,7 +1986,7 @@ impl Engine {
         let frozen_at = super::layer::recorded_frozen_at(
             &self.shared.layers_root.join(escaped(name.as_str())),
             name.as_str(),
-        );
+        )?;
         let layer = if self.set_aside_unless_fits(name, &found, true, None)? {
             self.recovered(name, &found, Phase::Sealed)?
         } else if mine && !found.log.is_empty() {
@@ -1942,7 +2034,11 @@ impl Engine {
                 // from a recorded place whose header was not read could be
                 // another layer's, were this worker's view behind. Nothing is
                 // set aside on the record's account.
-                let fits = match LayerStore::exists(&self.shared.layers_root, name.as_str()) {
+                // A copy that cannot be looked for is taken as there: it is
+                // checked, never cleared for a failure to find it.
+                let fits = match LayerStore::exists(&self.shared.layers_root, name.as_str())
+                    .unwrap_or(true)
+                {
                     true => self.local_store_fits(
                         name,
                         &found,
@@ -2344,6 +2440,7 @@ impl Engine {
             tracing::error!(layer = %name, overwritten = ?found.overwritten, "places sealed for the layer hold another layer; the layer's map reaches none of them, so they are passed over");
         }
         self.set_aside_unless_fits(name, found, false, Some(&header))?;
+        self.shared.refuse_unread_store(name.as_str())?;
         let store = LayerStore::open(
             &self.shared.layers_root,
             name.as_str(),
@@ -2392,6 +2489,7 @@ impl Engine {
         found: &Found,
         phase: Phase,
     ) -> Result<Arc<Layer>, EngineError> {
+        self.shared.refuse_unread_store(name.as_str())?;
         let store = LayerStore::open(
             &self.shared.layers_root,
             name.as_str(),
@@ -2435,6 +2533,7 @@ impl Engine {
                 .map_or(0, |last| (u64::from(*last) + 1) * self.shared.segment);
             return self.replayed(name, found, end, phase);
         }
+        let ended_short = reading.ended_short;
         let replayed = reading.replayed();
         let pooled = match store.local_from() {
             0 => BLOCK_U64,
@@ -2447,6 +2546,24 @@ impl Engine {
             end = pooled;
         }
         let segment = self.shared.segment;
+        // A part that ended early in the middle of the copy (a power loss
+        // took its end) stops the read back there; parts after it that hold
+        // batches are not read, and are cut away below with all past the end.
+        // What the pool had of them was read from it above.
+        if phase == Phase::Live {
+            let past = store.parts_with_batches_past(end, layer_tag)?;
+            if !past.is_empty() {
+                let aside = store.set_aside_past(&past)?;
+                match ended_short {
+                    true => {
+                        tracing::error!(layer = %name, end, parts = ?past, aside = ?aside, "the read back of this layer's log on this worker's disk stopped at a part that ends early, and parts after it begin with batches of this layer, or cannot be read: the disk goes on from where that part ends. Those parts may hold writes made after it that the pool has not (lost to the disk, as a power loss may take them), or be left from an older life of the layer; they are not read, and are kept aside under these names to be looked at, removed a week from now or when the worker's disk is short of room")
+                    }
+                    false => {
+                        tracing::warn!(layer = %name, end, parts = ?past, aside = ?aside, "parts of this layer's log on this worker's disk past where its read back ended begin with batches of this layer, or cannot be read: a batch torn by a power loss, or parts of an older life of the layer. They are not read, and are kept aside under these names to be looked at, removed a week from now or when the worker's disk is short of room")
+                    }
+                }
+            }
+        }
         // Where the copy's log ends, nothing past it is left to be read on
         // into once the layer carries on.
         if phase == Phase::Live {
@@ -2471,7 +2588,7 @@ impl Engine {
         let dirty = match store.local_from() {
             u64::MAX => BTreeSet::new(),
             from => (store.ordinal(from)..=store.ordinal(end.saturating_sub(1)))
-                .filter(|ordinal| store.has_ordinal(*ordinal))
+                .filter(|ordinal| store.has_ordinal(*ordinal).unwrap_or(true))
                 .collect(),
         };
         let log = Log {
@@ -2502,6 +2619,7 @@ impl Engine {
         end: u64,
         phase: Phase,
     ) -> Result<Arc<Layer>, EngineError> {
+        self.shared.refuse_unread_store(name.as_str())?;
         let store = LayerStore::open(
             &self.shared.layers_root,
             name.as_str(),
@@ -2605,7 +2723,9 @@ impl Engine {
         // Forgotten before anything of it is opened, the layer to open live
         // being decided by now: a link that cannot be read fails the open
         // with nothing opened, to be read again at the next.
-        self.shared.followers.forget(name)?;
+        self.shared
+            .followers
+            .forget(&self.shared.layers_root, name)?;
         let identity = self.shared.identity.get();
         if identity.is_some_and(|identity| identity.is_behind(name)) {
             return Err(EngineError::Behind {
@@ -2628,7 +2748,7 @@ impl Engine {
             .keys()
             .next_back()
             .map_or(0, |last| (u64::from(*last) + 1) * self.shared.segment);
-        let recorded = LayerStore::exists(&self.shared.layers_root, name.as_str());
+        let recorded = LayerStore::exists(&self.shared.layers_root, name.as_str())?;
         if let Some(identity) = identity {
             self.shared.between_store_reads(identity);
         }
@@ -2753,7 +2873,9 @@ impl Engine {
         let root = &self.shared.layers_root;
         chain[at..].iter().all(|layer| {
             let any = AnyLayer::Disk((*layer).clone());
-            !LayerStore::exists(root, layer.as_str())
+            // One that cannot be looked for is taken as made: never let go of
+            // as never made for a failure to find it.
+            !LayerStore::exists(root, layer.as_str()).unwrap_or(true)
                 && !segments.iter().any(|segment| segment.layer() == Some(&any))
         })
     }
@@ -2785,10 +2907,10 @@ impl Engine {
                 matches!(&segment.usage, Use::Held { by, layer: held } if by == here && *held == any)
             });
             let written_here = matches!(
-                LayerStore::own_log_from(root, layer.as_str()),
+                LayerStore::own_log_from(root, layer.as_str())?,
                 Some(Some(_))
             );
-            let anything = LayerStore::exists(root, layer.as_str())
+            let anything = LayerStore::exists(root, layer.as_str())?
                 || segments.iter().any(|segment| segment.layer() == Some(&any));
             if held_here || written_here {
                 own = Some(layer.clone());
@@ -2824,18 +2946,18 @@ impl Engine {
     ) -> Result<Option<usize>, EngineError> {
         let root = &self.shared.layers_root;
         if let Some(live) = &chain.live
-            && LayerStore::exists(root, live.as_str())
+            && LayerStore::exists(root, live.as_str())?
         {
             return Ok(None);
         }
         for (at, name) in chain.frozen.iter().enumerate().rev() {
-            let from = match LayerStore::own_log_from(root, name.as_str()) {
+            let from = match LayerStore::own_log_from(root, name.as_str())? {
                 None => continue,
                 Some(None) => return Ok(None),
                 Some(Some(from)) => from,
             };
             let dir = LayerStore::dir_of(root, name.as_str());
-            if super::layer::recorded_frozen_at(&dir, name.as_str()).is_some() {
+            if super::layer::recorded_frozen_at(&dir, name.as_str())?.is_some() {
                 return Ok(None);
             }
             let any = AnyLayer::Disk(name.clone());
@@ -2866,7 +2988,7 @@ impl Engine {
         let Some(live) = &chain.live else {
             return Ok(false);
         };
-        let Some(Some(from)) = LayerStore::own_log_from(&self.shared.layers_root, live.as_str())
+        let Some(Some(from)) = LayerStore::own_log_from(&self.shared.layers_root, live.as_str())?
         else {
             return Ok(false);
         };
@@ -2893,8 +3015,22 @@ impl Engine {
         let mut followed: Vec<LayerName> = Vec::new();
         let mut at = live.clone();
         loop {
+            // The dirs that could not be read are read again before the
+            // table is asked: a link one of them holds now is in it.
+            self.shared.followers.read_unread_again(root);
             let next = match self.shared.followers.followed_by(&at)?.as_slice() {
-                [] => break,
+                // "Nothing follows it" only while every link here is known:
+                // a layer a freeze here made of it may be in a dir that
+                // cannot be read.
+                [] => match self.shared.followers.all_known() {
+                    Ok(()) => break,
+                    Err((dir, why)) => {
+                        return Err(EngineError::Unread(format!(
+                            "{} on this worker's disk cannot be read ({why}): it may hold the layer a freeze here made of layer {at}, which the cluster did not hear of, so no disk this worker had open with layer {at} is opened again here until it reads; it is tried again at each open, and nothing in it is touched",
+                            dir.display()
+                        )));
+                    }
+                },
                 [next] => next.clone(),
                 [first, second, ..] => {
                     tracing::error!(layer = %at, %first, %second, "two layers on this worker's disk say they follow one layer: which a freeze here made is not known, and the disk is not opened");
@@ -2906,7 +3042,7 @@ impl Engine {
             if next == *live
                 || chain.frozen.contains(&next)
                 || followed.contains(&next)
-                || !LayerStore::exists(root, next.as_str())
+                || !LayerStore::exists(root, next.as_str())?
             {
                 break;
             }
@@ -2941,6 +3077,7 @@ impl Engine {
     }
 
     fn fresh(&self, name: &LayerName) -> Result<Arc<Layer>, EngineError> {
+        self.shared.refuse_unread_store(name.as_str())?;
         let store = LayerStore::open(
             &self.shared.layers_root,
             name.as_str(),
@@ -2960,6 +3097,7 @@ impl Engine {
         name: &LayerName,
         follows: &LayerName,
     ) -> Result<Arc<Layer>, EngineError> {
+        self.shared.refuse_unread_store(name.as_str())?;
         let store = LayerStore::open_following(
             &self.shared.layers_root,
             name.as_str(),
@@ -3465,7 +3603,9 @@ impl Engine {
                 .frozen
                 .iter()
                 .chain(&record.chain.live)
-                .any(|layer| LayerStore::exists(&self.shared.layers_root, layer.as_str()));
+                .any(|layer| {
+                    LayerStore::exists(&self.shared.layers_root, layer.as_str()).unwrap_or(true)
+                });
             if !open_here || !left_here {
                 if left_here {
                     tracing::info!(%volume, open = ?record.open, "a volume that is not open here is let go without opening it again");
@@ -3800,6 +3940,11 @@ impl Engine {
                 LocalLayer::Disk(name) if self.is_pinned(name) => Some(InUse::Pinned),
                 LocalLayer::Disk(name) if served.contains(name) => Some(InUse::Served),
                 LocalLayer::Disk(name) if pushed.contains(name) => Some(InUse::Pushed),
+                LocalLayer::Disk(name)
+                    if self.shared.refuse_unread_store(name.as_str()).is_err() =>
+                {
+                    Some(InUse::Unread)
+                }
                 LocalLayer::Disk(name) => {
                     self.forget_disk(name)?;
                     None
@@ -3857,6 +4002,12 @@ impl Engine {
                 tracing::warn!(layer = %layer.name, %error, "a layer was not written out to this worker's disk");
             }
         }
+    }
+
+    /// How many bytes of packed assets this engine keeps for the points
+    /// taken on them, and the most it keeps on this host.
+    pub fn packed_assets(&self) -> (u64, u64) {
+        (self.seen_packed.held(), self.seen_packed.most())
     }
 
     pub fn left_to_push(&self) -> Vec<LayerName> {
@@ -4211,6 +4362,7 @@ fn sync_filled(engine: &std::sync::Weak<Engine>) {
 }
 
 fn watch_room(engine: &std::sync::Weak<Engine>) {
+    let mut swept = Instant::now();
     loop {
         let Some(running) = engine.upgrade() else {
             return;
@@ -4224,6 +4376,13 @@ fn watch_room(engine: &std::sync::Weak<Engine>) {
             .load(std::sync::atomic::Ordering::Acquire)
         {
             running.look_at_room();
+        }
+        if swept.elapsed() >= super::layer::SWEEP_UNREAD {
+            swept = Instant::now();
+            running
+                .shared
+                .followers
+                .read_unread_again(&running.shared.layers_root);
         }
         let shared = Arc::clone(&running.shared);
         drop(running);
