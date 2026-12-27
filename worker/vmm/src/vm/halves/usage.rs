@@ -167,6 +167,13 @@ impl Half {
                 away.push((cpu, Did { ran: 1.0, ..Did::default() }));
             }
         }
+        let said = |all: &[(usize, Did)]| {
+            all.iter()
+                .map(|(cpu, did)| format!("{cpu}:{:.0}r{:.0}w{:.0}p", did.ran * 100.0, did.waited * 100.0, did.paged * 100.0))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        tracing::info!(room, "LOOK home {} | away {}", said(&home), said(&away));
         judge.look(since.elapsed(), most, &home, &away, room)
     }
 }

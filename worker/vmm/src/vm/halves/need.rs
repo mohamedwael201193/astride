@@ -44,6 +44,9 @@ pub enum Move {
 /// fetched: some looks one after another, so that no short pause of a program
 /// that computes has it go to and fro.
 const LOOKS: u32 = 3;
+/// How long one that went over is given before it is said to lose: what its
+/// program uses goes over page by page, at first.
+const WARMS: Duration = Duration::from_millis(1500);
 /// How long the machine is left whole once a program lost by being away, at
 /// first and at the most.
 const REST: Duration = Duration::from_secs(2);
@@ -96,6 +99,7 @@ impl Judge {
         self.away
             .retain(|kept| away.iter().any(|(cpu, _)| *cpu == kept.cpu));
         let mut back = Vec::new();
+        let mut lose = false;
         for (cpu, did) in away {
             let at = match self.away.iter().position(|kept| kept.cpu == *cpu) {
                 Some(at) => at,
@@ -110,16 +114,21 @@ impl Judge {
             };
             let kept = &mut self.away[at];
             kept.slept = if did.wants() < 0.1 { kept.slept + 1 } else { 0 };
-            kept.lost = if did.paged > 0.4 { kept.lost + 1 } else { 0 };
+            let warm = now.saturating_sub(kept.since) >= WARMS;
+            kept.lost = if warm && did.paged > 0.4 { kept.lost + 1 } else { 0 };
             if kept.lost >= LOOKS {
                 back.push(*cpu);
-                self.until = now + self.rest;
-                self.rest = (self.rest * 2).min(LONGEST_REST);
+                lose = true;
             } else if kept.slept >= LOOKS {
                 back.push(*cpu);
             } else if now.saturating_sub(kept.since) >= GAINS_AFTER && kept.lost == 0 {
                 self.rest = REST;
             }
+        }
+        if lose {
+            // Once for all that came back at this look.
+            self.until = now + self.rest;
+            self.rest = (self.rest * 2).min(LONGEST_REST);
         }
         // More are away than may be: the last that went come back.
         let over = (away.len() - back.len()).saturating_sub(most);

@@ -108,6 +108,7 @@ impl Clock {
     }
 }
 
+pub(super) static WHY: AtomicU64 = AtomicU64::new(0); // DEBUG
 /// It has no part in a round, or is through with its own.
 const DONE: u8 = 0;
 /// A tick that is due is to be sent.
@@ -178,7 +179,8 @@ impl Timer {
                 if round == TICK {
                     let sregs = vcpu.get_sregs()?;
                     let runs = sregs.cr3 ^ sregs.fs.base.rotate_left(20);
-                    let changed = clock.runs.swap(runs, Ordering::AcqRel) != runs;
+                    let was = clock.runs.swap(runs, Ordering::AcqRel); let changed = was != runs;
+                    if changed { WHY.fetch_add(1 << 40, Ordering::Relaxed); if WHY.load(Ordering::Relaxed) >> 40 < 12 { eprintln!("CHANGED {id} {was:x} {runs:x} cr3 {:x} fs {:x} rip {:x}", sregs.cr3, sregs.fs.base, vcpu.get_regs()?.rip); } } // DEBUG
                     clock.changed.store(changed, Ordering::Release);
                 }
                 arch::set_deadline(vcpu, 0)?;
@@ -233,6 +235,7 @@ impl Half {
             && !seat.clock.sleeps.load(Ordering::Acquire)
         {
             self.woken.store(true, Ordering::Release);
+            WHY.fetch_add(if vector == 0xfb { 1 } else { 1 << 20 }, Ordering::Relaxed); // DEBUG
         }
     }
 
