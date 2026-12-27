@@ -27,6 +27,10 @@ const PINS: u64 = 24;
 /// is the one it goes by.
 const ASKS_OF_TIME: u32 = 400;
 
+/// What a region of the host module with such a half in it is named by, before
+/// the vmm that made it.
+const NAMED: &str = "half-";
+
 /// The memory of this half, made in the host module and taken out again.
 struct Held {
     control: Control,
@@ -37,23 +41,26 @@ struct Held {
 impl Held {
     fn make(size: u64) -> anyhow::Result<Self> {
         let control = Control::open().context("this worker has no host module")?;
-        let name = format!("half-{}-{:x}", std::process::id(), arch::time_here());
+        clear_left(&control);
+        let name = format!("{NAMED}{}-{:x}", std::process::id(), arch::time_here());
         let own = MemoryLayerName::try_from(name.as_str())?;
         let region = control
             .create(Bytes(size), &[], &own)
             .map_err(|error| anyhow::anyhow!("{error:?}"))?
             .map_err(|error| anyhow::anyhow!("{error:?}"))?
             .name;
-        let held = MemoryName::try_from(name.as_str())?;
-        control
-            .map(&region, &held, Bytes(0))?
-            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        let memory = Memory::take(&held)?.map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        Ok(Self {
+        let mut made = Self {
             control,
             region,
-            memory: Some(Arc::new(memory)),
-        })
+            memory: None,
+        };
+        let held = MemoryName::try_from(name.as_str())?;
+        made.control
+            .map(&made.region, &held, Bytes(0))?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let memory = Memory::take(&held)?.map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        made.memory = Some(Arc::new(memory));
+        Ok(made)
     }
 }
 
@@ -64,6 +71,33 @@ impl Drop for Held {
             Ok(Ok(_)) => {}
             other => tracing::warn!(?other, region = %self.region, "this half's memory stays in the host module"),
         }
+    }
+}
+
+/// The vmm that made the half in a region of this name, when it is one's.
+fn made_by(name: &str) -> Option<u32> {
+    name.strip_prefix(NAMED)?.split('-').next()?.parse().ok()
+}
+
+/// Takes out the halves of vmms that ended with no time to do it themselves,
+/// killed, before this one makes its own.
+fn clear_left(control: &Control) {
+    let listed = match control.regions() {
+        Ok(listed) => listed.unwrap_or_default(),
+        Err(error) => {
+            tracing::warn!(%error, "it is not known what halves were left here");
+            return;
+        }
+    };
+    for region in listed.iter().map(|listed| &listed.region) {
+        let Some(vmm) = made_by(&region.to_string()) else {
+            continue;
+        };
+        if std::path::Path::new(&format!("/proc/{vmm}")).exists() {
+            continue;
+        }
+        let taken = control.remove(region);
+        tracing::info!(%region, ?taken, "the half of a machine that a vmm left as it was killed");
     }
 }
 
@@ -102,33 +136,140 @@ fn slot(vm: &VmFd, number: usize, region: &MmapRegion, at: u64, flags: u32) -> a
     Ok(())
 }
 
-/// Lends this worker's processors to one machine: waits at `listen` for its
-/// home, and returns once the machine is whole there again.
-pub fn host(listener: &TcpListener, key: &str) -> anyhow::Result<()> {
-    let (mut stream, from) = listener.accept()?;
-    super::watch(&stream)?;
-    stream.set_read_timeout(Some(PATIENCE))?;
-    let mut refuse = stream.try_clone()?;
-    tracing::info!(%from, "a machine's home is here");
-    let hosted = hosted(&mut stream, key);
-    if let Err(error) = &hosted {
-        let _ = wire::send(&mut refuse, Head::new(Kind::End), format!("{error:#}").as_bytes());
-    }
-    hosted
+/// The most assets a machine is shown: they are copied here whole.
+const MOST_ASSETS: u64 = 1 << 30;
+/// How long a machine's home may take to come once it was told where to.
+const COMES_WITHIN: Duration = Duration::from_secs(30);
+
+/// Who may have the other half of its machine here, and with how much memory.
+pub struct Guest {
+    pub key: String,
+    pub memory: u64,
 }
 
-fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
+/// Lends this worker's processors to one machine: waits at `listener` for its
+/// home, and returns once the machine is whole there again. One that shows
+/// another key is sent away, and the machine's own is waited for still.
+pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
+    listener.set_nonblocking(true)?;
+    let until = std::time::Instant::now() + COMES_WITHIN;
+    loop {
+        let (mut stream, from) = match listener.accept() {
+            Ok(came) => came,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                anyhow::ensure!(
+                    std::time::Instant::now() < until,
+                    "the machine's home did not come within {COMES_WITHIN:?}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        stream.set_nonblocking(false)?;
+        super::watch(&stream)?;
+        stream.set_read_timeout(Some(PATIENCE))?;
+        let setup = match introduced(&mut stream, guest) {
+            Ok(setup) => setup,
+            Err(error) => {
+                tracing::warn!(%from, "sent away: {error:#}");
+                let _ = wire::send(&mut stream, Head::new(Kind::End), b"it is not let in here");
+                continue;
+            }
+        };
+        tracing::info!(%from, "a machine's home is here");
+        let mut refuse = stream.try_clone()?;
+        let hosted = hosted(&mut stream, setup);
+        if let Err(error) = &hosted {
+            let _ = wire::send(&mut refuse, Head::new(Kind::End), format!("{error:#}").as_bytes());
+        }
+        return hosted;
+    }
+}
+
+/// Reads who comes, and what its machine is made of once it has shown the key.
+fn introduced(stream: &mut TcpStream, guest: &Guest) -> anyhow::Result<proto::HalvesSetup> {
     let head = wire::receive(stream)?;
     anyhow::ensure!(head.kind == Kind::Hello, "{:?} for a hello", head.kind);
     let setup = proto::HalvesSetup::decode(wire::body(stream, &head)?.as_slice())?;
-    let same = setup.key.len() == key.len()
-        && setup
-            .key
-            .bytes()
-            .zip(key.bytes())
-            .fold(0, |differ, (a, b)| differ | (a ^ b))
+    let shown = setup.key.as_bytes();
+    let same = shown.len() == guest.key.len()
+        && shown
+            .iter()
+            .zip(guest.key.as_bytes())
+            .fold(0, |differ, (shown, key)| differ | (shown ^ key))
             == 0;
-    anyhow::ensure!(same, "the key is another");
+    anyhow::ensure!(same, "it shows another key");
+    fits(&setup, guest.memory)?;
+    Ok(setup)
+}
+
+/// Whether what a home says of its machine holds together, before anything is
+/// made of it here: every stretch and table inside the memory agreed on, and
+/// every processor one that the machine can have.
+fn fits(setup: &proto::HalvesSetup, memory: u64) -> anyhow::Result<()> {
+    const PAGE: u64 = wire::PAGE as u64;
+    anyhow::ensure!(
+        setup.memory > 0 && setup.memory <= memory && setup.memory.is_multiple_of(PAGE),
+        "a machine of {} bytes, where {memory} were agreed on",
+        setup.memory
+    );
+    anyhow::ensure!(!setup.stretches.is_empty(), "a machine with no memory");
+    let mut spans = Vec::new();
+    for stretch in &setup.stretches {
+        let ends = |from: u64| from.checked_add(stretch.size);
+        anyhow::ensure!(
+            stretch.size > 0
+                && [stretch.at, stretch.size, stretch.offset]
+                    .iter()
+                    .all(|bytes| bytes.is_multiple_of(PAGE))
+                && ends(stretch.offset).is_some_and(|end| end <= setup.memory)
+                && ends(stretch.at).is_some_and(|end| end < 1 << 52),
+            "a stretch of memory outside of the machine's"
+        );
+        spans.push((stretch.at, stretch.size));
+    }
+    if setup.assets_bytes > 0 {
+        anyhow::ensure!(
+            setup.assets_bytes <= MOST_ASSETS
+                && setup.assets_at.is_multiple_of(PAGE)
+                && setup.assets_bytes.is_multiple_of(PAGE)
+                && setup.assets_at < 1 << 52,
+            "assets of {} bytes",
+            setup.assets_bytes
+        );
+        spans.push((setup.assets_at, setup.assets_bytes));
+    }
+    spans.push(standin::SPAN);
+    spans.sort_unstable();
+    anyhow::ensure!(
+        spans
+            .windows(2)
+            .all(|pair| matches!(pair, [(at, size), (next, _)] if at + size <= *next)),
+        "stretches of memory one over another"
+    );
+    anyhow::ensure!(
+        (1..=255).contains(&setup.possible)
+            && !setup.present.is_empty()
+            && setup.present.len() == setup.processors.len()
+            && setup.present.iter().all(|id| *id < setup.possible)
+            && setup.present.windows(2).all(|pair| matches!(pair, [one, next] if one < next)),
+        "processors that no machine has"
+    );
+    anyhow::ensure!(
+        matches!(setup.levels, 4 | 5)
+            && setup
+                .tables
+                .iter()
+                .all(|table| table.page < setup.memory / PAGE
+                    && table.above.is_none_or(|above| above < setup.memory / PAGE)
+                    && (1..setup.levels).contains(&table.level)),
+        "tables outside of the machine's memory"
+    );
+    Ok(())
+}
+
+fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<()> {
     let kvm = Kvm::new().context("cannot open KVM")?;
     let vm = Arc::new(kvm.create_vm()?);
     let held = Held::make(setup.memory)?;
@@ -326,4 +467,99 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) 
     half.seats[id]
         .iter()
         .for_each(|seat| seat.thread.store(0, Ordering::Release));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MEMORY: u64 = 1 << 30;
+
+    fn setup() -> proto::HalvesSetup {
+        proto::HalvesSetup {
+            key: "k".repeat(64),
+            memory: MEMORY,
+            stretches: vec![proto::HalvesStretch {
+                at: 0,
+                size: MEMORY,
+                offset: 0,
+            }],
+            present: vec![0, 1, 3],
+            possible: 8,
+            processors: vec![Default::default(); 3],
+            assets_at: 0x1_0000_0000,
+            assets_bytes: 4096,
+            levels: 4,
+            tables: vec![proto::HalvesTable {
+                page: 7,
+                level: 3,
+                above: None,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_machine_that_holds_together_is_taken_in_and_nothing_else() {
+        assert!(fits(&setup(), MEMORY).is_ok());
+        let spoil: [(&str, fn(&mut proto::HalvesSetup)); 14] = [
+            ("more memory than agreed", |setup| setup.memory *= 2),
+            ("no memory", |setup| setup.stretches.clear()),
+            ("past the memory's end", |setup| setup.stretches[0].offset = 4096),
+            ("past every address", |setup| setup.stretches[0].at = u64::MAX - 4095),
+            ("no whole page", |setup| setup.stretches[0].at = 100),
+            ("over the assets", |setup| setup.assets_at = 4096),
+            ("over the stand-ins", |setup| setup.assets_at = 0xfd00_0000),
+            ("endless assets", |setup| setup.assets_bytes = u64::MAX - 4095),
+            ("a processor less", |setup| {
+                setup.processors.pop();
+            }),
+            ("a processor twice", |setup| setup.present[1] = 0),
+            ("a processor too many", |setup| setup.present[2] = 8),
+            ("more than any machine has", |setup| setup.possible = 300),
+            ("a table outside", |setup| setup.tables[0].page = MEMORY / 4096),
+            ("a table of no level", |setup| setup.tables[0].level = 4),
+        ];
+        for (what, spoil) in spoil {
+            let mut setup = setup();
+            spoil(&mut setup);
+            assert!(fits(&setup, MEMORY).is_err(), "{what} is taken in");
+        }
+    }
+
+    /// Whoever comes first and is not the machine's home does not take its
+    /// place, nor learn why.
+    #[test]
+    fn one_with_another_key_is_sent_away_and_the_next_is_still_heard() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let at = listener.local_addr().expect("an address");
+        let guest = Guest {
+            key: "k".repeat(64),
+            memory: MEMORY,
+        };
+        let waits = std::thread::spawn(move || lend(&listener, &guest));
+        let says = |key: &str, memory: u64| {
+            let mut stream = TcpStream::connect(at).expect("a connection");
+            let said = proto::HalvesSetup {
+                key: key.into(),
+                memory,
+                ..setup()
+            };
+            wire::send(&mut stream, Head::new(Kind::Hello), &said.encode_to_vec()).expect("said");
+            let head = wire::receive(&mut stream).expect("an answer");
+            assert_eq!(head.kind, Kind::End);
+            wire::body(&mut stream, &head).expect("why")
+        };
+        assert_eq!(says(&"x".repeat(64), MEMORY), b"it is not let in here");
+        assert_eq!(says("", MEMORY), b"it is not let in here");
+        assert_eq!(says(&"k".repeat(64), MEMORY * 4), b"it is not let in here");
+        assert!(!waits.is_finished());
+    }
+
+    #[test]
+    fn a_half_left_behind_is_known_by_its_vmm() {
+        assert_eq!(made_by("half-4711-9ab"), Some(4711));
+        assert_eq!(made_by("mch_half-4711"), None);
+        assert_eq!(made_by("half-x-1"), None);
+    }
 }
