@@ -79,6 +79,22 @@ export fn virtax_guest_forget(taken: *volatile Taken) callconv(.c) void {
     for (&taken.random) |*byte| byte.* = 0;
 }
 
+// How long a scan is put off, and from how near on, in seconds: a program's
+// next one is written once in some seconds, not at each tick, and comes again
+// this soon after the last processor was given back.
+const puts_off_for = 10;
+const puts_off_from = 5;
+
+// Whether a program's scan that is due at `next` is to be put off at `now`,
+// and then until when: both in the kernel's ticks, `second` to a second. A
+// program that has just begun has 0 there, for none yet.
+export fn virtax_guest_puts_off(now: u64, next: *u64, second: u64) callconv(.c) bool {
+    const left: i64 = @bitCast(next.* -% now);
+    if (left >= @as(i64, @intCast(puts_off_from * second))) return false;
+    next.* = now +% puts_off_for * second;
+    return true;
+}
+
 // The processors the machine is to run, one bit each (the device tree's cpu n
 // is bit n), as the vmm keeps them right after the page (its arm64 psci.rs,
 // PROCESSORS_AT): read on arm64 alone, where no ACPI tells the guest of them.
@@ -141,6 +157,21 @@ test "slots are known and forgotten beside resumes, which stay known" {
     try std.testing.expectEqual(@as(u32, 2), knows_slots);
     virtax_guest_forget_slots(&page);
     try std.testing.expectEqual(knows_resumes, page.knows);
+}
+
+test "a scan is put off once in some seconds, whatever the time is" {
+    const std = @import("std");
+    for ([_]u64{ 1000, 4_294_667_296, std.math.maxInt(u64) - 3000 }) |begin| {
+        var next: u64 = 0;
+        var written: u32 = 0;
+        for (0..60_000) |tick| {
+            const now = begin +% tick;
+            if (virtax_guest_puts_off(now, &next, 1000)) written += 1;
+            const left: i64 = @bitCast(next -% now);
+            try std.testing.expect(left > 0 and left <= 10_000);
+        }
+        try std.testing.expect(written <= 13);
+    }
 }
 
 test "processor 0 runs whatever the set says" {

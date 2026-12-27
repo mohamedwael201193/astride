@@ -15,6 +15,8 @@
 #include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 #ifdef CONFIG_X86
+#include <linux/cpumask.h>
+#include <trace/events/sched.h>
 #include <asm/nmi.h>
 
 #define VIRTAX_PAGE 0xd0000UL
@@ -51,6 +53,7 @@ void virtax_guest_forget_slots(struct virtax_page *page);
 void virtax_guest_take(struct virtax_page *page, struct virtax_taken *taken);
 const char *virtax_guest_why(u32 why);
 void virtax_guest_forget(struct virtax_taken *taken);
+bool virtax_guest_puts_off(u64 now, u64 *next, u64 second);
 
 static struct virtax_page *page;
 static atomic64_t seen;
@@ -160,6 +163,101 @@ static struct kobj_attribute restored = __ATTR_RO_MODE(restored, 0444);
 
 #ifdef CONFIG_X86
 
+/*
+ * The processors that another worker lends the machine, as init writes them
+ * to /sys/kernel/virtax/lent.
+ *
+ * On a tick, ten times a second for each program, the kernel has the program's
+ * thread look at every processor the machine has, for the numbers it gives the
+ * program's threads by processor (task_mm_cid_work): for each processor a
+ * page or two of that processor's own. On one worker that is nothing. Of a
+ * machine on two, half of these pages are on the other one, and a program that
+ * does nothing but compute waits for them for most of its time. The scan only
+ * packs the numbers closer together, so it is put off for as long as
+ * processors are lent: each tick says what a processor's thread did (pelt_se)
+ * before it looks whether a scan is due.
+ */
+static DEFINE_MUTEX(lending);
+static struct cpumask lent;
+
+#ifdef CONFIG_SCHED_MM_CID
+static void put_off(void *data, struct sched_entity *entity)
+{
+	struct mm_struct *mm = current->mm;
+	u64 next;
+
+	if (!mm || current->flags & PF_KTHREAD)
+		return;
+	next = READ_ONCE(mm->mm_cid_next_scan);
+	if (virtax_guest_puts_off(jiffies, &next, HZ))
+		WRITE_ONCE(mm->mm_cid_next_scan, next);
+}
+
+static int puts_off(void)
+{
+	return register_trace_pelt_se_tp(put_off, NULL);
+}
+
+static void puts_off_no_more(void)
+{
+	unregister_trace_pelt_se_tp(put_off, NULL);
+	tracepoint_synchronize_unregister();
+}
+#else
+static int puts_off(void)
+{
+	return 0;
+}
+
+static void puts_off_no_more(void)
+{
+}
+#endif
+
+static int lend(const struct cpumask *now)
+{
+	bool were, are = !cpumask_empty(now);
+	int error = 0;
+
+	mutex_lock(&lending);
+	were = !cpumask_empty(&lent);
+	if (are && !were)
+		error = puts_off();
+	else if (were && !are)
+		puts_off_no_more();
+	if (!error)
+		cpumask_copy(&lent, now);
+	mutex_unlock(&lending);
+	return error;
+}
+
+static ssize_t lent_show(struct kobject *object, struct kobj_attribute *attribute, char *buffer)
+{
+	ssize_t length;
+
+	mutex_lock(&lending);
+	length = sysfs_emit(buffer, "%*pbl\n", cpumask_pr_args(&lent));
+	mutex_unlock(&lending);
+	return length;
+}
+
+static ssize_t lent_store(struct kobject *object, struct kobj_attribute *attribute,
+			  const char *buffer, size_t count)
+{
+	cpumask_var_t now;
+	int error;
+
+	if (!zalloc_cpumask_var(&now, GFP_KERNEL))
+		return -ENOMEM;
+	error = cpulist_parse(buffer, now);
+	if (!error)
+		error = lend(now);
+	free_cpumask_var(now);
+	return error ? error : count;
+}
+
+static struct kobj_attribute lent_processors = __ATTR(lent, 0600, lent_show, lent_store);
+
 static int __init virtax_guest_init(void)
 {
 	int error;
@@ -183,6 +281,9 @@ static int __init virtax_guest_init(void)
 	error = sysfs_create_file(directory, &restored.attr);
 	if (error)
 		goto remove;
+	error = sysfs_create_file(directory, &lent_processors.attr);
+	if (error)
+		goto remove;
 	error = register_nmi_handler(NMI_LOCAL, nmi, 0, "virtax");
 	if (error)
 		goto remove;
@@ -202,6 +303,7 @@ static void __exit virtax_guest_exit(void)
 	irq_work_sync(&queueing);
 	cancel_work_sync(&restoring);
 	kobject_put(directory);
+	lend(cpu_none_mask);
 	memunmap(page);
 }
 
