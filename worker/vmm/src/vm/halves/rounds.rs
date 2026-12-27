@@ -1,0 +1,499 @@
+//! The time of processors that are away.
+//!
+//! A machine's kernel has each processor tick, a thousand times a second, and
+//! each tick reads and writes what its processors have in common: the time
+//! above all, which home writes at every tick of its own. A processor that is
+//! away and ticks as the others do spends its time on waiting for those pages,
+//! and has home wait for them in its turn.
+//!
+//! So this vmm keeps the timers of the processors away. One that sleeps is
+//! woken when it asked to be. Those that compute tick together, in rounds, a
+//! few times a second: the pages the ticks are known to use ([`ahead::Habit`])
+//! are fetched first, all at once and while the processors still compute, then
+//! each is sent its tick, and right after that the pages go back before home
+//! has asked for them. A tick that comes late counts for those it stands for:
+//! Linux reckons by the time, not by the ticks, as on any machine whose
+//! processor was taken away for a while.
+//!
+//! The two workers' own counts of time drift apart, by some microseconds in a
+//! second. The far half goes on asking what time it is at home, and moves its
+//! own by as little at once as no program can tell from the time a call takes.
+
+use std::fs::File;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicU8;
+
+use super::memory::Room;
+use super::*;
+
+/// How often the processors away that compute tick.
+const ROUNDS: Duration = Duration::from_millis(20);
+/// How often it is looked whether a processor has slept since.
+const LOOK: Duration = Duration::from_millis(2);
+/// How long the pages of a tick are waited for before it is sent anyway.
+const FETCHED_WITHIN: Duration = Duration::from_millis(2);
+/// How often it is looked whether a tick is over.
+const LOOK_AT_TICK: Duration = Duration::from_micros(60);
+/// How long after its end, or after a page it waited for came, what a tick
+/// leaves to be done after it (softirqs) may ask for a page.
+const GOES_ON: Duration = Duration::from_micros(200);
+/// How long the ticks of a round may keep home's pages from it.
+const HELD_FOR: Duration = Duration::from_millis(3);
+/// How long one that has to wait for more pages is waited for: the first
+/// ones, whose pages nobody knows yet, wait for each.
+const TICKS_WITHIN: Duration = Duration::from_millis(15);
+
+/// How a processor's timer is kept, as its own thread and the one that keeps
+/// the time share it.
+#[derive(Default)]
+pub(super) struct Clock {
+    halts: OnceLock<Halts>,
+    /// Its thread is to look at its timer.
+    look: AtomicBool,
+    /// How far this processor is with the round that is under way.
+    round: AtomicU8,
+    /// When it is to look again, if it sleeps until then.
+    next: Mutex<Option<Instant>>,
+    /// How far ahead its own count of time was set last.
+    offset: AtomicU64,
+}
+
+/// It has no part in a round, or is through with its own.
+const DONE: u8 = 0;
+/// A tick that is due is to be sent.
+const TICK: u8 = 1;
+/// It was, and the machine's kernel is at it.
+const AT_IT: u8 = 2;
+
+/// The timer of one processor here, on its own thread. KVM lets a machine set
+/// its timer without this vmm hearing of it, so the timer is left to KVM but
+/// kept from interrupting (its entry in the local APIC is masked): what the
+/// machine set is read when the processor is stopped for a moment, and the
+/// interrupt sent once it is due.
+pub(super) struct Timer {
+    halted: u64,
+    per_ms: u64,
+}
+
+/// What is done about a timer set to go off at `at`.
+#[derive(Debug, PartialEq, Eq)]
+enum Due {
+    Now,
+    /// The processor sleeps until then, or until something else wakes it.
+    In(Duration),
+    /// With the next round, or once the processor sleeps.
+    WithTheRest,
+}
+
+/// `sends`: the processor slept since the last look, or it is a round.
+fn due(at: u64, now: u64, slept: bool, round: bool, per_ms: u64) -> Due {
+    match at.checked_sub(now) {
+        _ if at == 0 => Due::WithTheRest,
+        None | Some(0) if slept || round => Due::Now,
+        Some(ahead) if slept => Due::In(Duration::from_micros(ahead.saturating_mul(1000) / per_ms.max(1))),
+        _ => Due::WithTheRest,
+    }
+}
+
+impl Timer {
+    pub fn new(vcpu: &VcpuFd) -> anyhow::Result<Self> {
+        Ok(Self {
+            halted: 0,
+            per_ms: u64::from(vcpu.get_tsc_khz()?),
+        })
+    }
+
+    fn look(&mut self, id: usize, vcpu: &VcpuFd, half: &Half) -> anyhow::Result<()> {
+        let clock = &half.seat(id)?.clock;
+        let round = clock.round.load(Ordering::Acquire);
+        if round == AT_IT {
+            // At the end of a tick the kernel says when the next one is.
+            if arch::deadline(vcpu)? != 0 {
+                clock.round.store(DONE, Ordering::Release);
+                half.line.lock().mark(|| format!("cpu {id} is through")); // DEBUG
+            }
+            return Ok(());
+        }
+        let halted = clock.halts.get().map_or(0, Halts::count);
+        let slept = halted != self.halted;
+        self.halted = halted;
+        let vector = arch::hush_timer(vcpu)?;
+        let now = arch::time_here().wrapping_add(clock.offset.load(Ordering::Acquire));
+        let due = due(arch::deadline(vcpu)?, now, slept, round == TICK, self.per_ms);
+        *lock(&clock.next) = match due {
+            Due::Now => {
+                arch::set_deadline(vcpu, 0)?;
+                half.vm.signal_msi(processors::message(vector, id))?;
+                half.line.lock().mark(|| format!("cpu {id} ticks (round {round})")); // DEBUG
+                None
+            }
+            Due::In(ahead) => Some(Instant::now() + ahead),
+            Due::WithTheRest => None,
+        };
+        if round == TICK {
+            let at = if due == Due::Now { AT_IT } else { DONE };
+            clock.round.store(at, Ordering::Release);
+        }
+        Ok(())
+    }
+}
+
+pub(super) static ROUND: AtomicU64 = AtomicU64::new(0); // DEBUG
+pub(super) static FETCH: AtomicU64 = AtomicU64::new(0); // DEBUG
+pub(super) static FETCHED: AtomicU64 = AtomicU64::new(0); // DEBUG
+
+impl Half {
+    /// On the far side, on the thread of a processor and before it runs: its
+    /// count of time and its timer.
+    pub(super) fn keep_clock(
+        self: &Arc<Self>,
+        id: usize,
+        vcpu: &VcpuFd,
+        timer: &mut Timer,
+    ) -> anyhow::Result<()> {
+        let seat = self.seat(id)?;
+        let offset = self.time.offset.load(Ordering::Acquire);
+        if seat.clock.offset.swap(offset, Ordering::AcqRel) != offset {
+            arch::set_time_offset(vcpu, offset)?;
+        }
+        let page = seat.asked_where.swap(0, Ordering::AcqRel); // DEBUG
+        if page != 0 && seat.here.load(Ordering::Acquire) { let r = vcpu.get_regs()?; let cpl = vcpu.get_sregs()?.cs.dpl; let lapic = vcpu.get_lapic()?; let isr: Vec<usize> = (0..256).filter(|v| lapic.regs[0x100 + v / 32 * 16 + v % 32 / 8] as u8 >> (v % 8) & 1 == 1).collect(); eprintln!("WHERE {id} page {page:x} rip {:x} cpl {cpl} isr {isr:x?}", r.rip); } // DEBUG
+        if !seat.here.load(Ordering::Acquire) || !seat.clock.look.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        timer.look(id, vcpu, self)?;
+        // One that the machine turned off halts for good, deaf to all but
+        // being started again: that finds it at home.
+        if vcpu.get_mp_state()?.mp_state == kvm_bindings::KVM_MP_STATE_HALTED
+            && vcpu.get_regs()?.rflags & 1 << 9 == 0
+        {
+            self.goes_home(id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_halts(&self, id: usize, vcpu: &VcpuFd) -> anyhow::Result<()> {
+        let _ = self.seat(id)?.clock.halts.set(Halts::of(vcpu)?);
+        Ok(())
+    }
+
+    /// On the far side, a thread of its own: sends the ticks.
+    pub(super) fn keep_time(self: &Arc<Self>) -> anyhow::Result<()> {
+        // SAFETY: the call takes numbers alone. A sleep of this thread ends when it should, not 50 us later.
+        unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1000) };
+        let every = std::env::var("VIRTAX_HALVES_TICK_MS")
+            .ok()
+            .and_then(|every| every.parse().ok())
+            .map_or(ROUNDS, Duration::from_millis);
+        let mut halted = vec![0; self.seats.len()];
+        let mut room = Room::new();
+        let mut round = Instant::now() + every;
+        while !self.is_done() {
+            let now = Instant::now();
+            let mut wake = round.min(now + LOOK);
+            for (seat, halted) in self.seats.iter().zip(&mut halted) {
+                let Some(seat) = seat.as_ref().filter(|seat| seat.here.load(Ordering::Acquire)) else {
+                    continue;
+                };
+                let count = seat.clock.halts.get().map_or(0, Halts::count);
+                let slept = std::mem::replace(halted, count) != count;
+                let next = *lock(&seat.clock.next);
+                if slept || next.is_some_and(|next| next <= now) {
+                    seat.clock.look.store(true, Ordering::Release);
+                    seat.nudge();
+                } else if let Some(next) = next {
+                    wake = wake.min(next);
+                }
+            }
+            if now >= round {
+                self.round(&mut room)?;
+                round = Instant::now() + every;
+                continue;
+            }
+            std::thread::sleep(wake.saturating_duration_since(Instant::now()));
+        }
+        Ok(())
+    }
+
+    fn round(self: &Arc<Self>, room: &mut Room) -> anyhow::Result<()> {
+        if self.counts.rounds.load(Ordering::Relaxed) == 40 { let mut talk = self.line.lock(); if let Some(trace) = &mut talk.trace { let from = trace.iter().rposition(|(at, _)| at.elapsed() > Duration::from_millis(75)).unwrap_or(0); let first = trace.get(from).map_or(Instant::now(), |(at, _)| *at); let said: Vec<String> = trace[from..].iter().map(|(at, what)| format!("TRACE {} {what}", (*at - first).as_micros())).collect(); trace.clear(); drop(talk); eprintln!("{}\nTRACE end", said.join("\n")); } } // DEBUG
+        let here: Vec<&Seat> = self
+            .seats
+            .iter()
+            .flatten()
+            .filter(|seat| seat.here.load(Ordering::Acquire))
+            .collect();
+        if here.is_empty() {
+            return Ok(());
+        }
+        self.counts.rounds.fetch_add(1, Ordering::Relaxed);
+        let began = Instant::now(); // DEBUG
+        let fetched = self.line.step(|talk| {
+            talk.habit.next();
+            talk.held = Some(Instant::now() + HELD_FOR);
+            let pages = talk.habit.pages();
+            let n = pages.len(); talk.mark(|| format!("ROUND fetches {n}")); // DEBUG
+            for (page, need) in &pages {
+                if !talk.twins.is_twin(*page) && !talk.pages.get(*page)?.has.allows(*need) {
+                    self.need(talk, *page, *need)?;
+                    talk.awaited.insert(*page);
+                }
+            }
+            Ok(pages)
+        })?;
+        let until = Instant::now() + FETCHED_WITHIN;
+        let mut talk = self.line.lock();
+        while !talk.awaited.is_empty() && !self.is_done() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                talk.awaited.clear();
+                break;
+            }
+            talk = self
+                .all_came
+                .wait_timeout(talk, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        talk.mark(|| "ROUND fetched".into()); // DEBUG
+        talk.during = Some(Vec::new());
+        drop(talk);
+        let fetch = began.elapsed(); // DEBUG
+        for seat in &here {
+            seat.clock.round.store(TICK, Ordering::Release);
+        }
+        // Until each is through with its tick, and what the ticks left to be
+        // done asks for no more pages.
+        let until = Instant::now() + TICKS_WITHIN;
+        let mut asked = 0;
+        let mut quiet = Instant::now();
+        let mut waits = false;
+        while !self.is_done() && Instant::now() < until {
+            let at_it = here
+                .iter()
+                .filter(|seat| seat.clock.round.load(Ordering::Acquire) != DONE);
+            let mut many = 0;
+            for seat in at_it {
+                many += 1;
+                // One that waits for a page is not through: it is left alone.
+                if !waits {
+                    seat.clock.look.store(true, Ordering::Release);
+                    seat.nudge();
+                }
+            }
+            std::thread::sleep(LOOK_AT_TICK);
+            let talk = self.line.lock();
+            let during = talk.during.as_deref().unwrap_or(&[]);
+            waits = during
+                .iter()
+                .any(|(page, _)| talk.pages.get(*page).is_ok_and(|page| page.asked.is_some()));
+            if many > 0 || waits || during.len() != asked {
+                asked = during.len();
+                quiet = Instant::now();
+            } else if quiet.elapsed() > GOES_ON {
+                break;
+            }
+        }
+        if let Some(talk) = Some(self.line.lock()) { if std::env::var_os("VIRTAX_HALVES_HOT").is_some() { ROUND.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed); FETCH.fetch_add(fetch.as_micros() as u64, Ordering::Relaxed); FETCHED.fetch_add(fetched.len() as u64, Ordering::Relaxed); drop(talk); } } // DEBUG
+        for seat in &here {
+            seat.clock.round.store(DONE, Ordering::Release);
+        }
+        self.line.step(|talk| {
+            talk.mark(|| "ROUND over".into()); // DEBUG
+            let during = talk.during.take().unwrap_or_default();
+            talk.held = None;
+            for (page, _) in &fetched {
+                let known = talk.habit.sure(*page); // DEBUG
+                if let Some(used) = self.put_back(talk, *page, &mut room.goes)? {
+                    talk.mark(|| format!("back {page:x} used {used} sure {known}")); // DEBUG
+                    talk.habit.was(*page, used);
+                }
+            }
+            for (page, need) in during {
+                if talk.twins.is_twin(page) {
+                    continue;
+                }
+                self.counts.missed.fetch_add(1, Ordering::Relaxed);
+                if talk.habit.missed(page, need) {
+                    self.put_back(talk, page, &mut room.goes)?;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// How far ahead of this host's count of time the machine's is, by what home
+/// answers. It is known exactly but for the way: the quickest answer is the
+/// one that says the most.
+pub(super) struct Time {
+    offset: AtomicU64,
+    asks: Mutex<Asks>,
+}
+
+#[derive(Default)]
+struct Asks {
+    left: u32,
+    /// The quickest answer's way there and back, and what it said.
+    best: Option<(u64, u64)>,
+}
+
+/// How often it is asked at a time.
+const ASKS: u32 = 24;
+/// The most the count is moved at once, in counts: about a microsecond.
+const STEP: i64 = 2500;
+
+/// The next offset, from the one there is towards what was found.
+fn moved(offset: u64, found: u64) -> u64 {
+    let off = found.wrapping_sub(offset).cast_signed();
+    offset.wrapping_add_signed(off.clamp(-STEP, STEP))
+}
+
+impl Time {
+    pub fn new(offset: u64) -> Self {
+        Self {
+            offset: AtomicU64::new(offset),
+            asks: Mutex::default(),
+        }
+    }
+}
+
+impl Half {
+    /// Says that this half is there. The far one begins to ask for the time
+    /// with it.
+    pub(super) fn beat(&self) -> anyhow::Result<()> {
+        if self.side == Side::Home {
+            return self.line.step(|talk| {
+                talk.say(Head::new(Kind::Beat), &[]);
+                Ok(())
+            });
+        }
+        *lock(&self.time.asks) = Asks {
+            left: ASKS,
+            best: None,
+        };
+        self.ask_time()
+    }
+
+    fn ask_time(&self) -> anyhow::Result<()> {
+        self.line.step(|talk| {
+            let head = Head {
+                more: arch::time_here(),
+                ..Head::new(Kind::Time)
+            };
+            talk.say(head, &[]);
+            Ok(())
+        })
+    }
+
+    pub(super) fn hear_of_time(&self, head: &Head) -> anyhow::Result<()> {
+        if self.side == Side::Home {
+            let offset = self.time.offset.load(Ordering::Acquire);
+            return self.line.step(|talk| {
+                let answer = Head {
+                    at: arch::time_here().wrapping_add(offset),
+                    ..*head
+                };
+                talk.say(answer, &[]);
+                Ok(())
+            });
+        }
+        let now = arch::time_here();
+        let way = now.wrapping_sub(head.more);
+        let found = head.at.wrapping_sub(head.more.wrapping_add(way / 2));
+        let mut asks = lock(&self.time.asks);
+        if asks.best.is_none_or(|(best, _)| way < best) {
+            asks.best = Some((way, found));
+        }
+        asks.left = asks.left.saturating_sub(1);
+        if asks.left > 0 {
+            drop(asks);
+            return self.ask_time();
+        }
+        if let Some((_, found)) = asks.best.take() {
+            let offset = self.time.offset.load(Ordering::Acquire);
+            self.time.offset.store(moved(offset, found), Ordering::Release);
+        }
+        Ok(())
+    }
+}
+
+/// How often a processor halted, as KVM counts it.
+pub(super) struct Halts {
+    counts: File,
+    at: u64,
+}
+
+impl Halts {
+    fn of(vcpu: &VcpuFd) -> anyhow::Result<Self> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::fs::FileExt;
+        const GET_STATS: libc::c_ulong = 0xaece;
+        // SAFETY: the order takes no argument and answers with a new descriptor.
+        let fd = unsafe { libc::ioctl(vcpu.as_raw_fd(), GET_STATS, 0) };
+        anyhow::ensure!(fd >= 0, "KVM gives no counts: {}", std::io::Error::last_os_error());
+        // SAFETY: the descriptor is new and nothing else owns it.
+        let counts = unsafe { File::from_raw_fd(fd) };
+        // The head: flags, length of a name, how many, and where the names,
+        // their descriptions and the counts are (struct kvm_stats_header).
+        let mut head = [0; 24];
+        counts.read_exact_at(&mut head, 0)?;
+        let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+        let (named, many, described, counted) = (word(4), word(8), word(16), word(20));
+        let each = 16 + named as usize;
+        for one in 0..many as usize {
+            let mut description = vec![0; each];
+            counts.read_exact_at(&mut description, u64::from(described) + (one * each) as u64)?;
+            let name = description[16..].split(|byte| *byte == 0).next().unwrap_or(&[]);
+            if name == b"halt_exits" {
+                let offset = u32::from_le_bytes([description[8], description[9], description[10], description[11]]);
+                return Ok(Self {
+                    counts,
+                    at: u64::from(counted) + u64::from(offset),
+                });
+            }
+        }
+        anyhow::bail!("KVM does not count a processor's halts")
+    }
+
+    fn count(&self) -> u64 {
+        use std::os::unix::fs::FileExt;
+        let mut count = [0; 8];
+        match self.counts.read_exact_at(&mut count, self.at) {
+            Ok(()) => u64::from_le_bytes(count),
+            Err(_) => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_sleeps_is_woken_in_time_and_one_that_computes_ticks_with_the_rest() {
+        let (now, ms) = (5_000_000_000, 1_000_000);
+        let due = |at, slept, round| due(at, now, slept, round, ms);
+        assert_eq!(due(now - 1, true, false), Due::Now);
+        assert_eq!(due(now - 1, false, true), Due::Now);
+        assert_eq!(due(now - 1, false, false), Due::WithTheRest);
+        assert_eq!(due(now + 2 * ms, true, false), Due::In(Duration::from_millis(2)));
+        assert_eq!(due(now + 2 * ms, false, true), Due::WithTheRest);
+        assert_eq!(due(0, true, true), Due::WithTheRest, "the timer is stopped");
+    }
+
+    #[test]
+    fn a_count_that_drifts_is_followed_a_little_at_a_time_and_never_past() {
+        let mut offset = 1_000_000u64;
+        // 40 parts in a million, at 2.5 GHz, looked at four times a second.
+        for look in 1..400u64 {
+            let found = 1_000_000 + look * 25_000 * 40 / 400;
+            let next = moved(offset, found);
+            assert!(next >= offset && next - offset <= STEP.unsigned_abs());
+            assert!(found - next <= 2500, "left behind by {}", found - next);
+            offset = next;
+        }
+        assert_eq!(moved(100, 90), 90, "back as well");
+        assert_eq!(moved(5, u64::MAX - 4), 5u64.wrapping_sub(10), "past nothing");
+    }
+}
