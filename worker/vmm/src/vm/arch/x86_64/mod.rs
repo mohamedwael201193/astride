@@ -22,6 +22,10 @@ pub use layout::{COMEBACK, GENERATION, Stretch, ram};
 pub use legacy::Clock;
 pub use shown::{NotShown, Shown};
 pub use state::{
+    arrive_processor, leave_processor, quiet_processor, seat_processor, set_time_offset, time_here,
+    time_offset,
+};
+pub use state::{
     Host, msrs_carried, msrs_here, processor_as, restore_chips, restore_processor, save_chips,
     save_processor, shown_here, shown_saved,
 };

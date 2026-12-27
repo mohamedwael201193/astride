@@ -1,7 +1,7 @@
 use anyhow::Context;
 use kvm_bindings::{
     CpuId, KVM_IRQCHIP_IOAPIC, KVM_IRQCHIP_PIC_MASTER, KVM_IRQCHIP_PIC_SLAVE,
-    KVM_MAX_CPUID_ENTRIES, Msrs, kvm_clock_data, kvm_cpuid_entry2, kvm_irqchip, kvm_msr_entry,
+    KVM_MAX_CPUID_ENTRIES, Msrs, kvm_clock_data, kvm_cpuid_entry2, kvm_irqchip, kvm_msr_entry, kvm_vcpu_events,
     kvm_xsave,
 };
 use kvm_ioctls::{Cap, Kvm, VcpuFd, VmFd};
@@ -302,6 +302,199 @@ pub fn restore_processor(
     }
     vcpu.set_vcpu_events(&read(&saved.events, "pending events")?)?;
     Ok(())
+}
+
+const TSC_ADJUST: u32 = 0x3b;
+const X2APIC: std::ops::Range<u32> = 0x800..0x900;
+/// KVM's own MSRs through which it writes into the machine's memory for a
+/// processor: its clock (old and new), asynchronous page faults, stolen time
+/// and the end-of-interrupt shortcut.
+const WRITES_FOR_IT: [u32; 5] = [0x12, 0x4b56_4d01, 0x4b56_4d02, 0x4b56_4d03, 0x4b56_4d04];
+/// The registers of a local APIC that a stand-in changes, and those a
+/// machine may have changed where the processor was, by their offset.
+const APIC_KEPT: [usize; 8] = [0x80, 0x320, 0x330, 0x340, 0x350, 0x360, 0x370, 0x3e0];
+const APIC_PENDING: std::ops::Range<usize> = 0x200..0x280;
+const APIC_SERVICE: std::ops::Range<usize> = 0x100..0x180;
+const X2APIC_ON: u64 = 1 << 10;
+
+fn set_msr(vcpu: &VcpuFd, index: u32, data: u64) -> anyhow::Result<()> {
+    let entry = kvm_msr_entry {
+        index,
+        data,
+        ..Default::default()
+    };
+    let one = Msrs::from_entries(&[entry]).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    anyhow::ensure!(
+        vcpu.set_msrs(&one)? == 1,
+        "this host does not take the MSR {index:#x}"
+    );
+    Ok(())
+}
+
+/// The state of a processor that leaves alone while the others run, or none
+/// when it is in the middle of taking an interrupt or an exception: it is
+/// asked again a moment later. The interrupts pending in its local APIC stay
+/// there, for the stand-in that takes its place to pass on: none is lost
+/// between the reading and the stand-in's start.
+pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<saved::Processor>> {
+    let events = vcpu.get_vcpu_events()?;
+    let sregs = vcpu.get_sregs()?;
+    let lapic = vcpu.get_lapic()?;
+    let busy = events.exception.injected != 0
+        || events.exception.pending != 0
+        || events.interrupt.injected != 0
+        || events.nmi.injected != 0
+        || events.nmi.masked != 0
+        || sregs.interrupt_bitmap.iter().any(|bits| *bits != 0)
+        || lapic.regs[APIC_SERVICE].iter().any(|byte| *byte != 0);
+    if busy {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        sregs.apic_base & X2APIC_ON != 0,
+        "the machine's processors do not use their local APIC as an x2APIC"
+    );
+    let mut saved = save_processor(vcpu, host)?;
+    if let Some(pending) = saved.lapic.get_mut(APIC_PENDING) {
+        pending.fill(0);
+    }
+    let mut events: kvm_vcpu_events = read(&saved.events, "pending events")?;
+    events.nmi.pending = 0;
+    events.flags &= !kvm_bindings::KVM_VCPUEVENT_VALID_NMI_PENDING;
+    saved.events = bytes(&events);
+    Ok(Some(saved))
+}
+
+/// Has KVM write nothing more into the machine's memory for this processor,
+/// and its timer never go off: for a stand-in.
+pub fn quiet_processor(vcpu: &VcpuFd) -> anyhow::Result<()> {
+    for index in WRITES_FOR_IT.into_iter().chain([TSC_DEADLINE]) {
+        set_msr(vcpu, index, 0)?;
+    }
+    let mut events = vcpu.get_vcpu_events()?;
+    events.exception = Default::default();
+    events.interrupt = Default::default();
+    events.nmi.injected = 0;
+    events.nmi.masked = 0;
+    events.flags = kvm_bindings::KVM_VCPUEVENT_VALID_SHADOW;
+    vcpu.set_vcpu_events(&events)?;
+    Ok(())
+}
+
+/// Readies a processor of the other half's machine: what it shows and its
+/// local APIC as `saved` has them, with nothing pending.
+pub fn seat_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
+    let cpuid = CpuId::from_entries(&entries(saved)?).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    vcpu.set_cpuid2(&cpuid)
+        .context("this host does not take the machine's CPUID")?;
+    count_as(vcpu, saved)?;
+    let theirs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers")?;
+    anyhow::ensure!(
+        theirs.apic_base & X2APIC_ON != 0,
+        "the machine's processors do not use their local APIC as an x2APIC"
+    );
+    let mut sregs = vcpu.get_sregs()?;
+    // KVM turns the x2APIC on only from the xAPIC, on already.
+    sregs.apic_base = theirs.apic_base & !X2APIC_ON;
+    vcpu.set_sregs(&sregs)?;
+    sregs.apic_base = theirs.apic_base;
+    vcpu.set_sregs(&sregs)?;
+    let mut lapic: kvm_bindings::kvm_lapic_state = read(&saved.lapic, "local APIC")?;
+    lapic.regs[APIC_SERVICE.start..APIC_PENDING.end].fill(0);
+    vcpu.set_lapic(&lapic)?;
+    Ok(())
+}
+
+/// Sets a processor that comes alone, in the place of its stand-in, while
+/// the others run: all of `saved` but its count of time, which the whole half
+/// has in common, and its local APIC, which is live. What is pending there
+/// stays, and only the registers a machine sets itself are set, each as the
+/// machine would.
+pub fn arrive_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
+    vcpu.set_regs(&read(&saved.regs, "registers")?)?;
+    let mut sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers")?;
+    sregs.apic_base = vcpu.get_sregs()?.apic_base;
+    vcpu.set_sregs(&sregs)
+        .context("this host does not take the machine's special registers")?;
+    let xsave: kvm_xsave = read(&saved.xsave, "XSAVE area")?;
+    // SAFETY: the area is a whole kvm_xsave, the size KVM_SET_XSAVE reads.
+    unsafe { vcpu.set_xsave(&xsave) }?;
+    vcpu.set_xcrs(&read(&saved.xcrs, "extended control registers")?)?;
+    vcpu.set_debug_regs(&read(&saved.debug_regs, "debug registers")?)?;
+    let lapic: kvm_bindings::kvm_lapic_state = read(&saved.lapic, "local APIC")?;
+    for offset in APIC_KEPT {
+        let mut register = [0u8; 4];
+        for (at, byte) in register.iter_mut().enumerate() {
+            *byte = lapic.regs[offset + at] as u8;
+        }
+        let index = X2APIC.start + u32::try_from(offset >> 4)?;
+        set_msr(vcpu, index, u64::from(u32::from_le_bytes(register)))?;
+    }
+    let mut msrs: Vec<_> = saved
+        .msrs
+        .iter()
+        .filter(|msr| !matches!(msr.index, TSC | TSC_ADJUST) && !X2APIC.contains(&msr.index))
+        .map(|msr| kvm_msr_entry {
+            index: msr.index,
+            data: msr.data,
+            ..Default::default()
+        })
+        .collect();
+    msrs.sort_by_key(|entry| entry.index == TSC_DEADLINE);
+    for chunk in msrs.chunks(CHUNK) {
+        let wrapped = Msrs::from_entries(chunk).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let written = vcpu.set_msrs(&wrapped)?;
+        if let Some(refused) = chunk.get(written) {
+            anyhow::bail!("this host does not take the machine's MSR {:#x}", refused.index);
+        }
+    }
+    vcpu.set_vcpu_events(&read(&saved.events, "pending events")?)?;
+    vcpu.set_mp_state(read(&saved.mp_state, "processor state")?)?;
+    Ok(())
+}
+
+/// KVM_SET_DEVICE_ATTR and KVM_GET_DEVICE_ATTR: kvm-ioctls has them for a
+/// processor on arm64 alone.
+const SET_ATTRIBUTE: libc::c_ulong = 0x4018_aee1;
+const GET_ATTRIBUTE: libc::c_ulong = 0x4018_aee2;
+
+fn offset_attribute(vcpu: &VcpuFd, order: libc::c_ulong, offset: &mut u64) -> std::io::Result<()> {
+    let attribute = kvm_bindings::kvm_device_attr {
+        group: kvm_bindings::KVM_VCPU_TSC_CTRL,
+        attr: u64::from(kvm_bindings::KVM_VCPU_TSC_OFFSET),
+        addr: std::ptr::from_mut(offset).addr() as u64,
+        flags: 0,
+    };
+    // SAFETY: either order reads the attribute, and reads or writes the u64 at the address given; both live through the call.
+    match unsafe {
+        libc::ioctl(
+            std::os::fd::AsRawFd::as_raw_fd(vcpu),
+            order,
+            &raw const attribute,
+        )
+    } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// How far ahead of this host's count a processor counts time.
+pub fn time_offset(vcpu: &VcpuFd) -> anyhow::Result<u64> {
+    let mut offset = 0;
+    offset_attribute(vcpu, GET_ATTRIBUTE, &mut offset)
+        .context("cannot read how a processor counts time")?;
+    Ok(offset)
+}
+
+pub fn set_time_offset(vcpu: &VcpuFd, mut offset: u64) -> anyhow::Result<()> {
+    offset_attribute(vcpu, SET_ATTRIBUTE, &mut offset)
+        .context("cannot set how a processor counts time")
+}
+
+/// This host's count of time.
+pub fn time_here() -> u64 {
+    // SAFETY: every x86-64 processor has RDTSC, and Linux lets programs use it.
+    unsafe { std::arch::x86_64::_rdtsc() }
 }
 
 pub fn save_chips(vm: &VmFd, _irqchip: &super::Irqchip) -> anyhow::Result<saved::Chips> {
