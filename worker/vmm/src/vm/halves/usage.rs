@@ -1,0 +1,193 @@
+//! What the machine's processors do, for [`need`] to judge by: how long each
+//! one's thread ran and how long it waited for a processor, as the kernel
+//! counts it, and how much of the rest it slept.
+
+use std::collections::HashMap;
+
+use super::need::{Did, Judge, Move};
+use super::*;
+
+/// What was counted at the look before.
+#[derive(Default)]
+pub(super) struct Usage {
+    /// By processor: its thread's time running and waiting, in nanoseconds, and
+    /// how often it halted.
+    before: HashMap<usize, (u64, u64, u64)>,
+    looked: Option<Instant>,
+    /// The worker's idle time, in clock ticks.
+    idle: u64,
+    /// What the other half said of the processors it runs, and when.
+    away: Option<(Instant, Vec<(usize, Did)>)>,
+}
+
+/// How old what the other half said may be to be judged by.
+const HEARD_WITHIN: Duration = Duration::from_secs(1);
+
+/// The first two numbers of a thread's schedstat: how long it ran, and how long
+/// it waited to.
+fn times(line: &str) -> Option<(u64, u64)> {
+    let mut numbers = line.split_ascii_whitespace().map(|number| number.parse().ok());
+    Some((numbers.next()??, numbers.next()??))
+}
+
+/// The time all of the worker's processors were idle, of `/proc/stat`.
+fn idle(stat: &str) -> Option<u64> {
+    let first = stat.lines().next()?.strip_prefix("cpu ")?;
+    let numbers: Vec<u64> = first
+        .split_ascii_whitespace()
+        .filter_map(|number| number.parse().ok())
+        .collect();
+    Some(numbers.get(3)? + numbers.get(4)?)
+}
+
+/// What a processor did in `time` nanoseconds: one that never halted and did
+/// not run waited for pages.
+fn did(ran: u64, waited: u64, halts: u64, time: u64) -> Did {
+    let share = |part: u64| (part as f64 / time.max(1) as f64).min(1.0);
+    let (ran, waited) = (share(ran), share(waited));
+    Did {
+        ran,
+        waited,
+        paged: if halts == 0 { (1.0 - ran - waited).max(0.0) } else { 0.0 },
+    }
+}
+
+impl Half {
+    /// What the processors that are here did since this was asked last, but for
+    /// one that was not here then.
+    pub(super) fn did(&self) -> Vec<(usize, Did)> {
+        let now = Instant::now();
+        let mut usage = lock(&self.usage);
+        let time = usage.looked.replace(now).map(|looked| now - looked);
+        let mut after = HashMap::new();
+        for (id, seat) in self.seats.iter().enumerate() {
+            let Some(seat) = seat.as_ref().filter(|seat| seat.here.load(Ordering::Acquire)) else {
+                continue;
+            };
+            let thread = seat.task.load(Ordering::Acquire);
+            let counted = std::fs::read_to_string(format!("/proc/self/task/{thread}/schedstat"))
+                .ok()
+                .as_deref()
+                .and_then(times);
+            if let Some((ran, waited)) = counted {
+                after.insert(id, (ran, waited, seat.clock.halts()));
+            }
+        }
+        let mut all: Vec<(usize, Did)> = Vec::new();
+        if let Some(time) = time {
+            let time = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
+            for (id, (ran, waited, halts)) in &after {
+                if let Some(before) = usage.before.get(id) {
+                    let halts = halts.wrapping_sub(before.2)
+                        + u64::from(self.seat(*id).is_ok_and(|seat| seat.clock.is_asleep()));
+                    all.push((
+                        *id,
+                        did(ran.wrapping_sub(before.0), waited.wrapping_sub(before.1), halts, time),
+                    ));
+                }
+            }
+        }
+        usage.before = after;
+        all.sort_by_key(|(id, _)| *id);
+        all
+    }
+
+    /// The far half's beat: that it is there, and what its processors did.
+    pub(super) fn say_did(&self) -> anyhow::Result<()> {
+        let thousandths = |share: f64| ((share * 1000.0) as u16).to_le_bytes();
+        let body: Vec<u8> = self
+            .did()
+            .into_iter()
+            .flat_map(|(cpu, did)| {
+                [
+                    (cpu as u16).to_le_bytes(),
+                    thousandths(did.ran),
+                    thousandths(did.waited),
+                    thousandths(did.paged),
+                ]
+            })
+            .flatten()
+            .collect();
+        self.line.step(|talk| {
+            talk.say(Head::new(Kind::Beat), &body);
+            Ok(())
+        })
+    }
+
+    pub(super) fn hear_did(&self, body: &[u8]) {
+        let said = body
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|bytes| {
+                let number = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+                let share = |at: usize| f64::from(number(at)) / 1000.0;
+                (
+                    usize::from(number(0)),
+                    Did {
+                        ran: share(2),
+                        waited: share(4),
+                        paged: share(6),
+                    },
+                )
+            })
+            .collect();
+        lock(&self.usage).away = Some((Instant::now(), said));
+    }
+
+    /// At home: what to move now, that at most `most` processors are away.
+    pub fn judged(&self, judge: &mut Judge, most: usize, since: Instant) -> Vec<Move> {
+        let looked = lock(&self.usage).looked;
+        let home = self.did();
+        let mut usage = lock(&self.usage);
+        let now = std::fs::read_to_string("/proc/stat").ok().as_deref().and_then(idle);
+        let was = std::mem::replace(&mut usage.idle, now.unwrap_or(0));
+        let room = match (now, looked) {
+            (Some(now), Some(looked)) if was > 0 => {
+                // The kernel counts it in hundredths of a second.
+                now.saturating_sub(was) as f64 / 100.0 / looked.elapsed().as_secs_f64().max(0.01)
+            }
+            _ => 0.0,
+        };
+        let away = usage
+            .away
+            .as_ref()
+            .filter(|(heard, _)| heard.elapsed() < HEARD_WITHIN)
+            .map(|(_, said)| said.clone())
+            .unwrap_or_default();
+        drop(usage);
+        // One that went or came back since it was spoken of is as it is now.
+        let gone = self.away();
+        let mut away: Vec<_> = away
+            .into_iter()
+            .filter(|(cpu, _)| gone.contains(&(*cpu as u32)))
+            .collect();
+        for cpu in gone.into_iter().map(|cpu| cpu as usize) {
+            if !away.iter().any(|(known, _)| *known == cpu) {
+                away.push((cpu, Did { ran: 1.0, ..Did::default() }));
+            }
+        }
+        judge.look(since.elapsed(), most, &home, &away, room)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_that_never_halts_and_does_not_run_waits_for_pages() {
+        assert_eq!(times("900 50 7\n"), Some((900, 50)));
+        assert_eq!(times("900"), None);
+        let half = did(500, 100, 0, 1000);
+        assert!((half.paged - 0.4).abs() < 1e-9);
+        assert_eq!(did(500, 100, 3, 1000).paged, 0.0, "it may have slept");
+        assert_eq!(did(1100, 0, 0, 1000).ran, 1.0);
+    }
+
+    #[test]
+    fn the_worker_is_idle_as_its_kernel_counts_it() {
+        assert_eq!(idle("cpu  10 0 5 700 20 0 1 0 0 0\ncpu0 1 1\n"), Some(720));
+        assert_eq!(idle("intr 5"), None);
+    }
+}
