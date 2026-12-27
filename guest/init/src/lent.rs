@@ -5,7 +5,10 @@
 //!
 //! So while processors are lent, what the kernel does for the whole machine
 //! is kept on the others: its own threads, the devices' interrupts, its work
-//! queues, and init. Programs run where the scheduler has them, on every
+//! queues, and init. Its scheduler looks at every processor's queue to share
+//! out the work, each some dozens of times a second; it does so twice a
+//! second then. A program that starts or wakes finds an idle processor at
+//! once all the same, on either worker. Programs run where the scheduler has them, on every
 //! processor, until one shows that it loses by it: a thread that is in the
 //! kernel for a good part of its time, or that takes memory and gives it back
 //! all along, is kept on the machine's own processors from then on. What it
@@ -13,6 +16,7 @@
 //! left alone, and once no processor is lent all is as it was.
 
 use std::collections::HashMap;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -98,6 +102,8 @@ trait Kernel: Send {
     fn have_run_on(&self, id: i32, on: Processors) -> bool;
     /// Has the devices' interrupts and the work queues on these from now on.
     fn have_the_rest_on(&self, on: Processors);
+    /// Has the scheduler share out the work seldom, or as often as before.
+    fn share_out(&mut self, seldom: bool);
 }
 
 /// A thread at one look.
@@ -163,6 +169,7 @@ impl<K: Kernel> Keeper<K> {
             return;
         }
         self.kernel.have_the_rest_on(own);
+        self.kernel.share_out(true);
         self.look();
     }
 
@@ -173,6 +180,7 @@ impl<K: Kernel> Keeper<K> {
         }
         let own = self.all.without(self.lent);
         let all = self.kernel.online();
+        self.kernel.share_out(false);
         self.kernel.have_the_rest_on(all);
         for id in self.kernel.threads() {
             // What a thread that was kept started since runs where it does.
@@ -304,6 +312,11 @@ struct Here {
     proc: PathBuf,
     queues: PathBuf,
     online: PathBuf,
+    /// The scheduler's settings that were changed, with what they were.
+    were: Vec<(PathBuf, String)>,
+    /// Where the kernel shows its scheduler's settings: mounted for init
+    /// alone, at no place anything else in the machine sees.
+    settings: Option<OwnedFd>,
 }
 
 /// The kernel's flag of a thread of its own (PF_KTHREAD).
@@ -315,7 +328,73 @@ impl Here {
             proc: "/proc".into(),
             queues: "/sys/devices/virtual/workqueue/cpumask".into(),
             online: "/sys/devices/system/cpu/online".into(),
+            were: Vec::new(),
+            settings: None,
         }
+    }
+}
+
+/// How often the scheduler shares out the work while processors are lent, in
+/// milliseconds.
+const SELDOM: &str = "500";
+
+/// The kernel's debugging file system, mounted nowhere: reached by the
+/// descriptor alone.
+fn settings() -> std::io::Result<OwnedFd> {
+    const FSCONFIG_CMD_CREATE: libc::c_long = 6;
+    let made = |fd: libc::c_long| {
+        i32::try_from(fd)
+            .ok()
+            .filter(|fd| *fd >= 0)
+            // SAFETY: the kernel has just made the descriptor for this call, and nothing else has it.
+            .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
+            .ok_or_else(std::io::Error::last_os_error)
+    };
+    // SAFETY: the name is a string that lives through the call.
+    let opened = made(unsafe { libc::syscall(libc::SYS_fsopen, c"debugfs".as_ptr(), 1) })?;
+    // SAFETY: the call takes numbers, and nothing for what this order does not use.
+    let ready = unsafe {
+        libc::syscall(
+            libc::SYS_fsconfig,
+            opened.as_raw_fd(),
+            FSCONFIG_CMD_CREATE,
+            std::ptr::null::<u8>(),
+            std::ptr::null::<u8>(),
+            0,
+        )
+    };
+    if ready != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the call takes numbers alone.
+    made(unsafe { libc::syscall(libc::SYS_fsmount, opened.as_raw_fd(), 1, 0) })
+}
+
+impl Here {
+    /// Sets how often each processor's queue is compared with the others',
+    /// keeping what was set before.
+    fn seldom(&mut self) -> std::io::Result<()> {
+        if self.settings.is_none() {
+            self.settings = Some(settings()?);
+        }
+        let Some(settings) = &self.settings else {
+            return Ok(());
+        };
+        let sched = PathBuf::from(format!("/proc/self/fd/{}/sched", settings.as_raw_fd()));
+        // The settings of each processor are shown only once this is set.
+        std::fs::write(sched.join("verbose"), "Y")?;
+        for processor in std::fs::read_dir(sched.join("domains"))?.flatten() {
+            for domain in std::fs::read_dir(processor.path())?.flatten() {
+                // The longest first: it is never below the shortest.
+                for name in ["max_interval", "min_interval"] {
+                    let file = domain.path().join(name);
+                    let was = std::fs::read_to_string(&file)?;
+                    std::fs::write(&file, SELDOM)?;
+                    self.were.push((file, was));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -393,6 +472,16 @@ impl Kernel for Here {
         unsafe { libc::sched_setaffinity(id, size_of::<Processors>(), (&raw const on).cast()) == 0 }
     }
 
+    fn share_out(&mut self, seldom: bool) {
+        for (file, was) in std::mem::take(&mut self.were).into_iter().rev() {
+            // Of a processor that went meanwhile there is none.
+            let _ = std::fs::write(file, was.trim());
+        }
+        if seldom && let Err(error) = self.seldom() {
+            tracing::warn!(%error, "the kernel's scheduler goes on comparing the lent processors with the others as often as before");
+        }
+    }
+
     fn have_the_rest_on(&self, on: Processors) {
         let interrupts = self.proc.join("irq");
         for number in numbers(&interrupts) {
@@ -421,6 +510,7 @@ mod tests {
         threads: RefCell<HashMap<i32, (Seen, Processors)>>,
         rest: RefCell<Option<Processors>>,
         fixed: Vec<i32>,
+        seldom: bool,
     }
 
     fn set(processors: impl IntoIterator<Item = u32>) -> Processors {
@@ -469,6 +559,9 @@ mod tests {
         fn have_the_rest_on(&self, on: Processors) {
             *self.rest.borrow_mut() = Some(on);
         }
+        fn share_out(&mut self, seldom: bool) {
+            self.seldom = seldom;
+        }
     }
 
     #[test]
@@ -485,6 +578,7 @@ mod tests {
         keeper.lent(set([2, 3]));
         let at = |keeper: &Keeper<Made>, id| keeper.kernel.on(id);
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 1])));
+        assert!(keeper.kernel.seldom);
         assert_eq!((at(&keeper, 1), at(&keeper, 2)), (set([0, 1]), set([0, 1])));
         assert_eq!(at(&keeper, 3), set(0..4), "it cannot be moved");
         // One computes, one is in the kernel, one churns memory, one hardly runs.
@@ -507,6 +601,7 @@ mod tests {
         }
         assert_eq!(at(&keeper, 14), set([3]));
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set(0..4)));
+        assert!(!keeper.kernel.seldom);
     }
 
     #[test]
