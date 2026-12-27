@@ -1802,6 +1802,7 @@ impl Vm {
         self.processors.resume();
         let (present, processors, time_offset) = read?;
         let buses = self.buses.clone();
+        let chips = self.vm.clone();
         let endings = self.endings.clone();
         let assets = self.assets_at.as_ref().map(|(at, mapping)| {
             // SAFETY: the mapping lives as long as the machine, and is never written while it is shown read-only.
@@ -1824,6 +1825,11 @@ impl Vm {
             with,
             key,
             move |access| {
+                if !access.port && arch::ioapic::is_at(access.at) {
+                    return arch::ioapic::access(&chips, access.at, &access.what)
+                        .inspect_err(|error| tracing::error!(%error, "the I/O APIC is not reached for a processor away"))
+                        .unwrap_or_default();
+                }
                 let bus = match access.port {
                     true => &buses.ports,
                     false => &buses.memory,
@@ -1888,7 +1894,7 @@ impl Vm {
     /// DEBUG
     #[cfg(target_arch = "x86_64")]
     pub fn debug_places(&self) {
-        self.processors.pause();
+        let _ = self.processors.pause();
         for (id, vcpu) in self.processors.vcpus().iter().enumerate() {
             let vcpu = lock(vcpu);
             let (Ok(r), Ok(s), Ok(l), Ok(m), Ok(e)) = (vcpu.get_regs(), vcpu.get_sregs(), vcpu.get_lapic(), vcpu.get_mp_state(), vcpu.get_vcpu_events()) else { continue };

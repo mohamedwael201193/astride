@@ -2,6 +2,7 @@ mod acpi;
 mod boot;
 mod cpu;
 mod firmware;
+pub mod ioapic;
 mod layout;
 mod legacy;
 mod shown;
