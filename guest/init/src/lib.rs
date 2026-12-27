@@ -17,6 +17,7 @@ pub mod files;
 mod handoff;
 mod hostname;
 mod kmsg;
+mod lent;
 mod library;
 mod locale;
 mod log;

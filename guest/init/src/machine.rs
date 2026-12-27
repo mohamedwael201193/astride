@@ -449,6 +449,8 @@ enum Counting {
 
 pub struct Machine {
     told: Told,
+    /// Which processors another worker lends the machine.
+    lent: Arc<crate::lent::Lent>,
     state: Mutex<State>,
     services: Services,
     serial: tokio::sync::Mutex<()>,
@@ -1014,6 +1016,7 @@ impl Machine {
             .map(|status| (handoff.ends, Ending::of(status), handoff.last_end_goes_off));
         let machine = Arc::new(Self {
             told: Told::new(last, handoff.heard, handoff.asked),
+            lent: crate::lent::Lent::start(handoff.lent.clone()),
             state: Mutex::new(State {
                 begun: handoff.begun,
                 known: crate::nets::Known::default(),
@@ -1127,6 +1130,7 @@ impl Machine {
             errors: running.errors.into_raw_fd(),
         });
         Handoff {
+            lent: self.lent.now(),
             begun: state.begun.clone(),
             dropped: state.dropped,
             command,
@@ -1896,6 +1900,14 @@ impl Init for Service {
         let moment = Hook::try_from(request.get_ref().moment)
             .map_err(|_| Status::invalid_argument("no such moment"))?;
         Ok(Response::new(self.0.services.told(moment).await))
+    }
+
+    async fn lent(
+        &self,
+        request: Request<virtax_init_proto::init::LentRequest>,
+    ) -> Result<Response<virtax_init_proto::init::LentAnswer>, Status> {
+        self.0.lent.are(request.into_inner().processors).await;
+        Ok(Response::new(virtax_init_proto::init::LentAnswer {}))
     }
 
     async fn stop(&self, request: Request<StopRequest>) -> Result<Response<StopAnswer>, Status> {

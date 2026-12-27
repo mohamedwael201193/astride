@@ -16,6 +16,8 @@ service Init {
   rpc Told(ToldRequest) returns (ToldAnswer);
   rpc Stop(StopRequest) returns (StopAnswer);
   rpc Ended(EndedRequest) returns (EndedAnswer);
+  // Which of the machine's processors are lent by another worker from now on.
+  rpc Lent(LentRequest) returns (LentAnswer);
 }
 
 message Chunk {
@@ -323,3 +325,10 @@ message DiskBusy {
   string block = 1;
   string at = 2;
 }
+
+message LentRequest {
+  repeated uint32 processors = 1;
+}
+
+// What the kernel does for the machine is off them.
+message LentAnswer {}

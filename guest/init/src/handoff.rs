@@ -43,6 +43,9 @@ pub struct Handoff {
     /// Whether the machine goes off after the last end.
     #[prost(bool, tag = "16")]
     pub last_end_goes_off: bool,
+    /// Which processors another worker lends the machine.
+    #[prost(uint32, repeated, tag = "17")]
+    pub lent: Vec<u32>,
 }
 
 /// What init knows of a disk it mounted (disks::Mark), by its path.
@@ -138,6 +141,7 @@ mod tests {
             unanswered_counted: true,
             heard: 2,
             last_end_goes_off: true,
+            lent: vec![2, 3],
         };
         let bytes = handoff.encode_to_vec();
         assert_eq!(Handoff::decode(bytes.as_slice()).unwrap(), handoff);
