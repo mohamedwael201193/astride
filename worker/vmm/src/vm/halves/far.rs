@@ -424,7 +424,10 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) 
             half.stops(&format!("the time of processor {id}: {error:#}"));
         }
         let away = half.is_away(id);
-        let why = match vcpu.run() {
+        half.goes_in(id);
+        let ran = vcpu.run();
+        half.comes_out(id);
+        let why = match ran {
             Ok(VcpuExit::IoOut(port, data)) if away => {
                 half.said(id, port, data.first().copied().unwrap_or(0));
                 continue;

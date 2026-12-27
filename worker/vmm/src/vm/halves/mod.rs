@@ -27,6 +27,7 @@ pub mod pages;
 mod processors;
 mod rounds;
 mod standin;
+mod still;
 mod talk;
 pub mod twins;
 mod usage;
@@ -164,6 +165,9 @@ struct Seat {
     kicked: AtomicBool,
     /// Its thread, by the number the kernel knows it by: 0 when none runs it.
     task: AtomicI32,
+    asked_where: std::sync::atomic::AtomicU32, // DEBUG
+    /// The processor is in the machine, or as good as.
+    inside: AtomicBool,
     /// On the far side: how its timer is kept.
     clock: rounds::Clock,
     /// Its thread is out of the machine for good: the machine ends.
@@ -180,6 +184,8 @@ impl Seat {
             changed: Condvar::new(),
             kicked: AtomicBool::new(false),
             task: AtomicI32::new(0),
+            asked_where: Default::default(), // DEBUG
+            inside: AtomicBool::new(false),
             clock: rounds::Clock::default(),
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
@@ -227,8 +233,7 @@ pub struct Half {
     ended: Mutex<Option<String>>,
     over: AtomicBool,
     falling: AtomicBool,
-    /// Something was woken on a processor that is on the far side.
-    woken: AtomicBool,
+    still: still::Still,
     /// How far ahead of this host's count of time the machine's is.
     time: rounds::Time,
     usage: Mutex<usage::Usage>,
@@ -275,7 +280,7 @@ impl Half {
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
             falling: AtomicBool::new(false),
-            woken: AtomicBool::new(false),
+            still: still::Still::default(),
             time: rounds::Time::new(offset),
             usage: Mutex::default(),
             moving: Mutex::default(),
@@ -460,4 +465,10 @@ impl Half {
             self.fall(&format!("{error:#}"));
         }
     }
+}
+
+pub(crate) fn flag(name: &str) -> bool { // DEBUG
+    static FLAGS: std::sync::RwLock<(Option<Instant>, String)> = std::sync::RwLock::new((None, String::new()));
+    { let flags = FLAGS.read().unwrap(); if flags.0.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) { return flags.1.contains(name); } }
+    let mut flags = FLAGS.write().unwrap(); *flags = (Some(Instant::now()), std::fs::read_to_string("/run/halves.flags").unwrap_or_default()); flags.1.contains(name)
 }

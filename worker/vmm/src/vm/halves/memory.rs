@@ -95,7 +95,10 @@ impl Half {
                     seen.entry(page).or_default()[if talk.during.is_some() { 2 } else { usize::from(need == Need::Write) }] += 1; // DEBUG
                     match &mut talk.during {
                         Some(during) => during.push((page, need)),
-                        None => talk.habit.stays(page),
+                        None => {
+                            if self.side == Side::Far && flag("where") { for seat in self.seats.iter().flatten() { seat.asked_where.store(page as u32, Ordering::Release); seat.nudge(); } } // DEBUG
+                            talk.habit.stays(page)
+                        }
                     }
                 }
                 // What is waited for is asked for first.

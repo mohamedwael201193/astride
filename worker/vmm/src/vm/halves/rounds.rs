@@ -7,8 +7,8 @@
 //! and has home wait for them in its turn.
 //!
 //! So this vmm keeps the timers of the processors away. One that sleeps is
-//! woken when it asked to be. Those that compute tick together, in rounds, as
-//! often as it does something ([`Pace`]): the pages the ticks are known to use ([`ahead::Habit`])
+//! woken when it asked to be. Those that compute tick together, in rounds, and
+//! each as often as that does something for it ([`Pace`]): the pages the ticks are known to use ([`ahead::Habit`])
 //! are fetched first, all at once and while the processors still compute, then
 //! each is sent its tick, and right after that the pages go back before home
 //! has asked for them. A tick that comes late counts for those it stands for:
@@ -70,37 +70,53 @@ pub(super) struct Clock {
     changed: AtomicBool,
     /// It slept when it was looked at last: what comes to it wakes it.
     sleeps: AtomicBool,
+    /// Another processor woke something on it.
+    woken: AtomicBool,
 }
 
-/// When the next round is. A tick has the kernel see whether another program
-/// waits for the processor. While each goes on with what it ran before, there
-/// is none, and the next round is twice as far; once one does not, they are
-/// frequent, as each program's turn ends with one.
-#[derive(Debug)]
+/// When a processor ticks next. A tick has the kernel see whether another
+/// program waits for the processor. While it goes on with what it ran before,
+/// there is none, and the next tick is twice as far; once it does not, they
+/// are frequent, as each program's turn ends with one.
+#[derive(Debug, Clone, Copy)]
 struct Pace {
     every: Duration,
-    seldom: Duration,
+    next: Instant,
 }
 
 impl Pace {
-    fn new(seldom: Duration) -> Self {
-        Self { every: OFTEN.min(seldom), seldom }
+    fn new(now: Instant) -> Self {
+        Self { every: OFTEN, next: now + OFTEN }
     }
 
-    /// A round is over: how long until the next.
-    fn next(&mut self, changed: bool) -> Duration {
+    /// Whether it ticks in a round `now`: also a little before its time, for
+    /// what one tick needs serves all that tick with it.
+    fn is_due(&self, now: Instant) -> bool {
+        self.next <= now + self.every / 4
+    }
+
+    fn ticked(&mut self, now: Instant, changed: bool) {
         self.every = match changed {
             true => OFTEN,
-            false => self.every * 2,
-        }
-        .min(self.seldom);
-        self.every
+            false => (self.every * 2).min(if flag("slow4") { SELDOM * 8 } else if flag("slow") { SELDOM * 2 } else { SELDOM }),
+        };
+        self.next = now + self.every;
+    }
+
+    /// Something was woken on it.
+    fn woken(&mut self, now: Instant) {
+        self.next = self.next.min(now + WOKEN);
     }
 }
 
 impl Clock {
     pub fn halts(&self) -> u64 {
         self.halts.get().map_or(0, Halts::count)
+    }
+
+    /// Whether it is halted at this moment, and so not in the machine.
+    pub fn is_halted(&self) -> bool {
+        self.halts.get().is_some_and(Halts::now)
     }
 
     pub fn is_asleep(&self) -> bool {
@@ -178,7 +194,13 @@ impl Timer {
             Due::Now => {
                 if round == TICK {
                     let sregs = vcpu.get_sregs()?;
-                    let runs = sregs.cr3 ^ sregs.fs.base.rotate_left(20);
+                    // A thread of the kernel's own, which has no memory of
+                    // its own to find by fs, does its little and is gone: no
+                    // other program.
+                    let runs = match sregs.fs.base {
+                        0 => clock.runs.load(Ordering::Acquire),
+                        fs => sregs.cr3 ^ fs.rotate_left(20),
+                    };
                     let was = clock.runs.swap(runs, Ordering::AcqRel); let changed = was != runs;
                     if changed { WHY.fetch_add(1 << 40, Ordering::Relaxed); if WHY.load(Ordering::Relaxed) >> 40 < 12 { eprintln!("CHANGED {id} {was:x} {runs:x} cr3 {:x} fs {:x} rip {:x}", sregs.cr3, sregs.fs.base, vcpu.get_regs()?.rip); } } // DEBUG
                     clock.changed.store(changed, Ordering::Release);
@@ -209,6 +231,8 @@ impl Half {
         timer: &mut Timer,
     ) -> anyhow::Result<()> {
         let seat = self.seat(id)?;
+        let page = seat.asked_where.swap(0, Ordering::AcqRel); // DEBUG
+        if page != 0 && seat.here.load(Ordering::Acquire) { let r = vcpu.get_regs()?; let cpl = vcpu.get_sregs()?.cs.dpl; let lapic = vcpu.get_lapic()?; let isr: Vec<usize> = (0..256).filter(|v| lapic.regs[0x100 + v / 32 * 16 + v % 32 / 8] as u8 >> (v % 8) & 1 == 1).collect(); eprintln!("WHERE {id} page {page:x} rip {:x} cpl {cpl} isr {isr:x?}", r.rip); } // DEBUG
         let offset = self.time.offset.load(Ordering::Acquire);
         if seat.clock.offset.swap(offset, Ordering::AcqRel) != offset {
             arch::set_time_offset(vcpu, offset)?;
@@ -234,7 +258,7 @@ impl Half {
             && WAKES.contains(&vector)
             && !seat.clock.sleeps.load(Ordering::Acquire)
         {
-            self.woken.store(true, Ordering::Release);
+            seat.clock.woken.store(true, Ordering::Release);
             WHY.fetch_add(if vector == 0xfb { 1 } else { 1 << 20 }, Ordering::Relaxed); // DEBUG
         }
     }
@@ -251,24 +275,24 @@ impl Half {
     pub(super) fn keep_time(self: &Arc<Self>) -> anyhow::Result<()> {
         // SAFETY: the call takes numbers alone. A sleep of this thread ends when it should, not 50 us later.
         unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1000) };
-        let every = std::env::var("VIRTAX_HALVES_TICK_MS")
-            .ok()
-            .and_then(|every| every.parse().ok())
-            .map_or(SELDOM, Duration::from_millis);
-        let mut pace = Pace::new(every);
+        let mut paces: Vec<Option<Pace>> = vec![None; self.seats.len()];
         let mut halted = vec![0; self.seats.len()];
         let mut room = Room::new();
-        let mut round = Instant::now() + pace.every;
         while !self.is_done() {
             let now = Instant::now();
-            if self.woken.swap(false, Ordering::AcqRel) {
-                round = round.min(now + WOKEN);
-            }
-            let mut wake = round.min(now + LOOK);
-            for (seat, halted) in self.seats.iter().zip(&mut halted) {
+            let mut wake = now + LOOK;
+            let mut due = false;
+            for ((seat, halted), pace) in self.seats.iter().zip(&mut halted).zip(&mut paces) {
                 let Some(seat) = seat.as_ref().filter(|seat| seat.here.load(Ordering::Acquire)) else {
+                    *pace = None;
                     continue;
                 };
+                let pace = pace.get_or_insert_with(|| Pace::new(now));
+                if seat.clock.woken.swap(false, Ordering::AcqRel) {
+                    pace.woken(now);
+                }
+                due |= pace.next <= now;
+                wake = wake.min(pace.next);
                 let count = seat.clock.halts.get().map_or(0, Halts::count);
                 let slept = std::mem::replace(halted, count) != count;
                 let next = *lock(&seat.clock.next);
@@ -279,14 +303,20 @@ impl Half {
                     wake = wake.min(next);
                 }
             }
-            if now >= round {
-                self.round(&mut room)?;
-                let changed = self
+            if due {
+                let ticks: Vec<(&Seat, &mut Pace)> = self
                     .seats
                     .iter()
-                    .flatten()
-                    .any(|seat| seat.clock.changed.swap(false, Ordering::AcqRel));
-                round = Instant::now() + pace.next(changed);
+                    .zip(&mut paces)
+                    .filter_map(|(seat, pace)| seat.as_ref().zip(pace.as_mut()))
+                    .filter(|(_, pace)| pace.is_due(now))
+                    .collect();
+                let seats: Vec<&Seat> = ticks.iter().map(|(seat, _)| *seat).collect();
+                self.round(&seats, &mut room)?;
+                let now = Instant::now();
+                for (seat, pace) in ticks {
+                    pace.ticked(now, seat.clock.changed.swap(false, Ordering::AcqRel));
+                }
                 continue;
             }
             std::thread::sleep(wake.saturating_duration_since(Instant::now()));
@@ -294,22 +324,16 @@ impl Half {
         Ok(())
     }
 
-    /// The processors that are here tick once, those that compute, with what
-    /// the ticks use brought before and given back after.
-    fn round(self: &Arc<Self>, room: &mut Room) -> anyhow::Result<()> {
-        let here: Vec<&Seat> = self
-            .seats
-            .iter()
-            .flatten()
-            .filter(|seat| seat.here.load(Ordering::Acquire))
-            .collect();
-        if !self.any_computes(&here) {
+    /// These processors tick once, those that compute, with what the ticks use
+    /// brought before and given back after.
+    fn round(self: &Arc<Self>, here: &[&Seat], room: &mut Room) -> anyhow::Result<()> {
+        if !self.any_computes(here) {
             return Ok(());
         }
         self.counts.rounds.fetch_add(1, Ordering::Relaxed);
         let fetched = self.fetch_for_ticks()?;
         self.line.lock().during = Some(Vec::new());
-        self.tick(&here);
+        self.tick(here);
         self.give_back(&fetched, room)
     }
 
@@ -406,6 +430,8 @@ impl Half {
     /// the ticks used and what they still had to wait for.
     fn give_back(&self, fetched: &[(u64, Need)], room: &mut Room) -> anyhow::Result<()> {
         self.line.step(|talk| {
+            let many = fetched.len() + talk.during.as_ref().map_or(0, Vec::len) >= still::MANY && !flag("nostill");
+            let _held = many.then(|| self.hold_still());
             let during = talk.during.take().unwrap_or_default();
             talk.held = None;
             for (page, _) in fetched {
@@ -523,10 +549,12 @@ impl Half {
     }
 }
 
-/// How often a processor halted, as KVM counts it.
+/// How often a processor halted, and whether it is halted now, as KVM counts
+/// it.
 pub(super) struct Halts {
     counts: File,
     at: u64,
+    now: u64,
 }
 
 impl Halts {
@@ -546,28 +574,40 @@ impl Halts {
         let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
         let (named, many, described, counted) = (word(4), word(8), word(16), word(20));
         let each = 16 + named as usize;
+        let (mut at, mut now) = (None, None);
         for one in 0..many as usize {
             let mut description = vec![0; each];
             counts.read_exact_at(&mut description, u64::from(described) + (one * each) as u64)?;
             let name = description[16..].split(|byte| *byte == 0).next().unwrap_or(&[]);
-            if name == b"halt_exits" {
-                let offset = u32::from_le_bytes([description[8], description[9], description[10], description[11]]);
-                return Ok(Self {
-                    counts,
-                    at: u64::from(counted) + u64::from(offset),
-                });
+            let offset = u32::from_le_bytes([description[8], description[9], description[10], description[11]]);
+            let offset = u64::from(counted) + u64::from(offset);
+            match name {
+                b"halt_exits" => at = Some(offset),
+                b"blocking" => now = Some(offset),
+                _ => {}
             }
         }
-        anyhow::bail!("KVM does not count a processor's halts")
+        match (at, now) {
+            (Some(at), Some(now)) => Ok(Self { counts, at, now }),
+            _ => anyhow::bail!("KVM does not count a processor's halts"),
+        }
     }
 
-    fn count(&self) -> u64 {
+    fn read(&self, at: u64) -> u64 {
         use std::os::unix::fs::FileExt;
         let mut count = [0; 8];
-        match self.counts.read_exact_at(&mut count, self.at) {
+        match self.counts.read_exact_at(&mut count, at) {
             Ok(()) => u64::from_le_bytes(count),
             Err(_) => 0,
         }
+    }
+
+    fn count(&self) -> u64 {
+        self.read(self.at)
+    }
+
+    fn now(&self) -> bool {
+        self.read(self.now) != 0
     }
 }
 
@@ -589,12 +629,27 @@ mod tests {
 
     #[test]
     fn rounds_are_frequent_while_programs_take_turns_and_seldom_else() {
-        let mut pace = Pace::new(SELDOM);
-        let waits: Vec<u128> = (0..7).map(|_| pace.next(false).as_millis()).collect();
-        assert_eq!(waits, [40, 80, 160, 320, 500, 500, 500]);
-        assert_eq!(pace.next(true), OFTEN);
-        assert_eq!(pace.next(true), OFTEN);
-        assert_eq!(Pace::new(Duration::from_millis(5)).next(true).as_millis(), 5);
+        let now = Instant::now();
+        let mut pace = Pace::new(now);
+        let mut ticks = |changed| {
+            pace.ticked(now, changed);
+            (pace.next - now).as_millis()
+        };
+        assert_eq!([false; 7].map(&mut ticks), [40, 80, 160, 320, 500, 500, 500]);
+        assert_eq!([true; 2].map(ticks), [20, 20]);
+    }
+
+    #[test]
+    fn each_ticks_at_its_own_pace_and_with_the_others_when_it_is_nearly_due() {
+        let now = Instant::now();
+        let after = |ms| now + Duration::from_millis(ms);
+        let mut pace = Pace::new(now);
+        (0..6).for_each(|_| pace.ticked(now, false));
+        assert!(!pace.is_due(after(300)) && pace.is_due(after(400)));
+        pace.woken(after(300));
+        assert_eq!(pace.next, after(310));
+        pace.woken(after(305));
+        assert_eq!(pace.next, after(310), "the first time it is woken counts");
     }
 
     #[test]

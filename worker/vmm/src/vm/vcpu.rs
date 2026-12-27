@@ -417,8 +417,13 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
                 continue;
             }
             half.before_run(id, &mut vcpu);
+            half.goes_in(id);
         }
-        match vcpu.run() {
+        let ran = vcpu.run();
+        if let Some(half) = &halves {
+            half.comes_out(id);
+        }
+        match ran {
             Ok(VcpuExit::IoOut(port, data)) if halves.as_ref().is_some_and(|half| half.is_away(id)) => {
                 if let Some(half) = &halves {
                     half.said(id, port, data.first().copied().unwrap_or(0));

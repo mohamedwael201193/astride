@@ -114,7 +114,7 @@ impl Head {
         head
     }
 
-    fn decode(head: &[u8; HEAD]) -> io::Result<Self> {
+    pub fn decode(head: &[u8; HEAD]) -> io::Result<Self> {
         let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
         let long = |at: usize| u64::from(word(at)) | u64::from(word(at + 4)) << 32;
         Ok(Self {
