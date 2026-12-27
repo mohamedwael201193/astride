@@ -191,6 +191,86 @@ impl Page {
     }
 }
 
+/// Every page of the machine as one half keeps it, a byte each: a machine of
+/// 32 GiB takes 8 MiB.
+pub struct Pages {
+    each: Vec<u8>,
+    /// How many have an ask out.
+    asked: usize,
+}
+
+fn packed(page: Page) -> u8 {
+    let need = |need: Option<Need>| match need {
+        None => 0,
+        Some(Need::Read) => 1,
+        Some(Need::Write) => 2,
+    };
+    let has = match page.has {
+        Has::Nothing => 0,
+        Has::Read => 1,
+        Has::Write => 2,
+    };
+    has | need(page.asked) << 2 | need(page.again) << 4 | need(page.owes) << 6
+}
+
+fn unpacked(byte: u8) -> Page {
+    let need = |at: u8| match byte >> at & 3 {
+        0 => None,
+        1 => Some(Need::Read),
+        _ => Some(Need::Write),
+    };
+    Page {
+        has: match byte & 3 {
+            0 => Has::Nothing,
+            1 => Has::Read,
+            _ => Has::Write,
+        },
+        asked: need(2),
+        again: need(4),
+        owes: need(6),
+    }
+}
+
+impl Pages {
+    pub fn new(many: u64, each: Page) -> Self {
+        Self {
+            each: vec![packed(each); usize::try_from(many).unwrap_or(0)],
+            asked: 0,
+        }
+    }
+
+    /// The page as it is kept; none past the machine's memory, which only the
+    /// other half can name.
+    pub fn get(&self, page: u64) -> Result<Page, Broken> {
+        usize::try_from(page)
+            .ok()
+            .and_then(|at| self.each.get(at))
+            .map(|byte| unpacked(*byte))
+            .ok_or(Broken("no page of the machine's"))
+    }
+
+    /// Has `step`, one of the rules above, change how the page is kept.
+    pub fn change<R>(&mut self, page: u64, step: impl FnOnce(&mut Page) -> R) -> Result<R, Broken> {
+        let mut kept = self.get(page)?;
+        let before = kept.asked.is_some();
+        let done = step(&mut kept);
+        match (before, kept.asked.is_some()) {
+            (false, true) => self.asked += 1,
+            (true, false) => self.asked -= 1,
+            _ => {}
+        }
+        if let Some(byte) = usize::try_from(page).ok().and_then(|at| self.each.get_mut(at)) {
+            *byte = packed(kept);
+        }
+        Ok(done)
+    }
+
+    /// How many pages were asked for and have no answer yet.
+    pub fn asked(&self) -> usize {
+        self.asked
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{HashMap, HashSet, VecDeque};
@@ -348,6 +428,28 @@ mod tests {
             assert_eq!(reach.len(), worlds.len(), "{side} may wait for ever");
         }
         println!("{} states, every one gone through", worlds.len());
+    }
+
+    #[test]
+    fn a_page_kept_in_a_byte_is_the_same_page() {
+        let needs = [None, Some(Need::Read), Some(Need::Write)];
+        let mut pages = Pages::new(4, Page::home());
+        let mut seen = HashSet::new();
+        for has in [Has::Nothing, Has::Read, Has::Write] {
+            for asked in needs {
+                for again in needs {
+                    for owes in needs {
+                        let page = Page { has, asked, again, owes };
+                        pages.change(2, |kept| *kept = page).expect("a page");
+                        assert_eq!(pages.get(2).expect("a page"), page);
+                        assert_eq!(pages.asked(), usize::from(asked.is_some()));
+                        assert!(seen.insert(packed(page)));
+                    }
+                }
+            }
+        }
+        assert_eq!(pages.get(1).expect("a page"), Page::home());
+        assert!(pages.get(4).is_err() && pages.change(u64::MAX, |_| ()).is_err());
     }
 
     /// The fault this was written for: home gives a page up while an ask of

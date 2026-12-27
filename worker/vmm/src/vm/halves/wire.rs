@@ -30,9 +30,25 @@ pub enum Kind {
     Gone,
     Alone,
     Beat,
+    Back,
 }
 
 impl Kind {
+    /// Whether it is about one page of the machine's.
+    pub fn is_of_a_page(self) -> bool {
+        matches!(
+            self,
+            Self::Want
+                | Self::Give
+                | Self::Gone
+                | Self::Back
+                | Self::Twin
+                | Self::Untwin
+                | Self::Changed
+                | Self::Alone
+        )
+    }
+
     fn of(code: u32) -> Option<Self> {
         Some(match code {
             1 => Self::Hello,
@@ -55,6 +71,7 @@ impl Kind {
             18 => Self::Gone,
             19 => Self::Alone,
             20 => Self::Beat,
+            21 => Self::Back,
             _ => return None,
         })
     }
@@ -121,6 +138,13 @@ pub fn send(to: &mut TcpStream, mut head: Head, body: &[u8]) -> io::Result<()> {
     to.write_all(&body[sent - HEAD..])
 }
 
+/// Composes a message, to be sent with others.
+pub fn put(to: &mut Vec<u8>, mut head: Head, body: &[u8]) {
+    head.bytes = u32::try_from(body.len()).unwrap_or(u32::MAX);
+    to.extend_from_slice(&head.encode());
+    to.extend_from_slice(body);
+}
+
 pub fn receive(from: &mut impl Read) -> io::Result<Head> {
     let mut head = [0; HEAD];
     from.read_exact(&mut head)?;
@@ -148,7 +172,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=20 {
+        for code in 1..=21 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,
@@ -159,6 +183,6 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(21).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(22).is_none());
     }
 }
