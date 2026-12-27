@@ -20,23 +20,33 @@ impl Half {
         let mut room = Room::new();
         let mut left = Left::default();
         let mut step = None;
+        let mut held = None;
         loop {
             if from.buffer().len() < wire::HEAD {
                 if let Some(talk) = step.take() {
                     self.line.end(talk)?;
                 }
+                held = None;
                 if from.buffer().is_empty() && !self.wait_to_hear(&quick, &mut left, &mut room)? {
                     return Ok(());
                 }
             }
             let head = wire::receive(&mut from)?;
             if head.kind.is_of_a_page() {
-                let talk = step.get_or_insert_with(|| self.line.lock());
+                let talk = step.get_or_insert_with(|| {
+                    let talk = self.line.lock();
+                    // What came with it is taken in the same step.
+                    if gives_up(&head, from.buffer()) >= still::MANY && !flag("nostill") {
+                        held = Some(self.hold_still());
+                    }
+                    talk
+                });
                 self.hear_of_page(talk, &head, &mut from, &mut left, &mut room)?;
             } else {
                 if let Some(talk) = step.take() {
                     self.line.end(talk)?;
                 }
+                held = None;
                 if !self.hear_of_the_rest(&head, &mut from)? {
                     return Ok(());
                 }
@@ -120,6 +130,24 @@ impl Half {
         }
         Ok(true)
     }
+}
+
+/// How many pages this half gives up for this message and those that came with
+/// it, `rest`.
+fn gives_up(first: &Head, mut rest: &[u8]) -> usize {
+    let gives = |kind: Kind| usize::from(matches!(kind, Kind::Want | Kind::Old));
+    let mut many = gives(first.kind);
+    let mut body = first.bytes as usize;
+    while let Some((head, after)) = rest.get(body..).and_then(<[u8]>::split_first_chunk) {
+        let Ok(head) = Head::decode(head) else { break };
+        if !head.kind.is_of_a_page() {
+            break;
+        }
+        many += gives(head.kind);
+        body = head.bytes as usize;
+        rest = after;
+    }
+    many
 }
 
 pub(super) fn readable(stream: &TcpStream, within: Duration) -> std::io::Result<bool> {
