@@ -1,3 +1,4 @@
+#include <linux/ktime.h>
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -130,8 +131,16 @@ long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants)
 {
 	u64 taken[64];
 	u32 at = 0;
+	u64 until;
 	long left;
 
+	/* Asks come in quick succession: it looks for the next a moment before it sleeps. */
+	until = ktime_get_ns() + 200 * NSEC_PER_USEC;
+	while (!READ_ONCE(apart->count) && !READ_ONCE(apart->ended) && ktime_get_ns() < until) {
+		if (need_resched() || signal_pending(current))
+			break;
+		cpu_relax();
+	}
 	left = wait_event_interruptible_timeout(apart->wants, READ_ONCE(apart->count) || READ_ONCE(apart->ended),
 						msecs_to_jiffies(wants->wait_ms));
 	if (left < 0)
