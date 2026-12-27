@@ -190,6 +190,22 @@ impl Memory {
         })
     }
 
+    /// How the page is held (bit 0 here, 1 alone, 2 asked for, 3 not yet used
+    /// since it came) and what this half's copy of it holds, changing
+    /// nothing: for a log.
+    pub fn look(&self, page: u64, into: &mut PageBuffer) -> io::Result<u32> {
+        into.0.fill(0);
+        let mut argument = abi::Passed {
+            page,
+            buffer: into.0.as_mut_ptr().addr() as u64,
+            how: abi::THERE,
+            ..Default::default()
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and the buffer is a whole page.
+        unsafe { abi::lend(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(argument.answer & 15)
+    }
+
     /// Takes in a page that the other half lent, and wakes what waits for it.
     pub fn come(&self, page: u64, how: Holds, came: &Came<'_>) -> io::Result<()> {
         let mut argument = abi::Passed {

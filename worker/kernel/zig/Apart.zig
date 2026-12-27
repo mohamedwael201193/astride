@@ -139,6 +139,18 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
     const bucket = Region.bucketOf(index);
     kernel.lock.holdBucket(region.table, bucket);
     defer kernel.lock.releaseBucket(region.table, bucket);
+    if (how == @intFromEnum(State.there)) {
+        // Only looked at: 4 and up says how it is held, asked for and fresh.
+        const chain = @atomicLoad(*Chain, &region.chain, .acquire);
+        if (chain.below(index, chain.depth) catch null) |which| {
+            if (which != kernel.page.zero()) {
+                kernel.page.get(which);
+                page_out.* = which;
+            }
+        }
+        return 16 | @as(c_int, @intFromBool(has(apart.here, page))) | @as(c_int, @intFromBool(has(apart.sole, page))) << 1 |
+            @as(c_int, @intFromBool(has(apart.asked, page))) << 2 | @as(c_int, @intFromBool(has(apart.fresh, page))) << 3;
+    }
     if (!has(apart.here, page)) return 1;
     if (patient and has(apart.fresh, page)) return 2;
     const chain = @atomicLoad(*Chain, &region.chain, .acquire);
