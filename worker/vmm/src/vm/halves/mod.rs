@@ -61,6 +61,9 @@ enum Ask {
 #[derive(Default)]
 struct Turn {
     ask: Option<Ask>,
+    /// The processor is on its way here: from its state's coming until it is
+    /// set.
+    arriving: bool,
     /// The interrupts passed on to a processor that is on its way here: sent
     /// to it once it has arrived.
     held: Vec<u8>,
@@ -468,6 +471,13 @@ impl Half {
             // only to read, with this half asking for it too: from now on
             // both may write it, and what waits for it here goes on.
             if self.memory.lend(page, Holds::Shared, false, buffer)? == Lent::NotHere {
+                out.tell(
+                    Head {
+                        at: page,
+                        ..Head::new(Kind::Gone)
+                    },
+                    &[],
+                )?;
                 return Ok(Lending::Done);
             }
             if let Some((table, entries)) = out.twins.twin(page) {
@@ -501,10 +511,16 @@ impl Half {
             Lent::Fresh => {
                 return Ok(Lending::Fresh);
             }
-            // It was asked for twice, and went with the first.
+            // It was asked for twice, by a fault and by the gathering, and went
+            // with the first: said, so that the other half sees that it has it.
             Lent::NotHere => {
-                tracing::warn!(page, ?how, side = ?self.side, "a page asked for is not here");
-                eprintln!("{:?}: page {page:x} asked for as {how:?} is not here", self.side);
+                out.tell(
+                    Head {
+                        at: page,
+                        ..Head::new(Kind::Gone)
+                    },
+                    &[],
+                )?;
                 return Ok(Lending::Done);
             }
         };
@@ -630,6 +646,19 @@ impl Half {
                     }
                 }
                 Kind::Where => self.say_where(head.at),
+                Kind::Gone => {
+                    let mut out = lock(&self.out);
+                    out.asked.remove(&head.at);
+                    out.since.remove(&head.at);
+                    drop(out);
+                    // A page that is on neither side is lost, and the machine
+                    // with it: never gone on from.
+                    anyhow::ensure!(
+                        self.memory.look(head.at, &mut buffer)? & 1 == 1,
+                        "page {:#x} of the machine is on neither side",
+                        head.at
+                    );
+                }
                 Kind::Twin => {
                     anyhow::ensure!(head.bytes as usize == wire::PAGE, "a table of {} bytes", head.bytes);
                     std::io::Read::read_exact(&mut from, &mut came.0)?;
@@ -700,7 +729,10 @@ impl Half {
                     let state = wire::body(&mut from, &head)?;
                     let state = saved::Processor::decode(state.as_slice())?;
                     let seat = self.seat(head.cpu as usize)?;
-                    lock(&seat.turn).ask = Some(Ask::Arrive(Box::new(state)));
+                    let mut turn = lock(&seat.turn);
+                    turn.ask = Some(Ask::Arrive(Box::new(state)));
+                    turn.arriving = true;
+                    drop(turn);
                     nudge(seat);
                 }
                 Kind::Arrived => {
@@ -743,7 +775,7 @@ impl Half {
     fn interrupt(&self, cpu: usize, vector: u8) -> anyhow::Result<()> {
         let seat = self.seat(cpu)?;
         let mut turn = lock(&seat.turn);
-        if !seat.here.load(Ordering::Acquire) && matches!(turn.ask, Some(Ask::Arrive(_))) {
+        if turn.arriving {
             turn.held.push(vector);
             return Ok(());
         }
@@ -842,20 +874,24 @@ impl Half {
                 );
             }
         }
-        let mut turn = lock(&seat.turn);
-        match turn.ask.take() {
+        // The lock is let go before anything is done: KVM writes into the
+        // machine's memory for some of it, and a page that has to come needs
+        // the thread that hears the other half, which takes this lock.
+        let ask = lock(&seat.turn).ask.take();
+        match ask {
             None => {}
             Some(Ask::Leave) => match arch::leave_processor(vcpu, &self.host) {
-                Ok(None) => turn.ask = Some(Ask::Leave),
+                Ok(None) => {
+                    lock(&seat.turn).ask.get_or_insert(Ask::Leave);
+                }
                 Ok(Some(mut state)) => {
                     if self.side == Side::Far {
                         arch::let_timer(&mut state);
                     }
-                    seat.here.store(false, Ordering::Release);
-                    drop(turn);
                     if let Err(error) = standin::stand_in(vcpu, id) {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
+                    seat.here.store(false, Ordering::Release);
                     self.say(
                         Head {
                             cpu: id as u32,
@@ -865,17 +901,15 @@ impl Half {
                     );
                     seat.changed.notify_all();
                 }
-                Err(error) => {
-                    drop(turn);
-                    self.fall(&format!("processor {id} cannot be read: {error:#}"));
-                }
+                Err(error) => self.fall(&format!("processor {id} cannot be read: {error:#}")),
             },
             Some(Ask::Arrive(state)) => {
                 if let Err(error) = arch::arrive_processor(vcpu, &state) {
-                    drop(turn);
                     return self.fall(&format!("processor {id} cannot be set: {error:#}"));
                 }
                 seat.here.store(true, Ordering::Release);
+                let mut turn = lock(&seat.turn);
+                turn.arriving = false;
                 let held = std::mem::take(&mut turn.held);
                 drop(turn);
                 for vector in held {
@@ -907,7 +941,7 @@ impl Half {
             standin::VECTOR => {
                 self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
                 let mut turn = lock(&seat.turn);
-                if matches!(turn.ask, Some(Ask::Arrive(_))) {
+                if turn.arriving {
                     turn.held.push(value);
                     return;
                 }
@@ -931,11 +965,11 @@ impl Half {
                 anyhow::bail!("{why}");
             }
             if Instant::now() > until {
-                let mut turn = lock(&seat.turn);
-                if matches!(turn.ask, Some(Ask::Leave)) {
-                    turn.ask = None;
-                    anyhow::bail!("processor {cpu} was never between two instructions it could leave at");
-                }
+                let asked = lock(&seat.turn).ask.take();
+                anyhow::ensure!(
+                    asked.is_none(),
+                    "processor {cpu} was never between two instructions it could leave at"
+                );
             }
             nudge(seat);
             std::thread::sleep(NUDGE);

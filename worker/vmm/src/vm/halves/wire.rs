@@ -27,6 +27,7 @@ pub enum Kind {
     Untwin,
     Changed,
     Where,
+    Gone,
 }
 
 impl Kind {
@@ -49,6 +50,7 @@ impl Kind {
             15 => Self::Untwin,
             16 => Self::Changed,
             17 => Self::Where,
+            18 => Self::Gone,
             _ => return None,
         })
     }
@@ -142,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=17 {
+        for code in 1..=18 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,
@@ -153,6 +155,6 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(18).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(19).is_none());
     }
 }
