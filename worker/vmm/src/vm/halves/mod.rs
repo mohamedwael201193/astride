@@ -37,6 +37,10 @@ const LEFT_FOR: Duration = Duration::from_millis(1);
 /// processor writes under a lock is several words, and a reader on the other
 /// side that waits for the last of them would else take the page at the first.
 const KEPT_FOR: Duration = Duration::from_micros(150);
+/// How long the thread that hears the other half looks for more after a
+/// message before it sleeps: pages come in quick succession, and each wait of
+/// a processor is a few of these threads' waking up.
+const AWAKE_FOR: Duration = Duration::from_micros(200);
 /// How often a processor asked to leave is interrupted until it can.
 const NUDGE: Duration = Duration::from_micros(200);
 /// How long an order of one processor may take.
@@ -70,6 +74,9 @@ struct Seat {
     kicked: AtomicBool,
     asked_where: AtomicBool,
     thread: AtomicU64,
+    /// When this processor's timer is looked at next: on the far side.
+    look: Mutex<Option<Instant>>,
+    look_now: AtomicBool,
     answer: Mutex<Option<Vec<u8>>>,
     answered: Condvar,
 }
@@ -79,6 +86,7 @@ struct Out {
     stream: Option<TcpStream>,
     /// The pages asked of the other half and not yet come, with how.
     asked: HashMap<u64, Holds>,
+    since: HashMap<u64, Instant>,
     /// The pages that came to be written, with until when each is kept.
     kept: HashMap<u64, Instant>,
     keep_for: Duration,
@@ -157,6 +165,12 @@ pub struct Counts {
     pub interrupts: AtomicU64,
     pub accesses: AtomicU64,
     pub twins: AtomicU64,
+    /// How long the pages that came took to come, in all, in microseconds,
+    /// and those lent waited here before they were.
+    pub came_us: AtomicU64,
+    pub came: AtomicU64,
+    pub left_us: AtomicU64,
+    pub left: AtomicU64,
 }
 
 pub struct Half {
@@ -225,6 +239,8 @@ impl Half {
                         kicked: AtomicBool::new(false),
                         asked_where: AtomicBool::new(false),
                         thread: AtomicU64::new(0),
+                        look: Mutex::new(None),
+                        look_now: AtomicBool::new(false),
                         answer: Mutex::new(None),
                         answered: Condvar::new(),
                     })
@@ -234,6 +250,7 @@ impl Half {
                 stream: Some(stream),
                 asked: HashMap::new(),
                 kept: HashMap::new(),
+                since: HashMap::new(),
                 keep_for: std::env::var("VIRTAX_HALVES_KEEP_US")
                     .ok()
                     .and_then(|kept| kept.parse().ok())
@@ -374,6 +391,15 @@ impl Half {
                     .take(24)
                     .map(|(page, (reads, writes))| format!("{page:x}:{reads}r{writes}w"))
                     .collect();
+                let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed);
+                let (came, came_us) = (take(&self.counts.came), take(&self.counts.came_us));
+                let (left, left_us) = (take(&self.counts.left), take(&self.counts.left_us));
+                eprintln!(
+                    "{:?} came {came} pages, {} us each; {left} of the other's left, {} us each",
+                    self.side,
+                    came_us / came.max(1),
+                    left_us / left.max(1)
+                );
                 eprintln!("{:?} asked {total} of {} pages in 2 s: {}", self.side, all.len(), top.join(" "));
                 told = Instant::now();
             }
@@ -404,6 +430,7 @@ impl Half {
         }
         self.counts.asked.fetch_add(1, Ordering::Relaxed);
         out.asked.insert(page, how);
+        out.since.insert(page, Instant::now());
         out.note(page, || format!("asks {how:?}"));
         let head = Head {
             how: how.code(),
@@ -526,6 +553,9 @@ impl Half {
                         Lending::Fresh => at += 1,
                         Lending::Done => {
                             left.swap_remove(at);
+                            let waited = LEFT_FOR.saturating_sub(until.saturating_duration_since(Instant::now()));
+                            self.counts.left_us.fetch_add(waited.as_micros() as u64, Ordering::Relaxed);
+                            self.counts.left.fetch_add(1, Ordering::Relaxed);
                         }
                         Lending::Later => {
                             left.swap_remove(at);
@@ -535,6 +565,12 @@ impl Half {
                 }
                 if !left.is_empty() && from.buffer().is_empty() && !readable(&quick, Duration::from_micros(25))? {
                     continue;
+                }
+            }
+            if from.buffer().is_empty() {
+                let until = Instant::now() + AWAKE_FOR;
+                while !readable(&quick, Duration::ZERO)? && Instant::now() < until {
+                    std::hint::spin_loop();
                 }
             }
             let head = wire::receive(&mut from)?;
@@ -566,7 +602,15 @@ impl Half {
                         }
                         None => 0,
                     };
-                    lock(&self.out).asked.remove(&head.at);
+                    {
+                        let mut out = lock(&self.out);
+                        out.asked.remove(&head.at);
+                        if let Some(since) = out.since.remove(&head.at) {
+                            let took = since.elapsed().as_micros() as u64;
+                            self.counts.came_us.fetch_add(took, Ordering::Relaxed);
+                            self.counts.came.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
                     self.memory
                         .come(head.at, how, &what)
                         .with_context(|| format!("page {:#x} cannot be laid", head.at))?;
@@ -710,6 +754,42 @@ impl Half {
         Ok(())
     }
 
+    /// On the far side, a thread of its own: has each processor that is here
+    /// look at its timer when it said it would.
+    fn look_at_timers(&self) {
+        while !self.is_over() && self.fallen().is_none() {
+            let now = Instant::now();
+            let mut next = now + Duration::from_millis(5);
+            for seat in self.seats.iter().flatten() {
+                if !seat.here.load(Ordering::Acquire) {
+                    continue;
+                }
+                let mut look = lock(&seat.look);
+                match *look {
+                    Some(at) if at > now => next = next.min(at),
+                    _ => {
+                        *look = Some(now + Duration::from_millis(5));
+                        drop(look);
+                        seat.look_now.store(true, Ordering::Release);
+                        nudge(seat);
+                    }
+                }
+            }
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    fn time_to_look(&self, id: usize) -> bool {
+        self.seat(id)
+            .is_ok_and(|seat| seat.look_now.swap(false, Ordering::AcqRel))
+    }
+
+    fn look_again(&self, id: usize, after: Duration) {
+        if let Ok(seat) = self.seat(id) {
+            *lock(&seat.look) = Some(Instant::now() + after);
+        }
+    }
+
     /// The thread of processor `id` runs here: what interrupts it.
     pub fn sits(&self, id: usize) {
         if let Ok(seat) = self.seat(id) {
@@ -767,7 +847,10 @@ impl Half {
             None => {}
             Some(Ask::Leave) => match arch::leave_processor(vcpu, &self.host) {
                 Ok(None) => turn.ask = Some(Ask::Leave),
-                Ok(Some(state)) => {
+                Ok(Some(mut state)) => {
+                    if self.side == Side::Far {
+                        arch::let_timer(&mut state);
+                    }
                     seat.here.store(false, Ordering::Release);
                     drop(turn);
                     if let Err(error) = standin::stand_in(vcpu, id) {

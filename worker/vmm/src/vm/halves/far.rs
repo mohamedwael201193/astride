@@ -27,85 +27,133 @@ const PINS: u64 = 24;
 /// is the one it goes by.
 const ASKS_OF_TIME: u32 = 400;
 
-/// The MSR a processor sets its timer by, to the count of time it goes off at.
-const DEADLINE: u32 = 0x6e0;
-/// A timer set for sooner than this is the kernel's tick, or a wait as short.
-const TICK_MOST: Duration = Duration::from_millis(5);
+/// How long the timer of a processor that computes is put off at most, unless
+/// told otherwise. Each tick of a machine's kernel reads and writes what its
+/// processors have in common, the time above all, which home writes at each
+/// tick of its own: every tick here fetches those pages, and has home fetch
+/// them back. A tick that comes late counts for those it stands for (Linux
+/// reckons by the time, not by the ticks), as on any machine whose processor
+/// was taken away for a while.
+const TICK: Duration = Duration::from_millis(20);
+/// How often a timer is looked at: one the machine set since for sooner is
+/// late by this much at most when the processor halts.
+const LOOK: Duration = Duration::from_millis(5);
 
-/// How long a processor's tick is put off while it computes. Each tick of a
-/// machine's kernel reads what its processors have in common, the time above
-/// all, which home writes at every tick of its own: every tick here fetches
-/// those pages, and has home fetch them back. A tick that comes late counts
-/// for those it stands for (Linux reckons by the time, not by the ticks), as
-/// it does on any machine whose processor was taken away for a while.
-#[derive(Debug, Clone, Copy)]
-struct Tick {
-    every: u64,
-    most: u64,
+/// The timer of one processor here, kept by this vmm. KVM lets a machine set
+/// its timer without this vmm hearing of it, so the timer is left to KVM but
+/// kept from interrupting (its entry in the local APIC is masked): from time
+/// to time the processor is stopped for a moment, what it set is read, and the
+/// interrupt is sent once it is due.
+struct Timer {
+    halts: Halts,
+    halted: u64,
+    /// When the last one was sent.
+    sent: std::time::Instant,
+    most: Duration,
+    per_ms: u64,
 }
 
-impl Tick {
-    fn new(khz: u32, every: Duration) -> Self {
-        let count = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(0) * u64::from(khz) / 1000;
-        Self {
-            every: count(every),
-            most: count(TICK_MOST),
+/// What a look at a timer found.
+#[derive(Debug, PartialEq, Eq)]
+enum Due {
+    Now,
+    Later(Duration),
+}
+
+/// Whether a timer set to go off at `at` is sent at `now`, on a processor that
+/// halted since the last look or not, `since` the last one was sent.
+fn due(at: u64, now: u64, halted: bool, since: Duration, most: Duration, per_ms: u64) -> Due {
+    if at == 0 {
+        return Due::Later(LOOK);
+    }
+    match at.checked_sub(now) {
+        None | Some(0) if halted || since >= most => Due::Now,
+        None | Some(0) => Due::Later((most - since).min(LOOK)),
+        Some(ahead) => {
+            let ahead = Duration::from_micros(ahead.saturating_mul(1000) / per_ms.max(1));
+            Due::Later(ahead.clamp(Duration::from_micros(50), LOOK))
         }
     }
+}
 
-    /// When a timer the machine sets to `asked` at `now` goes off: later, when
-    /// the processor has computed since it last set one, and not slept.
-    fn set(&self, asked: u64, now: u64, computed: bool) -> u64 {
-        match asked.checked_sub(now) {
-            Some(ahead) if computed && asked != 0 && ahead < self.most && ahead < self.every => {
-                now + self.every
+impl Timer {
+    fn new(vcpu: &VcpuFd, most: Duration) -> anyhow::Result<Self> {
+        Ok(Self {
+            halts: Halts::of(vcpu)?,
+            halted: 0,
+            sent: std::time::Instant::now(),
+            most,
+            per_ms: u64::from(vcpu.get_tsc_khz()?),
+        })
+    }
+
+    /// Looks at the timer, on the processor's own thread, and sends its
+    /// interrupt when it is due: when to look again.
+    fn look(&mut self, id: usize, vcpu: &VcpuFd, half: &Half, offset: u64) -> anyhow::Result<Duration> {
+        let halted = self.halts.count();
+        let slept = halted != self.halted;
+        self.halted = halted;
+        let vector = arch::hush_timer(vcpu)?;
+        let now = arch::time_here().wrapping_add(offset);
+        let at = arch::deadline(vcpu)?;
+        match due(at, now, slept, self.sent.elapsed(), self.most, self.per_ms) {
+            Due::Later(after) => Ok(after),
+            Due::Now => {
+                arch::set_deadline(vcpu, 0)?;
+                self.sent = std::time::Instant::now();
+                half.vm.signal_msi(super::message(vector, id))?;
+                Ok(LOOK)
             }
-            _ => asked,
         }
     }
 }
 
-/// Has every setting of a timer end in this vmm.
-fn hear_timers(vm: &VmFd) -> anyhow::Result<()> {
-    use kvm_bindings::{
-        KVM_CAP_X86_USER_SPACE_MSR, KVM_MSR_EXIT_REASON_FILTER, KVM_MSR_FILTER_WRITE,
-        kvm_msr_filter,
-    };
-    const SET_FILTER: libc::c_ulong = 0x4188_aec6;
-    let mut told = kvm_enable_cap {
-        cap: KVM_CAP_X86_USER_SPACE_MSR,
-        ..Default::default()
-    };
-    told.args[0] = u64::from(KVM_MSR_EXIT_REASON_FILTER);
-    vm.enable_cap(&told)?;
-    let mut none = 0u8;
-    let mut filter = kvm_msr_filter::default();
-    filter.ranges[0].flags = KVM_MSR_FILTER_WRITE;
-    filter.ranges[0].base = DEADLINE;
-    filter.ranges[0].nmsrs = 1;
-    filter.ranges[0].bitmap = &raw mut none;
-    const { assert!(size_of::<kvm_msr_filter>() == 0x188) };
-    // SAFETY: KVM reads the filter and the one byte its range names, both living through the call.
-    let set = unsafe {
-        libc::ioctl(
-            std::os::fd::AsRawFd::as_raw_fd(vm),
-            SET_FILTER,
-            &raw const filter,
-        )
-    };
-    anyhow::ensure!(set == 0, "KVM does not say when timers are set: {}", std::io::Error::last_os_error());
-    Ok(())
+/// How often a processor halted, as KVM counts it.
+struct Halts {
+    counts: std::fs::File,
+    at: u64,
 }
 
-/// How long this thread has had a processor of this host.
-fn had() -> Duration {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: the clock is always there, and the time is written into a timespec of this frame.
-    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut time) };
-    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+impl Halts {
+    fn of(vcpu: &VcpuFd) -> anyhow::Result<Self> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::fs::FileExt;
+        const GET_STATS: libc::c_ulong = 0xaece;
+        // SAFETY: the order takes no argument and answers with a new descriptor.
+        let fd = unsafe { libc::ioctl(vcpu.as_raw_fd(), GET_STATS, 0) };
+        anyhow::ensure!(fd >= 0, "KVM gives no counts: {}", std::io::Error::last_os_error());
+        // SAFETY: the descriptor is new and nothing else owns it.
+        let counts = unsafe { std::fs::File::from_raw_fd(fd) };
+        // The head: flags, length of a name, how many, and where the names,
+        // their descriptions and the counts are (struct kvm_stats_header).
+        let mut head = [0; 24];
+        counts.read_exact_at(&mut head, 0)?;
+        let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+        let (named, many, described, counted) = (word(4), word(8), word(16), word(20));
+        let each = 16 + named as usize;
+        for one in 0..many as usize {
+            let mut description = vec![0; each];
+            counts.read_exact_at(&mut description, u64::from(described) + (one * each) as u64)?;
+            let name = description[16..].split(|byte| *byte == 0).next().unwrap_or(&[]);
+            if name == b"halt_exits" {
+                let offset = u32::from_le_bytes([description[8], description[9], description[10], description[11]]);
+                return Ok(Self {
+                    counts,
+                    at: u64::from(counted) + u64::from(offset),
+                });
+            }
+        }
+        anyhow::bail!("KVM does not count a processor's halts")
+    }
+
+    fn count(&self) -> u64 {
+        use std::os::unix::fs::FileExt;
+        let mut count = [0; 8];
+        match self.counts.read_exact_at(&mut count, self.at) {
+            Ok(()) => u64::from_le_bytes(count),
+            Err(_) => 0,
+        }
+    }
 }
 
 /// The memory of this half, made in the host module and taken out again.
@@ -288,14 +336,10 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
             .context("a processor past the machine's most")? = true;
         vcpus.push((*id as usize, vcpu));
     }
-    let tick = match std::env::var("VIRTAX_HALVES_TICK_MS").map(|every| every.parse::<u64>()) {
-        Ok(Ok(0)) => None,
-        Ok(Ok(every)) => Some(Duration::from_millis(every)),
-        _ => Some(Duration::from_millis(10)),
-    };
-    if tick.is_some() {
-        hear_timers(&vm)?;
-    }
+    let tick = std::env::var("VIRTAX_HALVES_TICK_MS")
+        .ok()
+        .and_then(|most| most.parse().ok())
+        .map_or(TICK, Duration::from_millis);
     let (offset, way) = time(stream)?;
     for (_, vcpu) in &vcpus {
         arch::set_time_offset(vcpu, offset)?;
@@ -321,17 +365,18 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
     let mut threads = Vec::new();
     for (id, vcpu) in vcpus {
         let half = half.clone();
-        let tick = match tick {
-            Some(every) => Some(Tick::new(vcpu.get_tsc_khz()?, every)),
-            None => None,
-        };
+        let timer = Timer::new(&vcpu, tick)?;
         threads.push(
             std::thread::Builder::new()
                 .name(format!("virtax-cpu-{id}"))
-                .spawn(move || run(id, vcpu, &half, tick, offset))?,
+                .spawn(move || run(id, vcpu, &half, timer, offset))?,
         );
     }
     half.start(stream.try_clone()?)?;
+    let looks = half.clone();
+    std::thread::Builder::new()
+        .name("virtax-timers".into())
+        .spawn(move || looks.look_at_timers())?;
     while !half.is_over() && half.fallen().is_none() {
         let _ = falls.recv_timeout(Duration::from_millis(50));
     }
@@ -356,35 +401,22 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
     }
 }
 
-fn run(id: usize, mut vcpu: VcpuFd, half: &Half, tick: Option<Tick>, offset: u64) {
-    let mut last = (std::time::Instant::now(), had());
+fn run(id: usize, mut vcpu: VcpuFd, half: &Half, mut timer: Timer, offset: u64) {
     crate::vm::vcpu::sit(&mut vcpu);
     half.sits(id);
     while !half.is_over() && half.fallen().is_none() {
         half.before_run(id, &vcpu);
         let away = half.is_away(id);
+        if !away
+            && half.time_to_look(id)
+            && let Some(looked) = timer
+                .look(id, &vcpu, half, offset)
+                .inspect_err(|error| half.stops(&format!("the timer of processor {id}: {error:#}")))
+                .ok()
+        {
+            half.look_again(id, looked);
+        }
         let why = match vcpu.run() {
-            Ok(VcpuExit::X86Wrmsr(set)) if set.index == DEADLINE => {
-                *set.error = 0;
-                let asked = set.data;
-                let now = (std::time::Instant::now(), had());
-                let (passed, computed) = (now.0 - last.0, now.1 - last.1);
-                last = now;
-                let at = match tick {
-                    Some(tick) => tick.set(
-                        asked,
-                        arch::time_here().wrapping_add(offset),
-                        // The rest it waited for pages, or it slept: a
-                        // processor that sleeps from tick to tick runs less.
-                        computed * 10 > passed * 3,
-                    ),
-                    None => asked,
-                };
-                match arch::set_deadline(&vcpu, at) {
-                    Ok(()) => continue,
-                    Err(error) => format!("{error:#}"),
-                }
-            }
             Ok(VcpuExit::IoOut(port, data)) if away => {
                 half.said(id, port, data.first().copied().unwrap_or(0));
                 continue;
@@ -430,14 +462,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_tick_of_a_processor_that_computes_is_put_off() {
-        let tick = Tick::new(1_000_000, Duration::from_millis(10));
-        let now = 5_000_000_000;
-        let after = |ms: u64| now + ms * 1_000_000;
-        assert_eq!(tick.set(after(1), now, true), after(10));
-        assert_eq!(tick.set(after(1), now, false), after(1), "it slept meanwhile");
-        assert_eq!(tick.set(after(7), now, true), after(7), "no tick");
-        assert_eq!(tick.set(0, now, true), 0, "the timer is stopped");
-        assert_eq!(tick.set(now - 5, now, true), now - 5, "it is due already");
+    fn only_the_timer_of_a_processor_that_computes_is_put_off() {
+        let (now, ms) = (5_000_000_000, 1_000_000);
+        let most = Duration::from_millis(20);
+        let due = |at, halted, since| due(at, now, halted, Duration::from_millis(since), most, ms);
+        assert_eq!(due(now - 1, true, 0), Due::Now, "it slept: it is woken when it asked");
+        assert_eq!(due(now - 1, false, 19), Due::Later(Duration::from_millis(1)));
+        assert_eq!(due(now - 1, false, 20), Due::Now);
+        assert_eq!(due(now + 2 * ms, true, 0), Due::Later(Duration::from_millis(2)));
+        assert_eq!(due(now + 900 * ms, true, 0), Due::Later(LOOK), "it may set it again meanwhile");
+        assert_eq!(due(0, true, 90), Due::Later(LOOK), "the timer is stopped");
     }
 }

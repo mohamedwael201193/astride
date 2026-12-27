@@ -410,6 +410,43 @@ pub fn set_deadline(vcpu: &VcpuFd, at: u64) -> anyhow::Result<()> {
     set_msr(vcpu, TSC_DEADLINE, at)
 }
 
+/// When a processor's timer goes off, by its own count of time; 0 for never.
+pub fn deadline(vcpu: &VcpuFd) -> anyhow::Result<u64> {
+    Ok(read_msrs(vcpu, &[TSC_DEADLINE])?
+        .first()
+        .map_or(0, |msr| msr.data))
+}
+
+/// Keeps a processor's timer from interrupting it, however the machine set
+/// that last: the vector it would interrupt with.
+pub fn hush_timer(vcpu: &VcpuFd) -> anyhow::Result<u8> {
+    const TIMER: u32 = 0x832;
+    const MASKED: u64 = 1 << 16;
+    let lapic = vcpu.get_lapic()?;
+    let mut register = [0u8; 4];
+    for (at, byte) in register.iter_mut().enumerate() {
+        *byte = lapic.regs[0x320 + at] as u8;
+    }
+    let entry = u64::from(u32::from_le_bytes(register));
+    if entry & MASKED == 0 {
+        set_msr(vcpu, TIMER, entry | MASKED)?;
+    }
+    Ok(entry as u8)
+}
+
+/// Lets a processor's timer interrupt it again, by KVM.
+pub fn let_timer(state: &mut saved::Processor) {
+    // The mask is this vmm's own, unless the machine stopped the timer, which
+    // it does by setting it to never as well.
+    let armed = state
+        .msrs
+        .iter()
+        .any(|msr| msr.index == TSC_DEADLINE && msr.data != 0);
+    if armed && let Some(byte) = state.lapic.get_mut(0x322) {
+        *byte &= !1;
+    }
+}
+
 /// Where a processor is, in words for a log.
 pub fn whereabouts(vcpu: &VcpuFd) -> String {
     let (Ok(regs), Ok(sregs), Ok(lapic), Ok(state), Ok(events)) = (
