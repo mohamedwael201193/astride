@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -537,6 +538,15 @@ impl Keeper {
             .env_clear()
             .env("PATH", PATH)
             .stdin(Stdio::null());
+        if crate::lent::is_kept() {
+            // SAFETY: the child makes one system call, which neither allocates nor locks.
+            unsafe {
+                command.pre_exec(|| {
+                    crate::lent::everywhere();
+                    Ok(())
+                })
+            };
+        }
         let (pid, ()) = self.children.spawn(|| {
             let child = command.spawn()?;
             let pid = i32::try_from(child.id()).map_err(io::Error::other)?;

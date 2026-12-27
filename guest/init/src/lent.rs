@@ -4,8 +4,8 @@
 //! computes does so seldom; the kernel does all the time.
 //!
 //! So while processors are lent, what the kernel does for the whole machine
-//! is kept on the others: its own threads, the devices' interrupts and its
-//! work queues. And its scheduler, which looks at every processor's queue some
+//! is kept on the others: its own threads, the devices' interrupts, its work
+//! queues, and init, which keeps the machine's house. And its scheduler, which looks at every processor's queue some
 //! dozens of times a second to share out the work, does so twice a second: a
 //! program that starts or wakes finds an idle processor at once all the same,
 //! on either worker.
@@ -14,9 +14,10 @@
 //! them and see every processor the machine has; which of those are away is
 //! for the vmm to judge, by what they do. Once none is lent, all is as it was.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::watch;
@@ -30,6 +31,7 @@ struct Processors([u64; MOST / 64]);
 
 impl Processors {
     const NONE: Self = Self([0; MOST / 64]);
+    const EVERY: Self = Self([u64::MAX; MOST / 64]);
 
     fn of(processors: impl IntoIterator<Item = u32>) -> Self {
         let mut set = Self::NONE;
@@ -93,6 +95,8 @@ trait Kernel: Send {
     fn online(&self) -> Processors;
     /// Its own threads.
     fn threads(&self) -> Vec<i32>;
+    /// Those of init.
+    fn inits(&self) -> Vec<i32>;
     fn runs_on(&self, id: i32) -> Option<Processors>;
     fn have_run_on(&self, id: i32, on: Processors) -> bool;
     /// Has the devices' interrupts and the work queues on these from now on.
@@ -103,8 +107,8 @@ trait Kernel: Send {
 
 struct Keeper<K> {
     kernel: K,
-    /// The kernel's threads that were moved, with where each ran before.
-    moved: HashMap<i32, Processors>,
+    /// The kernel's threads that were moved: each ran anywhere.
+    moved: HashSet<i32>,
     lent: Processors,
 }
 
@@ -112,7 +116,7 @@ impl<K: Kernel> Keeper<K> {
     fn new(kernel: K) -> Self {
         Self {
             kernel,
-            moved: HashMap::new(),
+            moved: HashSet::new(),
             lent: Processors::NONE,
         }
     }
@@ -127,15 +131,22 @@ impl<K: Kernel> Keeper<K> {
         // Neither the first nor any later one lent of all there are: what the
         // kernel does has to be somewhere.
         let none = lent.is_empty() || own.is_empty();
-        let own = if none { all } else { own };
+        let own = if none { Processors::EVERY } else { own };
         if none != self.lent.is_empty() {
             self.kernel.share_out(!none);
         }
         self.lent = if none { Processors::NONE } else { lent };
-        self.kernel.have_the_rest_on(own);
-        for (id, was) in std::mem::take(&mut self.moved) {
+        self.kernel.have_the_rest_on(if none { all } else { own });
+        for id in std::mem::take(&mut self.moved) {
             // One that ended meanwhile refuses.
-            self.kernel.have_run_on(id, was);
+            self.kernel.have_run_on(id, Processors::EVERY);
+        }
+        if !none {
+            KEPT.store(true, Ordering::SeqCst);
+        }
+        self.has_init_on(own);
+        if none {
+            KEPT.store(false, Ordering::SeqCst);
         }
         if none {
             return;
@@ -143,10 +154,49 @@ impl<K: Kernel> Keeper<K> {
         for id in self.kernel.threads() {
             // One that is a processor's own stays there.
             if self.kernel.runs_on(id) == Some(all) && self.kernel.have_run_on(id, own) {
-                self.moved.insert(id, all);
+                self.moved.insert(id);
             }
         }
     }
+
+    /// A thread runs where the one that started it did: they are gone through
+    /// until none is new.
+    fn has_init_on(&self, on: Processors) {
+        let mut known = HashSet::new();
+        loop {
+            let mut new = self.kernel.inits();
+            new.retain(|id| known.insert(*id));
+            if new.is_empty() {
+                return;
+            }
+            for id in new {
+                self.kernel.have_run_on(id, on);
+            }
+        }
+    }
+}
+
+/// Init's threads do not run on every processor: a program that one of them
+/// starts must be told to.
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+pub fn is_kept() -> bool {
+    KEPT.load(Ordering::SeqCst)
+}
+
+/// Has a child of init run on every processor there is, or comes to be, as
+/// the machine's programs do. It calls nothing that allocates or locks.
+pub fn everywhere() {
+    let every = Processors::EVERY;
+    // SAFETY: the kernel reads the size it is told, of a value that lives until then.
+    unsafe {
+        libc::syscall(
+            libc::SYS_sched_setaffinity,
+            0,
+            size_of::<Processors>(),
+            &raw const every,
+        )
+    };
 }
 
 /// Which processors are lent, as the vmm says.
@@ -324,6 +374,10 @@ fn listed(list: &str) -> Processors {
 }
 
 impl Kernel for Here {
+    fn inits(&self) -> Vec<i32> {
+        numbers(&self.proc.join("self/task"))
+    }
+
     fn online(&self) -> Processors {
         std::fs::read_to_string(&self.online)
             .map(|list| listed(&list))
@@ -383,6 +437,7 @@ impl Kernel for Here {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::collections::HashMap;
 
     use super::*;
 
@@ -406,10 +461,15 @@ mod tests {
         fn threads(&self) -> Vec<i32> {
             self.threads.borrow().keys().copied().collect()
         }
+        fn inits(&self) -> Vec<i32> {
+            vec![7]
+        }
         fn runs_on(&self, id: i32) -> Option<Processors> {
             self.threads.borrow().get(&id).copied()
         }
         fn have_run_on(&self, id: i32, on: Processors) -> bool {
+            let online = self.online();
+            let on = Processors(std::array::from_fn(|at| on.0[at] & online.0[at]));
             !self.fixed.contains(&id)
                 && self
                     .threads
@@ -431,15 +491,20 @@ mod tests {
             fixed: vec![3],
             ..Made::default()
         };
-        // Two that run anywhere, one that cannot be moved, one of processor 2.
-        made.threads
-            .borrow_mut()
-            .extend([(1, set(0..4)), (2, set(0..4)), (3, set(0..4)), (4, set([2]))]);
+        // Two that run anywhere, one that cannot be moved, one of processor 2;
+        // and init.
+        made.threads.borrow_mut().extend([
+            (1, set(0..4)),
+            (2, set(0..4)),
+            (3, set(0..4)),
+            (4, set([2])),
+            (7, set(0..4)),
+        ]);
         Keeper::new(made)
     }
 
     fn runs(keeper: &Keeper<Made>) -> Vec<String> {
-        [1, 2, 3, 4]
+        [1, 2, 3, 4, 7]
             .map(|id| keeper.kernel.runs_on(id).unwrap().list())
             .to_vec()
     }
@@ -448,13 +513,15 @@ mod tests {
     fn what_the_kernel_does_leaves_the_lent_processors_and_comes_back() {
         let mut keeper = keeper();
         keeper.lent(set([2, 3]));
-        assert_eq!(runs(&keeper), ["0-1", "0-1", "0-3", "2"]);
+        assert_eq!(runs(&keeper), ["0-1", "0-1", "0-3", "2", "0-1"]);
+        assert!(is_kept());
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 1])));
         keeper.lent(set([1]));
-        assert_eq!(runs(&keeper), ["0,2-3", "0,2-3", "0-3", "2"]);
+        assert_eq!(runs(&keeper), ["0,2-3", "0,2-3", "0-3", "2", "0,2-3"]);
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 2, 3])));
         keeper.lent(Processors::NONE);
-        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2"]);
+        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
+        assert!(!is_kept());
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set(0..4)));
         assert_eq!(keeper.kernel.shared, [true, false], "once each way");
     }
@@ -472,7 +539,7 @@ mod tests {
     fn a_machine_with_no_processor_of_its_own_left_keeps_nothing() {
         let mut keeper = keeper();
         keeper.lent(set(0..4));
-        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2"]);
+        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
         assert!(keeper.kernel.shared.is_empty());
     }
 

@@ -96,6 +96,8 @@ struct Prepared {
     groups: Vec<libc::gid_t>,
     stdio: [RawFd; 3],
     terminal: bool,
+    /// It is to run on every processor, where init does not.
+    everywhere: bool,
 }
 
 fn prepare(plan: &Plan, null: Option<&OwnedFd>) -> Prepared {
@@ -135,6 +137,7 @@ fn prepare(plan: &Plan, null: Option<&OwnedFd>) -> Prepared {
         groups: plan.identity.groups.clone(),
         stdio,
         terminal,
+        everywhere: crate::lent::is_kept(),
     }
 }
 
@@ -211,6 +214,9 @@ unsafe fn become_it(prepared: &Prepared, failures: RawFd) -> ! {
         };
         libc::setrlimit(libc::RLIMIT_NOFILE, &raw const files);
         libc::setsid();
+        if prepared.everywhere {
+            crate::lent::everywhere();
+        }
         for (to, from) in prepared.stdio.iter().enumerate() {
             if *from >= 0 {
                 libc::dup2(*from, to as RawFd);
