@@ -461,12 +461,7 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) 
         ));
     }
     crate::vm::vcpu::stand_up();
-    if let Ok(seat) = half.seat(id) {
-        seat.out.store(true, Ordering::Release);
-    }
-    half.seats[id]
-        .iter()
-        .for_each(|seat| seat.thread.store(0, Ordering::Release));
+    half.stands_up(id);
 }
 
 #[cfg(test)]

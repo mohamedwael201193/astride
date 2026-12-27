@@ -33,7 +33,7 @@ mod usage;
 mod wire;
 
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -162,9 +162,8 @@ struct Seat {
     turn: Mutex<processors::Turn>,
     changed: Condvar,
     kicked: AtomicBool,
-    thread: AtomicU64,
-    /// The same thread, by the number the kernel counts its time under.
-    task: AtomicU64,
+    /// Its thread, by the number the kernel knows it by: 0 when none runs it.
+    task: AtomicI32,
     /// On the far side: how its timer is kept.
     clock: rounds::Clock,
     /// Its thread is out of the machine for good: the machine ends.
@@ -180,8 +179,7 @@ impl Seat {
             turn: Mutex::default(),
             changed: Condvar::new(),
             kicked: AtomicBool::new(false),
-            thread: AtomicU64::new(0),
-            task: AtomicU64::new(0),
+            task: AtomicI32::new(0),
             clock: rounds::Clock::default(),
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
@@ -191,9 +189,9 @@ impl Seat {
 
     /// Interrupts the processor's thread out of the machine.
     fn nudge(&self) {
-        let thread = self.thread.load(Ordering::Acquire);
-        if thread != 0 {
-            super::vcpu::kick_thread(thread as libc::pthread_t);
+        let task = self.task.load(Ordering::Acquire);
+        if task != 0 {
+            super::vcpu::kick_task(task);
         }
     }
 }
@@ -366,6 +364,7 @@ impl Half {
         *ended = Some(why.to_owned());
         drop(ended);
         self.falling.store(true, Ordering::Release);
+        self.serves_no_more();
         tracing::error!(side = ?self.side, why, "the machine's halves are parted for good");
         self.wake_all();
         let (half, why) = (self.clone(), why.to_owned());

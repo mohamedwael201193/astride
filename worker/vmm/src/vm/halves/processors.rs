@@ -52,12 +52,15 @@ impl Half {
     /// The thread of processor `id` runs here: what interrupts it.
     pub fn sits(&self, id: usize) {
         if let Ok(seat) = self.seat(id) {
-            // SAFETY: pthread_self has no preconditions.
-            seat.thread
-                .store(unsafe { libc::pthread_self() } as u64, Ordering::Release);
-            // SAFETY: gettid has none either.
-            seat.task
-                .store(unsafe { libc::gettid() } as u64, Ordering::Release);
+            seat.task.store(crate::vm::vcpu::task(), Ordering::Release);
+        }
+    }
+
+    /// The thread of processor `id` runs it no more.
+    pub fn stands_up(&self, id: usize) {
+        if let Ok(seat) = self.seat(id) {
+            seat.task.store(0, Ordering::Release);
+            seat.out.store(true, Ordering::Release);
         }
     }
 

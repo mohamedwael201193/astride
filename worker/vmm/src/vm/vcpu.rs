@@ -180,6 +180,21 @@ pub fn kick_thread(thread: libc::pthread_t) {
     unsafe { libc::pthread_kill(thread, kick_signal()) };
 }
 
+/// The number the kernel knows this thread by.
+pub fn task() -> i32 {
+    // SAFETY: gettid has no preconditions.
+    unsafe { libc::gettid() }
+}
+
+/// As [`kick_thread`], for a caller that does not know whether the thread lives
+/// still. One that ended is not there, and is told nothing; a thread of this
+/// vmm that was given its number since only notes that no processor is run on
+/// it.
+pub fn kick_task(task: i32) {
+    // SAFETY: the call takes numbers, and signals no other process than this one; the handler is installed.
+    unsafe { libc::syscall(libc::SYS_tgkill, libc::getpid(), task, kick_signal()) };
+}
+
 pub struct Processor {
     thread: JoinHandle<()>,
 }
@@ -459,6 +474,10 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
         }
     };
     RUN.with(|run| run.set(null_mut()));
+    #[cfg(target_arch = "x86_64")]
+    if let Some(half) = buses.halves() {
+        half.stands_up(id);
+    }
     tracing::debug!(?ending, "a processor stops");
     if let Some(ending) = ending {
         let _ = endings.send(ending);

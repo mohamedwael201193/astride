@@ -182,6 +182,7 @@ impl Half {
         }
         self.memory.join()?;
         self.over.store(true, Ordering::Release);
+        self.serves_no_more();
         self.say(Head::new(Kind::End), &[]);
         self.line.lock().close();
         // No stand-in runs any more: their slot goes.

@@ -79,6 +79,12 @@ impl Half {
         Ok(())
     }
 
+    /// No processor away reaches a device any more: the thread that served them
+    /// ends, and lets go of the devices it had for that.
+    pub(super) fn serves_no_more(&self) {
+        *lock(&self.accesses) = None;
+    }
+
     /// At home: `run` makes the accesses the far processors ask for, in
     /// order, on a thread of its own.
     pub(super) fn serve(self: &Arc<Self>, run: impl Fn(&Access) -> Vec<u8> + Send + 'static) -> std::io::Result<()> {

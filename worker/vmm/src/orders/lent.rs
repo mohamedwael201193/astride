@@ -80,17 +80,22 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
 }
 
 async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>) {
-    let channel = {
-        let mut holding = lock(&shared.holding);
+    // What holds it may wait for this very runtime: a machine that starts
+    // again does, for its disks.
+    let (asked, runtime) = (Arc::clone(shared), tokio::runtime::Handle::current());
+    let channel = tokio::task::spawn_blocking(move || {
+        let _entered = runtime.enter();
+        let mut holding = lock(&asked.holding);
         let Holding::Busy(held) = &mut *holding else {
-            return;
+            return None;
         };
-        let Some(vm) = held.vm.as_ref().filter(|_| held.run == run) else {
-            return;
-        };
+        let vm = held.vm.as_ref().filter(|_| held.run == run)?;
         let (connector, paused) = (vm.connector(), vm.paused());
-        held.connections
-            .of(false, run, || crate::call::channel(connector, paused))
+        let open = || crate::call::channel(connector, paused);
+        Some(held.connections.of(false, run, open))
+    });
+    let Ok(Some(channel)) = channel.await else {
+        return;
     };
     let said = tokio_stream::once(Ok(proto::CallRequest {
         method: "/virtax.init.Init/Lent".into(),
