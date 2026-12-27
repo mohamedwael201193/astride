@@ -147,16 +147,20 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen)
 
 /*
  * As virtax_apart_wait, for a fault whose caller holds a lock of the process
- * and was told not to wait: 4 ms at most. Whether a page came.
+ * and was told not to wait: 4 ms at most. Whether a page came. Only the end of
+ * the program cuts it short: KVM takes a wait given up for a page that has to
+ * be read from somewhere, and tells the machine's kernel to run something else
+ * meanwhile. A processor's thread that is wanted for something else is had a
+ * moment later, when the page is here.
  */
 bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen)
 {
 	u32 at = page % VIRTAX_CAME;
 
-	return wait_event_interruptible_timeout(apart->came[at],
-						atomic_read(&apart->arrivals[at]) != seen ||
-							READ_ONCE(apart->ended) || READ_ONCE(apart->lost),
-						msecs_to_jiffies(4)) > 0;
+	return wait_event_killable_timeout(apart->came[at],
+					   atomic_read(&apart->arrivals[at]) != seen ||
+						   READ_ONCE(apart->ended) || READ_ONCE(apart->lost),
+					   msecs_to_jiffies(4)) > 0;
 }
 
 /* The pages asked for, oldest first: waits up to `wait_ms` for the first. */
@@ -168,7 +172,7 @@ long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants)
 	long left;
 
 	/* Asks come in quick succession: it looks for the next a moment before it sleeps. */
-	until = ktime_get_ns() + 200 * NSEC_PER_USEC;
+	until = ktime_get_ns() + 50 * NSEC_PER_USEC;
 	while (!READ_ONCE(apart->count) && !READ_ONCE(apart->ended) && ktime_get_ns() < until) {
 		if (need_resched() || signal_pending(current))
 			break;

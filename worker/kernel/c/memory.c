@@ -238,15 +238,16 @@ static int virtax_memory_open(struct inode *inode, struct file *file)
 }
 
 /*
- * A program closes the file, or ends. When it is the vmm that has the memory
- * in two halves, nobody brings a page any more: it is lost, so that nobody
- * else that maps it (the storage server) waits for one for ever.
+ * The program that has the memory in two halves, the vmm, ends without a word:
+ * nobody brings a page any more. It is lost, so that nobody else that has it
+ * (the storage server, KVM's own workers) waits for one for ever. One that
+ * goes on and closes one of its descriptors of the file loses nothing.
  */
 static int virtax_memory_flush(struct file *file, fl_owner_t id)
 {
 	struct virtax_taken *taken = smp_load_acquire(&file->private_data);
 
-	if (taken && READ_ONCE(taken->parted) && taken->parted == id)
+	if (current->flags & PF_EXITING && taken && READ_ONCE(taken->parted) && taken->parted == id)
 		virtax_memory_lose(taken->memory);
 	return 0;
 }
