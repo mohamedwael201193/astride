@@ -62,6 +62,10 @@ pub enum Machine {
     Back(Back),
     #[command(about = "Change how many processors and how much memory a running machine has")]
     Resize(Resize),
+    #[command(
+        about = "Have another worker run some of a running machine's processors, or bring them back"
+    )]
+    Lend(Lend),
     #[command(about = "Give a machine one more disk or net")]
     Plug(Plug),
     #[command(about = "Take a disk or a net away from a machine; the disk stays")]
@@ -123,6 +127,7 @@ impl Machine {
             Self::Move(command) => command.run(cx).await,
             Self::Back(command) => command.run(cx).await,
             Self::Resize(command) => command.run(cx).await,
+            Self::Lend(command) => command.run(cx).await,
             Self::Plug(command) => command.run(cx).await,
             Self::Unplug(command) => command.run(cx).await,
             Self::Egress(command) => command.run(cx).await,
@@ -338,6 +343,14 @@ pub fn machine_item(machine: &Placed) -> View {
                 machine.moving.as_ref().map(ToString::to_string).into(),
             ),
             ("Processors", processors.into()),
+            (
+                "Lent",
+                machine
+                    .lent
+                    .as_ref()
+                    .map(|lent| format!("{} of them run on {}", lent.cpus, lent.by))
+                    .into(),
+            ),
             ("Memory", memory.into()),
             ("Devices", devices(machine).into()),
             ("Command", command),
@@ -965,6 +978,38 @@ impl Move {
             }
             None => Ok(INTERRUPTED),
         }
+    }
+}
+
+#[derive(Args)]
+pub struct Lend {
+    #[arg(help = "the machine", add = completion::thing(Thing::Machine))]
+    pub machine: String,
+    #[arg(help = "how many of its processors; 0 brings them back")]
+    pub cpus: u32,
+    #[arg(
+        long,
+        help = "the worker that runs them; the one the cluster picks, unless given",
+        add = completion::thing(Thing::Node)
+    )]
+    pub from: Option<String>,
+}
+
+impl Lend {
+    async fn run(self, cx: &mut Cx) -> Ran {
+        let mut lend = cx.client().await?.machine(self.machine).lend(self.cpus);
+        if let Some(from) = self.from {
+            lend = lend.from(from);
+        }
+        let machine = lend.await?;
+        let view = View::Text(match &machine.lent {
+            Some(lent) => format!(
+                "{} runs {} of the processors of machine {}.",
+                lent.by, lent.cpus, machine.id
+            ),
+            None => format!("The machine {} has all its processors to itself.", machine.id),
+        });
+        placed_answer(cx, &machine, view)
     }
 }
 
