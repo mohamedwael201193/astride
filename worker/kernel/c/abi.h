@@ -53,6 +53,52 @@ struct virtax_release {
 
 #define VIRTAX_MEMORY_RELEASE _IOWR(VIRTAX_KIND, 2, struct virtax_release)
 
+/*
+ * A memory in two halves (Apart.zig): two vmms on two workers have it, and
+ * of each page either one side may write it or both may read it.
+ */
+#define VIRTAX_THERE 0
+#define VIRTAX_SHARED 1
+#define VIRTAX_SOLE 2
+
+struct virtax_part {
+	u32 all_here;
+	u32 reserved;
+};
+
+/* pages: where up to capacity wants go, each a page shifted left once, its lowest bit set when it is to be written. */
+struct virtax_wants {
+	u64 pages;
+	u32 capacity;
+	u32 count;
+	u32 wait_ms;
+	u32 reserved;
+};
+
+/* A page lent out or come: buffer is its 4 KiB, or 0. answer: 0 done, 1 not here, 2 came a moment ago. */
+struct virtax_passed {
+	u64 page;
+	u64 buffer;
+	u32 how;
+	u32 zero;
+	u32 patient;
+	u32 answer;
+};
+
+struct virtax_next {
+	u64 from;
+	u64 found;
+	u32 there;
+	u32 reserved;
+};
+
+#define VIRTAX_MEMORY_PART _IOWR(VIRTAX_KIND, 4, struct virtax_part)
+#define VIRTAX_MEMORY_WANTS _IOWR(VIRTAX_KIND, 5, struct virtax_wants)
+#define VIRTAX_MEMORY_LEND _IOWR(VIRTAX_KIND, 6, struct virtax_passed)
+#define VIRTAX_MEMORY_COME _IOWR(VIRTAX_KIND, 7, struct virtax_passed)
+#define VIRTAX_MEMORY_JOIN _IO(VIRTAX_KIND, 8)
+#define VIRTAX_MEMORY_NEXT _IOWR(VIRTAX_KIND, 9, struct virtax_next)
+
 #define VIRTAX_STORAGE_OUTGOING _IOWR(VIRTAX_KIND, 1, struct virtax_open)
 #define VIRTAX_STORAGE_INCOMING _IOWR(VIRTAX_KIND, 2, struct virtax_open)
 #define VIRTAX_STORAGE_PAGES _IOWR(VIRTAX_KIND, 3, struct virtax_runs)

@@ -65,6 +65,95 @@ static long virtax_memory_seal(struct file *file)
 	return already ? 1 : 0;
 }
 
+static long virtax_memory_lend_out(void *memory, void __user *argument)
+{
+	struct virtax_passed passed;
+	struct page *page = NULL;
+	int answer;
+
+	if (copy_from_user(&passed, argument, sizeof(passed)))
+		return -EFAULT;
+	answer = virtax_memory_lend(memory, passed.page, passed.how, passed.patient, &page);
+	if (answer < 0)
+		return answer;
+	passed.answer = answer;
+	passed.zero = !page || virtax_page_is_zero(page);
+	/* No side writes the page until the other has it: it is copied with no lock held. */
+	if (page && !passed.zero && passed.buffer)
+		answer = virtax_page_to_user(passed.buffer, page);
+	else
+		answer = 0;
+	if (page)
+		put_page(page);
+	if (answer)
+		return answer;
+	return copy_to_user(argument, &passed, sizeof(passed)) ? -EFAULT : 0;
+}
+
+static long virtax_memory_come_in(void *memory, void __user *argument)
+{
+	struct virtax_passed passed;
+	struct page *page = NULL;
+	int answer;
+
+	if (copy_from_user(&passed, argument, sizeof(passed)))
+		return -EFAULT;
+	if (passed.buffer) {
+		page = virtax_page_new();
+		if (!page)
+			return -ENOMEM;
+		answer = virtax_page_from_user(page, passed.buffer);
+		if (answer) {
+			put_page(page);
+			return answer;
+		}
+	}
+	answer = virtax_memory_come(memory, passed.page, passed.how, page, passed.zero);
+	if (page)
+		put_page(page);
+	return answer;
+}
+
+/* The calls of a memory in two halves, on the file that took it. */
+static long virtax_memory_halves(struct file *file, unsigned int command, void __user *argument)
+{
+	void *memory = virtax_taken_memory(file);
+	struct virtax_wants wants;
+	struct virtax_next next;
+	struct virtax_part part;
+	long answer;
+
+	if (!memory)
+		return -EINVAL;
+	switch (command) {
+	case VIRTAX_MEMORY_PART:
+		if (copy_from_user(&part, argument, sizeof(part)))
+			return -EFAULT;
+		return virtax_memory_part(memory, part.all_here);
+	case VIRTAX_MEMORY_WANTS:
+		if (copy_from_user(&wants, argument, sizeof(wants)))
+			return -EFAULT;
+		if (!virtax_memory_waits(memory))
+			return -EINVAL;
+		answer = virtax_apart_wants(virtax_memory_waits(memory), &wants);
+		if (answer)
+			return answer;
+		return copy_to_user(argument, &wants, sizeof(wants)) ? -EFAULT : 0;
+	case VIRTAX_MEMORY_LEND:
+		return virtax_memory_lend_out(memory, argument);
+	case VIRTAX_MEMORY_COME:
+		return virtax_memory_come_in(memory, argument);
+	case VIRTAX_MEMORY_JOIN:
+		return virtax_memory_join(memory);
+	case VIRTAX_MEMORY_NEXT:
+		if (copy_from_user(&next, argument, sizeof(next)))
+			return -EFAULT;
+		next.found = virtax_memory_next(memory, next.from, next.there);
+		return copy_to_user(argument, &next, sizeof(next)) ? -EFAULT : 0;
+	}
+	return -ENOTTY;
+}
+
 static long virtax_memory_unlocked_ioctl(struct file *file, unsigned int command, unsigned long argument)
 {
 	struct virtax_taken *taken;
@@ -77,7 +166,7 @@ static long virtax_memory_unlocked_ioctl(struct file *file, unsigned int command
 	if (command == VIRTAX_MEMORY_SEAL)
 		return virtax_memory_seal(file);
 	if (command != VIRTAX_MEMORY_TAKE)
-		return -ENOTTY;
+		return virtax_memory_halves(file, command, (void __user *)argument);
 	if (copy_from_user(&take, (void __user *)argument, sizeof(take)))
 		return -EFAULT;
 	if (take.mode & ~VIRTAX_TAKE_OPEN)
