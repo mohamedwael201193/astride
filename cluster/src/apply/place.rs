@@ -49,11 +49,15 @@ impl Need {
     }
 
     /// The need of `machine` as the state has it: its shape, and from the
-    /// eighth rules what it needs of a worker.
+    /// eighth rules what it needs of a worker. The processors another worker
+    /// lends it, it does not need of its own.
     pub fn of_machine(state: &State, machine: &proto::Placed) -> Self {
+        let whole = Self::of(machine.shape.as_ref());
+        let lent = machine.lent.as_ref().map_or(0, |lent| lent.cpus);
         Self {
+            cpus: whole.cpus.saturating_sub(lent),
             needs: crate::rules::eighth(state).then(|| super::architecture::needs_of(machine)),
-            ..Self::of(machine.shape.as_ref())
+            ..whole
         }
     }
 
@@ -145,6 +149,13 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
     use crate::state::{MachineMoving, MachineOn, Machines};
     let machines = state.table::<Machines>();
     let named = String::from(worker);
+    let lent = machines
+        .on::<crate::state::MachineLentBy>(&named)
+        .filter(|machine| {
+            matches!(machine.wanted(), Phase::Running | Phase::Paused)
+                && machine.on.as_deref() != Some(worker)
+                && machine.moving.as_deref() != Some(worker)
+        });
     let on = machines.on::<MachineOn>(&named).filter(|machine| {
         matches!(machine.wanted(), Phase::Running | Phase::Paused)
             || machine.moving.as_deref() == Some(worker)
@@ -153,6 +164,7 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
         .on::<MachineMoving>(&named)
         .filter(|machine| machine.on.as_deref() != Some(worker));
     on.chain(moving)
+        .chain(lent)
         .filter_map(|machine| machine.shape.as_ref())
         .map(|shape| shape.memory)
         .fold(0, u64::saturating_add)
@@ -181,6 +193,15 @@ fn takes(state: &State, worker: &str, member: &proto::Member, cpus: u32, more: u
     if member.cpus.is_some_and(|most| cpus > most) {
         return false;
     }
+    memory_for(state, worker, member, more)
+}
+
+/// Whether `member` has room for `more` bytes of a machine's memory.
+pub fn holds_memory(state: &State, member: &proto::Member, more: u64) -> bool {
+    member_name(member).is_some_and(|name| memory_for(state, name, member, more))
+}
+
+fn memory_for(state: &State, worker: &str, member: &proto::Member, more: u64) -> bool {
     let Some(total) = member.memory_total else {
         return true;
     };

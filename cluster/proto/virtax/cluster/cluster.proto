@@ -220,6 +220,8 @@ message Change {
     HasSaid has_said = 121;
     Pin pin = 122;
     PinnedSaid pinned_said = 123;
+    // From the thirteenth rules.
+    LendProcessors lend_processors = 200;
   }
 }
 
@@ -271,6 +273,18 @@ message Placed {
   // From rules 8: what the machine needs of a worker, fixed when it was
   // made; x86-64 when absent, as for every machine made before rules 8.
   optional virtax.machine.Needs needs = 21;
+  // From rules 13: the processors another worker runs for the machine.
+  optional Lent lent = 200;
+}
+
+// A machine on one worker has some of its processors run by another, which
+// lends them.
+message Lent {
+  string by = 1;
+  uint32 cpus = 2;
+  // Someone asked for it; else the machine has more processors than its worker,
+  // and it lasts as long as that does.
+  bool asked = 3;
 }
 
 // The last move or hibernation of a machine that was called off, why and

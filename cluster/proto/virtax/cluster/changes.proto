@@ -289,6 +289,14 @@ message MoveMachine {
   string draining = 4;
 }
 
+// Has `by`, or whichever worker can when none is named, lend the machine this
+// many of its processors, whatever it was lent before; 0 gives them back.
+message LendProcessors {
+  string machine = 1;
+  string by = 2;
+  uint32 cpus = 3;
+}
+
 message ResizeMachine {
   string machine = 1;
   optional uint32 cpus = 2;

@@ -167,7 +167,7 @@ pub use layer::{PlaceWrite, Refused, State};
 pub use listed::{Beside, Listed, Listing};
 pub use machines::{
     MachineAddress, MachineDisk, MachineEnvFrom, MachineFrom, MachineHibernatedToStop,
-    MachineIndexes, MachineMoving, MachineNetwork, MachineOn, MachineSecret, MachineStartingFrom,
+    MachineIndexes, MachineLentBy, MachineMoving, MachineNetwork, MachineOn, MachineSecret, MachineStartingFrom,
     MachineStranded, MachineUnsettled, Machines, waits_for_room,
 };
 pub use maps::{

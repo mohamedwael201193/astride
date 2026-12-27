@@ -155,6 +155,21 @@ pub fn twelfth_number(rules: u32) -> bool {
     rules >= TWELFTH
 }
 
+/// The number of the thirteenth rules: one worker lends processors to a machine
+/// of another, so that a machine may have more than any worker has. The raise
+/// to them repairs nothing.
+pub const THIRTEENTH: u32 = 13;
+
+/// Whether `state` applies changes by the thirteenth rules or newer.
+pub fn thirteenth(state: &crate::state::State) -> bool {
+    thirteenth_number(crate::rules_of(state))
+}
+
+/// [`thirteenth`] for a number of rules that no state holds yet.
+pub fn thirteenth_number(rules: u32) -> bool {
+    rules >= THIRTEENTH
+}
+
 /// Whether a node whose build said `applies` can apply `rules`: one that
 /// said nothing cannot.
 pub fn can(applies: Option<Applies>, rules: u32) -> bool {
