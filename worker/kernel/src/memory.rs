@@ -86,6 +86,147 @@ impl Memory {
     }
 }
 
+/// How a half of a machine may use a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// Both halves may read it, neither may write it.
+    Shared,
+    /// This half alone has it, and may write it.
+    Sole,
+}
+
+impl Holds {
+    pub fn code(self) -> u32 {
+        match self {
+            Self::Shared => abi::PAGE_SHARED,
+            Self::Sole => abi::PAGE_SOLE,
+        }
+    }
+
+    pub fn of(code: u32) -> Option<Self> {
+        match code {
+            abi::PAGE_SHARED => Some(Self::Shared),
+            abi::PAGE_SOLE => Some(Self::Sole),
+            _ => None,
+        }
+    }
+}
+
+/// The bytes of one page, on a page of their own.
+#[repr(C, align(4096))]
+pub struct PageBuffer(pub [u8; 4096]);
+
+/// What became of a page asked of this half.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lent {
+    /// Its bytes are in the buffer.
+    Bytes,
+    /// It reads as zeros: the buffer is untouched.
+    Zeros,
+    /// This half does not have it.
+    NotHere,
+    /// It came a moment ago and nothing has used it yet: ask again soon.
+    Fresh,
+}
+
+/// A page as the other half sent it.
+pub enum Came<'a> {
+    Bytes(&'a PageBuffer),
+    Zeros,
+    /// It is here already, shared: only the right to write it came.
+    AsItIs,
+}
+
+/// The memory in two halves: two vmms, each on a worker of its own, have it
+/// at once (zig/Apart.zig says how a page is held).
+impl Memory {
+    /// Begins it: every page is here, or none is.
+    pub fn part(&self, all_here: bool) -> io::Result<()> {
+        let mut argument = abi::Part {
+            all_here: u32::from(all_here),
+            reserved: 0,
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
+        unsafe { abi::part(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(())
+    }
+
+    /// The pages this half's faults wait for, each with whether it is to be
+    /// written: waits up to `wait` for the first.
+    pub fn wants(&self, into: &mut [u64], wait: std::time::Duration) -> io::Result<usize> {
+        let mut argument = abi::Wants {
+            pages: into.as_mut_ptr().addr() as u64,
+            capacity: u32::try_from(into.len()).unwrap_or(u32::MAX),
+            wait_ms: u32::try_from(wait.as_millis()).unwrap_or(u32::MAX),
+            ..Default::default()
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and `into` holds as many as it says.
+        unsafe { abi::wants(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(argument.count as usize)
+    }
+
+    /// Lets the other half have the page as `how`: `Sole` gives it up here.
+    pub fn lend(
+        &self,
+        page: u64,
+        how: Holds,
+        patient: bool,
+        into: &mut PageBuffer,
+    ) -> io::Result<Lent> {
+        let mut argument = abi::Passed {
+            page,
+            buffer: into.0.as_mut_ptr().addr() as u64,
+            how: how.code(),
+            patient: u32::from(patient),
+            ..Default::default()
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and the buffer is a whole page.
+        unsafe { abi::lend(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(match (argument.answer, argument.zero) {
+            (0, 0) => Lent::Bytes,
+            (0, _) => Lent::Zeros,
+            (1, _) => Lent::NotHere,
+            _ => Lent::Fresh,
+        })
+    }
+
+    /// Takes in a page that the other half lent, and wakes what waits for it.
+    pub fn come(&self, page: u64, how: Holds, came: &Came<'_>) -> io::Result<()> {
+        let mut argument = abi::Passed {
+            page,
+            buffer: match came {
+                Came::Bytes(bytes) => bytes.0.as_ptr().addr() as u64,
+                Came::Zeros | Came::AsItIs => 0,
+            },
+            how: how.code(),
+            zero: u32::from(matches!(came, Came::Zeros)),
+            ..Default::default()
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and the buffer, when there is one, is a whole page.
+        unsafe { abi::come(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(())
+    }
+
+    /// Whole again: every page is this half's from now on.
+    pub fn join(&self) -> io::Result<()> {
+        // SAFETY: the ioctl takes no argument, on a descriptor this owns.
+        unsafe { abi::join(self.file.as_raw_fd()) }?;
+        Ok(())
+    }
+
+    /// The next page from `from` on that this half does not hold alone.
+    pub fn next_not_sole(&self, from: u64) -> io::Result<Option<u64>> {
+        let mut argument = abi::Next {
+            from,
+            there: 1,
+            ..Default::default()
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
+        unsafe { abi::next(self.file.as_raw_fd(), &mut argument) }?;
+        Ok((argument.found != u64::MAX).then_some(argument.found))
+    }
+}
+
 /// What [`Memory::seal`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sealed {

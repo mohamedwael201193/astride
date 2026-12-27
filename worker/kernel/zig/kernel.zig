@@ -207,7 +207,9 @@ pub const apart = struct {
     pub const new = virtax_apart_new;
     pub const free = virtax_apart_free;
     pub const ended = virtax_apart_ended;
+    extern fn virtax_apart_again(of: *Waits) void;
     pub const end = virtax_apart_end;
+    pub const again = virtax_apart_again;
     pub const want = virtax_apart_want;
     pub const came = virtax_apart_came;
     pub const seen = virtax_apart_seen;

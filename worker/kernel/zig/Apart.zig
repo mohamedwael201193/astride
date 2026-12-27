@@ -96,7 +96,16 @@ fn found(memory: *Memory, page: u64, index: *u64) ?*Region {
 export fn virtax_memory_part(memory: *Memory, all_here: bool) callconv(.c) c_int {
     kernel.lock.hold();
     defer kernel.lock.release();
-    if (@atomicLoad(?*Apart, &memory.apart, .acquire) != null) return -E.BUSY;
+    if (@atomicLoad(?*Apart, &memory.apart, .acquire)) |before| {
+        // Joined before: its marks are used again, set while nothing reads them.
+        if (!kernel.apart.ended(before.waits)) return -E.BUSY;
+        const words = (before.pages + 63) / 64;
+        const mark: u64 = if (all_here) ~@as(u64, 0) else 0;
+        for (0..2 * words) |at| @atomicStore(u64, &before.here[at], mark, .monotonic);
+        for (0..2 * words) |at| @atomicStore(u64, &before.asked[at], 0, .monotonic);
+        kernel.apart.again(before.waits);
+        return 0;
+    }
     const apart = create(memory.pages, all_here) orelse return -E.NOMEM;
     @atomicStore(?*Apart, &memory.apart, apart, .release);
     return 0;
@@ -154,7 +163,8 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
 
 /// The page the other side sent, or null when it sent none: it reads as
 /// zeros (`zero`), or stays as it is here (it was shared, and may be written
-/// from now on). Wakes the faults that wait for it.
+/// from now on). Wakes the faults that wait for it. The layer keeps the
+/// reference of the page given; when this fails, the caller still has it.
 export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kernel.Page, zero: bool) callconv(.c) c_int {
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
     if (page >= apart.pages) return -E.INVAL;

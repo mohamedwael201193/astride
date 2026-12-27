@@ -262,6 +262,54 @@ nix::ioctl_readwrite!(regions, b'x', 16, Regions);
 nix::ioctl_readwrite!(take, b'x', 1, Take);
 nix::ioctl_readwrite!(release, b'x', 2, Release);
 nix::ioctl_none!(seal, b'x', 3);
+/// A memory in two halves (zig/Apart.zig).
+pub const THERE: u32 = 0;
+pub const PAGE_SHARED: u32 = 1;
+pub const PAGE_SOLE: u32 = 2;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Part {
+    pub all_here: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Wants {
+    pub pages: u64,
+    pub capacity: u32,
+    pub count: u32,
+    pub wait_ms: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Passed {
+    pub page: u64,
+    pub buffer: u64,
+    pub how: u32,
+    pub zero: u32,
+    pub patient: u32,
+    pub answer: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Next {
+    pub from: u64,
+    pub found: u64,
+    pub there: u32,
+    pub reserved: u32,
+}
+
+nix::ioctl_readwrite!(part, b'x', 4, Part);
+nix::ioctl_readwrite!(wants, b'x', 5, Wants);
+nix::ioctl_readwrite!(lend, b'x', 6, Passed);
+nix::ioctl_readwrite!(come, b'x', 7, Passed);
+nix::ioctl_none!(join, b'x', 8);
+nix::ioctl_readwrite!(next, b'x', 9, Next);
 nix::ioctl_readwrite!(outgoing, b'x', 1, Open);
 nix::ioctl_readwrite!(incoming, b'x', 2, Open);
 nix::ioctl_readwrite!(pages, b'x', 3, Runs);

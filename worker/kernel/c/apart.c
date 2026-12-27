@@ -63,6 +63,16 @@ void virtax_apart_end(struct virtax_apart *apart)
 	}
 }
 
+/* A memory joined and now in halves again: nothing asked before counts. */
+void virtax_apart_again(struct virtax_apart *apart)
+{
+	spin_lock(&apart->lock);
+	apart->first = 0;
+	apart->count = 0;
+	spin_unlock(&apart->lock);
+	smp_store_release(&apart->ended, false);
+}
+
 bool virtax_apart_want(struct virtax_apart *apart, u64 want)
 {
 	bool room;

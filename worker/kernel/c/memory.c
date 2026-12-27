@@ -109,7 +109,8 @@ static long virtax_memory_come_in(void *memory, void __user *argument)
 		}
 	}
 	answer = virtax_memory_come(memory, passed.page, passed.how, page, passed.zero);
-	if (page)
+	/* A page laid is the layer's from then on; one refused is still ours. */
+	if (page && answer)
 		put_page(page);
 	return answer;
 }

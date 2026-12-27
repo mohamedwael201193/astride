@@ -29,6 +29,7 @@ void *virtax_apart_new(void);
 void virtax_apart_free(struct virtax_apart *apart);
 bool virtax_apart_ended(struct virtax_apart *apart);
 void virtax_apart_end(struct virtax_apart *apart);
+void virtax_apart_again(struct virtax_apart *apart);
 bool virtax_apart_want(struct virtax_apart *apart, u64 want);
 void virtax_apart_came(struct virtax_apart *apart, u64 page);
 u32 virtax_apart_seen(struct virtax_apart *apart, u64 page);
