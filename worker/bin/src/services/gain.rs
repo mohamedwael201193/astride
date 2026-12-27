@@ -13,6 +13,7 @@ const ALREADY_THERE: &str = "virtax.vmm.AlreadyThere";
 /// was added now; a service whose files are there already is left as it is.
 pub async fn gain(orders: &mut Orders, root: &Path) -> anyhow::Result<bool> {
     let tree = root.join(SERVICES);
+    crate::work::gather(orders).await?;
     let answer = orders
         .gain(vmm::GainRequest {
             file: tree.display().to_string(),

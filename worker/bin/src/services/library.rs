@@ -82,6 +82,7 @@ pub async fn ensure(
     if which.library == library.name {
         return Ok(false);
     }
+    crate::work::gather(orders).await?;
     let gained = orders
         .gain(vmm::GainRequest {
             file: library.file.display().to_string(),

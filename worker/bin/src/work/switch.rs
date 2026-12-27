@@ -484,6 +484,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
         let end_to_pause = ended.map(|ended| ended.elapsed());
         if running.phase == Phase::Running {
+            running.together(id).await?;
             running
                 .orders
                 .pause(vmm::PauseRequest {})

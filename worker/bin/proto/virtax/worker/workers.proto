@@ -33,6 +33,26 @@ service Workers {
   // they are, for a worker getting ready to take the machine that does not
   // have them. Refused with NoSuchAssets for a name no machine here sees.
   rpc Assets(AssetsRequest) returns (stream AssetsChunk);
+  // This worker runs some of the processors of a machine that stays on the
+  // caller: a vmm of its own waits for that machine's vmm. Refused with
+  // CannotRunHere when this host cannot show the machine what it is shown.
+  rpc Lend(LendRequest) returns (LendAnswer);
+}
+
+message LendRequest {
+  string machine = 1;
+  string from = 2;
+  // The machine's memory, all of which may come here.
+  uint64 memory = 3;
+  virtax.vmm.AsBuilt built = 4;
+}
+
+message LendAnswer {
+  // Where the vmm waits, for half a minute, and what it is to be shown: made
+  // for this once.
+  string at = 1;
+  uint32 port = 2;
+  string key = 3;
 }
 
 message AssetsRequest {

@@ -156,7 +156,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
 
     pub(super) async fn alter(&mut self, state: &State, id: &MachineId, wanted: &Machine) {
         use tracing::Instrument;
-        let result = if self.needs_alter(state, wanted) {
+        let alters = self.needs_alter(state, wanted);
+        if alters
+            && let Some(running) = self.running.as_mut()
+            && let Err(error) = running.together(id).await
+        {
+            tracing::warn!(%id, "the machine is not changed yet: {error:#}");
+            waiting::says(id, Source::Devices, format!("{error:#}"));
+            return;
+        }
+        let result = if alters {
             let span = super::raft_linked(
                 tracing::info_span!(
                     parent: None,
@@ -961,6 +970,7 @@ mod moving_tests {
             regions: Vec::new(),
             moving: None,
             gently: None,
+            lent: None,
             held_still_at_most: None,
             ended: None,
             arriving: None,

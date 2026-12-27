@@ -75,6 +75,13 @@ pub enum Asked {
         request: wire::CarryRequest,
         carried: oneshot::Sender<Result<u64, String>>,
     },
+    /// A machine that runs on another worker is to have some of its processors
+    /// run here. Answered by a task of its own.
+    Lend {
+        machine: MachineId,
+        memory: u64,
+        lent: oneshot::Sender<Result<wire::LendAnswer, String>>,
+    },
     Pushed {
         request: wire::PushedRequest,
         followed: oneshot::Sender<Result<wire::PushedAnswer, String>>,
@@ -422,6 +429,26 @@ impl Workers for Peers {
         let (send, chunks) = mpsc::channel(4);
         tokio::task::spawn_blocking(move || send_assets(&opened, size, &send));
         Ok(Response::new(Box::pin(ReceiverStream::new(chunks))))
+    }
+
+    async fn lend(
+        &self,
+        request: Request<wire::LendRequest>,
+    ) -> Result<Response<wire::LendAnswer>, Status> {
+        let request = request.into_inner();
+        self.runs_here(&request.machine, request.built.as_ref())?;
+        let (lent, answered) = oneshot::channel();
+        self.ask(Asked::Lend {
+            machine: request.machine.as_str().into(),
+            memory: request.memory,
+            lent,
+        })
+        .await?;
+        answered
+            .await
+            .map_err(|_| Status::unavailable("this worker stopped before it answered"))?
+            .map(Response::new)
+            .map_err(Status::failed_precondition)
     }
 
     async fn expect(

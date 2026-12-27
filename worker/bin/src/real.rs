@@ -3295,6 +3295,10 @@ fn machine_of(
             .map(memory_region)
             .collect(),
         interrupt_controller: interrupt_controller(placed),
+        lent: placed.lent.as_ref().map(|lent| state::Lent {
+            by: NodeName::from(lent.by.as_str()),
+            cpus: lent.cpus,
+        }),
     };
     (machine, unfilled)
 }

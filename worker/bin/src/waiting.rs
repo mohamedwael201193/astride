@@ -34,6 +34,9 @@ pub enum Source {
     DiskInUse,
     /// The vmm refuses the size the state wants the machine to have.
     Resize,
+    /// Another worker does not run the processors it is to lend the machine
+    /// yet: they run here meanwhile.
+    Lent,
     /// Init could not set some of the variables of the machine's command.
     Variables,
     /// A disk's writes wait for room on this worker's own disk, which keeps

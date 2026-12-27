@@ -269,6 +269,17 @@ pub struct Machine {
     /// gic-v3 for an x86-64 machine, whose vmm takes no other.
     #[serde(default)]
     pub interrupt_controller: InterruptController,
+    /// The processors another worker is to run for the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent: Option<Lent>,
+}
+
+/// Processors of a machine that the worker `by` runs, while the rest of it is
+/// on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lent {
+    pub by: NodeName,
+    pub cpus: u32,
 }
 
 /// An arm64 machine's interrupt controller, fixed for its life.
@@ -2452,6 +2463,7 @@ mod tests {
             regions: Vec::new(),
             moving: None,
             gently: None,
+            lent: None,
             held_still_at_most: None,
             ended: None,
             arriving: None,

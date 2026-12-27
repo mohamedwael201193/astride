@@ -398,6 +398,7 @@ mod tests {
             regions: Vec::new(),
             moving: None,
             gently: None,
+            lent: None,
             held_still_at_most: None,
             ended: None,
             arriving: arriving.map(NodeName::from),

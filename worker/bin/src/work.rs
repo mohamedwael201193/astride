@@ -687,6 +687,8 @@ struct Running {
     /// How many times the machine's init library was replaced: an init that
     /// did not know how the command ended is asked again once it is.
     replaced: Arc<std::sync::atomic::AtomicU64>,
+    /// The worker that runs some of the machine's processors.
+    lender: lent::Lender,
 }
 
 /// The asks of how an oci machine's command ended, made of its init while
@@ -2294,6 +2296,7 @@ fn found_running(
         ends: None,
         told_begin: Arc::default(),
         replaced: Arc::default(),
+        lender: lent::Lender::NotKnown,
     }
 }
 
@@ -2891,6 +2894,7 @@ fn asked_about(asked: &crate::peers::Asked) -> MachineId {
         Asked::Last(last) => MachineId::from(last.first.machine.as_str()),
         Asked::Run { machine, .. } => machine.clone(),
         Asked::Pushed { request, .. } => MachineId::from(request.machine.as_str()),
+        Asked::Lend { machine, .. } => machine.clone(),
         Asked::Redirect { request, .. } => MachineId::from(request.machine.as_str()),
         Asked::Carry { request, .. } => MachineId::from(request.machine.as_str()),
     }
@@ -3092,6 +3096,8 @@ fn refused(what: &'static str) -> impl FnOnce(tonic::Status) -> anyhow::Error {
 
 enum Holding {
     Nothing,
+    /// The other half of this machine, which runs on another worker.
+    Lending(MachineId),
     /// The machine, its phase, what it has, its boots, the blocks it lost,
     /// the devices it left needing a reset, whether the vmm holds it built
     /// ahead, waiting for its state, why its last run ended by itself, and
@@ -3184,6 +3190,9 @@ async fn holding(orders: &mut Orders) -> anyhow::Result<Holding> {
                 busy.why_ended,
                 busy.faulted,
             )
+        }
+        Some(vmm::holding_answer::Holding::Lending(lending)) => {
+            Holding::Lending(MachineId::from(lending.machine.as_str()))
         }
         Some(vmm::holding_answer::Holding::Spare(_)) | None => Holding::Nothing,
     })
@@ -3665,6 +3674,14 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
             } => Box::pin(async move {
                 let done = shared.redirected_here(&request);
                 let _ = redirected.send(done.map_err(|error| format!("{error:#}")));
+            }),
+            Asked::Lend {
+                machine,
+                memory,
+                lent,
+            } => Box::pin(async move {
+                let done = shared.lends(&machine, memory).await;
+                let _ = lent.send(done.map_err(|error| format!("{error:#}")));
             }),
             Asked::Carry { request, carried } => Box::pin(async move {
                 let done = shared.carried_here(&request);
@@ -4156,6 +4173,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 self.shared.attach_vmm_telemetry(&socket, orders);
                 lock(&self.shared.spares).push(socket);
             }
+            Ok(Holding::Lending(machine)) => self.shared.still_lends(socket, machine),
             Ok(Holding::Machine(id, Phase::Stopped, has, _, _, _, true, ..)) => {
                 tracing::warn!(%id, socket = %socket.display(), "found a vmm holding a machine built ahead for its move here and never run: what came of it went with this worker's restart, so the vmm is ended with its taps; the machine is neither reported stopped nor are its disks let go here");
                 if let Err(error) = self
@@ -7034,7 +7052,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     self.attach_vmm_telemetry(&socket, orders.clone());
                     return Ok((socket, orders));
                 }
-                Ok(Holding::Machine(..)) | Err(_) => {
+                Ok(Holding::Machine(..) | Holding::Lending(_)) | Err(_) => {
                     tracing::warn!(socket = %socket.display(), "a spare vmm is not spare any more");
                     // One gone leaves no socket behind; its log is kept, as
                     // the evidence of how it ended, and bounded.
@@ -8479,6 +8497,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             | Asked::Run { .. }
             | Asked::Pushed { .. }
             | Asked::Redirect { .. }
+            | Asked::Lend { .. }
             | Asked::Carry { .. } => {
                 bail!(
                     "a moving machine's last, its run, its disks and its packets are handled by tasks of their own"
@@ -9254,6 +9273,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     self.alter(state, id, wanted).await;
                     self.tell(id, wanted);
                     self.ask_ends(id, wanted);
+                    self.lend(id, wanted).await;
                     if self.reached(wanted) {
                         self.report(id, Phase::Running);
                     }
@@ -9305,6 +9325,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     self.alter(state, id, wanted).await;
                     self.tell(id, wanted);
                     self.ask_ends(id, wanted);
+                    self.lend(id, wanted).await;
                 }
                 if wanted.phase != phase && (phase == Phase::Paused || self.reached(wanted)) {
                     self.report(id, phase);
@@ -9671,7 +9692,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
         let resuming = matches!(order, Steer::Resume);
         let pausing = matches!(order, Steer::Pause);
-        let ordered = self.order_now(order).await;
+        let ordered = self.order_now(id, order).await;
         if pausing
             && ordered.is_ok()
             && self
@@ -9716,11 +9737,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         ordered
     }
 
-    async fn order_now(&mut self, order: Steer) -> anyhow::Result<()> {
+    async fn order_now(&mut self, id: &MachineId, order: Steer) -> anyhow::Result<()> {
         let running = self
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
+        if matches!(order, Steer::Pause) {
+            running.together(id).await?;
+        }
         let busy = match order {
             Steer::Pause => running
                 .orders
@@ -10764,6 +10788,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             ends: None,
             told_begin: Arc::default(),
             replaced: Arc::default(),
+            lender: lent::Lender::default(),
         })
     }
 
@@ -10899,6 +10924,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 ends: None,
                 told_begin: Arc::default(),
                 replaced: Arc::default(),
+                lender: lent::Lender::default(),
             }),
             Err(error) => {
                 socket.end().await?;
@@ -11115,6 +11141,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .await;
         }
         if was == Phase::Running {
+            running.together(id).await?;
             running
                 .orders
                 .pause(vmm::PauseRequest {})
@@ -11838,6 +11865,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             tracing::warn!(%id, %to, "the move is called off: {why}");
             self.stay(id, wanted, to, &why, None).await;
             return Ok(());
+        }
+        // Its rounds read the memory of a whole machine, here.
+        if let Some(running) = self.running.as_mut() {
+            running.together(id).await?;
         }
         // A new move of it: whatever it was brought back from is over, and
         // nothing of this move's switch is taken back as that one was.
@@ -13857,6 +13888,8 @@ mod forgotten;
 mod guard;
 mod laying;
 mod left_over;
+mod lent;
+pub use lent::gather;
 mod module_calls;
 mod redirect;
 pub mod runs;
