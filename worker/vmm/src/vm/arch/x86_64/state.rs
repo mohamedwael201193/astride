@@ -388,6 +388,50 @@ pub fn quiet_processor(vcpu: &VcpuFd) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Where KVM tells the machine's kernel that a page a program needs is late,
+/// so that it runs something else meanwhile, and with which interrupt it says
+/// that the page is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LatePages {
+    pub at: u64,
+    pub vector: u8,
+}
+
+const LATE_PAGES: u32 = 0x4b56_4d02;
+const LATE_PAGES_VECTOR: u32 = 0x4b56_4d06;
+
+impl LatePages {
+    /// The machine's address of the word that says which page came.
+    pub fn word(self) -> u64 {
+        (self.at & !63) + 4
+    }
+
+    /// What says that every page came, whichever was waited for.
+    pub const ALL: u32 = u32::MAX;
+}
+
+/// Has KVM tell the machine's kernel no more that a page is late: the kernel
+/// would run something else, which touches what its processors have in common
+/// and has more pages come than the one it waits for. What it was told to, or
+/// none when the kernel does not ask for it.
+pub fn hold_late_pages(vcpu: &VcpuFd) -> anyhow::Result<Option<LatePages>> {
+    let found = read_msrs(vcpu, &[LATE_PAGES, LATE_PAGES_VECTOR])?;
+    let value = |index: u32| found.iter().find(|msr| msr.index == index).map_or(0, |msr| msr.data);
+    let at = value(LATE_PAGES);
+    if at & 1 == 0 {
+        return Ok(None);
+    }
+    set_msr(vcpu, LATE_PAGES, 0)?;
+    Ok(Some(LatePages {
+        at,
+        vector: value(LATE_PAGES_VECTOR) as u8,
+    }))
+}
+
+pub fn tell_late_pages(vcpu: &VcpuFd, late: LatePages) -> anyhow::Result<()> {
+    set_msr(vcpu, LATE_PAGES, late.at)
+}
+
 /// Readies a processor of the other half's machine: what it shows and its
 /// local APIC as `saved` has them, with nothing pending.
 pub fn seat_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
@@ -450,42 +494,6 @@ pub fn let_timer(state: &mut saved::Processor) {
     {
         *byte &= !1;
     }
-}
-
-/// Where a processor is, in words for a log.
-pub fn whereabouts(vcpu: &VcpuFd) -> String {
-    let (Ok(regs), Ok(sregs), Ok(lapic), Ok(state), Ok(events)) = (
-        vcpu.get_regs(),
-        vcpu.get_sregs(),
-        vcpu.get_lapic(),
-        vcpu.get_mp_state(),
-        vcpu.get_vcpu_events(),
-    ) else {
-        return "nowhere KVM says".into();
-    };
-    let vectors = |from: usize| -> Vec<usize> {
-        (0..256)
-            .filter(|vector| {
-                let at = from + vector / 32 * 16 + vector % 32 / 8;
-                lapic.regs[at] as u8 >> (vector % 8) & 1 == 1
-            })
-            .collect()
-    };
-    format!(
-        "rip {:x} rsp {:x} cr3 {:x} rflags {:x} cr8 {} mp {} pending {:x?} in service {:x?} exception {}/{} deadline {:x?} now {:x}",
-        regs.rip,
-        regs.rsp,
-        sregs.cr3,
-        regs.rflags,
-        sregs.cr8,
-        state.mp_state,
-        vectors(0x200),
-        vectors(0x100),
-        events.exception.injected,
-        events.exception.nr,
-        read_msrs(vcpu, &[TSC_DEADLINE]).ok().and_then(|read| read.first().map(|msr| msr.data)),
-        time_here().wrapping_add(time_offset(vcpu).unwrap_or(0)),
-    )
 }
 
 /// Where a processor's page tables begin, and how many levels they have.

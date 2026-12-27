@@ -166,6 +166,10 @@ pub struct Vm {
     endings: UnboundedSender<Ending>,
     /// The machine's assets as mapped, by where the machine sees them.
     assets_at: Option<(u64, Arc<Mapping>)>,
+    /// What KVM was to say of late pages before the machine was on two
+    /// workers, by processor.
+    #[cfg(target_arch = "x86_64")]
+    late_pages: Mutex<Vec<(usize, arch::LatePages)>>,
     _routes: Arc<Routes>,
     vm: Arc<VmFd>,
     irqchip: arch::Irqchip,
@@ -1345,6 +1349,8 @@ impl Built {
             giver,
             endings: told_ends,
             assets_at,
+            #[cfg(target_arch = "x86_64")]
+            late_pages: Mutex::default(),
             _routes: routes,
             vm,
             irqchip,
@@ -1836,8 +1842,54 @@ impl Vm {
             .halves
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(half);
-        self.processors.kick();
+        self.hold_late_pages()?;
         Ok(())
+    }
+
+    /// Has KVM not tell the machine's kernel that a page is late while the
+    /// machine is in two halves. Every page it said so of is said to be there
+    /// now: whoever sleeps for one tries again, and none sleeps for ever.
+    #[cfg(target_arch = "x86_64")]
+    fn hold_late_pages(&self) -> anyhow::Result<()> {
+        use vm_memory::{Bytes, GuestAddress};
+        let paused = self.processors.pause();
+        let hold = || -> anyhow::Result<Vec<_>> {
+            anyhow::ensure!(paused == vcpu::Paused::Whole, "the machine is ending");
+            let mut held = Vec::new();
+            for (id, vcpu) in self.processors.vcpus().iter().enumerate() {
+                if let Some(late) = arch::hold_late_pages(&lock(vcpu))? {
+                    held.push((id, late));
+                }
+            }
+            Ok(held)
+        };
+        let held = hold();
+        self.processors.resume();
+        let held = held?;
+        for (id, late) in &held {
+            self.maker
+                .guest
+                .write_obj(arch::LatePages::ALL, GuestAddress(late.word()))?;
+            self.vm.signal_msi(halves::message(late.vector, *id))?;
+        }
+        *lock(&self.late_pages) = held;
+        Ok(())
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn tell_late_pages(&self) -> anyhow::Result<()> {
+        let held = std::mem::take(&mut *lock(&self.late_pages));
+        let paused = self.processors.pause();
+        if paused != vcpu::Paused::Whole {
+            self.processors.resume();
+            anyhow::bail!("the machine is ending");
+        }
+        let told = held.into_iter().try_for_each(|(id, late)| {
+            let vcpu = self.processors.vcpus().get(id).context("a processor less")?;
+            arch::tell_late_pages(&lock(vcpu), late)
+        });
+        self.processors.resume();
+        told
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -1855,6 +1907,7 @@ impl Vm {
             .halves
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.tell_late_pages()?;
         Ok(brought)
     }
 

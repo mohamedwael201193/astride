@@ -177,6 +177,14 @@ pub fn stand_in(vcpu: &VcpuFd, id: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether what runs is a stand-in still. The machine may have started the
+/// processor anew, with an INIT that reached its local APIC here: it then has
+/// the state of a processor that was just turned on.
+pub fn is_itself(vcpu: &VcpuFd) -> bool {
+    vcpu.get_sregs()
+        .is_ok_and(|sregs| sregs.idt.base == u64::from(AT + IDT))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
