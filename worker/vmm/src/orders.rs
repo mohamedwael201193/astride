@@ -50,6 +50,8 @@ struct Held {
 enum Holding {
     Spare,
     Busy(Box<Held>),
+    /// The other half of this machine, which runs on another worker.
+    Lending(String),
 }
 
 struct Shared {
@@ -77,6 +79,9 @@ fn answer(holding: &Holding) -> proto::HoldingAnswer {
         holding: Some(match holding {
             Holding::Spare => proto::holding_answer::Holding::Spare(spare()),
             Holding::Busy(held) => proto::holding_answer::Holding::Busy(Box::new(busy(held))),
+            Holding::Lending(machine) => proto::holding_answer::Holding::Lending(proto::Lending {
+                machine: machine.clone(),
+            }),
         }),
     }
 }
@@ -227,6 +232,15 @@ fn not_as_built(prepared: &Shape) -> Status {
         &proto::NotAsBuilt {
             prepared: Some(as_built(prepared)),
         },
+    )
+}
+
+fn occupied() -> Status {
+    failure(
+        Code::FailedPrecondition,
+        "this vmm already has a machine",
+        "virtax.vmm.Occupied",
+        &proto::Occupied {},
     )
 }
 
@@ -666,7 +680,7 @@ impl Orders {
                         Ok(None)
                     }
                     Holding::Busy(held) => Ok(Some(busy(held))),
-                    Holding::Spare => Err(unoccupied()),
+                    Holding::Spare | Holding::Lending(_) => Err(unoccupied()),
                 })
                 .await?;
             if let Some(answer) = off {
@@ -1079,7 +1093,7 @@ impl<T> Stream for UntilStopped<T> {
 /// stopped or is ending itself.
 fn machine_stopped(holding: &Holding) -> bool {
     match holding {
-        Holding::Spare => true,
+        Holding::Spare | Holding::Lending(_) => true,
         Holding::Busy(held) => held.ending || held.phase == Phase::Stopped,
     }
 }
@@ -1112,13 +1126,8 @@ impl vmm_server::Vmm for Orders {
         let taps = request.into_inner().taps;
         self.blocking(move |shared| {
             let holding = lock(&shared.holding);
-            if matches!(*holding, Holding::Busy(_)) {
-                return Err(failure(
-                    Code::FailedPrecondition,
-                    "this vmm already has a machine",
-                    "virtax.vmm.Occupied",
-                    &proto::Occupied {},
-                ));
+            if !matches!(*holding, Holding::Spare) {
+                return Err(occupied());
             }
             for tap in &taps {
                 if let Err(error) = crate::vm::virtio::tap::hold(tap) {
@@ -1158,13 +1167,8 @@ impl vmm_server::Vmm for Orders {
         };
         self.blocking(move |shared| {
             let mut holding = lock(&shared.holding);
-            if matches!(*holding, Holding::Busy(_)) {
-                return Err(failure(
-                    Code::FailedPrecondition,
-                    "this vmm already has a machine",
-                    "virtax.vmm.Occupied",
-                    &proto::Occupied {},
-                ));
+            if !matches!(*holding, Holding::Spare) {
+                return Err(occupied());
             }
             if !machine
                 .blocks
@@ -1401,11 +1405,13 @@ impl vmm_server::Vmm for Orders {
                 Order::Part(part) => vm.part(&part.with, &part.key).map_err(refused)?,
                 Order::Send(cpu) => took = Some(half()?.send(cpu as usize).map_err(refused)?),
                 Order::Fetch(cpu) => took = Some(half()?.fetch(cpu as usize).map_err(refused)?),
-                Order::Gather(_) => {
+                Order::Gather(_) if vm.half().is_some() => {
                     let pages = vm.gather().map_err(refused)?;
                     tracing::info!(pages, "the machine is on one worker again");
                 }
-                Order::Look(look) => if look.places { vm.debug_places() } // DEBUG
+                // Whole already, as is asked.
+                Order::Gather(_) => {}
+                Order::Look(_) => {}
             }
             let took = took.unwrap_or_else(|| began.elapsed());
             let count = |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);
@@ -1429,6 +1435,68 @@ impl vmm_server::Vmm for Orders {
         &self,
         _request: Request<proto::HalvesRequest>,
     ) -> Result<Response<proto::HalvesAnswer>, Status> {
+        Err(Status::unimplemented(
+            "a machine is on two workers at once on x86-64 only, yet",
+        ))
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    async fn lend(
+        &self,
+        request: Request<proto::LendRequest>,
+    ) -> Result<Response<proto::LendAnswer>, Status> {
+        use crate::vm::halves::far;
+        let request = request.into_inner();
+        let at = request
+            .at
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| Status::invalid_argument("the other worker reaches this one at an address"))?;
+        self.blocking(move |shared| {
+            let cannot = |error: std::io::Error| {
+                Status::unavailable(format!("the machine's other half cannot be waited for: {error}"))
+            };
+            let mut secret = [0; 32];
+            getrandom::fill(&mut secret)
+                .map_err(|error| cannot(std::io::Error::other(error.to_string())))?;
+            let key: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+            let mut holding = lock(&shared.holding);
+            if !matches!(*holding, Holding::Spare) {
+                return Err(occupied());
+            }
+            let listener = std::net::TcpListener::bind((at, 0)).map_err(cannot)?;
+            let port = listener.local_addr().map_err(cannot)?.port();
+            let guest = far::Guest {
+                key: key.clone(),
+                memory: request.memory,
+            };
+            let (lends, machine) = (shared.clone(), request.machine.clone());
+            std::thread::Builder::new()
+                .name("virtax-lends".into())
+                .spawn(move || {
+                    match far::lend(&listener, &guest) {
+                        Ok(()) => tracing::info!(%machine, "the machine is whole on its own worker again"),
+                        Err(error) => tracing::warn!(%machine, "this worker has no part in the machine any more: {error:#}"),
+                    }
+                    let mut holding = lock(&lends.holding);
+                    *holding = Holding::Spare;
+                    lends.publish(&holding);
+                })
+                .map_err(cannot)?;
+            *holding = Holding::Lending(request.machine);
+            shared.publish(&holding);
+            Ok(Response::new(proto::LendAnswer {
+                port: u32::from(port),
+                key,
+            }))
+        })
+        .await
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    async fn lend(
+        &self,
+        _request: Request<proto::LendRequest>,
+    ) -> Result<Response<proto::LendAnswer>, Status> {
         Err(Status::unimplemented(
             "a machine is on two workers at once on x86-64 only, yet",
         ))
@@ -1638,6 +1706,9 @@ impl vmm_server::Vmm for Orders {
                     proto::holding_answer::Holding::Busy(busy) => {
                         proto::changes_answer::Holding::Busy(busy)
                     }
+                    proto::holding_answer::Holding::Lending(lending) => {
+                        proto::changes_answer::Holding::Lending(lending)
+                    }
                 }),
             })
         });
@@ -1672,7 +1743,7 @@ impl vmm_server::Vmm for Orders {
                                 Some(vm) => vm.type_in(&typed_in),
                                 None => typed_in.len(),
                             },
-                            Holding::Spare => typed_in.len(),
+                            Holding::Spare | Holding::Lending(_) => typed_in.len(),
                         })
                         .await
                         .unwrap_or(rest.len());
@@ -1801,6 +1872,10 @@ impl vmm_server::Vmm for Orders {
             match held.phase {
                 Phase::Stopped | Phase::Running | Phase::Paused => {}
                 Phase::Hibernated => return Err(wrong_phase(held.phase)),
+            }
+            // The other half was given the files as they were.
+            if let Some(vm) = &held.vm {
+                whole(vm)?;
             }
             let shown = held
                 .shown(&shared.assets)

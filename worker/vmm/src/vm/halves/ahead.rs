@@ -140,7 +140,6 @@ impl Habit {
             .is_some_and(|round| self.round - round < Self::RECENT)
     }
 
-    pub fn sure(&self, page: u64) -> i32 { self.known.get(&page).map_or(-9, |known| known.sure) } // DEBUG
 
     /// A round begins.
     pub fn next(&mut self) {

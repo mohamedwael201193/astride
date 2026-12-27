@@ -44,9 +44,6 @@ pub struct Talk {
     pub held: Option<Instant>,
     /// The pages that ticks are known to use: on the far side.
     pub habit: super::ahead::Habit,
-    pub owed: HashMap<u64, (Instant, &'static str)>, // DEBUG
-    pub waits: HashMap<&'static str, (u32, u64)>, // DEBUG
-    pub trace: Option<Vec<(Instant, String)>>, // DEBUG
     /// Said in this step so far.
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
@@ -67,9 +64,6 @@ impl Talk {
             since: HashMap::new(),
             awaited: std::collections::HashSet::new(),
             during: None,
-            owed: HashMap::new(), // DEBUG
-            waits: HashMap::new(), // DEBUG
-            trace: std::env::var_os("VIRTAX_HALVES_HOT").map(|_| Vec::new()), // DEBUG
             held: None,
             habit: super::ahead::Habit::default(),
             said: Vec::new(),
@@ -80,7 +74,6 @@ impl Talk {
         }
     }
 
-    pub fn mark(&mut self, what: impl FnOnce() -> String) { if let Some(trace) = &mut self.trace { if trace.len() < 100_000 { trace.push((Instant::now(), what())); } } } // DEBUG
 
     /// Says something the other half learns nothing of the machine by.
     pub fn say(&mut self, head: Head, body: &[u8]) {

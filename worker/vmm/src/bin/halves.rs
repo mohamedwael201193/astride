@@ -141,7 +141,11 @@ fn run(flags: Flags) -> anyhow::Result<()> {
             let key = key()?;
             let listener = std::net::TcpListener::bind(&listen)?;
             loop {
-                match virtax_vmm::vm::halves::far::host(&listener, &key) {
+                let guest = virtax_vmm::vm::halves::far::Guest {
+                    key: key.clone(),
+                    memory: u64::MAX,
+                };
+                match virtax_vmm::vm::halves::far::lend(&listener, &guest) {
                     Ok(()) => println!("the machine is whole at home again"),
                     Err(error) if again => eprintln!("{error:#}"),
                     Err(error) => return Err(error),

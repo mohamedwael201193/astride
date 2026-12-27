@@ -1891,20 +1891,6 @@ impl Vm {
         Ok(())
     }
 
-    /// DEBUG
-    #[cfg(target_arch = "x86_64")]
-    pub fn debug_places(&self) {
-        let _ = self.processors.pause();
-        for (id, vcpu) in self.processors.vcpus().iter().enumerate() {
-            let vcpu = lock(vcpu);
-            let (Ok(r), Ok(s), Ok(l), Ok(m), Ok(e)) = (vcpu.get_regs(), vcpu.get_sregs(), vcpu.get_lapic(), vcpu.get_mp_state(), vcpu.get_vcpu_events()) else { continue };
-            let reg = |at: usize| u32::from_le_bytes([l.regs[at] as u8, l.regs[at + 1] as u8, l.regs[at + 2] as u8, l.regs[at + 3] as u8]);
-            let set = |from: usize| (0..256usize).filter(|v| reg(from + v / 32 * 16) >> (v % 32) & 1 == 1).collect::<Vec<_>>();
-            eprintln!("PLACE cpu {id} rip {:x} cpl {} rflags {:x} mp {} cr3 {:x} isr {:x?} irr {:x?} tpr {:x} spiv {:x} lvtt {:x} lvt0 {:x} deadline {:?} now {} late pages {:x?} events inj {} nr {:x} nmi {:?} exc {:?}", r.rip, s.cs.dpl, r.rflags, m.mp_state, s.cr3, set(0x100), set(0x200), reg(0x80), reg(0xf0), reg(0x320), reg(0x350), arch::deadline(&vcpu).ok(), arch::time_here().wrapping_add(arch::time_offset(&vcpu).unwrap_or(0)), arch::hold_late_pages(&vcpu).ok(), e.interrupt.injected, e.interrupt.nr, e.nmi, e.exception);
-        }
-        self.processors.resume();
-    }
-
     #[cfg(target_arch = "x86_64")]
     fn tell_late_pages(&self) -> anyhow::Result<()> {
         let held = std::mem::take(&mut *lock(&self.late_pages));

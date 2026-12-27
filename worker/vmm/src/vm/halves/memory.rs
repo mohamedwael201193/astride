@@ -73,24 +73,7 @@ impl Half {
         let mut wants = [0u64; 64];
         let mut runs = Runs::default();
         let mut beat = Instant::now();
-        let hot = std::env::var_os("VIRTAX_HALVES_HOT").is_some(); // DEBUG
-        let mut seen: std::collections::HashMap<u64, [u32; 4]> = Default::default(); // DEBUG
-        let (mut told, mut aheads) = (Instant::now(), 0u32); // DEBUG
         while !self.is_done() {
-            if hot && told.elapsed() > Duration::from_secs(2) { // DEBUG
-                told = Instant::now();
-                let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed);
-                let known = self.line.lock().habit.pages();
-                let mut all: Vec<_> = seen.drain().collect();
-                all.sort_by_key(|(_, n)| std::cmp::Reverse(n.iter().sum::<u32>()));
-                let sum = |at: usize| all.iter().map(|(_, n)| n[at]).sum::<u32>();
-                let (came, us) = (take(&self.counts.came), take(&self.counts.came_us));
-                eprintln!("WAITS {:?} {:?}", self.side, { let mut talk = self.line.lock(); std::mem::take(&mut talk.waits) });
-                eprintln!("HOT {:?} [rounds took {} ms, fetching {} ms of {} pages] pages {} read {} write {} in ticks read {} write {}; ahead {aheads}; rounds {} missed {} habit {} | came {came} each {} us | {}",
-                    self.side, take(&rounds::ROUND)/1000, take(&rounds::FETCH)/1000, take(&rounds::FETCHED), all.len(), sum(0), sum(1), sum(2), sum(3), take(&self.counts.rounds), take(&self.counts.missed), known.len(), us / came.max(1),
-                    all.iter().take(40).map(|(page, n)| format!("{page:x}{}:{}r{}w{}R{}W", if known.iter().any(|(k, _)| k == page) { "*" } else { "" }, n[0], n[1], n[2], n[3])).collect::<Vec<_>>().join(" "));
-                aheads = 0;
-            }
             if beat.elapsed() > BEATS {
                 beat = Instant::now();
                 self.beat()?;
@@ -106,15 +89,10 @@ impl Half {
             self.line.step(|talk| {
                 for want in &wants[..count] {
                     let (page, need) = (want >> 1, if want & 1 == 1 { Need::Write } else { Need::Read });
-                    talk.mark(|| format!("wants {page:x} {need:?}"));
                     self.need(talk, page, need)?;
-                    if hot { seen.entry(page).or_default()[usize::from(need == Need::Write) + 2 * usize::from(talk.during.is_some())] += 1; } // DEBUG
                     match &mut talk.during {
                         Some(during) => during.push((page, need)),
-                        None => {
-                            if hot && self.side == Side::Far { for seat in self.seats.iter().flatten() { seat.asked_where.store(page as u32, Ordering::Release); seat.nudge(); } } // DEBUG
-                            talk.habit.stays(page)
-                        }
+                        None => talk.habit.stays(page),
                     }
                 }
                 // What is waited for is asked for first.
@@ -122,7 +100,6 @@ impl Half {
                     let (page, need) = (want >> 1, if want & 1 == 1 { Need::Write } else { Need::Read });
                     for ahead in runs.after(page, need, self.memory.size().0 >> 12) {
                         if talk.pages.get(ahead)?.has == Has::Nothing {
-                            aheads += 1; // DEBUG
                             self.need(talk, ahead, need)?;
                         }
                     }
@@ -186,7 +163,6 @@ impl Half {
             return Ok(Answer::Given);
         };
         if !kept.may_answer(self.side == Side::Home) {
-            talk.owed.entry(page).or_insert((Instant::now(), "")).1 = "held"; // DEBUG
             return Ok(Answer::Held);
         }
         let mut patient = patient;
@@ -219,7 +195,6 @@ impl Half {
         }
         if patient && let Some(until) = talk.kept.get(&page) {
             if Instant::now() < *until {
-                talk.owed.entry(page).or_insert((Instant::now(), "")).1 = "kept"; // DEBUG
                 return Ok(Answer::Fresh);
             }
             talk.kept.remove(&page);
@@ -231,10 +206,9 @@ impl Half {
                 .with_context(|| format!("the host module does not lend page {page:#x}"))?;
             match lent {
                 Lent::Bytes | Lent::Zeros => {}
-                Lent::Fresh => { talk.owed.entry(page).or_insert((Instant::now(), "")).1 = "fresh"; return Ok(Answer::Fresh); } // DEBUG
+                Lent::Fresh => return Ok(Answer::Fresh),
                 Lent::NotHere => anyhow::bail!("page {page:#x} is here by the rules and not in the host module"),
             }
-            { let (since, why) = talk.owed.remove(&page).unwrap_or((Instant::now(), "at once")); let sum = talk.waits.entry(why).or_default(); sum.0 += 1; sum.1 += since.elapsed().as_micros() as u64; } // DEBUG
             self.gives(talk, page, need, lent, room)?;
             return Ok(Answer::Given);
         }
@@ -336,7 +310,6 @@ impl Half {
                 }
                 let need = need_of(head.how)?;
                 if self.side == Side::Far {
-                    talk.mark(|| format!("home asks {page:x} {need:?}"));
                     talk.habit.wanted(page);
                 }
                 talk.pages.change(page, |page| page.hears(Says::Ask(need), self.side == Side::Home))??;
@@ -448,7 +421,6 @@ impl Half {
             }
             talk.kept.insert(page, now + KEPT_FOR);
         }
-        talk.mark(|| format!("came {page:x} {need:?}"));
         self.arrived(talk, page);
     }
 

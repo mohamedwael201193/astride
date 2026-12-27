@@ -29,6 +29,25 @@ service Vmm {
   // The machine on two workers at once: begun, a processor sent or fetched,
   // ended, or only looked at.
   rpc Halves(HalvesRequest) returns (HalvesAnswer);
+  // This vmm, which has no machine, lends this worker's processors to one of
+  // another worker: it waits for that machine's vmm, keeps the other half of
+  // the machine, and is spare again once the machine is whole or gone.
+  rpc Lend(LendRequest) returns (LendAnswer);
+}
+
+message LendRequest {
+  string machine = 1;
+  // This worker's address that the other one reaches it at.
+  string at = 2;
+  // The machine's memory: what comes with more is refused.
+  uint64 memory = 3;
+}
+
+message LendAnswer {
+  // Where the machine's vmm is waited for, and what it shows to be let in:
+  // made for this once.
+  uint32 port = 1;
+  string key = 2;
 }
 
 message HalvesRequest {
@@ -218,7 +237,13 @@ message HoldingAnswer {
   oneof holding {
     Spare spare = 1;
     Busy busy = 2;
+    Lending lending = 3;
   }
+}
+
+// The vmm has the other half of a machine that runs on another worker.
+message Lending {
+  string machine = 1;
 }
 
 message KernelBoot {
@@ -324,6 +349,7 @@ message ChangesAnswer {
   oneof holding {
     Spare spare = 1;
     Busy busy = 2;
+    Lending lending = 3;
   }
 }
 

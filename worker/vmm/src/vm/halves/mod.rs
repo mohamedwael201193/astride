@@ -159,7 +159,6 @@ struct Seat {
     turn: Mutex<processors::Turn>,
     changed: Condvar,
     kicked: AtomicBool,
-    asked_where: std::sync::atomic::AtomicU32, // DEBUG
     thread: AtomicU64,
     /// On the far side: how its timer is kept.
     clock: rounds::Clock,
@@ -176,7 +175,6 @@ impl Seat {
             turn: Mutex::default(),
             changed: Condvar::new(),
             kicked: AtomicBool::new(false),
-            asked_where: Default::default(), // DEBUG
             thread: AtomicU64::new(0),
             clock: rounds::Clock::default(),
             out: AtomicBool::new(false),

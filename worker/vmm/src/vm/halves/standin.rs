@@ -21,6 +21,8 @@ use crate::vm::arch;
 /// I/O APIC, where it has nothing.
 const AT: u32 = 0xfd00_0000;
 const SIZE: u32 = 0x1_0000;
+/// Where nothing else of a machine may be.
+pub const SPAN: (u64, u64) = (AT as u64, SIZE as u64);
 /// Far above the slots a machine's memory takes.
 const SLOT: u32 = 500;
 const COMMON: u32 = 0x100;
