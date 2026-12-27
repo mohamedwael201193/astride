@@ -46,6 +46,37 @@ const AWAKE_FOR: Duration = Duration::from_micros(200);
 const NUDGE: Duration = Duration::from_micros(200);
 /// How long an order of one processor may take.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How long the other half may leave what was sent to it unacknowledged, or
+/// the wire silent, before it is taken for gone.
+const GONE_AFTER: Duration = Duration::from_secs(3);
+
+/// Has the kernel find out that the other side of a connection is gone.
+fn watch(stream: &TcpStream) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let gone = i32::try_from(GONE_AFTER.as_millis()).unwrap_or(i32::MAX);
+    for (level, option, value) in [
+        (libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, gone),
+        (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 1),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 1),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3),
+    ] {
+        // SAFETY: each option takes an int, which lives through the call.
+        let set = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                level,
+                option,
+                (&raw const value).cast(),
+                size_of::<i32>() as libc::socklen_t,
+            )
+        };
+        if set != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    stream.set_nodelay(true)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -308,8 +339,10 @@ impl Half {
         }
         *ended = Some(why.to_owned());
         drop(ended);
+        // The pages that are away stay away: whatever waits for one waits on
+        // until the machine is taken down, and never reads zeros in its place,
+        // which a disk's thread would write to the disk.
         tracing::error!(side = ?self.side, why, "the machine's halves are parted for good");
-        let _ = self.memory.join();
         self.wake_all();
         (self.fallen)(why);
     }
@@ -468,10 +501,11 @@ impl Half {
             return Ok(Lending::Later);
         }
         if how == Holds::Sole && out.twins.is_hot(page) {
-            // Nothing here writes it while it is read; and it may be here
-            // only to read, with this half asking for it too: from now on
-            // both may write it, and what waits for it here goes on.
-            if self.memory.lend(page, Holds::Shared, false, buffer)? == Lent::NotHere {
+            // It may be here only to read, with this half asking for it too:
+            // from now on both may write it. It is this half's to write before
+            // its entries are read and marked: the thread that would fetch it
+            // is this one.
+            if self.memory.look(page, buffer)? & 1 == 0 {
                 out.tell(
                     Head {
                         at: page,
@@ -481,8 +515,8 @@ impl Half {
                 )?;
                 return Ok(Lending::Done);
             }
+            self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
             if let Some((table, entries)) = out.twins.twin(page) {
-                self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
                 out.asked.remove(&page);
                 self.counts.twins.fetch_add(1, Ordering::Relaxed);
                 let body: Vec<u8> = entries.iter().flat_map(|entry| entry.to_le_bytes()).collect();
@@ -669,19 +703,39 @@ impl Half {
                     }
                     let mut out = lock(&self.out);
                     out.asked.remove(&head.at);
-                    self.memory.come(head.at, Holds::Sole, &Came::Bytes(&came))?;
                     let above = head.more.checked_sub(1);
-                    out.twins.twinned(head.at, twins::Table::of(head.how, above), &entries);
+                    let table = twins::Table::of(head.how, above);
+                    if !out.twins.is_named(head.at, &table) {
+                        // It was let go of here meanwhile: it is the other
+                        // half's alone, and asked for as any page is.
+                        out.tell(
+                            Head {
+                                at: head.at,
+                                ..Head::new(Kind::Alone)
+                            },
+                            &[],
+                        )?;
+                        drop(out);
+                        self.want(head.at, Holds::Sole);
+                        continue;
+                    }
+                    self.memory.come(head.at, Holds::Sole, &Came::Bytes(&came))?;
+                    out.twins.twinned(head.at, table, &entries);
                     drop(out);
                     self.counts.twins.fetch_add(1, Ordering::Relaxed);
                     later.remove(&head.at);
                 }
                 Kind::Untwin => {
                     let mut out = lock(&self.out);
+                    if self.side == Side::Home && !out.twins.is_twin(head.at) {
+                        // Both let go of it: it is home's.
+                        continue;
+                    }
                     out.twins.untwinned(head.at);
                     // It is the other half's alone from now on.
                     self.memory.lend(head.at, Holds::Sole, false, &mut buffer)?;
                 }
+                Kind::Alone => lock(&self.out).twins.untwinned(head.at),
                 Kind::Changed => {
                     let body = wire::body(&mut from, &head)?;
                     let entries: Vec<(u16, u64)> = body
@@ -707,7 +761,8 @@ impl Half {
                 Kind::Io => {
                     let what = match head.how >> 1 {
                         0 => Ok(wire::body(&mut from, &head)?),
-                        length => Err(length as usize),
+                        length @ 1..=8 => Err(length as usize),
+                        length => anyhow::bail!("an access of {length} bytes"),
                     };
                     let access = Access {
                         cpu: head.cpu,
@@ -734,6 +789,18 @@ impl Half {
                     turn.ask = Some(Ask::Arrive(Box::new(state)));
                     turn.arriving = true;
                     drop(turn);
+                    let (half, cpu) = (self.clone(), head.cpu as usize);
+                    std::thread::Builder::new()
+                        .name("virtax-arrives".into())
+                        .spawn(move || {
+                            while let Ok(seat) = half.seat(cpu)
+                                && lock(&seat.turn).arriving
+                                && half.fallen().is_none()
+                            {
+                                nudge(seat);
+                                std::thread::sleep(NUDGE);
+                            }
+                        })?;
                     nudge(seat);
                 }
                 Kind::Arrived => {
@@ -834,7 +901,7 @@ impl Half {
 
     /// What is asked of processor `id` is done, by its own thread, before it
     /// runs again.
-    pub fn before_run(&self, id: usize, vcpu: &VcpuFd) {
+    pub fn before_run(&self, id: usize, vcpu: &mut VcpuFd) {
         let Ok(seat) = self.seat(id) else { return };
         if seat.kicked.swap(false, Ordering::AcqRel)
             && let Ok(state) = vcpu.get_mp_state()
@@ -879,7 +946,15 @@ impl Half {
         // machine's memory for some of it, and a page that has to come needs
         // the thread that hears the other half, which takes this lock.
         let ask = lock(&seat.turn).ask.take();
+        if ask.is_some() {
+            // An access of a device that KVM has begun ends on this side.
+            super::vcpu::settle(vcpu);
+        }
         match ask {
+            Some(ask @ Ask::Arrive(_)) if arch::is_busy(vcpu).unwrap_or(false) => {
+                // Its stand-in is in the middle of an interrupt: once it said it.
+                lock(&seat.turn).ask.get_or_insert(ask);
+            }
             None => {}
             Some(Ask::Leave) => match arch::leave_processor(vcpu, &self.host) {
                 Ok(None) => {
@@ -1083,27 +1158,39 @@ impl Half {
     /// On the far side: a processor's access of a port or of a device's
     /// memory, made at home.
     pub fn read(&self, id: usize, port: bool, at: u64, into: &mut [u8]) {
-        let Ok(seat) = self.seat(id) else { return };
+        let read = self.access(id, (into.len() as u32) << 1 | u32::from(port), at, &[]);
+        into.fill(0xff);
+        let length = read.len().min(into.len());
+        into[..length].copy_from_slice(&read[..length]);
+    }
+
+    /// The processor goes on once the write is done at home: what it writes
+    /// to memory after it is seen there after it.
+    pub fn write(&self, id: usize, port: bool, at: u64, data: &[u8]) {
+        self.access(id, u32::from(port), at, data);
+    }
+
+    fn access(&self, id: usize, how: u32, at: u64, data: &[u8]) -> Vec<u8> {
+        let Ok(seat) = self.seat(id) else {
+            return Vec::new();
+        };
         *lock(&seat.answer) = None;
         self.say(
             Head {
                 cpu: id as u32,
-                how: (into.len() as u32) << 1 | u32::from(port),
+                how,
                 at,
                 ..Head::new(Kind::Io)
             },
-            &[],
+            data,
         );
         let mut answer = lock(&seat.answer);
         loop {
             if let Some(read) = answer.take() {
-                let length = read.len().min(into.len());
-                into[..length].copy_from_slice(&read[..length]);
-                return;
+                return read;
             }
             if self.is_over() || self.fallen().is_some() {
-                into.fill(0xff);
-                return;
+                return Vec::new();
             }
             answer = seat
                 .answered
@@ -1111,18 +1198,6 @@ impl Half {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
-    }
-
-    pub fn write(&self, id: usize, port: bool, at: u64, data: &[u8]) {
-        self.say(
-            Head {
-                cpu: id as u32,
-                how: u32::from(port),
-                at,
-                ..Head::new(Kind::Io)
-            },
-            data,
-        );
     }
 
     /// At home: `run` makes the accesses the far processors ask for, in
@@ -1136,15 +1211,13 @@ impl Half {
             .spawn(move || {
                 while let Ok(access) = accesses.recv() {
                     let read = run(&access);
-                    if access.what.is_err() {
-                        half.say(
-                            Head {
-                                cpu: access.cpu,
-                                ..Head::new(Kind::IoDone)
-                            },
-                            &read,
-                        );
-                    }
+                    half.say(
+                        Head {
+                            cpu: access.cpu,
+                            ..Head::new(Kind::IoDone)
+                        },
+                        &read,
+                    );
                 }
             })?;
         Ok(())
@@ -1160,6 +1233,16 @@ impl Half {
             .name("virtax-hears".into())
             .spawn(move || hears.hear(stream))?;
         Ok(())
+    }
+}
+
+impl Drop for Half {
+    /// The last that had it is gone, and with it the machine's processors and
+    /// devices here: nothing of the machine's reads its memory any more.
+    fn drop(&mut self) {
+        if !self.is_over() {
+            let _ = self.memory.join();
+        }
     }
 }
 
@@ -1220,7 +1303,7 @@ impl Half {
     ) -> anyhow::Result<Arc<Self>> {
         use vm_memory::{GuestMemoryBackend, GuestMemoryRegion};
         let mut stream = TcpStream::connect(with).with_context(|| format!("cannot reach {with}"))?;
-        stream.set_nodelay(true)?;
+        watch(&stream)?;
         stream.set_read_timeout(Some(PATIENCE))?;
         let map = twins::Map(
             home.guest
@@ -1244,6 +1327,8 @@ impl Half {
         let (tops, tables) = twins::kernel_tables(&map, top, levels);
         let setup = proto::HalvesSetup {
             levels: u32::from(levels),
+            clock: home.vm.get_clock()?.clock,
+            clock_at: arch::time_here().wrapping_add(home.time_offset),
             kernel: tops.map_or_else(Vec::new, |tops| tops.kernel.to_vec()),
             tables: tables
                 .iter()

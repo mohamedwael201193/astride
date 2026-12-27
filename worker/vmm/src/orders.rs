@@ -276,6 +276,26 @@ fn sized(held: &mut Held) {
     }
 }
 
+/// The machine is on two workers: what is asked would see or change only the
+/// half that is here. It is brought together first.
+#[cfg(target_arch = "x86_64")]
+fn whole(vm: &Vm) -> Result<(), Status> {
+    match vm.half() {
+        None => Ok(()),
+        Some(half) => Err(failure(
+            Code::FailedPrecondition,
+            "the machine is on two workers: gather it first",
+            "virtax.vmm.InHalves",
+            &proto::InHalves { away: half.away() },
+        )),
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn whole(_vm: &Vm) -> Result<(), Status> {
+    Ok(())
+}
+
 /// A machine that cannot run on because these blocks cannot be had back
 /// from the storage server.
 fn blocks_lost(lost: &[String]) -> Status {
@@ -1439,6 +1459,7 @@ impl vmm_server::Vmm for Orders {
             let (Phase::Running | Phase::Paused, Some(vm)) = (held.phase, &held.vm) else {
                 return Err(wrong_phase(held.phase));
             };
+            whole(vm)?;
             vm.throttle(share);
             tracing::info!(share, "the machine's processors run a share of the time");
             Ok(Response::new(busy(held)))
@@ -1501,6 +1522,7 @@ impl vmm_server::Vmm for Orders {
             // A processor whose thread ended leaves the machine ending: its
             // state is never taken, and it runs on as before until its end
             // stops or restarts it.
+            whole(vm)?;
             if vm.pause() == crate::vm::vcpu::Paused::Ended {
                 tracing::info!(machine = %held.machine.id, "the machine is not paused: one of its processors ended, and the machine with it");
                 let _ = vm.resume();
@@ -1826,6 +1848,7 @@ impl vmm_server::Vmm for Orders {
             }
             match (held.phase, &held.vm) {
                 (Phase::Running, Some(vm)) => {
+                    whole(vm)?;
                     if let Some(memory) = memory
                         && memory != vm.size().memory
                     {
@@ -1885,6 +1908,7 @@ impl vmm_server::Vmm for Orders {
                 (phase, _) => return Err(wrong_phase(phase)),
             };
             if let Some(vm) = running {
+                whole(vm)?;
                 plugs_while_running(vm.plugs())?;
             }
             match plug {
@@ -2010,6 +2034,7 @@ impl vmm_server::Vmm for Orders {
                 }
             };
             if let Some(vm) = running {
+                whole(vm)?;
                 match vm.unplug(kind, name) {
                     Ok(crate::vm::hotplug::Ejected::Kept) => return Err(not_given_up(name)),
                     Ok(ejected) => tracing::info!(device = %name, ?ejected, "unplugged"),

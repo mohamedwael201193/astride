@@ -235,7 +235,7 @@ fn slot(vm: &VmFd, number: usize, region: &MmapRegion, at: u64, flags: u32) -> a
 /// home, and returns once the machine is whole there again.
 pub fn host(listener: &TcpListener, key: &str) -> anyhow::Result<()> {
     let (mut stream, from) = listener.accept()?;
-    stream.set_nodelay(true)?;
+    super::watch(&stream)?;
     stream.set_read_timeout(Some(PATIENCE))?;
     let mut refuse = stream.try_clone()?;
     tracing::info!(%from, "a machine's home is here");
@@ -344,6 +344,14 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
     for (_, vcpu) in &vcpus {
         arch::set_time_offset(vcpu, offset)?;
     }
+    if let Some((_, vcpu)) = vcpus.first() {
+        let passed = arch::time_here().wrapping_add(offset).wrapping_sub(setup.clock_at);
+        let passed = u128::from(passed) * 1_000_000 / u128::from(vcpu.get_tsc_khz()?.max(1));
+        vm.set_clock(&kvm_bindings::kvm_clock_data {
+            clock: setup.clock + u64::try_from(passed)?,
+            ..Default::default()
+        })?;
+    }
     tracing::info!(way_and_back = way, "the machine's time is known here");
     let (fell, falls) = mpsc::channel::<String>();
     let fell = Mutex::new(fell);
@@ -405,7 +413,7 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Half, mut timer: Timer, offset: u64) 
     crate::vm::vcpu::sit(&mut vcpu);
     half.sits(id);
     while !half.is_over() && half.fallen().is_none() {
-        half.before_run(id, &vcpu);
+        half.before_run(id, &mut vcpu);
         let away = half.is_away(id);
         if !away
             && half.time_to_look(id)

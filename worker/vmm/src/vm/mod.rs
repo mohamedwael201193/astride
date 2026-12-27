@@ -140,7 +140,23 @@ pub enum Unresizable {
     Failed(#[from] std::io::Error),
 }
 
+/// Tells the other half, when the machine has two, that this one ends: before
+/// its processors are let go, the first thing a machine lets go of.
+#[cfg(target_arch = "x86_64")]
+struct Ends(Arc<Buses>);
+
+#[cfg(target_arch = "x86_64")]
+impl Drop for Ends {
+    fn drop(&mut self) {
+        if let Some(half) = self.0.halves() {
+            half.stops("the machine ended at home");
+        }
+    }
+}
+
 pub struct Vm {
+    #[cfg(target_arch = "x86_64")]
+    _ends: Ends,
     processors: Processors,
     root: Arc<Mutex<pci::Root>>,
     serial: Arc<Mutex<serial::Port>>,
@@ -1318,6 +1334,8 @@ impl Built {
         steps.mark("told");
         steps.log(how.said());
         Ok(Vm {
+            #[cfg(target_arch = "x86_64")]
+            _ends: Ends(buses.clone()),
             paused_us: std::sync::atomic::AtomicU64::new(0),
             processors,
             root,

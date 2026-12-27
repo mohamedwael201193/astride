@@ -358,7 +358,7 @@ impl Drop for Processors {
     }
 }
 
-fn settle(vcpu: &mut VcpuFd) {
+pub fn settle(vcpu: &mut VcpuFd) {
     vcpu.set_kvm_immediate_exit(1);
     match vcpu.run() {
         Err(error) if error.errno() == libc::EINTR => {}
@@ -394,7 +394,7 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
         let halves = buses.halves();
         if let Some(half) = &halves {
             half.sits(id);
-            half.before_run(id, &vcpu);
+            half.before_run(id, &mut vcpu);
         }
         match vcpu.run() {
             Ok(VcpuExit::IoOut(port, data)) if halves.as_ref().is_some_and(|half| half.is_away(id)) => {

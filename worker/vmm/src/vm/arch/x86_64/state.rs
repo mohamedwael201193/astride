@@ -337,19 +337,10 @@ fn set_msr(vcpu: &VcpuFd, index: u32, data: u64) -> anyhow::Result<()> {
 /// there, for the stand-in that takes its place to pass on: none is lost
 /// between the reading and the stand-in's start.
 pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<saved::Processor>> {
-    let events = vcpu.get_vcpu_events()?;
-    let sregs = vcpu.get_sregs()?;
-    let lapic = vcpu.get_lapic()?;
-    let busy = events.exception.injected != 0
-        || events.exception.pending != 0
-        || events.interrupt.injected != 0
-        || events.nmi.injected != 0
-        || events.nmi.masked != 0
-        || sregs.interrupt_bitmap.iter().any(|bits| *bits != 0)
-        || lapic.regs[APIC_SERVICE].iter().any(|byte| *byte != 0);
-    if busy {
+    if is_busy(vcpu)? {
         return Ok(None);
     }
+    let sregs = vcpu.get_sregs()?;
     anyhow::ensure!(
         sregs.apic_base & X2APIC_ON != 0,
         "the machine's processors do not use their local APIC as an x2APIC"
@@ -363,6 +354,22 @@ pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<save
     events.flags &= !kvm_bindings::KVM_VCPUEVENT_VALID_NMI_PENDING;
     saved.events = bytes(&events);
     Ok(Some(saved))
+}
+
+/// Whether a processor is in the middle of taking an interrupt or an
+/// exception. A stand-in that is would be overwritten with an interrupt it
+/// has not said, whose end the local APIC then waits for for ever.
+pub fn is_busy(vcpu: &VcpuFd) -> anyhow::Result<bool> {
+    let events = vcpu.get_vcpu_events()?;
+    let sregs = vcpu.get_sregs()?;
+    let lapic = vcpu.get_lapic()?;
+    Ok(events.exception.injected != 0
+        || events.exception.pending != 0
+        || events.interrupt.injected != 0
+        || events.nmi.injected != 0
+        || events.nmi.masked != 0
+        || sregs.interrupt_bitmap.iter().any(|bits| *bits != 0)
+        || lapic.regs[APIC_SERVICE].iter().any(|byte| *byte != 0))
 }
 
 /// Has KVM write nothing more into the machine's memory for this processor,
@@ -434,15 +441,13 @@ pub fn hush_timer(vcpu: &VcpuFd) -> anyhow::Result<u8> {
     Ok(entry as u8)
 }
 
-/// Lets a processor's timer interrupt it again, by KVM.
+/// Lets a processor's timer interrupt it again, by KVM: always when it is set
+/// by a count of time. A machine that stops such a timer sets it to never as
+/// well, so nothing goes off that it did not ask for.
 pub fn let_timer(state: &mut saved::Processor) {
-    // The mask is this vmm's own, unless the machine stopped the timer, which
-    // it does by setting it to never as well.
-    let armed = state
-        .msrs
-        .iter()
-        .any(|msr| msr.index == TSC_DEADLINE && msr.data != 0);
-    if armed && let Some(byte) = state.lapic.get_mut(0x322) {
+    if let Some(byte) = state.lapic.get_mut(0x322)
+        && (*byte >> 1) & 3 == 2
+    {
         *byte &= !1;
     }
 }

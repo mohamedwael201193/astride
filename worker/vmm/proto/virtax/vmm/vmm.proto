@@ -47,6 +47,11 @@ message HalvesPart {
   string key = 2;
 }
 
+// The machine is on two workers, with these processors on the other one.
+message InHalves {
+  repeated uint32 away = 1;
+}
+
 message HalvesGather {}
 
 message HalvesLook {
@@ -89,6 +94,9 @@ message HalvesSetup {
   // levels of tables there are.
   repeated uint64 kernel = 10;
   uint32 levels = 11;
+  // The machine's clock as KVM keeps it, and the count of time it was read at.
+  uint64 clock = 12;
+  uint64 clock_at = 13;
 }
 
 message HalvesTable {
