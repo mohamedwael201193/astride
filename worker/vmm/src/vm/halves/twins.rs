@@ -580,12 +580,13 @@ mod tests {
         map.table(page).expect("a table")[at].load(Ordering::Acquire)
     }
 
-    /// Two halves: the top at page 1, one table under each other at 2, 3, 4.
+    /// Two halves: a program's top at page 12, with the kernel's tables one
+    /// under the other at 2, 3 and 4.
     fn halves() -> (Map, Twins, Map, Twins) {
         let build = || {
             let (_, map) = memory(16);
-            set(&map, 1, 300, 2 << 12 | 3);
-            set(&map, 1, 5, 9 << 12 | 7);
+            set(&map, 12, 511, 2 << 12 | 3);
+            set(&map, 12, 5, 9 << 12 | 7);
             set(&map, 2, 0, 3 << 12 | 3);
             set(&map, 3, 7, 4 << 12 | 3);
             set(&map, 3, 8, 0x20_0000 | LEAF | 3);
@@ -593,7 +594,7 @@ mod tests {
             map
         };
         let (a, b) = (build(), build());
-        let (tops, tables) = kernel_tables(&a, 1 << 12, 4);
+        let (tops, tables) = kernel_tables(&a, 12 << 12, 4);
         let twins = |map: &Map| Twins::new(map.clone(), tops, tables.clone());
         let (ta, tb) = (twins(&a), twins(&b));
         (a, ta, b, tb)
@@ -623,7 +624,7 @@ mod tests {
     #[test]
     fn only_the_kernels_half_is_found_with_each_level() {
         let (a, ..) = halves();
-        let (tops, mut found) = kernel_tables(&a, 1 << 12, 4);
+        let (tops, mut found) = kernel_tables(&a, 12 << 12, 4);
         assert_eq!(tops.expect("a top").levels, 4);
         found.sort_by_key(|(page, _)| *page);
         let table = |level, above| Table { level, above, program: false };
@@ -703,8 +704,8 @@ mod tests {
         bytes
     }
 
-    /// The program's side: its top is page 1 too, entry 5 names 9, and under
-    /// it 10 and 11.
+    /// The program's side too: entry 5 of its top names 9, and under it are 10
+    /// and 11.
     fn program() -> (Map, Twins, Map, Twins) {
         let (a, mut ta, b, mut tb) = halves();
         for map in [&a, &b] {
@@ -713,8 +714,8 @@ mod tests {
             set(map, 11, 0, 0x5000 | 7);
             set(map, 11, 1, 0x6000 | 5);
         }
-        ta.seen(1, &bytes(&a, 1));
-        for page in [1, 9, 10, 11] {
+        ta.seen(12, &bytes(&a, 12));
+        for page in [12, 9, 10, 11] {
             twin(&mut ta, &mut tb, page);
         }
         (a, ta, b, tb)
@@ -724,11 +725,11 @@ mod tests {
     fn a_programs_top_is_known_by_the_kernels_half_every_top_has() {
         let (a, mut ta, ..) = halves();
         ta.seen(9, &bytes(&a, 9));
-        ta.seen(1, &bytes(&a, 1));
+        ta.seen(12, &bytes(&a, 12));
         let hot = |of: &mut Twins, page| (0..HOT).any(|_| of.is_hot(page));
-        assert!(!hot(&mut ta, 9) && hot(&mut ta, 1));
-        set(&a, 1, 5, 0);
-        assert!(ta.twin(1).is_none(), "no program has an empty half");
+        assert!(!hot(&mut ta, 9) && hot(&mut ta, 12));
+        set(&a, 12, 5, 0);
+        assert!(ta.twin(12).is_none(), "no program has an empty half");
     }
 
     #[test]
@@ -769,11 +770,11 @@ mod tests {
         let (a, mut ta, _, mut tb) = program();
         // It ends, and its top's page is used for something else at once: what
         // is left there of the kernel's half still looks like a top's.
-        set(&a, 1, 5, 0x1234_5678_9abc_def1);
+        set(&a, 12, 5, 0x1234_5678_9abc_def1);
         set(&a, 9, 3, 0xffff_ffff_ffff_ffff);
         let news = pass(&mut ta, &mut tb);
         assert!(news.iter().all(|news| matches!(news, News::Untwinned(_))), "{news:?}");
-        for page in [1, 9, 10, 11] {
+        for page in [12, 9, 10, 11] {
             assert!(!ta.is_twin(page) && !tb.is_twin(page));
         }
     }
@@ -781,10 +782,10 @@ mod tests {
     #[test]
     fn a_program_that_grows_keeps_its_twins() {
         let (a, mut ta, b, mut tb) = program();
-        set(&a, 1, 6, 12 << 12 | 7);
+        set(&a, 12, 6, 13 << 12 | 7);
         pass(&mut ta, &mut tb);
-        assert_eq!(get(&b, 1, 6), 12 << 12 | 7);
-        assert!(ta.is_twin(1) && tb.is_twin(11));
+        assert_eq!(get(&b, 12, 6), 13 << 12 | 7);
+        assert!(ta.is_twin(12) && tb.is_twin(11));
     }
 
     #[test]
