@@ -1,4 +1,5 @@
 const kernel = @import("kernel.zig");
+const Apart = @import("Apart.zig");
 const Away = @import("Away.zig");
 const Chain = @import("Chain.zig");
 const Memory = @import("Memory.zig");
@@ -40,6 +41,8 @@ fn releaseGroup(region: *Region, from: u64, to: u64) u64 {
 /// region is: a group of pages at a time under its bucket, the processor
 /// given up between groups, with no bucket held.
 export fn virtax_release(memory: *Memory, first: u64, count: u64) callconv(.c) u64 {
+    // The other half may have the pages: none is given back meanwhile.
+    if (@atomicLoad(?*Apart, &memory.apart, .acquire) != null) return 0;
     const end = first +| count;
     var released: u64 = 0;
     var region = @atomicLoad(?*Region, &memory.regions, .acquire);

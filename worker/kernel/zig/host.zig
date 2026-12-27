@@ -13,6 +13,7 @@ comptime {
     _ = @import("release.zig");
     _ = @import("storage.zig");
     _ = Memory;
+    _ = @import("Apart.zig");
 }
 
 export fn virtax_host_ready() callconv(.c) c_int {

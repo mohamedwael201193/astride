@@ -193,6 +193,27 @@ pub const inode = struct {
     pub const protect = virtax_protect;
 };
 
+/// What the faults of a memory in two halves wait on (c/apart.c).
+pub const apart = struct {
+    pub const Waits = opaque {};
+    extern fn virtax_apart_new() ?*Waits;
+    extern fn virtax_apart_free(of: *Waits) void;
+    extern fn virtax_apart_ended(of: *Waits) bool;
+    extern fn virtax_apart_end(of: *Waits) void;
+    extern fn virtax_apart_want(of: *Waits, wanted: u64) bool;
+    extern fn virtax_apart_came(of: *Waits, page: u64) void;
+    extern fn virtax_apart_seen(of: *Waits, page: u64) u32;
+    extern fn virtax_apart_wait(of: *Waits, page: u64, seen: u32) void;
+    pub const new = virtax_apart_new;
+    pub const free = virtax_apart_free;
+    pub const ended = virtax_apart_ended;
+    pub const end = virtax_apart_end;
+    pub const want = virtax_apart_want;
+    pub const came = virtax_apart_came;
+    pub const seen = virtax_apart_seen;
+    pub const wait = virtax_apart_wait;
+};
+
 /// How a fault that must wait for room may wait, and its answers.
 pub const fault = struct {
     extern fn virtax_fault_waiting(fault: *VmFault) u32;

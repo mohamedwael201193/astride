@@ -1,4 +1,5 @@
 const kernel = @import("kernel.zig");
+const Apart = @import("Apart.zig");
 const Away = @import("Away.zig");
 const Chain = @import("Chain.zig");
 const Layer = @import("Layer.zig");
@@ -108,11 +109,41 @@ fn around(memory: *Memory, region: *Region, offset: u64, index: u64, fault: *ker
     }
 }
 
+/// The page is with the other half of the machine, or may not be written
+/// here yet: it is asked for, and the fault waits for it with no lock held
+/// and is taken again. page_mkwrite can do neither: the page is unmapped, so
+/// that the access faults again through ->fault, which can. A fault that may
+/// not wait at all has asked, and finds the page when it comes back.
+fn elsewhere(halves: *Apart, region: *Region, bucket: u32, index: u64, page: u64, fault: *kernel.VmFault, write: bool, current: ?*kernel.Page) c_int {
+    const waits = halves.waits;
+    const seen = kernel.apart.seen(waits, page);
+    halves.ask(page, write);
+    if (current != null) region.zap(index, 1);
+    kernel.lock.releaseBucket(region.table, bucket);
+    if (current != null) return @intCast(kernel.fault.nopage());
+    switch (kernel.fault.waiting(fault)) {
+        .not_at_all => return @intCast(kernel.fault.retry()),
+        .after_release => {
+            // The memory stays while the file that took it is open, which a
+            // mapping of it keeps so: `waits` outlives the wait.
+            kernel.fault.release(fault);
+            kernel.apart.wait(waits, page, seen);
+            return @intCast(kernel.fault.retry());
+        },
+        .in_place => {
+            kernel.apart.wait(waits, page, seen);
+            return @intCast(kernel.fault.nopage());
+        },
+    }
+}
+
 export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, write: bool, current: ?*kernel.Page) callconv(.c) c_int {
     var index: u64 = 0;
     const region = memory.locate(offset, &index) orelse return -E.FAULT;
     const bucket = Region.bucketOf(index);
     kernel.lock.holdBucket(region.table, bucket);
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire);
+    if (apart) |halves| if (!halves.allows(offset, write)) return elsewhere(halves, region, bucket, index, offset, fault, write, current);
     if (Away.limited()) {
         const need = needed(region, index, write);
         if (need != 0) {
@@ -148,6 +179,6 @@ export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, wri
         error.OutOfMemory => -E.NOMEM,
         error.Unreadable => -E.IO,
     };
-    if (brought) around(memory, region, offset, index, fault);
+    if (brought and apart == null) around(memory, region, offset, index, fault);
     return @intCast(answer);
 }

@@ -3,6 +3,7 @@ const kernel = @import("kernel.zig");
 const list = @import("list.zig");
 const names = @import("names.zig");
 const Region = @import("Region.zig");
+const Apart = @import("Apart.zig");
 
 const Memory = @This();
 
@@ -16,6 +17,8 @@ sealed_takes: u32,
 /// write() calls laying into the memory's regions now.
 laying: u32,
 next: ?*Memory,
+/// Set while two vmms, each on a worker of its own, have the memory.
+apart: ?*Apart,
 
 pub var all: ?*Memory = null;
 
@@ -37,6 +40,7 @@ pub fn create(name: abi.Name) ?*Memory {
         .sealed_takes = 0,
         .laying = 0,
         .next = all,
+        .apart = null,
     };
     all = memory;
     return memory;
@@ -44,6 +48,7 @@ pub fn create(name: abi.Name) ?*Memory {
 
 pub fn destroy(memory: *Memory) void {
     kernel.inode.free(memory.inode);
+    if (memory.apart) |apart| apart.free();
     kernel.heap.free(memory);
 }
 

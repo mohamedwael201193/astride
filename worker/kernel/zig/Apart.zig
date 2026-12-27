@@ -1,0 +1,199 @@
+const kernel = @import("kernel.zig");
+const Chain = @import("Chain.zig");
+const Memory = @import("Memory.zig");
+const Region = @import("Region.zig");
+
+/// A memory held by two vmms at once, each on a worker of its own: which of
+/// its pages may be read here, and which may be written here. Of any page,
+/// either one side alone may write it, or both may read it and neither
+/// writes. A page's bits change only under the bucket of its region's page,
+/// as its mappings do, so no fault maps a page this side gave up.
+const Apart = @This();
+
+const E = kernel.E;
+
+pages: u64,
+/// The pages that may be read here.
+here: [*]u64,
+/// The pages that may be written here: each is `here` too.
+sole: [*]u64,
+/// The pages asked of the other side and not yet come.
+asked: [*]u64,
+/// The pages that came and that no fault has used yet: the other side is
+/// asked to wait for these a moment, or two sides that write one page could
+/// pass it to and fro with neither ever writing it.
+fresh: [*]u64,
+waits: *kernel.apart.Waits,
+
+pub const State = enum(u32) { there = 0, shared = 1, sole = 2 };
+
+fn has(words: [*]u64, index: u64) bool {
+    return @atomicLoad(u64, &words[index / 64], .monotonic) >> @intCast(index % 64) & 1 != 0;
+}
+
+fn put(words: [*]u64, index: u64, set: bool) void {
+    const bit = @as(u64, 1) << @intCast(index % 64);
+    if (set) {
+        _ = @atomicRmw(u64, &words[index / 64], .Or, bit, .monotonic);
+    } else {
+        _ = @atomicRmw(u64, &words[index / 64], .And, ~bit, .monotonic);
+    }
+}
+
+fn create(pages: u64, all_here: bool) ?*Apart {
+    const words = (pages + 63) / 64;
+    const apart = kernel.heap.make(Apart) orelse return null;
+    const bits = kernel.heap.words(4 * words) orelse {
+        kernel.heap.free(apart);
+        return null;
+    };
+    const waits = kernel.apart.new() orelse {
+        kernel.heap.free(bits);
+        kernel.heap.free(apart);
+        return null;
+    };
+    apart.* = .{
+        .pages = pages,
+        .here = bits,
+        .sole = bits + words,
+        .asked = bits + 2 * words,
+        .fresh = bits + 3 * words,
+        .waits = waits,
+    };
+    if (all_here) @memset(bits[0 .. 2 * words], ~@as(u64, 0));
+    return apart;
+}
+
+pub fn free(apart: *Apart) void {
+    kernel.apart.free(apart.waits);
+    kernel.heap.free(apart.here);
+    kernel.heap.free(apart);
+}
+
+/// Whether a fault may have the page as it wants it. Under its bucket.
+pub fn allows(apart: *Apart, page: u64, write: bool) bool {
+    if (page >= apart.pages or kernel.apart.ended(apart.waits)) return true;
+    if (!has(if (write) apart.sole else apart.here, page)) return false;
+    if (has(apart.fresh, page)) put(apart.fresh, page, false);
+    return true;
+}
+
+/// Asks the other side for the page, once until it comes. Under its bucket.
+pub fn ask(apart: *Apart, page: u64, write: bool) void {
+    if (has(apart.asked, page)) return;
+    put(apart.asked, page, true);
+    // With no room to ask, the fault is taken again and asks again.
+    if (!kernel.apart.want(apart.waits, page << 1 | @intFromBool(write))) put(apart.asked, page, false);
+}
+
+fn found(memory: *Memory, page: u64, index: *u64) ?*Region {
+    return memory.locate(page, index);
+}
+
+/// Starts keeping the memory in two halves: every page is here, or none is.
+/// The pages mapped now stay mapped: each may be read and written here until
+/// the other side asks for it.
+export fn virtax_memory_part(memory: *Memory, all_here: bool) callconv(.c) c_int {
+    kernel.lock.hold();
+    defer kernel.lock.release();
+    if (@atomicLoad(?*Apart, &memory.apart, .acquire) != null) return -E.BUSY;
+    const apart = create(memory.pages, all_here) orelse return -E.NOMEM;
+    @atomicStore(?*Apart, &memory.apart, apart, .release);
+    return 0;
+}
+
+/// Whole again: from now on every page is this side's. The caller has every
+/// page here (or gave the other side up). The marks are kept until the
+/// memory goes, for a fault that still reads them.
+export fn virtax_memory_join(memory: *Memory) callconv(.c) c_int {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
+    kernel.apart.end(apart.waits);
+    return 0;
+}
+
+export fn virtax_memory_waits(memory: *Memory) callconv(.c) ?*kernel.apart.Waits {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return null;
+    return apart.waits;
+}
+
+/// Lets the other side have the page: to read (`State.shared`), when both
+/// keep it, or to write (`State.sole`), when this side gives it up. `page_out`
+/// is the page to send, held for the caller, or null when it reads as
+/// zeros. Answers 0; 1 when the page is not here; 2 when it came a moment ago and
+/// no fault has used it yet.
+export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool, page_out: *?*kernel.Page) callconv(.c) c_int {
+    page_out.* = null;
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
+    if (page >= apart.pages) return -E.INVAL;
+    var index: u64 = 0;
+    const region = found(memory, page, &index) orelse return -E.INVAL;
+    const bucket = Region.bucketOf(index);
+    kernel.lock.holdBucket(region.table, bucket);
+    defer kernel.lock.releaseBucket(region.table, bucket);
+    if (!has(apart.here, page)) return 1;
+    if (patient and has(apart.fresh, page)) return 2;
+    const chain = @atomicLoad(*Chain, &region.chain, .acquire);
+    const held = chain.below(index, chain.depth) catch return -E.IO;
+    if (held) |which| {
+        if (which != kernel.page.zero()) {
+            kernel.page.get(which);
+            page_out.* = which;
+        }
+    }
+    put(apart.sole, page, false);
+    put(apart.fresh, page, false);
+    if (how == @intFromEnum(State.sole)) {
+        put(apart.here, page, false);
+        region.zap(index, 1);
+        if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);
+    } else {
+        region.zap(index, 1);
+    }
+    return 0;
+}
+
+/// The page the other side sent, or null when it sent none: it reads as
+/// zeros (`zero`), or stays as it is here (it was shared, and may be written
+/// from now on). Wakes the faults that wait for it.
+export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kernel.Page, zero: bool) callconv(.c) c_int {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
+    if (page >= apart.pages) return -E.INVAL;
+    var index: u64 = 0;
+    const region = found(memory, page, &index) orelse return -E.INVAL;
+    const bucket = Region.bucketOf(index);
+    kernel.lock.holdBucket(region.table, bucket);
+    var failed: c_int = 0;
+    const laid: ?*kernel.Page = came orelse if (zero) kernel.page.zero() else null;
+    if (laid) |new| {
+        const own = @atomicLoad(*Chain, &region.chain, .acquire).top();
+        failed = kernel.store.set(own.store, index, new);
+        region.zap(index, 1);
+        region.markWritten(index);
+    }
+    if (failed == 0) {
+        put(apart.here, page, true);
+        put(apart.sole, page, how == @intFromEnum(State.sole));
+        put(apart.fresh, page, true);
+    }
+    put(apart.asked, page, false);
+    kernel.lock.releaseBucket(region.table, bucket);
+    kernel.apart.came(apart.waits, page);
+    return failed;
+}
+
+/// The next page from `from` on that is here (`State.shared` counts too) or,
+/// with `there`, that is not: for bringing the halves together.
+export fn virtax_memory_next(memory: *Memory, from: u64, there: bool) callconv(.c) u64 {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return ~@as(u64, 0);
+    var page = from;
+    while (page < apart.pages) {
+        const word = @atomicLoad(u64, &apart.sole[page / 64], .monotonic);
+        const looked = (if (there) ~word else word) >> @intCast(page % 64);
+        if (looked != 0) {
+            const next = page + @ctz(looked);
+            return if (next < apart.pages) next else ~@as(u64, 0);
+        }
+        page = (page | 63) + 1;
+    }
+    return ~@as(u64, 0);
+}
