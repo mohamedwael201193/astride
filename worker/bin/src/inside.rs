@@ -16,9 +16,6 @@ use crate::waiting;
 const BEGIN: &str = "/virtax.init.Init/Begin";
 const STOP: &str = "/virtax.init.Init/Stop";
 const ENDED: &str = "/virtax.init.Init/Ended";
-const LENT: &str = "/virtax.init.Init/Lent";
-/// How long init is given to take the kernel's work off lent processors.
-const LENT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long an ask of how the command ended may take: init answers with no
 /// end after half a minute, so a little more than that.
 pub(crate) const ENDED_PATIENCE: Duration = Duration::from_secs(40);
@@ -269,16 +266,6 @@ pub async fn ended(socket: &std::path::Path, after: u64) -> anyhow::Result<Optio
     Ok(init::EndedAnswer::decode(bytes.as_slice())
         .context("init answered something that is no EndedAnswer")?
         .end)
-}
-
-/// Tells init which of the machine's processors another worker runs: it
-/// answers once what the kernel does for the whole machine is off them.
-pub async fn lent(socket: &std::path::Path, processors: Vec<u32>) -> anyhow::Result<()> {
-    let request = init::LentRequest { processors }.encode_to_vec();
-    tokio::time::timeout(LENT_PATIENCE, called(socket, LENT, "LentAnswer", request))
-        .await
-        .context("init did not answer in time")?
-        .map(drop)
 }
 
 /// Whether init does not know the question at all, as an init of a build

@@ -3,8 +3,9 @@
 //! The machine stays on its own worker, its home, with its devices and its
 //! disks, and some of its processors run on the lender, in a vmm that has
 //! nothing else ([`virtax_vmm::vm::halves`]). The cluster's record says who
-//! lends how many; each pass over the machine at home brings what is there to
-//! what the record says, one processor after another, while the machine runs.
+//! lends how many; each pass over the machine at home sees that its vmm has
+//! the lender's, and as many as the record says. Which processors are there
+//! then, and when, the vmm judges by what they do.
 //!
 //! What a machine is asked besides, it is asked whole: before its vmm pauses
 //! it, saves it, sizes it or changes its devices, it is brought together at
@@ -63,13 +64,6 @@ pub async fn gather(orders: &mut Orders) -> anyhow::Result<()> {
         .map(drop)
 }
 
-/// The processors that a lender runs: the machine's last ones. The first stays
-/// at home always, where the kernel boots and keeps the time.
-fn last_of(present: &[u32], cpus: u32) -> Vec<u32> {
-    let kept = present.len().saturating_sub(cpus as usize).max(1);
-    present.get(kept..).unwrap_or_default().to_vec()
-}
-
 impl super::Running {
     /// Brings the machine together for what its vmm is asked next.
     pub(super) async fn together(&mut self, id: &MachineId) -> anyhow::Result<()> {
@@ -115,8 +109,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             running.lender = Lender::Nobody;
         }
         let Some(lent) = &wanted.lent else {
-            running.together(id).await?;
-            return self.tell_lent(id, &[]).await;
+            return running.together(id).await;
         };
         // After a restart of this worker it is not known who lends: the
         // machine is brought together, and lent its processors anew.
@@ -130,29 +123,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
-        let present = present(&mut running.orders).await?;
-        let away = halves(&mut running.orders, look()).await?.away;
-        let should = last_of(&present, lent.cpus);
-        if away == should {
-            return Ok(());
-        }
-        for cpu in away.iter().filter(|cpu| !should.contains(cpu)) {
-            halves(&mut running.orders, Order::Fetch(*cpu))
-                .await
-                .with_context(|| format!("processor {cpu} does not come back"))?;
-        }
-        // The kernel's own work leaves the processors before they do.
-        self.tell_lent(id, &should).await?;
-        let running = self
-            .running
-            .as_mut()
-            .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
-        for cpu in should.iter().filter(|cpu| !away.contains(cpu)) {
-            let sent = halves(&mut running.orders, Order::Send(*cpu))
-                .await
-                .with_context(|| format!("processor {cpu} does not go to {}", lent.by))?;
-            tracing::info!(%id, cpu, to = %lent.by, took_us = sent.took_us, "a processor of the machine runs on another worker");
-        }
+        halves(&mut running.orders, Order::Most(lent.cpus)).await?;
         Ok(())
     }
 
@@ -192,6 +163,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             Order::Part(orders::HalvesPart {
                 with: format!("{}:{}", answer.at, answer.port),
                 key: answer.key,
+                most: Some(lent.cpus),
             }),
         )
         .await
@@ -199,36 +171,6 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         running.lender = Lender::By(lent.by.clone());
         tracing::info!(%id, by = %lent.by, "the machine is on two workers");
         Ok(())
-    }
-
-    /// Tells the machine's init which processors are lent, so that what the
-    /// kernel does for the whole machine is kept off them. A machine with no
-    /// init of virtax, or one of a build before this, runs on all the same,
-    /// slower.
-    async fn tell_lent(&mut self, id: &MachineId, processors: &[u32]) -> anyhow::Result<()> {
-        let Some(running) = self.running.as_ref() else {
-            return Ok(());
-        };
-        if let Err(error) = crate::inside::lent(&running.socket, processors.to_vec()).await {
-            tracing::debug!(%id, "the machine's init keeps nothing off the lent processors: {error:#}");
-        }
-        Ok(())
-    }
-}
-
-/// The machine's processors that are there, by their numbers.
-async fn present(orders: &mut Orders) -> anyhow::Result<Vec<u32>> {
-    let answer = orders
-        .holding(vmm::HoldingRequest { msrs: false })
-        .await
-        .map_err(refused("say what it holds"))?
-        .into_inner();
-    match answer.holding {
-        Some(vmm::holding_answer::Holding::Busy(busy)) => Ok(busy
-            .built
-            .map(|built| built.present.clone())
-            .unwrap_or_default()),
-        _ => anyhow::bail!("its vmm has no machine"),
     }
 }
 
@@ -317,20 +259,5 @@ async fn until_spare(socket: &Path) {
         ) {
             return;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::last_of;
-
-    #[test]
-    fn the_last_processors_are_lent_and_the_first_never() {
-        assert_eq!(last_of(&[0, 1, 2, 3], 2), [2, 3]);
-        assert_eq!(last_of(&[0, 2, 5], 1), [5]);
-        assert_eq!(last_of(&[0, 1, 2, 3], 9), [1, 2, 3]);
-        assert_eq!(last_of(&[0], 1), [0; 0]);
-        assert_eq!(last_of(&[], 1), [0; 0]);
-        assert_eq!(last_of(&[0, 1], 0), [0; 0]);
     }
 }
