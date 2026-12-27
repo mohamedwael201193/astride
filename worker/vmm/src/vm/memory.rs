@@ -125,6 +125,13 @@ fn module(name: &MemoryName, size: u64) -> anyhow::Result<(File, u64, Memory)> {
         "the memory {name} holds {} bytes, less than the machine's {size}",
         memory.size().0
     );
+    // A machine that ended while it was on two workers left it in halves: the
+    // one that starts in it now (it restarted itself) has all of it.
+    if memory.join().is_ok() {
+        tracing::info!("the memory was in halves, and is whole for the machine that starts");
+    }
+    #[cfg(target_arch = "x86_64")]
+    super::halves::afresh();
     Ok((memory.file().try_clone()?, memory.size().0, memory))
 }
 

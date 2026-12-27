@@ -29,6 +29,7 @@ pub enum Kind {
     Where,
     Gone,
     Alone,
+    Beat,
 }
 
 impl Kind {
@@ -53,6 +54,7 @@ impl Kind {
             17 => Self::Where,
             18 => Self::Gone,
             19 => Self::Alone,
+            20 => Self::Beat,
             _ => return None,
         })
     }
@@ -146,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=19 {
+        for code in 1..=20 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,
@@ -157,6 +159,6 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(20).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(21).is_none());
     }
 }

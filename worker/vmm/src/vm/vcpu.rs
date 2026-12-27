@@ -394,6 +394,13 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
         let halves = buses.halves();
         if let Some(half) = &halves {
             half.sits(id);
+            if half.is_out(id) {
+                // The machine ends for want of its other half: it is stopped
+                // in a moment, and no processor of it runs again.
+                drop(vcpu);
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
             half.before_run(id, &mut vcpu);
         }
         match vcpu.run() {

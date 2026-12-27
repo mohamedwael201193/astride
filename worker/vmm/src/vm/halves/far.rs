@@ -89,7 +89,7 @@ impl Timer {
 
     /// Looks at the timer, on the processor's own thread, and sends its
     /// interrupt when it is due: when to look again.
-    fn look(&mut self, id: usize, vcpu: &VcpuFd, half: &Half, offset: u64) -> anyhow::Result<Duration> {
+    fn look(&mut self, id: usize, vcpu: &VcpuFd, half: &Arc<Half>, offset: u64) -> anyhow::Result<Duration> {
         let halted = self.halts.count();
         let slept = halted != self.halted;
         self.halted = halted;
@@ -409,7 +409,7 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
     }
 }
 
-fn run(id: usize, mut vcpu: VcpuFd, half: &Half, mut timer: Timer, offset: u64) {
+fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: Timer, offset: u64) {
     crate::vm::vcpu::sit(&mut vcpu);
     half.sits(id);
     while !half.is_over() && half.fallen().is_none() {
@@ -460,6 +460,9 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Half, mut timer: Timer, offset: u64) 
         ));
     }
     crate::vm::vcpu::stand_up();
+    if let Ok(seat) = half.seat(id) {
+        seat.out.store(true, Ordering::Release);
+    }
     half.seats[id]
         .iter()
         .for_each(|seat| seat.thread.store(0, Ordering::Release));

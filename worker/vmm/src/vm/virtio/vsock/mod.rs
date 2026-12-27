@@ -435,6 +435,11 @@ fn gather<'a, M: GuestMemory>(
             break;
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    if crate::vm::halves::is_lost() {
+        // What was read may be none of the machine's: nobody is sent it.
+        return &[];
+    }
     &into[..got]
 }
 

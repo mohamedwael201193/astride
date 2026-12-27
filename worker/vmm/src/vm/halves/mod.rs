@@ -46,9 +46,29 @@ const AWAKE_FOR: Duration = Duration::from_micros(200);
 const NUDGE: Duration = Duration::from_micros(200);
 /// How long an order of one processor may take.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How long a machine that ends waits for its processors' threads to be out
+/// of it. One that is held up by then waits for a lock of this vmm's: it is
+/// not in the machine either.
+const OUT_WITHIN: Duration = Duration::from_millis(500);
+/// How often a half that has nothing to say says that it is there.
+const BEATS: Duration = Duration::from_millis(250);
+
+/// The machine of this vmm lost a half: nothing read from its memory since is
+/// passed on. A vmm has one machine at a time.
+static LOST: AtomicBool = AtomicBool::new(false);
+
+pub fn is_lost() -> bool {
+    LOST.load(Ordering::Acquire)
+}
+
+/// A machine starts afresh in this vmm.
+pub fn afresh() {
+    LOST.store(false, Ordering::Release);
+}
+
 /// How long the other half may leave what was sent to it unacknowledged, or
 /// the wire silent, before it is taken for gone.
-const GONE_AFTER: Duration = Duration::from_secs(3);
+const GONE_AFTER: Duration = Duration::from_secs(5);
 
 /// Has the kernel find out that the other side of a connection is gone.
 fn watch(stream: &TcpStream) -> std::io::Result<()> {
@@ -112,6 +132,8 @@ struct Seat {
     /// When this processor's timer is looked at next: on the far side.
     look: Mutex<Option<Instant>>,
     look_now: AtomicBool,
+    /// Its thread is out of the machine for good: the machine ends.
+    out: AtomicBool,
     answer: Mutex<Option<Vec<u8>>>,
     answered: Condvar,
 }
@@ -219,6 +241,7 @@ pub struct Half {
     out: Mutex<Out>,
     ended: Mutex<Option<String>>,
     over: AtomicBool,
+    falling: AtomicBool,
     pub counts: Counts,
     /// Runs the accesses that the other half's processors make of the
     /// devices, which are here.
@@ -276,6 +299,7 @@ impl Half {
                         thread: AtomicU64::new(0),
                         look: Mutex::new(None),
                         look_now: AtomicBool::new(false),
+                        out: AtomicBool::new(false),
                         answer: Mutex::new(None),
                         answered: Condvar::new(),
                     })
@@ -296,6 +320,7 @@ impl Half {
             }),
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
+            falling: AtomicBool::new(false),
             counts: Counts::default(),
             accesses: Mutex::new(None),
             fallen,
@@ -331,30 +356,74 @@ impl Half {
     }
 
     /// The connection is gone or a processor cannot go on: the machine
-    /// cannot, on either side, unless all of it is here.
-    fn fall(&self, why: &str) {
+    /// cannot, on either side. First every processor here is taken out of the
+    /// machine, so that none goes on with what is left of its memory; then
+    /// the memory is said to be lost, so that nothing waits any longer for a
+    /// page that never comes, and nothing read from it from then on is passed
+    /// on, to a disk or to anybody; and then the machine ends, with why.
+    fn fall(self: &Arc<Self>, why: &str) {
         let mut ended = lock(&self.ended);
         if ended.is_some() || self.is_over() {
             return;
         }
         *ended = Some(why.to_owned());
         drop(ended);
-        // The pages that are away stay away: whatever waits for one waits on
-        // until the machine is taken down, and never reads zeros in its place,
-        // which a disk's thread would write to the disk.
+        self.falling.store(true, Ordering::Release);
         tracing::error!(side = ?self.side, why, "the machine's halves are parted for good");
         self.wake_all();
-        (self.fallen)(why);
+        let (half, why) = (self.clone(), why.to_owned());
+        let falls = move || {
+            let began = Instant::now();
+            while !half.all_out() && began.elapsed() < OUT_WITHIN {
+                for seat in half.seats.iter().flatten() {
+                    nudge(seat);
+                }
+                std::thread::sleep(NUDGE);
+            }
+            if !half.all_out() {
+                tracing::warn!("a processor's thread is held up outside the machine");
+            }
+            LOST.store(true, Ordering::Release);
+            let _ = half.memory.lose();
+            tracing::info!(took = ?began.elapsed(), "the machine's processors are out, and its memory is said to be lost");
+            (half.fallen)(&why);
+        };
+        if let Err(error) = std::thread::Builder::new()
+            .name("virtax-falls".into())
+            .spawn(falls)
+        {
+            tracing::error!(%error, "no thread to end the machine on");
+        }
+    }
+
+    /// Whether no processor here runs the machine or its stand-in.
+    fn all_out(&self) -> bool {
+        self.seats
+            .iter()
+            .flatten()
+            .all(|seat| seat.out.load(Ordering::Acquire))
+    }
+
+    /// Whether the machine is ending for want of its other half: a
+    /// processor's thread that asks is out of the machine from then on.
+    pub fn is_out(&self, id: usize) -> bool {
+        if !self.falling.load(Ordering::Acquire) {
+            return false;
+        }
+        if let Ok(seat) = self.seat(id) {
+            seat.out.store(true, Ordering::Release);
+        }
+        true
     }
 
     /// This side cannot go on: the other is told why, and the machine ends.
-    pub fn stops(&self, why: &str) {
+    pub fn stops(self: &Arc<Self>, why: &str) {
         self.say(Head::new(Kind::End), why.as_bytes());
         self.fall(why);
     }
 
     /// Has every processor's thread say where its processor is, on both sides.
-    pub fn say_where(&self, at: u64) {
+    pub fn say_where(self: &Arc<Self>, at: u64) {
         if self.side == Side::Home {
             self.say(
                 Head {
@@ -401,7 +470,7 @@ impl Half {
         lock(&self.ended).clone()
     }
 
-    fn say(&self, head: Head, body: &[u8]) {
+    fn say(self: &Arc<Self>, head: Head, body: &[u8]) {
         let mut out = lock(&self.out);
         let said = out.tell(head, body);
         drop(out);
@@ -418,6 +487,7 @@ impl Half {
         let tell = std::env::var_os("VIRTAX_HALVES_HOT").is_some();
         let mut hot: HashMap<u64, (u32, u32)> = HashMap::new();
         let mut told = Instant::now();
+        let mut beat = Instant::now();
         while !self.is_over() && self.fallen().is_none() {
             if tell && told.elapsed() > Duration::from_secs(2) {
                 let mut all: Vec<_> = hot.drain().collect();
@@ -440,6 +510,10 @@ impl Half {
                 eprintln!("{:?} asked {total} of {} pages in 2 s: {}", self.side, all.len(), top.join(" "));
                 told = Instant::now();
             }
+            if beat.elapsed() > BEATS {
+                beat = Instant::now();
+                self.say(Head::new(Kind::Beat), &[]);
+            }
             let count = match self.memory.wants(&mut wants, Duration::from_millis(100)) {
                 Ok(count) => count,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -459,7 +533,7 @@ impl Half {
         }
     }
 
-    fn want(&self, page: u64, how: Holds) {
+    fn want(self: &Arc<Self>, page: u64, how: Holds) {
         let mut out = lock(&self.out);
         if out.twins.is_twin(page) {
             // It became a twin after a fault asked for it, which has gone on.
@@ -584,7 +658,8 @@ impl Half {
     }
 
     fn heard(self: &Arc<Self>, stream: TcpStream) -> anyhow::Result<()> {
-        stream.set_read_timeout(None)?;
+        // In the middle of a message as between two.
+        stream.set_read_timeout(Some(GONE_AFTER))?;
         let quick = stream.try_clone()?;
         let mut from = BufReader::with_capacity(256 << 10, stream);
         let mut buffer = Box::new(PageBuffer([0; 4096]));
@@ -620,8 +695,18 @@ impl Half {
             }
             if from.buffer().is_empty() {
                 let until = Instant::now() + AWAKE_FOR;
+                let heard = Instant::now();
                 while !readable(&quick, Duration::ZERO)? && Instant::now() < until {
                     std::hint::spin_loop();
+                }
+                while !readable(&quick, BEATS)? {
+                    if self.fallen().is_some() || self.is_over() {
+                        return Ok(());
+                    }
+                    anyhow::ensure!(
+                        heard.elapsed() < GONE_AFTER,
+                        "nothing was heard of it for {GONE_AFTER:?}"
+                    );
                 }
             }
             let head = wire::receive(&mut from)?;
@@ -680,6 +765,7 @@ impl Half {
                         left.push((head.at, how, Instant::now() + LEFT_FOR));
                     }
                 }
+                Kind::Beat => {}
                 Kind::Where => self.say_where(head.at),
                 Kind::Gone => {
                     let mut out = lock(&self.out);
@@ -901,7 +987,7 @@ impl Half {
 
     /// What is asked of processor `id` is done, by its own thread, before it
     /// runs again.
-    pub fn before_run(&self, id: usize, vcpu: &mut VcpuFd) {
+    pub fn before_run(self: &Arc<Self>, id: usize, vcpu: &mut VcpuFd) {
         let Ok(seat) = self.seat(id) else { return };
         if seat.kicked.swap(false, Ordering::AcqRel)
             && let Ok(state) = vcpu.get_mp_state()
@@ -1006,7 +1092,7 @@ impl Half {
     }
 
     /// The stand-in of processor `id` said this.
-    pub fn said(&self, id: usize, port: u16, value: u8) {
+    pub fn said(self: &Arc<Self>, id: usize, port: u16, value: u8) {
         let Ok(seat) = self.seat(id) else { return };
         let mut head = Head {
             cpu: id as u32,
@@ -1029,7 +1115,7 @@ impl Half {
 
     /// Has processor `cpu` leave this side, and waits until its state is on
     /// its way.
-    fn leave(&self, cpu: usize) -> anyhow::Result<()> {
+    fn leave(self: &Arc<Self>, cpu: usize) -> anyhow::Result<()> {
         let seat = self.seat(cpu)?;
         let mut turn = lock(&seat.turn);
         anyhow::ensure!(turn.ask.is_none(), "processor {cpu} is on its way already");
@@ -1053,7 +1139,7 @@ impl Half {
         Ok(())
     }
 
-    fn arrival(&self, cpu: usize) -> anyhow::Result<()> {
+    fn arrival(self: &Arc<Self>, cpu: usize) -> anyhow::Result<()> {
         let seat = self.seat(cpu)?;
         let until = Instant::now() + PATIENCE;
         let mut answer = lock(&seat.answer);
@@ -1073,7 +1159,7 @@ impl Half {
 
     /// At home: has processor `cpu` go on on the other side. How long it
     /// stood still, from here to there.
-    pub fn send(&self, cpu: usize) -> anyhow::Result<Duration> {
+    pub fn send(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
         anyhow::ensure!(!self.is_away(cpu), "processor {cpu} is away already");
         *lock(&self.seat(cpu)?.answer) = None;
         let began = Instant::now();
@@ -1083,7 +1169,7 @@ impl Half {
     }
 
     /// At home: has processor `cpu` come back.
-    pub fn fetch(&self, cpu: usize) -> anyhow::Result<Duration> {
+    pub fn fetch(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
         anyhow::ensure!(self.is_away(cpu), "processor {cpu} is at home");
         let seat = self.seat(cpu)?;
         let began = Instant::now();
@@ -1107,7 +1193,7 @@ impl Half {
 
     /// At home: one machine on one worker again. Every processor comes back,
     /// then every page that is not here alone.
-    pub fn gather(&self) -> anyhow::Result<u64> {
+    pub fn gather(self: &Arc<Self>) -> anyhow::Result<u64> {
         for cpu in self.away() {
             self.fetch(cpu as usize)?;
         }
@@ -1157,7 +1243,7 @@ impl Half {
 
     /// On the far side: a processor's access of a port or of a device's
     /// memory, made at home.
-    pub fn read(&self, id: usize, port: bool, at: u64, into: &mut [u8]) {
+    pub fn read(self: &Arc<Self>, id: usize, port: bool, at: u64, into: &mut [u8]) {
         let read = self.access(id, (into.len() as u32) << 1 | u32::from(port), at, &[]);
         into.fill(0xff);
         let length = read.len().min(into.len());
@@ -1166,11 +1252,11 @@ impl Half {
 
     /// The processor goes on once the write is done at home: what it writes
     /// to memory after it is seen there after it.
-    pub fn write(&self, id: usize, port: bool, at: u64, data: &[u8]) {
+    pub fn write(self: &Arc<Self>, id: usize, port: bool, at: u64, data: &[u8]) {
         self.access(id, u32::from(port), at, data);
     }
 
-    fn access(&self, id: usize, how: u32, at: u64, data: &[u8]) -> Vec<u8> {
+    fn access(self: &Arc<Self>, id: usize, how: u32, at: u64, data: &[u8]) -> Vec<u8> {
         let Ok(seat) = self.seat(id) else {
             return Vec::new();
         };
@@ -1236,16 +1322,6 @@ impl Half {
     }
 }
 
-impl Drop for Half {
-    /// The last that had it is gone, and with it the machine's processors and
-    /// devices here: nothing of the machine's reads its memory any more.
-    fn drop(&mut self) {
-        if !self.is_over() {
-            let _ = self.memory.join();
-        }
-    }
-}
-
 /// Interrupts the thread of a seat's processor out of the machine.
 fn nudge(seat: &Seat) {
     let thread = seat.thread.load(Ordering::Acquire);
@@ -1261,7 +1337,7 @@ fn readable(stream: &TcpStream, within: Duration) -> std::io::Result<bool> {
         revents: 0,
     };
     let wait = libc::timespec {
-        tv_sec: 0,
+        tv_sec: within.as_secs() as i64,
         tv_nsec: i64::from(within.subsec_nanos()),
     };
     // SAFETY: one pollfd and one timespec, both living through the call, and no signal mask.
