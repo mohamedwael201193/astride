@@ -5,7 +5,9 @@
 //!
 //! So while processors are lent, what the kernel does for the whole machine
 //! is kept on the others: its own threads, the devices' interrupts, its work
-//! queues, and init, which keeps the machine's house. And its scheduler, which looks at every processor's queue some
+//! queues, and init, which keeps the machine's house. The guest module is told
+//! of them, and spares the machine's programs a scan of all its processors
+//! ten times a second. And the kernel's scheduler, which looks at every processor's queue some
 //! dozens of times a second to share out the work, does so twice a second: a
 //! program that starts or wakes finds an idle processor at once all the same,
 //! on either worker.
@@ -103,6 +105,8 @@ trait Kernel: Send {
     fn have_the_rest_on(&self, on: Processors);
     /// Has the scheduler share out the work seldom, or as often as before.
     fn share_out(&mut self, seldom: bool);
+    /// Tells the guest module.
+    fn say(&self, lent: Processors);
 }
 
 struct Keeper<K> {
@@ -136,6 +140,7 @@ impl<K: Kernel> Keeper<K> {
             self.kernel.share_out(!none);
         }
         self.lent = if none { Processors::NONE } else { lent };
+        self.kernel.say(self.lent);
         self.kernel.have_the_rest_on(if none { all } else { own });
         for id in std::mem::take(&mut self.moved) {
             // One that ended meanwhile refuses.
@@ -258,6 +263,8 @@ struct Here {
     proc: PathBuf,
     queues: PathBuf,
     online: PathBuf,
+    /// Where the guest module is told: one from before it knew has it not.
+    module: PathBuf,
     /// The scheduler's settings that were changed, with what they were.
     were: Vec<(PathBuf, String)>,
     /// Where the kernel shows its scheduler's settings: mounted for init
@@ -274,6 +281,7 @@ impl Here {
             proc: "/proc".into(),
             queues: "/sys/devices/virtual/workqueue/cpumask".into(),
             online: "/sys/devices/system/cpu/online".into(),
+            module: "/sys/kernel/virtax/lent".into(),
             were: Vec::new(),
             settings: None,
         }
@@ -417,6 +425,12 @@ impl Kernel for Here {
         }
     }
 
+    fn say(&self, lent: Processors) {
+        if let Err(error) = std::fs::write(&self.module, format!("{}\n", lent.list())) {
+            tracing::debug!(%error, "the guest module is not told of the lent processors");
+        }
+    }
+
     fn have_the_rest_on(&self, on: Processors) {
         let interrupts = self.proc.join("irq");
         for number in numbers(&interrupts) {
@@ -448,6 +462,7 @@ mod tests {
         fixed: Vec<i32>,
         /// Each time the scheduler was told: whether seldom.
         shared: Vec<bool>,
+        said: RefCell<String>,
     }
 
     fn set(processors: impl IntoIterator<Item = u32>) -> Processors {
@@ -484,6 +499,9 @@ mod tests {
         fn share_out(&mut self, seldom: bool) {
             self.shared.push(seldom);
         }
+        fn say(&self, lent: Processors) {
+            *self.said.borrow_mut() = lent.list();
+        }
     }
 
     fn keeper() -> Keeper<Made> {
@@ -515,6 +533,7 @@ mod tests {
         keeper.lent(set([2, 3]));
         assert_eq!(runs(&keeper), ["0-1", "0-1", "0-3", "2", "0-1"]);
         assert!(is_kept());
+        assert_eq!(*keeper.kernel.said.borrow(), "2-3");
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 1])));
         keeper.lent(set([1]));
         assert_eq!(runs(&keeper), ["0,2-3", "0,2-3", "0-3", "2", "0,2-3"]);
@@ -522,6 +541,7 @@ mod tests {
         keeper.lent(Processors::NONE);
         assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
         assert!(!is_kept());
+        assert_eq!(*keeper.kernel.said.borrow(), "");
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set(0..4)));
         assert_eq!(keeper.kernel.shared, [true, false], "once each way");
     }
