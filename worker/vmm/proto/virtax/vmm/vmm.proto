@@ -49,7 +49,12 @@ message HalvesPart {
 
 message HalvesGather {}
 
-message HalvesLook {}
+message HalvesLook {
+  // Have each processor's place written to the logs of both halves.
+  bool places = 1;
+  // And how each half holds the page at this address of the machine.
+  uint64 at = 2;
+}
 
 message HalvesAnswer {
   bool parted = 1;
@@ -64,6 +69,8 @@ message HalvesAnswer {
   uint64 lent = 5;
   uint64 interrupts = 6;
   uint64 accesses = 7;
+  // The page tables that both halves keep one of.
+  uint64 twins = 8;
 }
 
 // What a home says to the worker that is to have the other half.
@@ -76,6 +83,18 @@ message HalvesSetup {
   repeated virtax.vmm.saved.Processor processors = 6;
   uint64 assets_at = 7;
   uint64 assets_bytes = 8;
+  // The tables of the kernel's half of the machine's address space.
+  repeated HalvesTable tables = 9;
+  // What every top of an address space has in the kernel's half, and how many
+  // levels of tables there are.
+  repeated uint64 kernel = 10;
+  uint32 levels = 11;
+}
+
+message HalvesTable {
+  uint64 page = 1;
+  uint32 level = 2;
+  optional uint64 above = 3;
 }
 
 message HalvesStretch {

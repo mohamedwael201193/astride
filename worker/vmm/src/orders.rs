@@ -1385,7 +1385,11 @@ impl vmm_server::Vmm for Orders {
                     let pages = vm.gather().map_err(refused)?;
                     tracing::info!(pages, "the machine is on one worker again");
                 }
-                Order::Look(_) => {}
+                Order::Look(look) => {
+                    if look.places {
+                        half()?.say_where(look.at);
+                    }
+                }
             }
             let took = took.unwrap_or_else(|| began.elapsed());
             let count = |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);
@@ -1398,6 +1402,7 @@ impl vmm_server::Vmm for Orders {
                 lent: half.as_ref().map_or(0, |half| count(&half.counts.lent)),
                 interrupts: half.as_ref().map_or(0, |half| count(&half.counts.interrupts)),
                 accesses: half.as_ref().map_or(0, |half| count(&half.counts.accesses)),
+                twins: half.as_ref().map_or(0, |half| count(&half.counts.twins)),
             }))
         })
         .await

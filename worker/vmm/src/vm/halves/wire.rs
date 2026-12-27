@@ -23,6 +23,10 @@ pub enum Kind {
     Arrived,
     Recall,
     End,
+    Twin,
+    Untwin,
+    Changed,
+    Where,
 }
 
 impl Kind {
@@ -41,6 +45,10 @@ impl Kind {
             11 => Self::Arrived,
             12 => Self::Recall,
             13 => Self::End,
+            14 => Self::Twin,
+            15 => Self::Untwin,
+            16 => Self::Changed,
+            17 => Self::Where,
             _ => return None,
         })
     }
@@ -134,7 +142,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=13 {
+        for code in 1..=17 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,
@@ -145,6 +153,6 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(14).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(18).is_none());
     }
 }

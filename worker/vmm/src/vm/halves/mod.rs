@@ -8,6 +8,7 @@
 
 pub mod far;
 mod standin;
+pub mod twins;
 mod wire;
 
 use std::collections::HashMap;
@@ -63,6 +64,7 @@ struct Seat {
     turn: Mutex<Turn>,
     changed: Condvar,
     kicked: AtomicBool,
+    asked_where: AtomicBool,
     thread: AtomicU64,
     answer: Mutex<Option<Vec<u8>>>,
     answered: Condvar,
@@ -73,6 +75,72 @@ struct Out {
     stream: Option<TcpStream>,
     /// The pages asked of the other half and not yet come, with how.
     asked: HashMap<u64, Holds>,
+    twins: twins::Twins,
+    /// What happened to each page, for a log: kept only when asked for.
+    past: Option<HashMap<u64, std::collections::VecDeque<(u64, String)>>>,
+    offset: u64,
+}
+
+impl Out {
+    fn note(&mut self, page: u64, what: impl FnOnce() -> String) {
+        if let Some(past) = &mut self.past {
+            let events = past.entry(page).or_default();
+            if events.len() >= 14 {
+                events.pop_front();
+            }
+            events.push_back((arch::time_here().wrapping_add(self.offset) >> 11, what()));
+        }
+    }
+
+    /// Sends what the other half may learn something by: what changed in the
+    /// twins since it last heard goes before it.
+    fn tell(&mut self, head: Head, body: &[u8]) -> std::io::Result<()> {
+        let Some(stream) = &mut self.stream else {
+            return Ok(());
+        };
+        for news in self.twins.news() {
+            match news {
+                twins::News::Untwinned(page) => wire::send(
+                    stream,
+                    Head {
+                        at: page,
+                        ..Head::new(Kind::Untwin)
+                    },
+                    &[],
+                )?,
+                twins::News::Changed(page, entries) => {
+                    let body: Vec<u8> = entries
+                        .iter()
+                        .flat_map(|(at, entry)| {
+                            let mut bytes = [0; 10];
+                            bytes[..2].copy_from_slice(&at.to_le_bytes());
+                            bytes[2..].copy_from_slice(&entry.to_le_bytes());
+                            bytes
+                        })
+                        .collect();
+                    wire::send(
+                        stream,
+                        Head {
+                            at: page,
+                            ..Head::new(Kind::Changed)
+                        },
+                        &body,
+                    )?;
+                }
+            }
+        }
+        wire::send(stream, head, body)
+    }
+}
+
+/// What came of an ask of the other half's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lending {
+    Done,
+    /// The page came a moment ago: it is left for what waits for it here.
+    Fresh,
+    /// This half asked for the same first: once it has the page, it lends it.
+    Later,
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +149,7 @@ pub struct Counts {
     pub lent: AtomicU64,
     pub interrupts: AtomicU64,
     pub accesses: AtomicU64,
+    pub twins: AtomicU64,
 }
 
 pub struct Half {
@@ -89,6 +158,7 @@ pub struct Half {
     memory: Arc<Memory>,
     slot: Mutex<Option<standin::Slot>>,
     host: arch::Host,
+    map: twins::Map,
     seats: Vec<Option<Seat>>,
     out: Mutex<Out>,
     ended: Mutex<Option<String>>,
@@ -126,15 +196,18 @@ impl Half {
         memory: Arc<Memory>,
         present: &[bool],
         stream: TcpStream,
+        twins: twins::Twins,
         fallen: Box<dyn Fn(&str) + Send + Sync>,
     ) -> anyhow::Result<Self> {
         let slot = standin::Slot::new(&vm)?;
+        let map = twins.map().clone();
         Ok(Self {
             side,
             vm,
             memory,
             slot: Mutex::new(Some(slot)),
             host: arch::Host::new(&kvm_ioctls::Kvm::new()?)?,
+            map,
             seats: present
                 .iter()
                 .map(|present| {
@@ -143,6 +216,7 @@ impl Half {
                         turn: Mutex::default(),
                         changed: Condvar::new(),
                         kicked: AtomicBool::new(false),
+                        asked_where: AtomicBool::new(false),
                         thread: AtomicU64::new(0),
                         answer: Mutex::new(None),
                         answered: Condvar::new(),
@@ -152,6 +226,9 @@ impl Half {
             out: Mutex::new(Out {
                 stream: Some(stream),
                 asked: HashMap::new(),
+                twins,
+                past: std::env::var_os("VIRTAX_HALVES_HOT").map(|_| HashMap::new()),
+                offset: 0,
             }),
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
@@ -210,6 +287,43 @@ impl Half {
         self.fall(why);
     }
 
+    /// Has every processor's thread say where its processor is, on both sides.
+    pub fn say_where(&self, at: u64) {
+        if self.side == Side::Home {
+            self.say(
+                Head {
+                    at,
+                    ..Head::new(Kind::Where)
+                },
+                &[],
+            );
+        }
+        if at != 0
+            && let Some(page) = self.map.page(at)
+        {
+            let mut buffer = Box::new(PageBuffer([0; 4096]));
+            let held = self.memory.look(page, &mut buffer);
+            let offset = (at & 0xff8) as usize;
+            if let Some(past) = lock(&self.out).past.as_ref().and_then(|past| past.get(&page)) {
+                for (when, what) in past {
+                    eprintln!("past {when} {:?} {what}", self.side);
+                }
+            }
+            eprintln!(
+                "{:?} holds page {page:x} as {held:?}, at {at:x} is {:02x?}",
+                self.side,
+                &buffer.0[offset..offset + 8]
+            );
+        }
+        for seat in self.seats.iter().flatten() {
+            seat.asked_where.store(true, Ordering::Release);
+            nudge(seat);
+        }
+        let out = lock(&self.out);
+        eprintln!("{:?} waits for {:x?}", self.side, out.asked);
+        eprintln!("{:?} twins {} crossed {}", self.side, out.twins.said(), out.twins.crossed);
+    }
+
     fn wake_all(&self) {
         for seat in self.seats.iter().flatten() {
             seat.changed.notify_all();
@@ -223,10 +337,7 @@ impl Half {
 
     fn say(&self, head: Head, body: &[u8]) {
         let mut out = lock(&self.out);
-        let said = match &mut out.stream {
-            Some(stream) => wire::send(stream, head, body),
-            None => return,
-        };
+        let said = out.tell(head, body);
         drop(out);
         if let Err(error) = said {
             self.fall(&format!("the other half is not reached: {error}"));
@@ -238,7 +349,22 @@ impl Half {
     /// Asks the other half for each page this half's faults wait for.
     fn ask(self: &Arc<Self>) {
         let mut wants = [0u64; 64];
+        let tell = std::env::var_os("VIRTAX_HALVES_HOT").is_some();
+        let mut hot: HashMap<u64, (u32, u32)> = HashMap::new();
+        let mut told = Instant::now();
         while !self.is_over() && self.fallen().is_none() {
+            if tell && told.elapsed() > Duration::from_secs(2) {
+                let mut all: Vec<_> = hot.drain().collect();
+                all.sort_by_key(|(_, (reads, writes))| std::cmp::Reverse(reads + writes));
+                let total: u32 = all.iter().map(|(_, (reads, writes))| reads + writes).sum();
+                let top: Vec<String> = all
+                    .iter()
+                    .take(24)
+                    .map(|(page, (reads, writes))| format!("{page:x}:{reads}r{writes}w"))
+                    .collect();
+                eprintln!("{:?} asked {total} of {} pages in 2 s: {}", self.side, all.len(), top.join(" "));
+                told = Instant::now();
+            }
             let count = match self.memory.wants(&mut wants, Duration::from_millis(100)) {
                 Ok(count) => count,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -247,14 +373,26 @@ impl Half {
             for want in &wants[..count] {
                 let how = if want & 1 == 1 { Holds::Sole } else { Holds::Shared };
                 self.want(want >> 1, how);
+                if tell {
+                    let seen = hot.entry(want >> 1).or_default();
+                    match how {
+                        Holds::Shared => seen.0 += 1,
+                        Holds::Sole => seen.1 += 1,
+                    }
+                }
             }
         }
     }
 
     fn want(&self, page: u64, how: Holds) {
-        self.counts.asked.fetch_add(1, Ordering::Relaxed);
         let mut out = lock(&self.out);
+        if out.twins.is_twin(page) {
+            // It became a twin after a fault asked for it, which has gone on.
+            return;
+        }
+        self.counts.asked.fetch_add(1, Ordering::Relaxed);
         out.asked.insert(page, how);
+        out.note(page, || format!("asks {how:?}"));
         let head = Head {
             how: how.code(),
             at: page,
@@ -268,10 +406,46 @@ impl Half {
     }
 
     /// Lends the page, given up and sent in one step: an ask of this half's
-    /// for it must not overtake it. False when it came a moment ago and is
-    /// left for what waits for it.
-    fn lend(&self, page: u64, how: Holds, patient: bool, buffer: &mut PageBuffer) -> anyhow::Result<bool> {
+    /// for it must not overtake it.
+    fn lend(&self, page: u64, how: Holds, patient: bool, buffer: &mut PageBuffer) -> anyhow::Result<Lending> {
         let mut out = lock(&self.out);
+        if out.twins.is_twin(page) {
+            // Asked for before the other half had its own.
+            return Ok(Lending::Done);
+        }
+        // Both read it and both ask to write it: home goes first. Looked at
+        // here, where it would be given up, and not where the ask came in:
+        // home may have asked since, while the page was left for a moment, and
+        // two halves that give up to each other would both have it alone.
+        if self.side == Side::Home
+            && how == Holds::Sole
+            && out.asked.get(&page) == Some(&Holds::Sole)
+        {
+            out.note(page, || "goes first".into());
+            return Ok(Lending::Later);
+        }
+        if how == Holds::Sole && out.twins.is_hot(page) {
+            // Nothing here writes it while it is read; and it may be here
+            // only to read, with this half asking for it too: from now on
+            // both may write it, and what waits for it here goes on.
+            if self.memory.lend(page, Holds::Shared, false, buffer)? == Lent::NotHere {
+                return Ok(Lending::Done);
+            }
+            if let Some((table, entries)) = out.twins.twin(page) {
+                self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
+                out.asked.remove(&page);
+                self.counts.twins.fetch_add(1, Ordering::Relaxed);
+                let body: Vec<u8> = entries.iter().flat_map(|entry| entry.to_le_bytes()).collect();
+                let head = Head {
+                    at: page,
+                    how: table.code(),
+                    more: table.above.map_or(0, |above| above + 1),
+                    ..Head::new(Kind::Twin)
+                };
+                out.tell(head, &body)?;
+                return Ok(Lending::Done);
+            }
+        }
         let lent = self
             .memory
             .lend(page, how, patient, buffer)
@@ -279,20 +453,28 @@ impl Half {
         let body: &[u8] = match lent {
             Lent::Bytes => &buffer.0,
             Lent::Zeros => &[],
-            Lent::Fresh => return Ok(false),
+            Lent::Fresh => {
+                return Ok(Lending::Fresh);
+            }
             // It was asked for twice, and went with the first.
-            Lent::NotHere => return Ok(true),
+            Lent::NotHere => {
+                tracing::warn!(page, ?how, side = ?self.side, "a page asked for is not here");
+                eprintln!("{:?}: page {page:x} asked for as {how:?} is not here", self.side);
+                return Ok(Lending::Done);
+            }
         };
         self.counts.lent.fetch_add(1, Ordering::Relaxed);
+        out.note(page, || format!("lends {how:?} {lent:?}"));
+        if how == Holds::Sole && lent == Lent::Bytes {
+            out.twins.seen(page, &buffer.0);
+        }
         let head = Head {
             how: how.code(),
             at: page,
             ..Head::new(Kind::Give)
         };
-        if let Some(stream) = &mut out.stream {
-            wire::send(stream, head, body)?;
-        }
-        Ok(true)
+        out.tell(head, body)?;
+        Ok(Lending::Done)
     }
 
     // --- what the other half says
@@ -322,10 +504,15 @@ impl Half {
                 let mut at = 0;
                 while at < left.len() {
                     let (page, how, until) = left[at];
-                    if self.lend(page, how, Instant::now() < until, &mut buffer)? {
-                        left.swap_remove(at);
-                    } else {
-                        at += 1;
+                    match self.lend(page, how, Instant::now() < until, &mut buffer)? {
+                        Lending::Fresh => at += 1,
+                        Lending::Done => {
+                            left.swap_remove(at);
+                        }
+                        Lending::Later => {
+                            left.swap_remove(at);
+                            later.insert(page, how);
+                        }
                     }
                 }
                 if !left.is_empty() && from.buffer().is_empty() && !readable(&quick, Duration::from_micros(50))? {
@@ -336,13 +523,12 @@ impl Half {
             match head.kind {
                 Kind::Want => {
                     let how = Holds::of(head.how).context("a page asked for in no known way")?;
-                    if self.side == Side::Home
-                        && how == Holds::Sole
-                        && lock(&self.out).asked.get(&head.at) == Some(&Holds::Sole)
-                    {
-                        later.insert(head.at, how);
-                    } else if !self.lend(head.at, how, true, &mut buffer)? {
-                        left.push((head.at, how, Instant::now() + LEFT_FOR));
+                    match self.lend(head.at, how, true, &mut buffer)? {
+                        Lending::Done => {}
+                        Lending::Fresh => left.push((head.at, how, Instant::now() + LEFT_FOR)),
+                        Lending::Later => {
+                            later.insert(head.at, how);
+                        }
                     }
                 }
                 Kind::Give => {
@@ -355,13 +541,55 @@ impl Half {
                         }
                         other => anyhow::bail!("a page of {other} bytes"),
                     };
+                    let was = {
+                        let mut look = Box::new(PageBuffer([0; 4096]));
+                        self.memory.look(head.at, &mut look).unwrap_or(99)
+                    };
                     lock(&self.out).asked.remove(&head.at);
                     self.memory
                         .come(head.at, how, &what)
                         .with_context(|| format!("page {:#x} cannot be laid", head.at))?;
+                    lock(&self.out).note(head.at, || format!("got {how:?} was {was}"));
                     if let Some(how) = later.remove(&head.at) {
                         left.push((head.at, how, Instant::now() + LEFT_FOR));
                     }
+                }
+                Kind::Where => self.say_where(head.at),
+                Kind::Twin => {
+                    anyhow::ensure!(head.bytes as usize == wire::PAGE, "a table of {} bytes", head.bytes);
+                    std::io::Read::read_exact(&mut from, &mut came.0)?;
+                    let mut entries = Box::new([0u64; 512]);
+                    for (entry, bytes) in entries.iter_mut().zip(came.0.as_chunks::<8>().0) {
+                        *entry = u64::from_le_bytes(*bytes);
+                    }
+                    let mut out = lock(&self.out);
+                    out.asked.remove(&head.at);
+                    self.memory.come(head.at, Holds::Sole, &Came::Bytes(&came))?;
+                    let above = head.more.checked_sub(1);
+                    out.twins.twinned(head.at, twins::Table::of(head.how, above), &entries);
+                    drop(out);
+                    self.counts.twins.fetch_add(1, Ordering::Relaxed);
+                    later.remove(&head.at);
+                }
+                Kind::Untwin => {
+                    let mut out = lock(&self.out);
+                    out.twins.untwinned(head.at);
+                    // It is the other half's alone from now on.
+                    self.memory.lend(head.at, Holds::Sole, false, &mut buffer)?;
+                }
+                Kind::Changed => {
+                    let body = wire::body(&mut from, &head)?;
+                    let entries: Vec<(u16, u64)> = body
+                        .as_chunks::<10>()
+                        .0
+                        .iter()
+                        .map(|bytes| {
+                            let mut entry = [0; 8];
+                            entry.copy_from_slice(&bytes[2..]);
+                            (u16::from_le_bytes([bytes[0], bytes[1]]), u64::from_le_bytes(entry))
+                        })
+                        .collect();
+                    lock(&self.out).twins.changed(head.at, &entries)?;
                 }
                 Kind::Interrupt => {
                     self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?;
@@ -471,6 +699,37 @@ impl Half {
             let _ = vcpu.set_mp_state(kvm_mp_state {
                 mp_state: kvm_bindings::KVM_MP_STATE_RUNNABLE,
             });
+        }
+        if seat.asked_where.swap(false, Ordering::AcqRel) {
+            eprintln!(
+                "{:?} processor {id} ({}) is at {}",
+                self.side,
+                if seat.here.load(Ordering::Acquire) { "itself" } else { "stand-in" },
+                arch::whereabouts(vcpu)
+            );
+            if seat.here.load(Ordering::Acquire)
+                && let Ok(regs) = vcpu.get_regs()
+            {
+                let word = |at: u64| {
+                    let found = vcpu.translate_gva(at).ok().filter(|found| found.valid != 0)?;
+                    self.map.word(found.physical_address)
+                };
+                let stack: Vec<String> = (0..160)
+                    .filter_map(|at| word(regs.rsp + at * 8))
+                    .filter(|word| word >> 31 == 0x1_ffff_ffff)
+                    .map(|word| format!("@{word:x}"))
+                    .take(36)
+                    .collect();
+                eprintln!(
+                    "   rdi at {:x?} rdi {:x}={:x?} rbx {:x}={:x?} from {}",
+                    vcpu.translate_gva(regs.rdi).map(|found| found.physical_address),
+                    regs.rdi,
+                    word(regs.rdi & !7),
+                    regs.rbx,
+                    word(regs.rbx & !7),
+                    stack.join(" ")
+                );
+            }
         }
         let mut turn = lock(&seat.turn);
         match turn.ask.take() {
@@ -814,7 +1073,37 @@ impl Half {
         let mut stream = TcpStream::connect(with).with_context(|| format!("cannot reach {with}"))?;
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(PATIENCE))?;
+        let map = twins::Map(
+            home.guest
+                .iter()
+                .map(|region| {
+                    let vm_memory::GuestAddress(at) = region.start_addr();
+                    twins::Stretch {
+                        at,
+                        size: region.len(),
+                        offset: region.file_offset().map_or(0, |file| file.start()),
+                        here: region.as_ptr().expose_provenance(),
+                    }
+                })
+                .collect(),
+        );
+        let first = home
+            .processors
+            .first()
+            .context("a machine without processors")?;
+        let (top, levels) = arch::page_tables(first)?;
+        let (tops, tables) = twins::kernel_tables(&map, top, levels);
         let setup = proto::HalvesSetup {
+            levels: u32::from(levels),
+            kernel: tops.map_or_else(Vec::new, |tops| tops.kernel.to_vec()),
+            tables: tables
+                .iter()
+                .map(|(page, table)| proto::HalvesTable {
+                    page: *page,
+                    level: u32::from(table.level),
+                    above: table.above,
+                })
+                .collect(),
             key: key.to_owned(),
             memory: home.memory.size().0,
             stretches: home
@@ -873,6 +1162,7 @@ impl Half {
             home.memory.clone(),
             &home.present,
             stream.try_clone()?,
+            twins::Twins::new(map, tops, tables),
             fallen,
         )?);
         half.serve(run)?;

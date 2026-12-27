@@ -22,7 +22,7 @@ pub use layout::{COMEBACK, GENERATION, Stretch, ram};
 pub use legacy::Clock;
 pub use shown::{NotShown, Shown};
 pub use state::{
-    arrive_processor, leave_processor, quiet_processor, seat_processor, set_time_offset, time_here,
+    arrive_processor, leave_processor, page_tables, quiet_processor, seat_processor, whereabouts, set_time_offset, time_here,
     time_offset,
 };
 pub use state::{

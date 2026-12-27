@@ -18,7 +18,7 @@ use vm_memory::FileOffset;
 use vm_memory::mmap::MmapRegion;
 
 use super::wire::{self, Head, Kind};
-use super::{Half, PATIENCE, Side, standin};
+use super::{Half, PATIENCE, Side, standin, twins};
 use crate::proto;
 use crate::vm::arch;
 
@@ -138,6 +138,7 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
         .part(false)
         .context("this worker's host module cannot keep a memory in two halves")?;
     let mut kept = Vec::new();
+    let mut map = twins::Map::default();
     let file = Arc::new(memory.file().try_clone()?);
     for (number, stretch) in setup.stretches.iter().enumerate() {
         let region = MmapRegion::from_file(
@@ -145,6 +146,12 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
             usize::try_from(stretch.size)?,
         )?;
         slot(&vm, number, &region, stretch.at, 0)?;
+        map.0.push(twins::Stretch {
+            at: stretch.at,
+            size: stretch.size,
+            offset: stretch.offset,
+            here: region.as_ptr().expose_provenance(),
+        });
         kept.push(Mapped(region));
     }
     if setup.assets_bytes > 0 {
@@ -161,6 +168,27 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
         )?;
         kept.push(Mapped(region));
     }
+    let tables: Vec<_> = setup
+        .tables
+        .iter()
+        .map(|table| {
+            Ok((
+                table.page,
+                twins::Table {
+                    level: u8::try_from(table.level)?,
+                    above: table.above,
+                    program: false,
+                },
+            ))
+        })
+        .collect::<anyhow::Result<_>>()?;
+    let tops = match <[u64; 256]>::try_from(setup.kernel) {
+        Ok(kernel) => Some(twins::Tops {
+            levels: u8::try_from(setup.levels)?,
+            kernel,
+        }),
+        Err(_) => None,
+    };
     vm.set_tss_address(0xfffb_d000)?;
     // The I/O APIC is at home: only the processors' local APICs are KVM's here.
     let mut split = kvm_enable_cap {
@@ -192,6 +220,7 @@ fn hosted(stream: &mut TcpStream, key: &str) -> anyhow::Result<()> {
         memory.clone(),
         &present,
         stream.try_clone()?,
+        twins::Twins::new(map, tops, tables),
         Box::new(move |why| {
             let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
         }),

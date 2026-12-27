@@ -37,7 +37,15 @@ enum What {
     /// Bring all of it back to this worker.
     Gather { machine: String },
     /// Say where its processors are, and what has crossed.
-    Look { machine: String },
+    Look {
+        machine: String,
+        /// Have both halves write where each processor is to their logs.
+        #[arg(long)]
+        places: bool,
+        /// And how each holds the page at this address of the machine, in hexadecimal.
+        #[arg(long, value_parser = |at: &str| u64::from_str_radix(at.trim_start_matches("0x"), 16), default_value = "0")]
+        at: u64,
+    },
 }
 
 async fn find(vmms: &Path, machine: &str) -> anyhow::Result<VmmClient<tonic::transport::Channel>> {
@@ -67,8 +75,8 @@ async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
         .map_err(|status| anyhow::anyhow!("{}", status.message().to_owned()))?
         .into_inner();
     println!(
-        "{{\"parted\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{}}}",
-        answer.parted, answer.away, answer.took_us, answer.asked, answer.lent, answer.interrupts, answer.accesses
+        "{{\"parted\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{}}}",
+        answer.parted, answer.away, answer.took_us, answer.asked, answer.lent, answer.interrupts, answer.accesses, answer.twins
     );
     Ok(())
 }
@@ -108,7 +116,7 @@ fn run(flags: Flags) -> anyhow::Result<()> {
         What::Send { machine, cpu } => (machine, Order::Send(cpu)),
         What::Fetch { machine, cpu } => (machine, Order::Fetch(cpu)),
         What::Gather { machine } => (machine, Order::Gather(proto::HalvesGather {})),
-        What::Look { machine } => (machine, Order::Look(proto::HalvesLook {})),
+        What::Look { machine, places, at } => (machine, Order::Look(proto::HalvesLook { places, at })),
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

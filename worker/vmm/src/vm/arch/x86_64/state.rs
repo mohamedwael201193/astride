@@ -405,6 +405,49 @@ pub fn seat_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result
     Ok(())
 }
 
+/// Where a processor is, in words for a log.
+pub fn whereabouts(vcpu: &VcpuFd) -> String {
+    let (Ok(regs), Ok(sregs), Ok(lapic), Ok(state), Ok(events)) = (
+        vcpu.get_regs(),
+        vcpu.get_sregs(),
+        vcpu.get_lapic(),
+        vcpu.get_mp_state(),
+        vcpu.get_vcpu_events(),
+    ) else {
+        return "nowhere KVM says".into();
+    };
+    let vectors = |from: usize| -> Vec<usize> {
+        (0..256)
+            .filter(|vector| {
+                let at = from + vector / 32 * 16 + vector % 32 / 8;
+                lapic.regs[at] as u8 >> (vector % 8) & 1 == 1
+            })
+            .collect()
+    };
+    format!(
+        "rip {:x} rsp {:x} cr3 {:x} rflags {:x} cr8 {} mp {} pending {:x?} in service {:x?} exception {}/{} deadline {:x?} now {:x}",
+        regs.rip,
+        regs.rsp,
+        sregs.cr3,
+        regs.rflags,
+        sregs.cr8,
+        state.mp_state,
+        vectors(0x200),
+        vectors(0x100),
+        events.exception.injected,
+        events.exception.nr,
+        read_msrs(vcpu, &[TSC_DEADLINE]).ok().and_then(|read| read.first().map(|msr| msr.data)),
+        time_here().wrapping_add(time_offset(vcpu).unwrap_or(0)),
+    )
+}
+
+/// Where a processor's page tables begin, and how many levels they have.
+pub fn page_tables(saved: &saved::Processor) -> anyhow::Result<(u64, u8)> {
+    const LEVELS_5: u64 = 1 << 12;
+    let sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers")?;
+    Ok((sregs.cr3, if sregs.cr4 & LEVELS_5 != 0 { 5 } else { 4 }))
+}
+
 /// Sets a processor that comes alone, in the place of its stand-in, while
 /// the others run: all of `saved` but its count of time, which the whole half
 /// has in common, and its local APIC, which is live. What is pending there
