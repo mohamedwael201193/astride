@@ -122,12 +122,12 @@ enum Due {
     WithTheRest,
 }
 
-/// `sends`: the processor slept since the last look, or it is a round.
-fn due(at: u64, now: u64, slept: bool, round: bool, per_ms: u64) -> Due {
+/// `sleeps`: the processor does, or did since the last look.
+fn due(at: u64, now: u64, sleeps: bool, round: bool, per_ms: u64) -> Due {
     match at.checked_sub(now) {
         _ if at == 0 => Due::WithTheRest,
-        None | Some(0) if slept || round => Due::Now,
-        Some(ahead) if slept => Due::In(Duration::from_micros(ahead.saturating_mul(1000) / per_ms.max(1))),
+        None | Some(0) if sleeps || round => Due::Now,
+        Some(ahead) if sleeps => Due::In(Duration::from_micros(ahead.saturating_mul(1000) / per_ms.max(1))),
         _ => Due::WithTheRest,
     }
 }
@@ -152,11 +152,14 @@ impl Timer {
             return Ok(());
         }
         let halted = clock.halts.get().map_or(0, Halts::count);
-        let slept = halted != self.halted;
+        // One that was looked at as it fell asleep sleeps on: its time comes
+        // with no other halt.
+        let sleeps = halted != self.halted
+            || vcpu.get_mp_state()?.mp_state == kvm_bindings::KVM_MP_STATE_HALTED;
         self.halted = halted;
         let vector = arch::hush_timer(vcpu)?;
         let now = arch::time_here().wrapping_add(clock.offset.load(Ordering::Acquire));
-        let due = due(arch::deadline(vcpu)?, now, slept, round == TICK, self.per_ms);
+        let due = due(arch::deadline(vcpu)?, now, sleeps, round == TICK, self.per_ms);
         *lock(&clock.next) = match due {
             Due::Now => {
                 if round == TICK {
@@ -532,7 +535,7 @@ mod tests {
     #[test]
     fn one_that_sleeps_is_woken_in_time_and_one_that_computes_ticks_with_the_rest() {
         let (now, ms) = (5_000_000_000, 1_000_000);
-        let due = |at, slept, round| due(at, now, slept, round, ms);
+        let due = |at, sleeps, round| due(at, now, sleeps, round, ms);
         assert_eq!(due(now - 1, true, false), Due::Now);
         assert_eq!(due(now - 1, false, true), Due::Now);
         assert_eq!(due(now - 1, false, false), Due::WithTheRest);

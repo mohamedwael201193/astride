@@ -1405,7 +1405,7 @@ impl vmm_server::Vmm for Orders {
                     let pages = vm.gather().map_err(refused)?;
                     tracing::info!(pages, "the machine is on one worker again");
                 }
-                Order::Look(_) => {}
+                Order::Look(look) => if look.places { vm.debug_places() } // DEBUG
             }
             let took = took.unwrap_or_else(|| began.elapsed());
             let count = |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);

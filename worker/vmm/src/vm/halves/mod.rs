@@ -119,15 +119,28 @@ fn watch(stream: &TcpStream) -> std::io::Result<()> {
     stream.set_nodelay(true)
 }
 
+/// How long the threads that pass pages want to run at a time.
+const TURN: Duration = Duration::from_micros(100);
+
 /// Has this thread run as soon as it has something to do, before any
 /// processor's: the threads that pass pages do a few microseconds' work at a
 /// time, and a processor on the other side waits for it. On a worker with no
 /// processor to spare, the case halves are for, it would else wait for the
-/// slice of one that computes to end.
+/// slice of one that computes to end. (A real-time class would do so too, but
+/// the kernel has none to give in a service's control group.)
 fn goes_first() {
-    let first = libc::sched_param { sched_priority: 1 };
-    // SAFETY: the call reads the struct, which lives through it, and sets this thread alone.
-    if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &raw const first) } != 0 {
+    let first = libc::sched_attr {
+        size: size_of::<libc::sched_attr>() as u32,
+        sched_policy: libc::SCHED_OTHER as u32,
+        sched_flags: 0,
+        sched_nice: -20,
+        sched_priority: 0,
+        sched_runtime: u64::try_from(TURN.as_nanos()).unwrap_or(0),
+        sched_deadline: 0,
+        sched_period: 0,
+    };
+    // SAFETY: the call reads the struct, whose size it is told and which lives through it, and sets this thread alone.
+    if unsafe { libc::syscall(libc::SYS_sched_setattr, 0, &raw const first, 0) } != 0 {
         let error = std::io::Error::last_os_error();
         tracing::warn!(%error, "the threads that pass pages wait their turn");
     }
