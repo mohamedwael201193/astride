@@ -98,6 +98,9 @@ struct virtax_next {
 #define VIRTAX_MEMORY_COME _IOWR(VIRTAX_KIND, 7, struct virtax_passed)
 #define VIRTAX_MEMORY_JOIN _IO(VIRTAX_KIND, 8)
 #define VIRTAX_MEMORY_NEXT _IOWR(VIRTAX_KIND, 9, struct virtax_next)
+/* The other side is gone for good; and how often one was, since the memory was made. */
+#define VIRTAX_MEMORY_LOSE _IO(VIRTAX_KIND, 10)
+#define VIRTAX_MEMORY_LOST _IO(VIRTAX_KIND, 11)
 
 #define VIRTAX_STORAGE_OUTGOING _IOWR(VIRTAX_KIND, 1, struct virtax_open)
 #define VIRTAX_STORAGE_INCOMING _IOWR(VIRTAX_KIND, 2, struct virtax_open)

@@ -1,3 +1,4 @@
+#include <linux/file.h>
 #include <linux/sched/task_stack.h>
 
 #include "virtax.h"
@@ -28,6 +29,26 @@ u32 virtax_fault_waiting(struct vm_fault *vmf)
 void virtax_fault_release(struct vm_fault *vmf)
 {
 	release_fault_lock(vmf);
+}
+
+/*
+ * Once a fault has dropped its lock, the mapping may go, and with the last
+ * mapping its file, which has the memory taken: a fault that waits on
+ * something of the memory's holds the file meanwhile.
+ */
+struct file *virtax_fault_hold(struct vm_fault *vmf)
+{
+	return get_file(vmf->vma->vm_file);
+}
+
+void virtax_fault_let_go(struct file *file)
+{
+	fput(file);
+}
+
+bool virtax_fault_by_user(struct vm_fault *vmf)
+{
+	return vmf->flags & FAULT_FLAG_USER;
 }
 
 u32 virtax_fault_retry(void)

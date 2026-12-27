@@ -116,6 +116,12 @@ fn around(memory: *Memory, region: *Region, offset: u64, index: u64, fault: *ker
 /// not wait at all has asked, and finds the page when it comes back.
 fn elsewhere(halves: *Apart, region: *Region, bucket: u32, index: u64, page: u64, fault: *kernel.VmFault, write: bool, current: ?*kernel.Page) c_int {
     const waits = halves.waits;
+    if (kernel.apart.lost(waits) and !kernel.fault.byUser(fault) and current == null) {
+        // It went with the other half: KVM and vhost, which act for the
+        // machine, are told that there is no such page.
+        kernel.lock.releaseBucket(region.table, bucket);
+        return -E.FAULT;
+    }
     const seen = kernel.apart.seen(waits, page);
     halves.ask(page, write);
     if (current != null) region.zap(index, 1);
@@ -135,10 +141,11 @@ fn elsewhere(halves: *Apart, region: *Region, bucket: u32, index: u64, page: u64
             return @intCast(kernel.fault.retry());
         },
         .after_release => {
-            // The memory stays while the file that took it is open, which a
-            // mapping of it keeps so: `waits` outlives the wait.
+            // The memory stays while the file that took it is open.
+            const held = kernel.fault.hold(fault);
             kernel.fault.release(fault);
             kernel.apart.wait(waits, page, seen);
+            kernel.fault.letGo(held);
             return @intCast(kernel.fault.retry());
         },
         .in_place => {
@@ -154,7 +161,7 @@ export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, wri
     const bucket = Region.bucketOf(index);
     kernel.lock.holdBucket(region.table, bucket);
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire);
-    if (apart) |halves| if (!halves.allows(offset, write)) return elsewhere(halves, region, bucket, index, offset, fault, write, current);
+    if (apart) |halves| if (!halves.allows(offset, write) and !halves.isGiven(offset, fault)) return elsewhere(halves, region, bucket, index, offset, fault, write, current);
     if (Away.limited()) {
         const need = needed(region, index, write);
         if (need != 0) {

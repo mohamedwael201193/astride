@@ -14,6 +14,8 @@ static DEFINE_MUTEX(virtax_taking);
 struct virtax_taken {
 	void *memory;
 	bool open;
+	/* Who parted the memory in two halves: the vmm, by its table of files. */
+	fl_owner_t parted;
 };
 
 void *virtax_taken_memory(struct file *file)
@@ -130,7 +132,14 @@ static long virtax_memory_halves(struct file *file, unsigned int command, void _
 	case VIRTAX_MEMORY_PART:
 		if (copy_from_user(&part, argument, sizeof(part)))
 			return -EFAULT;
-		return virtax_memory_part(memory, part.all_here);
+		answer = virtax_memory_part(memory, part.all_here);
+		if (!answer)
+			WRITE_ONCE(((struct virtax_taken *)file->private_data)->parted, current->files);
+		return answer;
+	case VIRTAX_MEMORY_LOSE:
+		return virtax_memory_lose(memory);
+	case VIRTAX_MEMORY_LOST:
+		return min_t(u32, virtax_memory_losses(memory), INT_MAX);
 	case VIRTAX_MEMORY_WANTS:
 		if (copy_from_user(&wants, argument, sizeof(wants)))
 			return -EFAULT;
@@ -178,6 +187,7 @@ static long virtax_memory_unlocked_ioctl(struct file *file, unsigned int command
 	if (!taken)
 		return -ENOMEM;
 	taken->open = take.mode & VIRTAX_TAKE_OPEN;
+	taken->parted = NULL;
 	memory = virtax_memory_take(take.memory, &take.size, &inode, taken->open);
 	taken->memory = memory;
 	if (memory) {
@@ -227,6 +237,20 @@ static int virtax_memory_open(struct inode *inode, struct file *file)
 	return 0;
 }
 
+/*
+ * A program closes the file, or ends. When it is the vmm that has the memory
+ * in two halves, nobody brings a page any more: it is lost, so that nobody
+ * else that maps it (the storage server) waits for one for ever.
+ */
+static int virtax_memory_flush(struct file *file, fl_owner_t id)
+{
+	struct virtax_taken *taken = smp_load_acquire(&file->private_data);
+
+	if (taken && READ_ONCE(taken->parted) && taken->parted == id)
+		virtax_memory_lose(taken->memory);
+	return 0;
+}
+
 static int virtax_memory_release(struct inode *inode, struct file *file)
 {
 	struct virtax_taken *taken = file->private_data;
@@ -241,6 +265,7 @@ static int virtax_memory_release(struct inode *inode, struct file *file)
 static const struct file_operations virtax_memory_operations = {
 	.owner = THIS_MODULE,
 	.open = virtax_memory_open,
+	.flush = virtax_memory_flush,
 	.release = virtax_memory_release,
 	.unlocked_ioctl = virtax_memory_unlocked_ioctl,
 	.mmap = virtax_memory_mmap,

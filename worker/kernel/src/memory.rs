@@ -230,6 +230,13 @@ impl Memory {
         Ok(())
     }
 
+    /// The other half is gone for good, and the pages it had alone with it.
+    pub fn lose(&self) -> io::Result<()> {
+        // SAFETY: the ioctl takes no argument, on a descriptor this owns.
+        unsafe { abi::lose(self.file.as_raw_fd()) }?;
+        Ok(())
+    }
+
     /// The next page from `from` on that this half does not hold alone.
     pub fn next_not_sole(&self, from: u64) -> io::Result<Option<u64>> {
         let mut argument = abi::Next {
@@ -241,6 +248,19 @@ impl Memory {
         unsafe { abi::next(self.file.as_raw_fd(), &mut argument) }?;
         Ok((argument.found != u64::MAX).then_some(argument.found))
     }
+}
+
+/// How often a machine's memory, by the file it is mapped from, was in two
+/// halves and lost one. Who reads the memory to pass on what it holds, asks
+/// before and after: another answer says that what it read may be no memory
+/// of the machine's. 0 for a file that is not the host module's, and for a
+/// module that keeps no halves: neither has one to lose.
+pub fn losses(file: &File) -> u32 {
+    // SAFETY: the ioctl takes no argument, on a descriptor the caller has.
+    unsafe { abi::lost(file.as_raw_fd()) }
+        .ok()
+        .and_then(|losses| u32::try_from(losses).ok())
+        .unwrap_or(0)
 }
 
 /// What [`Memory::seal`] did.

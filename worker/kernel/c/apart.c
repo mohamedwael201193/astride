@@ -22,6 +22,9 @@ struct virtax_apart {
 	u32 first;
 	u32 count;
 	bool ended;
+	bool lost;
+	/* How often it was, since the memory was made: never less again. */
+	atomic_t losses;
 	wait_queue_head_t wants;
 	wait_queue_head_t came[VIRTAX_CAME];
 	atomic_t arrivals[VIRTAX_CAME];
@@ -56,12 +59,42 @@ void virtax_apart_end(struct virtax_apart *apart)
 {
 	u32 at;
 
+	WRITE_ONCE(apart->lost, false);
 	smp_store_release(&apart->ended, true);
 	wake_up_all(&apart->wants);
 	for (at = 0; at < VIRTAX_CAME; at++) {
 		atomic_inc(&apart->arrivals[at]);
 		wake_up_all(&apart->came[at]);
 	}
+}
+
+/*
+ * The other side is gone for good, and the pages it had alone with it: what
+ * waits for one is told so (virtax_fault), and what reads the memory for
+ * somebody else asks whether it is lost once it has read.
+ */
+void virtax_apart_lose(struct virtax_apart *apart)
+{
+	u32 at;
+
+	/* Counted before a fault is given a page that is none of the machine's. */
+	atomic_inc(&apart->losses);
+	smp_store_release(&apart->lost, true);
+	wake_up_all(&apart->wants);
+	for (at = 0; at < VIRTAX_CAME; at++) {
+		atomic_inc(&apart->arrivals[at]);
+		wake_up_all(&apart->came[at]);
+	}
+}
+
+bool virtax_apart_lost(struct virtax_apart *apart)
+{
+	return smp_load_acquire(&apart->lost);
+}
+
+u32 virtax_apart_losses(struct virtax_apart *apart)
+{
+	return atomic_read_acquire(&apart->losses);
 }
 
 /* A memory joined and now in halves again: nothing asked before counts. */
@@ -109,7 +142,7 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen)
 	u32 at = page % VIRTAX_CAME;
 
 	wait_event_interruptible_timeout(apart->came[at],
-					 atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended), HZ);
+					 atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) || READ_ONCE(apart->lost), HZ);
 }
 
 /*
@@ -122,7 +155,7 @@ bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen)
 
 	return wait_event_interruptible_timeout(apart->came[at],
 						atomic_read(&apart->arrivals[at]) != seen ||
-							READ_ONCE(apart->ended),
+							READ_ONCE(apart->ended) || READ_ONCE(apart->lost),
 						msecs_to_jiffies(4)) > 0;
 }
 

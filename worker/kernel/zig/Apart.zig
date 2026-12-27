@@ -84,6 +84,18 @@ pub fn allows(apart: *Apart, page: u64, write: bool) bool {
     return true;
 }
 
+/// The other side is lost and a program touches a page that went with it: it
+/// is given one, of whatever is here, so that the program goes on and can let
+/// go of the memory. It is no page of the machine's: whoever reads the memory
+/// to pass on what it holds asks afterwards whether it is lost. Under its
+/// bucket.
+pub fn isGiven(apart: *Apart, page: u64, fault: *kernel.VmFault) bool {
+    if (!kernel.apart.lost(apart.waits) or !kernel.fault.byUser(fault)) return false;
+    put(apart.here, page, true);
+    put(apart.sole, page, true);
+    return true;
+}
+
 /// Asks the other side for the page, once until it comes. Under its bucket.
 pub fn ask(apart: *Apart, page: u64, write: bool) void {
     if (has(apart.asked, page)) return;
@@ -124,6 +136,24 @@ export fn virtax_memory_join(memory: *Memory) callconv(.c) c_int {
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
     kernel.apart.end(apart.waits);
     return 0;
+}
+
+/// The other side is gone, and the pages it had alone with it. The machine
+/// that ran in the memory cannot go on; `virtax_memory_join` makes the memory
+/// one to start a machine in again.
+export fn virtax_memory_lose(memory: *Memory) callconv(.c) c_int {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
+    if (kernel.apart.ended(apart.waits) or kernel.apart.lost(apart.waits)) return -E.INVAL;
+    kernel.apart.lose(apart.waits);
+    return 0;
+}
+
+/// How often a half of the memory was lost. Who reads the memory to pass on
+/// what it holds knows the count from before, and asks again once it has
+/// read: another count says that what it read may be none of the machine's.
+export fn virtax_memory_losses(memory: *Memory) callconv(.c) u32 {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return 0;
+    return kernel.apart.losses(apart.waits);
 }
 
 export fn virtax_memory_waits(memory: *Memory) callconv(.c) ?*kernel.apart.Waits {

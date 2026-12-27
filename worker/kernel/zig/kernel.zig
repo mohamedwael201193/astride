@@ -207,6 +207,12 @@ pub const apart = struct {
     pub const new = virtax_apart_new;
     pub const free = virtax_apart_free;
     pub const ended = virtax_apart_ended;
+    extern fn virtax_apart_lose(of: *Waits) void;
+    extern fn virtax_apart_lost(of: *Waits) bool;
+    pub const lose = virtax_apart_lose;
+    pub const lost = virtax_apart_lost;
+    extern fn virtax_apart_losses(of: *Waits) u32;
+    pub const losses = virtax_apart_losses;
     extern fn virtax_apart_again(of: *Waits) void;
     pub const end = virtax_apart_end;
     pub const again = virtax_apart_again;
@@ -228,6 +234,15 @@ pub const fault = struct {
     pub fn waiting(of: *VmFault) Waiting {
         return @fromBackingInt(@intCast(virtax_fault_waiting(of)));
     }
+    extern fn virtax_fault_by_user(fault: *VmFault) bool;
+    extern fn virtax_fault_hold(fault: *VmFault) *File;
+    extern fn virtax_fault_let_go(held: *File) void;
+    /// Whether a program itself touched the page, and not the kernel for it.
+    pub const byUser = virtax_fault_by_user;
+    /// Holds the file whose mapping faulted, and with it the memory it took,
+    /// past the release of the fault's lock.
+    pub const hold = virtax_fault_hold;
+    pub const letGo = virtax_fault_let_go;
     pub const release = virtax_fault_release;
     pub const retry = virtax_fault_retry;
     pub const nopage = virtax_fault_nopage;
