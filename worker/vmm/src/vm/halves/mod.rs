@@ -7,6 +7,7 @@
 //! devices stay at home. A processor goes over alone, while the others run.
 
 pub mod far;
+pub mod pages;
 mod standin;
 pub mod twins;
 mod wire;

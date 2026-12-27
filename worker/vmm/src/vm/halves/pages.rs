@@ -1,0 +1,370 @@
+//! The rules by which the two halves pass a page, with nothing else in them:
+//! no socket, no clock and no memory, so that every order in which things can
+//! happen is gone through by the tests below.
+//!
+//! Of a page either one half may write it, or both may read it. A half that
+//! needs more than it has asks, once, and every ask gets exactly one answer:
+//! the page, or that it is gone already. Messages arrive in the order they
+//! were sent. When both read a page and both ask to write it, home goes
+//! first: far gives its copy up, home answers far's ask after its own is
+//! answered. Far may also put a page back without being asked: that is no
+//! answer, so an ask of home's that crossed it is answered still, and home
+//! holds back far's next ask until it was.
+
+/// How a half has a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Has {
+    #[default]
+    Nothing,
+    /// It may read it, as the other half may.
+    Read,
+    /// It alone has it.
+    Write,
+}
+
+/// What a half needs a page for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Need {
+    Read,
+    Write,
+}
+
+impl Has {
+    pub fn allows(self, need: Need) -> bool {
+        matches!((self, need), (Self::Write, _) | (Self::Read, Need::Read))
+    }
+}
+
+/// One page, as one half keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Page {
+    pub has: Has,
+    /// What was asked of the other half and not answered yet.
+    pub asked: Option<Need>,
+    /// Needed again, for more or after it went, while an ask was out.
+    pub again: Option<Need>,
+    /// What the other half asked for and was not answered yet.
+    pub owes: Option<Need>,
+}
+
+/// What one half says to the other of a page. The page's bytes go with a
+/// `Give` and a `Back` unless the other half has them already (`bytes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Says {
+    Ask(Need),
+    /// The answer: from now on the other half may do this with it.
+    Give { need: Need, bytes: bool },
+    /// The answer: it went the other way already.
+    Gone,
+    /// Put back unasked: it is home's alone.
+    Back { bytes: bool },
+}
+
+/// What a half does on hearing something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Does {
+    pub says: Option<Says>,
+    /// It has more of the page now: the bytes that came are laid, if any did,
+    /// and whatever waits for the page here goes on.
+    pub came: bool,
+}
+
+/// The rules were broken: a page would be in two hands, or in none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a half of the machine broke the rules of its pages: {0}")]
+pub struct Broken(pub &'static str);
+
+impl Page {
+    pub fn home() -> Self {
+        Self::with(Has::Write)
+    }
+
+    pub fn far() -> Self {
+        Self::with(Has::Nothing)
+    }
+
+    fn with(has: Has) -> Self {
+        Self {
+            has,
+            asked: None,
+            again: None,
+            owes: None,
+        }
+    }
+
+    /// Something here needs the page: what to say, if anything.
+    pub fn need(&mut self, need: Need) -> Option<Says> {
+        if self.has.allows(need) {
+            return None;
+        }
+        if self.asked.is_some() {
+            self.again = self.again.max(Some(need));
+            return None;
+        }
+        self.asked = Some(need);
+        Some(Says::Ask(need))
+    }
+
+    /// Whether what the other half asked for may be answered now. Home that
+    /// asked to write what it reads goes first.
+    pub fn may_answer(&self, home: bool) -> bool {
+        self.owes.is_some() && !(home && self.asked.is_some())
+    }
+
+    /// Answers the ask of the other half: this one gives up what it must.
+    pub fn answer(&mut self) -> Result<Says, Broken> {
+        let need = self.owes.take().ok_or(Broken("an answer without an ask"))?;
+        let had = self.has;
+        Ok(match (had, need) {
+            (Has::Nothing, _) => Says::Gone,
+            (_, Need::Read) => {
+                self.has = Has::Read;
+                Says::Give {
+                    need,
+                    bytes: had == Has::Write,
+                }
+            }
+            (_, Need::Write) => {
+                self.has = Has::Nothing;
+                Says::Give { need, bytes: true }
+            }
+        })
+    }
+
+    /// Far has no more use for the page and gives it back before it is asked.
+    pub fn put_back(&mut self) -> Option<Says> {
+        if self.has == Has::Nothing || self.asked.is_some() || self.owes.is_some() {
+            return None;
+        }
+        let bytes = self.has == Has::Write;
+        self.has = Has::Nothing;
+        Some(Says::Back { bytes })
+    }
+
+    /// The other half said this. What to do at once; an ask of its is owed an
+    /// answer, given when [`Page::may_answer`] and the half sees fit.
+    pub fn hears(&mut self, says: Says) -> Result<Does, Broken> {
+        match says {
+            Says::Ask(need) => {
+                if self.owes.replace(need).is_some() {
+                    return Err(Broken("two asks at once"));
+                }
+                Ok(Does::default())
+            }
+            Says::Give { need, bytes } => {
+                if self.asked.take().is_none() {
+                    return Err(Broken("an answer to nothing"));
+                }
+                if !bytes && self.has == Has::Nothing {
+                    return Err(Broken("no bytes for a page that is not here"));
+                }
+                self.has = match need {
+                    Need::Read if self.has == Has::Write => return Err(Broken("in two hands")),
+                    Need::Read => Has::Read,
+                    Need::Write => Has::Write,
+                };
+                Ok(self.answered(true))
+            }
+            Says::Gone => {
+                if self.asked.take().is_none() {
+                    return Err(Broken("an answer to nothing"));
+                }
+                Ok(self.answered(false))
+            }
+            Says::Back { bytes } => {
+                if self.has == Has::Write || (!bytes && self.has == Has::Nothing) {
+                    return Err(Broken("put back what was never taken"));
+                }
+                self.has = Has::Write;
+                Ok(Does {
+                    says: None,
+                    came: true,
+                })
+            }
+        }
+    }
+
+    /// Its ask was answered: what was needed since is asked for now.
+    fn answered(&mut self, came: bool) -> Does {
+        let says = self.again.take().and_then(|need| self.need(need));
+        Does { says, came }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet, VecDeque};
+
+    use super::*;
+
+    /// Two halves, what is on its way between them, and the page itself: each
+    /// writing makes it another, and the bytes that go with a message are
+    /// those the page had when it was sent.
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    struct World {
+        pages: [Page; 2],
+        /// What each half still needs the page for.
+        needs: [Option<Need>; 2],
+        /// Which writing each half's bytes are of, and the last there was.
+        bytes: [u8; 2],
+        last: u8,
+        wires: [VecDeque<(Says, u8)>; 2],
+    }
+
+    const WRITINGS: u8 = 4;
+
+    impl World {
+        fn new() -> Self {
+            Self {
+                pages: [Page::home(), Page::far()],
+                needs: [None; 2],
+                bytes: [0; 2],
+                last: 0,
+                wires: [VecDeque::new(), VecDeque::new()],
+            }
+        }
+
+        fn say(&mut self, side: usize, says: Says) {
+            self.wires[side].push_back((says, self.bytes[side]));
+        }
+
+        fn check(&self) {
+            let has = [self.pages[0].has, self.pages[1].has];
+            assert!(
+                !matches!(has, [Has::Write, Has::Read | Has::Write] | [Has::Read, Has::Write]),
+                "in two hands: {self:?}"
+            );
+            for side in 0..2 {
+                if has[side] != Has::Nothing {
+                    assert_eq!(self.bytes[side], self.last, "an old page is read: {self:?}");
+                }
+            }
+            let coming = self.wires.iter().flatten().any(|(says, _)| {
+                matches!(says, Says::Give { need: Need::Write, .. } | Says::Back { .. })
+            });
+            assert!(has != [Has::Nothing; 2] || coming, "in no hand: {self:?}");
+            assert!(self.wires.iter().all(|wire| wire.len() <= 4), "asks pile up: {self:?}");
+        }
+
+        /// Everything that can happen next, each by itself.
+        fn next(&self) -> Vec<(String, Self)> {
+            let mut all = Vec::new();
+            for side in 0..2 {
+                for need in [Need::Read, Need::Write] {
+                    if self.needs[side].is_none() {
+                        let mut world = self.clone();
+                        world.needs[side] = Some(need);
+                        if let Some(says) = world.pages[side].need(need) {
+                            world.say(side, says);
+                        }
+                        all.push((format!("{side} needs it to {need:?}"), world));
+                    }
+                }
+                if let Some(need) = self.needs[side]
+                    && self.pages[side].has.allows(need)
+                {
+                    let mut world = self.clone();
+                    world.needs[side] = None;
+                    if need == Need::Write {
+                        world.last = (world.last + 1) % WRITINGS;
+                        world.bytes[side] = world.last;
+                    }
+                    all.push((format!("{side} uses it"), world));
+                }
+                // The page went before what needs it used it: it asks again.
+                if let Some(need) = self.needs[side]
+                    && !self.pages[side].has.allows(need)
+                {
+                    let mut world = self.clone();
+                    if let Some(says) = world.pages[side].need(need) {
+                        world.say(side, says);
+                        all.push((format!("{side} asks again"), world));
+                    }
+                }
+                if self.pages[side].may_answer(side == 0) {
+                    let mut world = self.clone();
+                    let says = world.pages[side].answer().expect("owed");
+                    world.say(side, says);
+                    all.push((format!("{side} answers"), world));
+                }
+                if let Some((says, bytes)) = self.wires[1 - side].front().copied() {
+                    let mut world = self.clone();
+                    world.wires[1 - side].pop_front();
+                    let does = world.pages[side].hears(says).expect("by the rules");
+                    if matches!(says, Says::Give { bytes: true, .. } | Says::Back { bytes: true }) {
+                        world.bytes[side] = bytes;
+                    }
+                    if let Some(says) = does.says {
+                        world.say(side, says);
+                    }
+                    all.push((format!("{side} hears {says:?}"), world));
+                }
+            }
+            let mut world = self.clone();
+            if let Some(says) = world.pages[1].put_back() {
+                world.say(1, says);
+                all.push(("far puts it back".into(), world));
+            }
+            all
+        }
+    }
+
+    #[test]
+    fn in_every_order_a_page_is_in_one_hand_and_never_old_and_whoever_waits_gets_it() {
+        let first = World::new();
+        let mut seen: HashMap<World, usize> = HashMap::from([(first.clone(), 0)]);
+        let mut worlds = vec![first];
+        let mut before: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut at = 0;
+        while at < worlds.len() {
+            let world = worlds[at].clone();
+            world.check();
+            let next = world.next();
+            assert!(!next.is_empty(), "nothing can happen: {world:?}");
+            for (_, world) in next {
+                let to = *seen.entry(world.clone()).or_insert_with(|| {
+                    worlds.push(world);
+                    before.push(Vec::new());
+                    worlds.len() - 1
+                });
+                before[to].push(at);
+            }
+            at += 1;
+            assert!(worlds.len() < 2_000_000, "too many to go through");
+        }
+        // From wherever it is, a half that waits can still be served.
+        for side in 0..2 {
+            let mut good: VecDeque<usize> = (0..worlds.len())
+                .filter(|at| worlds[*at].needs[side].is_none())
+                .collect();
+            let mut reach: HashSet<usize> = good.iter().copied().collect();
+            while let Some(at) = good.pop_front() {
+                for from in &before[at] {
+                    if reach.insert(*from) {
+                        good.push_back(*from);
+                    }
+                }
+            }
+            assert_eq!(reach.len(), worlds.len(), "{side} may wait for ever");
+        }
+        println!("{} states, every one gone through", worlds.len());
+    }
+
+    /// The fault this was written for: home gives a page up while an ask of
+    /// its own to write it is out, and both halves have it alone.
+    #[test]
+    fn home_goes_first_when_both_ask_to_write_what_both_read() {
+        let mut home = Page { has: Has::Read, ..Page::home() };
+        let mut far = Page { has: Has::Read, ..Page::far() };
+        let far_asks = far.need(Need::Write).expect("an ask");
+        let home_asks = home.need(Need::Write).expect("an ask");
+        home.hears(far_asks).expect("an ask");
+        assert!(!home.may_answer(true));
+        far.hears(home_asks).expect("an ask");
+        assert!(far.may_answer(false));
+        let given = far.answer().expect("owed");
+        home.hears(given).expect("an answer");
+        assert_eq!((home.has, far.has), (Has::Write, Has::Nothing));
+        assert!(home.may_answer(true));
+    }
+}
