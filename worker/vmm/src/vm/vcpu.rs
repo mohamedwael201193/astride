@@ -149,6 +149,28 @@ pub struct Buses {
     /// What the machine is shown read-only (its assets), by guest address:
     /// cache maintenance there is stepped over on arm64 (arch's abort.rs).
     pub readonly: Vec<std::ops::Range<u64>>,
+    /// Set while the machine is on two workers.
+    pub halves: std::sync::RwLock<Option<Arc<super::halves::Half>>>,
+}
+
+impl Buses {
+    pub fn halves(&self) -> Option<Arc<super::halves::Half>> {
+        self.halves
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Has this thread run `vcpu` from now on: what interrupts the thread
+/// interrupts the processor.
+pub fn sit(vcpu: &mut VcpuFd) {
+    install();
+    RUN.with(|run| run.set(vcpu.get_kvm_run()));
+}
+
+pub fn stand_up() {
+    RUN.with(|run| run.set(null_mut()));
 }
 
 /// Interrupts processor thread `thread` out of KVM_RUN.
@@ -369,7 +391,17 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
         }
         let mut vcpu = lock(&cell);
         buses.psci.before_run(id, &vcpu);
+        let halves = buses.halves();
+        if let Some(half) = &halves {
+            half.sits(id);
+            half.before_run(id, &vcpu);
+        }
         match vcpu.run() {
+            Ok(VcpuExit::IoOut(port, data)) if halves.as_ref().is_some_and(|half| half.is_away(id)) => {
+                if let Some(half) = &halves {
+                    half.said(id, port, data.first().copied().unwrap_or(0));
+                }
+            }
             Ok(VcpuExit::IoIn(port, data)) => buses.ports.read(u64::from(port), data),
             Ok(VcpuExit::IoOut(port, data)) => buses.ports.write(u64::from(port), data),
             Ok(VcpuExit::MmioRead(address, data)) => buses.memory.read(address, data),

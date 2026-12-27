@@ -1,6 +1,8 @@
 pub mod arch;
 pub mod bus;
 pub mod comeback;
+#[cfg(target_arch = "x86_64")]
+pub mod halves;
 pub mod hotplug;
 pub mod interrupts;
 pub mod memory;
@@ -143,7 +145,11 @@ pub struct Vm {
     root: Arc<Mutex<pci::Root>>,
     serial: Arc<Mutex<serial::Port>>,
     clock: Arc<Mutex<arch::Clock>>,
-    _buses: Arc<Buses>,
+    buses: Arc<Buses>,
+    giver: Arc<memory::Giver>,
+    endings: UnboundedSender<Ending>,
+    /// The machine's assets as mapped, by where the machine sees them.
+    assets_at: Option<(u64, Arc<Mapping>)>,
     _routes: Arc<Routes>,
     vm: Arc<VmFd>,
     irqchip: arch::Irqchip,
@@ -841,6 +847,7 @@ struct Built {
     guest: vm_memory::GuestMemoryMmap,
     routes: Arc<Routes>,
     assets: Option<memory::Shown>,
+    assets_at: Option<(u64, Arc<Mapping>)>,
     serial: Arc<Mutex<serial::Port>>,
     interrupt: EventFd,
     out: serial::Output,
@@ -927,11 +934,13 @@ impl Built {
         // creation leaves under way.
         memory::register(&vm, &guest)?;
         let mut readonly = Vec::new();
+        let mut assets_at = None;
         let assets = match assets {
             Some(mapping) => {
                 let at = arch::assets(size, room);
                 let slot = u32::try_from(guest.iter().count())?;
                 let bytes = mapping.bytes();
+                assets_at = Some((at, mapping.clone()));
                 let shown = memory::show_readonly(&vm, slot, mapping, at)?;
                 readonly.push(at..at + bytes);
                 Some((shown, virtio::pmem::Pmem::new(at, bytes)))
@@ -1088,6 +1097,7 @@ impl Built {
             memory: mmio,
             psci: arch::Psci::new(&vm, room.cpus, presence.clone())?,
             readonly,
+            halves: std::sync::RwLock::new(None),
         });
 
         steps.mark("devices");
@@ -1107,6 +1117,7 @@ impl Built {
             guest,
             routes,
             assets,
+            assets_at,
             serial,
             interrupt,
             out,
@@ -1207,6 +1218,7 @@ impl Built {
             guest,
             routes,
             assets,
+            assets_at,
             serial,
             interrupt: _,
             out: _,
@@ -1239,6 +1251,7 @@ impl Built {
             maker.joins.hold();
         }
         gate.set(wanted);
+        let told_ends = endings.clone();
         let processors = Processors::start(gate, vcpus, buses.clone(), endings)?;
         steps.mark("started");
         if how == How::Carried {
@@ -1310,7 +1323,10 @@ impl Built {
             root,
             serial,
             clock,
-            _buses: buses,
+            buses,
+            giver,
+            endings: told_ends,
+            assets_at,
             _routes: routes,
             vm,
             irqchip,
@@ -1720,6 +1736,108 @@ impl Vm {
             owed,
         };
         Ok((state, steps))
+    }
+
+    /// Has the machine be on two workers from now on: this one, and the one
+    /// that waits at `with`.
+    #[cfg(target_arch = "x86_64")]
+    pub fn part(&self, with: &str, key: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.buses.halves().is_none(),
+            "the machine is on two workers already"
+        );
+        let memory::Giver::Release(memory) = &*self.giver else {
+            anyhow::bail!("the machine's memory is not the host module's");
+        };
+        // The processors are held for as long as reading them takes.
+        let paused = self.processors.pause();
+        let read = || -> anyhow::Result<_> {
+            anyhow::ensure!(paused == vcpu::Paused::Whole, "the machine is ending");
+            let present = self.processors.present();
+            let mut processors = Vec::new();
+            let mut offset = 0;
+            for (id, vcpu) in self.processors.vcpus().iter().enumerate() {
+                if present.get(id).copied().unwrap_or(false) {
+                    let vcpu = lock(vcpu);
+                    processors.push(arch::save_processor(&vcpu, &self.host)?);
+                    offset = arch::time_offset(&vcpu)?;
+                }
+            }
+            Ok((present, processors, offset))
+        };
+        let read = read();
+        self.processors.resume();
+        let (present, processors, time_offset) = read?;
+        let buses = self.buses.clone();
+        let endings = self.endings.clone();
+        let assets = self.assets_at.as_ref().map(|(at, mapping)| {
+            // SAFETY: the mapping lives as long as the machine, and is never written while it is shown read-only.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(mapping.address(), usize::try_from(mapping.bytes()).unwrap_or(0))
+            };
+            (*at, bytes)
+        });
+        let half = halves::Half::home(
+            halves::Home {
+                vm: self.vm.clone(),
+                guest: &self.maker.guest,
+                memory: memory.clone(),
+                present,
+                possible: self.room.cpus,
+                processors,
+                assets,
+                time_offset,
+            },
+            with,
+            key,
+            move |access| {
+                let bus = match access.port {
+                    true => &buses.ports,
+                    false => &buses.memory,
+                };
+                match &access.what {
+                    Ok(written) => {
+                        bus.write(access.at, written);
+                        Vec::new()
+                    }
+                    Err(length) => {
+                        let mut read = vec![0; *length];
+                        bus.read(access.at, &mut read);
+                        read
+                    }
+                }
+            },
+            Box::new(move |why| {
+                let _ = endings.send(Ending::Crash(format!(
+                    "the machine was on two workers and lost one: {why}"
+                )));
+            }),
+        )?;
+        *self
+            .buses
+            .halves
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(half);
+        self.processors.kick();
+        Ok(())
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub fn half(&self) -> Option<Arc<halves::Half>> {
+        self.buses.halves()
+    }
+
+    /// Has the machine be on this worker alone again.
+    #[cfg(target_arch = "x86_64")]
+    pub fn gather(&self) -> anyhow::Result<u64> {
+        let half = self.half().context("the machine is on one worker")?;
+        let brought = half.gather()?;
+        *self
+            .buses
+            .halves
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        Ok(brought)
     }
 
     pub fn connector(&self) -> virtio::vsock::Connector {

@@ -1349,6 +1349,70 @@ impl vmm_server::Vmm for Orders {
         .await
     }
 
+    #[cfg(target_arch = "x86_64")]
+    async fn halves(
+        &self,
+        request: Request<proto::HalvesRequest>,
+    ) -> Result<Response<proto::HalvesAnswer>, Status> {
+        use proto::halves_request::Order;
+        let order = request
+            .into_inner()
+            .order
+            .ok_or_else(|| Status::invalid_argument("no order for the machine's halves"))?;
+        self.blocking(move |shared| {
+            let holding = lock(&shared.holding);
+            let Holding::Busy(held) = &*holding else {
+                return Err(unoccupied());
+            };
+            if held.ending {
+                return Err(ending());
+            }
+            let (Phase::Running, Some(vm)) = (held.phase, &held.vm) else {
+                return Err(wrong_phase(held.phase));
+            };
+            let began = std::time::Instant::now();
+            let refused = |error: anyhow::Error| Status::failed_precondition(format!("{error:#}"));
+            let half = || {
+                vm.half()
+                    .ok_or_else(|| Status::failed_precondition("the machine is on one worker"))
+            };
+            let mut took = None;
+            match order {
+                Order::Part(part) => vm.part(&part.with, &part.key).map_err(refused)?,
+                Order::Send(cpu) => took = Some(half()?.send(cpu as usize).map_err(refused)?),
+                Order::Fetch(cpu) => took = Some(half()?.fetch(cpu as usize).map_err(refused)?),
+                Order::Gather(_) => {
+                    let pages = vm.gather().map_err(refused)?;
+                    tracing::info!(pages, "the machine is on one worker again");
+                }
+                Order::Look(_) => {}
+            }
+            let took = took.unwrap_or_else(|| began.elapsed());
+            let count = |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);
+            let half = vm.half();
+            Ok(Response::new(proto::HalvesAnswer {
+                parted: half.is_some(),
+                took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
+                away: half.as_ref().map_or_else(Vec::new, |half| half.away()),
+                asked: half.as_ref().map_or(0, |half| count(&half.counts.asked)),
+                lent: half.as_ref().map_or(0, |half| count(&half.counts.lent)),
+                interrupts: half.as_ref().map_or(0, |half| count(&half.counts.interrupts)),
+                accesses: half.as_ref().map_or(0, |half| count(&half.counts.accesses)),
+            }))
+        })
+        .await
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    async fn halves(
+        &self,
+        _request: Request<proto::HalvesRequest>,
+    ) -> Result<Response<proto::HalvesAnswer>, Status> {
+        Err(Status::unimplemented(
+            "a machine is on two workers at once on x86-64 only, yet",
+        ))
+    }
+
     async fn throttle(
         &self,
         request: Request<proto::ThrottleRequest>,

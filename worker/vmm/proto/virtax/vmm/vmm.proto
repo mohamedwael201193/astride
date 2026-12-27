@@ -26,6 +26,62 @@ service Vmm {
   rpc Gain(GainRequest) returns (Busy);
   rpc Seen(SeenRequest) returns (Seen);
   rpc Telemetry(TelemetryRequest) returns (stream TelemetryBatch);
+  // The machine on two workers at once: begun, a processor sent or fetched,
+  // ended, or only looked at.
+  rpc Halves(HalvesRequest) returns (HalvesAnswer);
+}
+
+message HalvesRequest {
+  oneof order {
+    HalvesPart part = 1;
+    uint32 send = 2;
+    uint32 fetch = 3;
+    HalvesGather gather = 4;
+    HalvesLook look = 5;
+  }
+}
+
+message HalvesPart {
+  // The address the other worker's half waits at, and the key it was given.
+  string with = 1;
+  string key = 2;
+}
+
+message HalvesGather {}
+
+message HalvesLook {}
+
+message HalvesAnswer {
+  bool parted = 1;
+  // The processors on the other worker.
+  repeated uint32 away = 2;
+  // How long the order took, in microseconds.
+  uint64 took_us = 3;
+  // Since the machine was parted: the pages asked of the other half, those
+  // lent to it, the interrupts passed on to it, and the accesses its
+  // processors made of the devices here.
+  uint64 asked = 4;
+  uint64 lent = 5;
+  uint64 interrupts = 6;
+  uint64 accesses = 7;
+}
+
+// What a home says to the worker that is to have the other half.
+message HalvesSetup {
+  string key = 1;
+  uint64 memory = 2;
+  repeated HalvesStretch stretches = 3;
+  repeated uint32 present = 4;
+  uint32 possible = 5;
+  repeated virtax.vmm.saved.Processor processors = 6;
+  uint64 assets_at = 7;
+  uint64 assets_bytes = 8;
+}
+
+message HalvesStretch {
+  uint64 at = 1;
+  uint64 size = 2;
+  uint64 offset = 3;
 }
 
 message TelemetryRequest {
