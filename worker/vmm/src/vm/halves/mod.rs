@@ -33,6 +33,10 @@ use wire::{Head, Kind};
 /// How long a page that came is left for the faults that wait for it before
 /// it is lent again.
 const LEFT_FOR: Duration = Duration::from_millis(1);
+/// How long a page that came to be written is kept at the least: what a
+/// processor writes under a lock is several words, and a reader on the other
+/// side that waits for the last of them would else take the page at the first.
+const KEPT_FOR: Duration = Duration::from_micros(150);
 /// How often a processor asked to leave is interrupted until it can.
 const NUDGE: Duration = Duration::from_micros(200);
 /// How long an order of one processor may take.
@@ -75,6 +79,9 @@ struct Out {
     stream: Option<TcpStream>,
     /// The pages asked of the other half and not yet come, with how.
     asked: HashMap<u64, Holds>,
+    /// The pages that came to be written, with until when each is kept.
+    kept: HashMap<u64, Instant>,
+    keep_for: Duration,
     twins: twins::Twins,
     /// What happened to each page, for a log: kept only when asked for.
     past: Option<HashMap<u64, std::collections::VecDeque<(u64, String)>>>,
@@ -226,6 +233,11 @@ impl Half {
             out: Mutex::new(Out {
                 stream: Some(stream),
                 asked: HashMap::new(),
+                kept: HashMap::new(),
+                keep_for: std::env::var("VIRTAX_HALVES_KEEP_US")
+                    .ok()
+                    .and_then(|kept| kept.parse().ok())
+                    .map_or(KEPT_FOR, Duration::from_micros),
                 twins,
                 past: std::env::var_os("VIRTAX_HALVES_HOT").map(|_| HashMap::new()),
                 offset: 0,
@@ -446,6 +458,12 @@ impl Half {
                 return Ok(Lending::Done);
             }
         }
+        if patient && let Some(until) = out.kept.get(&page) {
+            if Instant::now() < *until {
+                return Ok(Lending::Fresh);
+            }
+            out.kept.remove(&page);
+        }
         let lent = self
             .memory
             .lend(page, how, patient, buffer)
@@ -515,7 +533,7 @@ impl Half {
                         }
                     }
                 }
-                if !left.is_empty() && from.buffer().is_empty() && !readable(&quick, Duration::from_micros(50))? {
+                if !left.is_empty() && from.buffer().is_empty() && !readable(&quick, Duration::from_micros(25))? {
                     continue;
                 }
             }
@@ -541,15 +559,28 @@ impl Half {
                         }
                         other => anyhow::bail!("a page of {other} bytes"),
                     };
-                    let was = {
-                        let mut look = Box::new(PageBuffer([0; 4096]));
-                        self.memory.look(head.at, &mut look).unwrap_or(99)
+                    let was = match lock(&self.out).past {
+                        Some(_) => {
+                            let mut look = Box::new(PageBuffer([0; 4096]));
+                            self.memory.look(head.at, &mut look).unwrap_or(99)
+                        }
+                        None => 0,
                     };
                     lock(&self.out).asked.remove(&head.at);
                     self.memory
                         .come(head.at, how, &what)
                         .with_context(|| format!("page {:#x} cannot be laid", head.at))?;
-                    lock(&self.out).note(head.at, || format!("got {how:?} was {was}"));
+                    let mut out = lock(&self.out);
+                    out.note(head.at, || format!("got {how:?} was {was}"));
+                    if how == Holds::Sole && !out.keep_for.is_zero() {
+                        let now = Instant::now();
+                        if out.kept.len() > 4096 {
+                            out.kept.retain(|_, until| *until > now);
+                        }
+                        let until = now + out.keep_for;
+                        out.kept.insert(head.at, until);
+                    }
+                    drop(out);
                     if let Some(how) = later.remove(&head.at) {
                         left.push((head.at, how, Instant::now() + LEFT_FOR));
                     }

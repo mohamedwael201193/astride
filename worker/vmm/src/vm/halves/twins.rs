@@ -126,12 +126,28 @@ pub struct Tops {
     pub kernel: [u64; HALF],
 }
 
+/// How far before the first table of the kernel's image its own top lies at
+/// most: they are laid out one after the other in its data, the top first.
+const OWN_TOP_WITHIN: u64 = 4;
+
 impl Tops {
-    fn is_top(&self, entries: &[u64; ENTRIES]) -> bool {
+    /// Whether `page` is where the kernel's own top is, the one that no
+    /// program has and that is never given back: right before the table that
+    /// the last entry of every top names, in the kernel's image. A top the
+    /// kernel made for a program is never there, so an empty program's half
+    /// says nothing about it.
+    fn is_kernels_own(&self, map: &Map, page: u64) -> bool {
+        below(self.levels, self.kernel[HALF - 1])
+            .and_then(|at| map.page(at))
+            .is_some_and(|first| page < first && first - page <= OWN_TOP_WITHIN)
+    }
+
+    fn is_top(&self, map: &Map, page: u64, entries: &[u64; ENTRIES]) -> bool {
         let differs = |at: usize| (entries[HALF + at] ^ self.kernel[at]) & !MARKS != 0;
         !differs(HALF - 1)
             && !(0..HALF).any(differs)
-            && entries[..HALF].iter().any(|entry| entry & PRESENT != 0)
+            && (self.is_kernels_own(map, page)
+                || entries[..HALF].iter().any(|entry| entry & PRESENT != 0))
     }
 }
 
@@ -315,7 +331,7 @@ impl Twins {
             }
             return;
         }
-        if tops.is_top(&std::array::from_fn(entry)) {
+        if tops.is_top(&self.map, page, &std::array::from_fn(entry)) {
             let level = tops.levels;
             self.tables.entry(page).or_insert(Table {
                 level,
@@ -341,7 +357,7 @@ impl Twins {
                 None => entry,
             }
         }));
-        if table.is_top() && !self.tops.as_ref().is_some_and(|tops| tops.is_top(&agreed)) {
+        if table.is_top() && !self.tops.as_ref().is_some_and(|tops| tops.is_top(&self.map, page, &agreed)) {
             self.tables.remove(&page);
             self.asks.remove(&page);
             return None;
@@ -713,6 +729,23 @@ mod tests {
         assert!(!hot(&mut ta, 9) && hot(&mut ta, 1));
         set(&a, 1, 5, 0);
         assert!(ta.twin(1).is_none(), "no program has an empty half");
+    }
+
+    #[test]
+    fn the_kernels_own_top_is_one_though_no_program_has_it() {
+        let (_, a) = memory(16);
+        // The last entry names the table in page 8; the own top is two before.
+        for (page, user) in [(6, 0), (2, 0), (3, 9 << 12 | 7)] {
+            set(&a, page, 511, 8 << 12 | 3);
+            set(&a, page, 7, user);
+        }
+        let (tops, tables) = kernel_tables(&a, 6 << 12, 4);
+        let mut twins = Twins::new(a.clone(), tops, tables);
+        for page in [6, 2, 3] {
+            twins.seen(page, &bytes(&a, page));
+        }
+        let known = |page| twins.tables.contains_key(&page);
+        assert_eq!((known(6), known(2), known(3)), (true, false, true));
     }
 
     #[test]

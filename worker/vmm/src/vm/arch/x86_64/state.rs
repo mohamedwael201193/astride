@@ -405,6 +405,11 @@ pub fn seat_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result
     Ok(())
 }
 
+/// Sets when a processor's timer goes off, by its own count of time.
+pub fn set_deadline(vcpu: &VcpuFd, at: u64) -> anyhow::Result<()> {
+    set_msr(vcpu, TSC_DEADLINE, at)
+}
+
 /// Where a processor is, in words for a log.
 pub fn whereabouts(vcpu: &VcpuFd) -> String {
     let (Ok(regs), Ok(sregs), Ok(lapic), Ok(state), Ok(events)) = (
