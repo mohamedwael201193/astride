@@ -27,6 +27,12 @@ waits: *kernel.apart.Waits,
 
 pub const State = enum(u32) { there = 0, shared = 1, sole = 2 };
 
+/// Whether the memory is in two halves now, and not only was once.
+pub fn isParted(memory: *Memory) bool {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return false;
+    return !kernel.apart.ended(apart.waits);
+}
+
 fn has(words: [*]u64, index: u64) bool {
     return @atomicLoad(u64, &words[index / 64], .monotonic) >> @intCast(index % 64) & 1 != 0;
 }

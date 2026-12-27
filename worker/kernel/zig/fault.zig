@@ -190,6 +190,6 @@ export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, wri
         error.OutOfMemory => -E.NOMEM,
         error.Unreadable => -E.IO,
     };
-    if (brought and apart == null) around(memory, region, offset, index, fault);
+    if (brought and !Apart.isParted(memory)) around(memory, region, offset, index, fault);
     return @intCast(answer);
 }
