@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU8;
 
 use super::memory::Room;
+use super::pages::Need;
 use super::*;
 
 /// How often the processors away that compute tick: while one of them has more
@@ -147,7 +148,6 @@ impl Timer {
             // At the end of a tick the kernel says when the next one is.
             if arch::deadline(vcpu)? != 0 {
                 clock.round.store(DONE, Ordering::Release);
-                half.line.lock().mark(|| format!("cpu {id} is through")); // DEBUG
             }
             return Ok(());
         }
@@ -170,7 +170,6 @@ impl Timer {
                 }
                 arch::set_deadline(vcpu, 0)?;
                 half.vm.signal_msi(processors::message(vector, id))?;
-                half.line.lock().mark(|| format!("cpu {id} ticks (round {round})")); // DEBUG
                 None
             }
             Due::In(ahead) => Some(Instant::now() + ahead),
@@ -184,9 +183,6 @@ impl Timer {
     }
 }
 
-pub(super) static ROUND: AtomicU64 = AtomicU64::new(0); // DEBUG
-pub(super) static FETCH: AtomicU64 = AtomicU64::new(0); // DEBUG
-pub(super) static FETCHED: AtomicU64 = AtomicU64::new(0); // DEBUG
 
 impl Half {
     /// On the far side, on the thread of a processor and before it runs: its
@@ -202,8 +198,6 @@ impl Half {
         if seat.clock.offset.swap(offset, Ordering::AcqRel) != offset {
             arch::set_time_offset(vcpu, offset)?;
         }
-        let page = seat.asked_where.swap(0, Ordering::AcqRel); // DEBUG
-        if page != 0 && seat.here.load(Ordering::Acquire) { let r = vcpu.get_regs()?; let cpl = vcpu.get_sregs()?.cs.dpl; let lapic = vcpu.get_lapic()?; let isr: Vec<usize> = (0..256).filter(|v| lapic.regs[0x100 + v / 32 * 16 + v % 32 / 8] as u8 >> (v % 8) & 1 == 1).collect(); eprintln!("WHERE {id} page {page:x} rip {:x} cpl {cpl} isr {isr:x?}", r.rip); } // DEBUG
         if !seat.here.load(Ordering::Acquire) || !seat.clock.look.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
@@ -277,8 +271,9 @@ impl Half {
         Ok(())
     }
 
+    /// The processors that are here tick once, those that compute, with what
+    /// the ticks use brought before and given back after.
     fn round(self: &Arc<Self>, room: &mut Room) -> anyhow::Result<()> {
-        if self.counts.rounds.load(Ordering::Relaxed) == 40 { let mut talk = self.line.lock(); if let Some(trace) = &mut talk.trace { let from = trace.iter().rposition(|(at, _)| at.elapsed() > Duration::from_millis(75)).unwrap_or(0); let first = trace.get(from).map_or(Instant::now(), |(at, _)| *at); let said: Vec<String> = trace[from..].iter().map(|(at, what)| format!("TRACE {} {what}", (*at - first).as_micros())).collect(); trace.clear(); drop(talk); eprintln!("{}\nTRACE end", said.join("\n")); } } // DEBUG
         let here: Vec<&Seat> = self
             .seats
             .iter()
@@ -289,12 +284,19 @@ impl Half {
             return Ok(());
         }
         self.counts.rounds.fetch_add(1, Ordering::Relaxed);
-        let began = Instant::now(); // DEBUG
+        let fetched = self.fetch_for_ticks()?;
+        self.line.lock().during = Some(Vec::new());
+        self.tick(&here);
+        self.give_back(&fetched, room)
+    }
+
+    /// Asks for the pages that ticks are known to use, all at once, and waits
+    /// for them: for as long as is worth it, the processors go on computing.
+    fn fetch_for_ticks(&self) -> anyhow::Result<Vec<(u64, Need)>> {
         let fetched = self.line.step(|talk| {
             talk.habit.next();
             talk.held = Some(Instant::now() + HELD_FOR);
             let pages = talk.habit.pages();
-            let n = pages.len(); talk.mark(|| format!("ROUND fetches {n}")); // DEBUG
             for (page, need) in &pages {
                 if !talk.twins.is_twin(*page) && !talk.pages.get(*page)?.has.allows(*need) {
                     self.need(talk, *page, *need)?;
@@ -317,26 +319,27 @@ impl Half {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
-        talk.mark(|| "ROUND fetched".into()); // DEBUG
-        talk.during = Some(Vec::new());
-        drop(talk);
-        let fetch = began.elapsed(); // DEBUG
-        for seat in &here {
+        Ok(fetched)
+    }
+
+    /// Sends the ticks that are due, and waits until each processor is through
+    /// with its own, and what the ticks left to be done asks for no more
+    /// pages.
+    fn tick(&self, here: &[&Seat]) {
+        for seat in here {
             seat.clock.round.store(TICK, Ordering::Release);
         }
-        // Until each is through with its tick, and what the ticks left to be
-        // done asks for no more pages.
         let until = Instant::now() + TICKS_WITHIN;
         let mut asked = 0;
         let mut quiet = Instant::now();
         let mut waits = false;
         while !self.is_done() && Instant::now() < until {
-            let at_it = here
-                .iter()
-                .filter(|seat| seat.clock.round.load(Ordering::Acquire) != DONE);
-            let mut many = 0;
-            for seat in at_it {
-                many += 1;
+            let mut at_it = false;
+            for seat in here {
+                if seat.clock.round.load(Ordering::Acquire) == DONE {
+                    continue;
+                }
+                at_it = true;
                 // One that waits for a page is not through: it is left alone.
                 if !waits {
                     seat.clock.look.store(true, Ordering::Release);
@@ -349,25 +352,26 @@ impl Half {
             waits = during
                 .iter()
                 .any(|(page, _)| talk.pages.get(*page).is_ok_and(|page| page.asked.is_some()));
-            if many > 0 || waits || during.len() != asked {
+            if at_it || waits || during.len() != asked {
                 asked = during.len();
                 quiet = Instant::now();
             } else if quiet.elapsed() > GOES_ON {
                 break;
             }
         }
-        if let Some(talk) = Some(self.line.lock()) { if std::env::var_os("VIRTAX_HALVES_HOT").is_some() { ROUND.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed); FETCH.fetch_add(fetch.as_micros() as u64, Ordering::Relaxed); FETCHED.fetch_add(fetched.len() as u64, Ordering::Relaxed); drop(talk); } } // DEBUG
-        for seat in &here {
+        for seat in here {
             seat.clock.round.store(DONE, Ordering::Release);
         }
+    }
+
+    /// Gives home its pages back before it asks for them, and learns from what
+    /// the ticks used and what they still had to wait for.
+    fn give_back(&self, fetched: &[(u64, Need)], room: &mut Room) -> anyhow::Result<()> {
         self.line.step(|talk| {
-            talk.mark(|| "ROUND over".into()); // DEBUG
             let during = talk.during.take().unwrap_or_default();
             talk.held = None;
-            for (page, _) in &fetched {
-                let known = talk.habit.sure(*page); // DEBUG
+            for (page, _) in fetched {
                 if let Some(used) = self.put_back(talk, *page, &mut room.goes)? {
-                    talk.mark(|| format!("back {page:x} used {used} sure {known}")); // DEBUG
                     talk.habit.was(*page, used);
                 }
             }
