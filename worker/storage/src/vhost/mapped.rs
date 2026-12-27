@@ -8,6 +8,19 @@ use vm_memory::{GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion, MemoryRe
 struct Held {
     memory: Option<Arc<GuestMemoryMmap>>,
     gone: bool,
+    /// How often the memory had lost a half when it was mapped.
+    losses: u32,
+}
+
+/// How often the machine's memory lost a half: more than one worker may have
+/// a machine's memory between them, and one of them go.
+fn losses(memory: &GuestMemoryMmap) -> u32 {
+    memory
+        .iter()
+        .filter_map(|region| region.file_offset())
+        .map(|file| virtax_host_module::losses(file.file()))
+        .max()
+        .unwrap_or(0)
 }
 
 /// The machine's memory as the storage server maps it from its vmm: let go at
@@ -118,6 +131,7 @@ impl Mapped {
             replace(&memory);
             return false;
         }
+        held.losses = losses(&memory);
         held.memory = Some(memory);
         true
     }
@@ -143,12 +157,25 @@ impl Mapped {
 
     /// Copies a write's bytes with `copy` while the memory is mapped, and
     /// counts the write as on its way to the disk until `landed` is called:
-    /// none, and not counted, once the memory is let go.
+    /// none, and not counted, once the memory is let go. None either when the
+    /// memory lost a half by the time the copy is made: a page that went with
+    /// it reads as something else, and that is never written to the disk. The
+    /// request is refused, and the machine that made it is ending.
     pub(super) fn copy_for_disk<T>(&self, copy: impl FnOnce() -> T) -> Option<(T, Landed<'_>)> {
         self.while_mapped(|| {
             let landed = Landed::begin(&self.landing);
-            (copy(), landed)
+            let copied = copy();
+            self.is_whole().then_some((copied, landed))
         })
+        .flatten()
+    }
+
+    /// Whether the memory is as it was when the vmm gave it.
+    fn is_whole(&self) -> bool {
+        let held = locked(&self.held);
+        held.memory
+            .as_ref()
+            .is_none_or(|memory| losses(memory) == held.losses)
     }
 
     /// What tells a request's thread that its session has ended.
