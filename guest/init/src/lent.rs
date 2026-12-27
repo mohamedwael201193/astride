@@ -4,27 +4,23 @@
 //! computes does so seldom; the kernel does all the time.
 //!
 //! So while processors are lent, what the kernel does for the whole machine
-//! is kept on the others: its own threads, the devices' interrupts, its work
-//! queues, and init. Its scheduler looks at every processor's queue to share
-//! out the work, each some dozens of times a second; it does so twice a
-//! second then. A program that starts or wakes finds an idle processor at
-//! once all the same, on either worker. Programs run where the scheduler has them, on every
-//! processor, until one shows that it loses by it: a thread that is in the
-//! kernel for a good part of its time, or that takes memory and gives it back
-//! all along, is kept on the machine's own processors from then on. What it
-//! starts begins there as well, as ever. Whatever a program set for itself is
-//! left alone, and once no processor is lent all is as it was.
+//! is kept on the others: its own threads, the devices' interrupts and its
+//! work queues. And its scheduler, which looks at every processor's queue some
+//! dozens of times a second to share out the work, does so twice a second: a
+//! program that starts or wakes finds an idle processor at once all the same,
+//! on either worker.
+//!
+//! Nothing is done to the machine's programs. They run where the scheduler has
+//! them and see every processor the machine has; which of those are away is
+//! for the vmm to judge, by what they do. Once none is lent, all is as it was.
 
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use tokio::sync::watch;
 
-/// How often threads are looked at while processors are lent.
-const EVERY: Duration = Duration::from_millis(250);
 /// The machine has at most this many processors.
 const MOST: usize = 1024;
 
@@ -95,9 +91,8 @@ impl Processors {
 /// The kernel, as what is done here needs it.
 trait Kernel: Send {
     fn online(&self) -> Processors;
-    /// Every thread there is.
+    /// Its own threads.
     fn threads(&self) -> Vec<i32>;
-    fn thread(&self, id: i32) -> Option<Seen>;
     fn runs_on(&self, id: i32) -> Option<Processors>;
     fn have_run_on(&self, id: i32, on: Processors) -> bool;
     /// Has the devices' interrupts and the work queues on these from now on.
@@ -106,43 +101,10 @@ trait Kernel: Send {
     fn share_out(&mut self, seldom: bool);
 }
 
-/// A thread at one look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Seen {
-    /// Its start, by which another of the same number is told from it.
-    started: u64,
-    parent: i32,
-    /// It is the kernel's own, or init's.
-    keeps_house: bool,
-    /// How long it ran in all, in clock ticks: its own work, and the kernel's
-    /// for it.
-    own: u64,
-    kernel: u64,
-    /// How many pages it was given.
-    pages: u64,
-}
-
-struct Known {
-    seen: Seen,
-    /// What it ran on before it was kept on the machine's own processors.
-    was: Option<Processors>,
-    /// It is to be left alone: it cannot be moved, or chose for itself.
-    left: bool,
-}
-
-/// Whether what a thread did between two looks says that it loses on a lent
-/// processor. One that hardly ran says nothing.
-fn loses(before: &Seen, now: &Seen) -> bool {
-    let own = now.own.saturating_sub(before.own);
-    let kernel = now.kernel.saturating_sub(before.kernel);
-    let pages = now.pages.saturating_sub(before.pages);
-    pages > 200 || (own + kernel >= 3 && kernel * 5 >= own + kernel)
-}
-
 struct Keeper<K> {
     kernel: K,
-    known: HashMap<i32, Known>,
-    all: Processors,
+    /// The kernel's threads that were moved, with where each ran before.
+    moved: HashMap<i32, Processors>,
     lent: Processors,
 }
 
@@ -150,100 +112,44 @@ impl<K: Kernel> Keeper<K> {
     fn new(kernel: K) -> Self {
         Self {
             kernel,
-            known: HashMap::new(),
-            all: Processors::NONE,
+            moved: HashMap::new(),
             lent: Processors::NONE,
         }
     }
 
     /// These processors are lent now, and no others.
     fn lent(&mut self, lent: Processors) {
-        if self.lent != lent {
-            self.back();
-        }
-        self.lent = lent;
-        self.all = self.kernel.online();
-        let own = self.all.without(lent);
-        if lent.is_empty() || own.is_empty() {
-            self.lent = Processors::NONE;
+        if self.lent == lent {
             return;
         }
-        self.kernel.have_the_rest_on(own);
-        self.kernel.share_out(true);
-        self.look();
-    }
-
-    /// Everything runs where it did before.
-    fn back(&mut self) {
-        if self.lent.is_empty() {
-            return;
-        }
-        let own = self.all.without(self.lent);
         let all = self.kernel.online();
-        self.kernel.share_out(false);
-        self.kernel.have_the_rest_on(all);
-        for id in self.kernel.threads() {
-            // What a thread that was kept started since runs where it does.
-            if self.kernel.runs_on(id) == Some(own) {
-                let was = self.known.get(&id).and_then(|known| known.was);
-                self.kernel.have_run_on(id, was.unwrap_or(all));
-            }
+        let own = all.without(lent);
+        // Neither the first nor any later one lent of all there are: what the
+        // kernel does has to be somewhere.
+        let none = lent.is_empty() || own.is_empty();
+        let own = if none { all } else { own };
+        if none != self.lent.is_empty() {
+            self.kernel.share_out(!none);
         }
-        self.known.clear();
-    }
-
-    /// Looks at every thread, and keeps those that lose by it off the lent
-    /// processors.
-    fn look(&mut self) {
-        if self.lent.is_empty() {
+        self.lent = if none { Processors::NONE } else { lent };
+        self.kernel.have_the_rest_on(own);
+        for (id, was) in std::mem::take(&mut self.moved) {
+            // One that ended meanwhile refuses.
+            self.kernel.have_run_on(id, was);
+        }
+        if none {
             return;
         }
-        let own = self.all.without(self.lent);
-        let mut known = std::mem::take(&mut self.known);
-        let mut lost: HashMap<i32, u32> = HashMap::new();
         for id in self.kernel.threads() {
-            let Some(seen) = self.kernel.thread(id) else {
-                continue;
-            };
-            let before = known.remove(&id).filter(|known| known.seen.started == seen.started);
-            let mut now = Known {
-                seen,
-                was: before.as_ref().and_then(|before| before.was),
-                left: before.as_ref().is_some_and(|before| before.left),
-            };
-            let keep = seen.keeps_house || before.as_ref().is_some_and(|before| loses(&before.seen, &seen));
-            if keep && now.was.is_none() && !now.left {
-                if self.keep(id, own, &mut now) && !seen.keeps_house {
-                    *lost.entry(seen.parent).or_default() += 1;
-                }
-            }
-            self.known.insert(id, now);
-        }
-        // What starts one program after another that loses has the next begin
-        // on the machine's own processors.
-        for (parent, _) in lost.into_iter().filter(|(_, many)| *many > 0) {
-            if let Some(mut known) = self.known.remove(&parent) {
-                if known.was.is_none() && !known.left {
-                    self.keep(parent, own, &mut known);
-                }
-                self.known.insert(parent, known);
+            // One that is a processor's own stays there.
+            if self.kernel.runs_on(id) == Some(all) && self.kernel.have_run_on(id, own) {
+                self.moved.insert(id, all);
             }
         }
-    }
-
-    fn keep(&self, id: i32, own: Processors, known: &mut Known) -> bool {
-        match self.kernel.runs_on(id) {
-            Some(on) if on == self.all => {
-                known.left = !self.kernel.have_run_on(id, own);
-                known.was = (!known.left).then_some(on);
-            }
-            _ => known.left = true,
-        }
-        known.was.is_some()
     }
 }
 
-/// Which processors are lent, as the worker says.
+/// Which processors are lent, as the vmm says.
 pub struct Lent {
     /// The last word, and how many came before it.
     said: watch::Sender<(u64, Vec<u32>)>,
@@ -261,26 +167,16 @@ impl Lent {
             let keeper = Arc::new(Mutex::new(Keeper::new(Here::new())));
             loop {
                 let (number, lent) = says.borrow_and_update().clone();
-                let (keeper_now, now) = (Arc::clone(&keeper), lent.clone());
+                let keeper = Arc::clone(&keeper);
                 let _ = tokio::task::spawn_blocking(move || {
-                    let mut keeper = keeper_now.lock().unwrap_or_else(PoisonError::into_inner);
-                    let lent = Processors::of(now);
-                    if keeper.lent == lent {
-                        keeper.look();
-                    } else {
-                        keeper.lent(lent);
-                    }
+                    keeper
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .lent(Processors::of(lent));
                 })
                 .await;
-                let idle = lent.is_empty();
                 let _ = does.send(number);
-                let changed = async {
-                    match idle {
-                        true => says.changed().await,
-                        false => tokio::time::timeout(EVERY, says.changed()).await.unwrap_or(Ok(())),
-                    }
-                };
-                if changed.await.is_err() {
+                if says.changed().await.is_err() {
                     return;
                 }
             }
@@ -295,7 +191,7 @@ impl Lent {
     /// These processors are lent from now on, and no others: once what the
     /// kernel does for the machine is off them.
     pub async fn are(&self, processors: Vec<u32>) {
-        tracing::info!(?processors, "processors of the machine are lent by another worker");
+        tracing::debug!(?processors, "processors of the machine run on another worker");
         let mut done = self.done.clone();
         let mut mine = 0;
         self.said.send_modify(|(number, lent)| {
@@ -407,20 +303,14 @@ fn numbers(directory: &Path) -> Vec<i32> {
         .collect()
 }
 
-/// A thread's line of its counts (proc(5), stat), for thread `id` of process
-/// `process`.
-fn counts(line: &str, process: i32) -> Option<Seen> {
+/// Whether a process's line of its counts (proc(5), stat) is that of a thread
+/// of the kernel's own.
+fn is_the_kernels(line: &str) -> bool {
     // Its name is in brackets, and may hold any byte.
-    let fields: Vec<&str> = line.rsplit_once(')')?.1.split_ascii_whitespace().collect();
-    let number = |at: usize| fields.get(at - 3).and_then(|field| field.parse::<u64>().ok());
-    Some(Seen {
-        parent: fields.get(1)?.parse().ok()?,
-        keeps_house: number(9)? & OWN != 0 || process == 1,
-        pages: number(10)?,
-        own: number(14)?,
-        kernel: number(15)?,
-        started: number(22)?,
-    })
+    line.rsplit_once(')')
+        .and_then(|(_, fields)| fields.split_ascii_whitespace().nth(6))
+        .and_then(|flags| flags.parse::<u64>().ok())
+        .is_some_and(|flags| flags & OWN != 0)
 }
 
 fn listed(list: &str) -> Processors {
@@ -441,23 +331,14 @@ impl Kernel for Here {
     }
 
     fn threads(&self) -> Vec<i32> {
+        // Each of the kernel's threads is a process of its own here.
         numbers(&self.proc)
             .into_iter()
-            .flat_map(|process| numbers(&self.proc.join(format!("{process}/task"))))
+            .filter(|id| {
+                std::fs::read_to_string(self.proc.join(format!("{id}/stat")))
+                    .is_ok_and(|line| is_the_kernels(&line))
+            })
             .collect()
-    }
-
-    fn thread(&self, id: i32) -> Option<Seen> {
-        // Every thread has a directory of its own in /proc, though none lists it.
-        let own = self.proc.join(id.to_string());
-        let status = std::fs::read_to_string(own.join("status")).ok()?;
-        let process = status
-            .lines()
-            .find_map(|line| line.strip_prefix("Tgid:"))?
-            .trim()
-            .parse()
-            .ok()?;
-        counts(&std::fs::read_to_string(own.join("stat")).ok()?, process)
     }
 
     fn runs_on(&self, id: i32) -> Option<Processors> {
@@ -507,33 +388,15 @@ mod tests {
 
     #[derive(Default)]
     struct Made {
-        threads: RefCell<HashMap<i32, (Seen, Processors)>>,
+        threads: RefCell<HashMap<i32, Processors>>,
         rest: RefCell<Option<Processors>>,
         fixed: Vec<i32>,
-        seldom: bool,
+        /// Each time the scheduler was told: whether seldom.
+        shared: Vec<bool>,
     }
 
     fn set(processors: impl IntoIterator<Item = u32>) -> Processors {
         Processors::of(processors)
-    }
-
-    impl Made {
-        fn thread(&self, id: i32, parent: i32, keeps_house: bool, on: Processors) {
-            let seen = Seen { started: 7, parent, keeps_house, ..Seen::default() };
-            self.threads.borrow_mut().insert(id, (seen, on));
-        }
-
-        fn runs(&self, id: i32, own: u64, kernel: u64, pages: u64) {
-            let mut threads = self.threads.borrow_mut();
-            let seen = &mut threads.get_mut(&id).expect("a thread").0;
-            seen.own += own;
-            seen.kernel += kernel;
-            seen.pages += pages;
-        }
-
-        fn on(&self, id: i32) -> Processors {
-            self.threads.borrow()[&id].1
-        }
     }
 
     impl Kernel for Made {
@@ -543,103 +406,74 @@ mod tests {
         fn threads(&self) -> Vec<i32> {
             self.threads.borrow().keys().copied().collect()
         }
-        fn thread(&self, id: i32) -> Option<Seen> {
-            self.threads.borrow().get(&id).map(|(seen, _)| *seen)
-        }
         fn runs_on(&self, id: i32) -> Option<Processors> {
-            self.threads.borrow().get(&id).map(|(_, on)| *on)
+            self.threads.borrow().get(&id).copied()
         }
         fn have_run_on(&self, id: i32, on: Processors) -> bool {
-            if self.fixed.contains(&id) {
-                return false;
-            }
-            self.threads.borrow_mut().get_mut(&id).expect("a thread").1 = on;
-            true
+            !self.fixed.contains(&id)
+                && self
+                    .threads
+                    .borrow_mut()
+                    .get_mut(&id)
+                    .map(|runs| *runs = on)
+                    .is_some()
         }
         fn have_the_rest_on(&self, on: Processors) {
             *self.rest.borrow_mut() = Some(on);
         }
         fn share_out(&mut self, seldom: bool) {
-            self.seldom = seldom;
+            self.shared.push(seldom);
         }
     }
 
-    #[test]
-    fn the_kernels_own_goes_home_at_once_and_programs_only_once_they_lose() {
-        let made = Made { fixed: vec![3], ..Made::default() };
-        made.thread(1, 0, true, set(0..4));
-        made.thread(2, 0, true, set(0..4));
-        made.thread(3, 0, true, set(0..4));
-        for id in [10, 11, 12, 13] {
-            made.thread(id, 9, false, set(0..4));
-        }
-        made.thread(14, 9, false, set([3]));
-        let mut keeper = Keeper::new(made);
-        keeper.lent(set([2, 3]));
-        let at = |keeper: &Keeper<Made>, id| keeper.kernel.on(id);
-        assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 1])));
-        assert!(keeper.kernel.seldom);
-        assert_eq!((at(&keeper, 1), at(&keeper, 2)), (set([0, 1]), set([0, 1])));
-        assert_eq!(at(&keeper, 3), set(0..4), "it cannot be moved");
-        // One computes, one is in the kernel, one churns memory, one hardly runs.
-        keeper.kernel.runs(10, 25, 0, 3);
-        keeper.kernel.runs(11, 12, 12, 3);
-        keeper.kernel.runs(12, 24, 1, 5000);
-        keeper.kernel.runs(13, 0, 1, 2);
-        keeper.kernel.runs(14, 5, 20, 9000);
-        keeper.look();
-        assert_eq!(at(&keeper, 10), set(0..4));
-        assert_eq!((at(&keeper, 11), at(&keeper, 12)), (set([0, 1]), set([0, 1])));
-        assert_eq!(at(&keeper, 13), set(0..4));
-        assert_eq!(at(&keeper, 14), set([3]), "it chose for itself");
-        // Started by one that is kept: it begins there, and goes free with it.
-        keeper.kernel.thread(20, 11, false, set([0, 1]));
-        keeper.look();
-        keeper.lent(Processors::NONE);
-        for id in [1, 2, 3, 10, 11, 12, 13, 20] {
-            assert_eq!(at(&keeper, id), set(0..4), "thread {id}");
-        }
-        assert_eq!(at(&keeper, 14), set([3]));
-        assert_eq!(*keeper.kernel.rest.borrow(), Some(set(0..4)));
-        assert!(!keeper.kernel.seldom);
-    }
-
-    #[test]
-    fn what_starts_one_that_loses_is_kept_as_well() {
-        let made = Made::default();
-        made.thread(9, 5, false, set(0..4));
-        made.thread(30, 9, false, set(0..4));
-        let mut keeper = Keeper::new(made);
-        keeper.lent(set([1]));
-        keeper.kernel.runs(30, 1, 9, 0);
-        keeper.look();
-        assert_eq!(keeper.kernel.on(9), set([0, 2, 3]));
-    }
-
-    #[test]
-    fn a_number_given_to_another_thread_starts_anew() {
-        let made = Made::default();
-        made.thread(40, 9, false, set(0..4));
-        let mut keeper = Keeper::new(made);
-        keeper.lent(set([1]));
-        keeper.kernel.threads.borrow_mut().get_mut(&40).expect("a thread").0 = Seen {
-            started: 8,
-            kernel: 900,
-            pages: 90_000,
-            ..Seen::default()
+    fn keeper() -> Keeper<Made> {
+        let made = Made {
+            fixed: vec![3],
+            ..Made::default()
         };
-        keeper.look();
-        assert_eq!(keeper.kernel.on(40), set(0..4));
+        // Two that run anywhere, one that cannot be moved, one of processor 2.
+        made.threads
+            .borrow_mut()
+            .extend([(1, set(0..4)), (2, set(0..4)), (3, set(0..4)), (4, set([2]))]);
+        Keeper::new(made)
+    }
+
+    fn runs(keeper: &Keeper<Made>) -> Vec<String> {
+        [1, 2, 3, 4]
+            .map(|id| keeper.kernel.runs_on(id).unwrap().list())
+            .to_vec()
+    }
+
+    #[test]
+    fn what_the_kernel_does_leaves_the_lent_processors_and_comes_back() {
+        let mut keeper = keeper();
+        keeper.lent(set([2, 3]));
+        assert_eq!(runs(&keeper), ["0-1", "0-1", "0-3", "2"]);
+        assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 1])));
+        keeper.lent(set([1]));
+        assert_eq!(runs(&keeper), ["0,2-3", "0,2-3", "0-3", "2"]);
+        assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 2, 3])));
+        keeper.lent(Processors::NONE);
+        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2"]);
+        assert_eq!(*keeper.kernel.rest.borrow(), Some(set(0..4)));
+        assert_eq!(keeper.kernel.shared, [true, false], "once each way");
+    }
+
+    #[test]
+    fn a_thread_that_ended_is_forgotten() {
+        let mut keeper = keeper();
+        keeper.lent(set([3]));
+        keeper.kernel.threads.borrow_mut().remove(&2);
+        keeper.lent(Processors::NONE);
+        assert!(keeper.moved.is_empty());
     }
 
     #[test]
     fn a_machine_with_no_processor_of_its_own_left_keeps_nothing() {
-        let made = Made::default();
-        made.thread(2, 0, true, set(0..4));
-        let mut keeper = Keeper::new(made);
+        let mut keeper = keeper();
         keeper.lent(set(0..4));
-        assert_eq!(keeper.kernel.on(2), set(0..4));
-        assert_eq!(*keeper.kernel.rest.borrow(), None);
+        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2"]);
+        assert!(keeper.kernel.shared.is_empty());
     }
 
     #[test]
@@ -652,13 +486,9 @@ mod tests {
     }
 
     #[test]
-    fn a_threads_counts_are_read_past_any_name() {
-        let line = "77 (a b) c) S 5 77 77 0 -1 2097216 321 0 0 0 40 7 0 0 20 0 1 0 9000 0 0";
-        let seen = counts(line, 77).expect("a line");
-        assert_eq!(
-            seen,
-            Seen { started: 9000, parent: 5, keeps_house: true, own: 40, kernel: 7, pages: 321 }
-        );
-        assert!(!counts("7 (x) R 5 7 7 0 -1 0 1 0 0 0 1 1 0 0 20 0 1 0 9 0", 7).expect("a line").keeps_house);
+    fn the_kernels_threads_are_told_from_programs_of_any_name() {
+        assert!(is_the_kernels("16 (rcu_preempt) I 2 0 0 0 -1 2129984 0 0 0"));
+        assert!(!is_the_kernels("77 (a b) c) S 5 77 77 0 -1 4194560 321 0"));
+        assert!(!is_the_kernels("nothing of the kind"));
     }
 }

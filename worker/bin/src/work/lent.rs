@@ -142,9 +142,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .lend(crate::proto::LendRequest {
                 machine: id.0.clone(),
                 from: from.0.clone(),
-                memory: built
-                    .as_ref()
-                    .map_or(wanted.shape.memory, |built| built.memory.max(wanted.shape.memory)),
+                // With what it may grow to: its memory is made for that.
+                memory: built.as_ref().map_or(wanted.shape.memory, |built| {
+                    built.memory.saturating_add(built.room_memory)
+                }),
                 built,
             })
             .await

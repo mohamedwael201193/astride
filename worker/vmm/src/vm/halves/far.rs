@@ -3,7 +3,6 @@
 //! stand-ins. What its processors ask of devices is asked at home.
 
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
