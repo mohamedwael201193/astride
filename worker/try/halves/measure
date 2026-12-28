@@ -684,7 +684,7 @@ def flight(given, say, every):
 def here(say):
     model = re.search(r"model name\s*: (.*)", Path("/proc/cpuinfo").read_text())[1]
     tree = os.environ.get("TREE") or run(["git", "-C", str(HERE), "rev-parse", "HEAD:worker/vmm"])[0].strip() or "NOT SAID"
-    dirty = run(["git", "-C", str(HERE), "status", "--porcelain", "../../vmm"])[0].strip()
+    dirty = "TREE" not in os.environ and run(["git", "-C", str(HERE), "status", "--porcelain", "../../vmm"])[0].strip()
     say(f"# {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} UTC, on one {model}, Linux {os.uname().release}; worker/vmm is the git tree {tree}{' AND WAS CHANGED SINCE' if dirty else ''}")
     say(f"# made by: worker/try/halves/measure {' '.join(sys.argv[1:])}\n")
 
