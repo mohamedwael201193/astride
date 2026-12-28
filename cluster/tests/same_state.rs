@@ -98,6 +98,7 @@ const NEVER_TAKEN_AT_FIVE: &[&str] = &[
     "virtax.cluster.CertificateJudged.verdict=chain",
     "virtax.cluster.CertificateJudged.verdict=why",
     "virtax.cluster.Change.change=judge_certificates",
+    "virtax.cluster.Change.change=lend_processors",
 ];
 
 /// Kinds of change a log at rules 5 makes but no run applies, with why.

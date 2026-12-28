@@ -101,6 +101,8 @@ virtax.cluster.LeaderElected
 virtax.cluster.Learner
 virtax.cluster.LeaveNode
 virtax.cluster.LeftLayer
+virtax.cluster.LendProcessors
+virtax.cluster.Lent
 virtax.cluster.LinkSeen
 virtax.cluster.Listener
 virtax.cluster.LiveLeft

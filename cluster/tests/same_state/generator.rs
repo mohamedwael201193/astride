@@ -3079,6 +3079,10 @@ fn seeded_beside(state: &mut proto::State) -> Beside {
 )]
 pub const NOT_MADE: &[(&str, &str)] = &[
     (
+        "LendProcessors",
+        "of the thirteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; apply's lent tests apply it at 13",
+    ),
+    (
         "Reported::HoldsNothing",
         "of the tenth rules, and the fixtures are logs at rules 5: below them it is refused as a report of nothing, as by every build before",
     ),
