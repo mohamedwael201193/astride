@@ -100,5 +100,5 @@ export function told(record: Record) {
     : { name: `On ${record.servers.length} servers`, about: `${work} The machine takes them to ${others} by itself.` };
 }
 
-export const said = (one: Event, record: Record) => (loses(one) ? `${record.servers[one.server ?? 1]!.name} ${one.what === 'die' ? 'is killed' : 'is reset'}` : `halves ${one.what}`);
+export const said = (one: Event, record: Record) => (loses(one) ? `${record.servers[one.server ?? 1]!.name}${one.what === 'die' ? ': vmm killed' : ' is reset'}` : `halves ${one.what}`);
 export const inShort = (one: Event) => (one.what === 'die' ? 'killed' : one.what);

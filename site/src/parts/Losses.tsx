@@ -100,6 +100,9 @@ export function Checked() {
           <li key={words}>
             <h3 className="num">{title}</h3>
             <p>{words}</p>
+            <small>
+              {day(from.build.day)}, with {which(from.build)}
+            </small>
           </li>
         );
       })}

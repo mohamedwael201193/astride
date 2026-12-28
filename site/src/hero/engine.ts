@@ -18,6 +18,8 @@ export type EngineOptions = Omit<StageOptions, 'camera'> & {
   turn?: number;
   /** Which of them are bolted on at first: home alone, unless it is said. */
   on?: number;
+  /** Whether nobody waits for it any more: a canvas that another engine has by now is left alone. */
+  gone?: () => boolean;
 };
 
 const PITCH = 0.8;
@@ -44,7 +46,7 @@ export type Engine = ReturnType<typeof build>;
 
 export async function openEngine(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
   await document.fonts.load(`800 60px ${o.face}`);
-  return build(host, canvas, o);
+  return o.gone?.() ? null : build(host, canvas, o);
 }
 
 function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {

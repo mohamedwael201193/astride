@@ -134,7 +134,11 @@
   padding-top: 16px;
 }
 .checked p {
-  margin-top: 8px;
+  margin: 8px 0;
+}
+.checked small {
+  color: var(--grey);
+  font-size: 14px;
 }
 .speed {
   margin-bottom: 72px;

@@ -90,6 +90,7 @@ function Replay({ record }: { record: Record }) {
           glow: '#eef3f6',
           shadow: '#23303d',
           still: !!still,
+          gone: () => gone,
           home: token('--key-deep'),
           other: token('--other'),
           face: '"Big Shoulders Variable"',
@@ -98,7 +99,7 @@ function Replay({ record }: { record: Record }) {
           camera: { from: [0.1, 5.4, 10.7], to: [-0.3, 1, 0], angle: 27, phoneDistance: 19 },
           turn: 0.36,
         });
-        if (gone) return made.destroy();
+        if (!made) return;
         engine.current = made;
         made.stage.play();
         setReady(true);

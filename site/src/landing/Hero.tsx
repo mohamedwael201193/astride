@@ -26,6 +26,7 @@ export function Hero() {
           glow: '#dceff9',
           shadow: '#0b3a5c',
           still: !!still,
+          gone: () => gone,
           home: token('--key-deep'),
           other: token('--other'),
           face: '"Big Shoulders Variable"',
@@ -33,7 +34,7 @@ export function Hero() {
           camera: { from: [0.2, 9.6, 17.6], to: [-0.45, 1.45, 0], angle: 27, phoneDistance: 17.4 },
           turn: 0.62,
         });
-        if (gone) return made.destroy();
+        if (!made) return;
         close = () => made.destroy();
         const runs = new Show(made, setNow);
         show.current = runs;
@@ -66,7 +67,7 @@ export function Hero() {
       <div className="hero__scene" ref={host}>
         <picture className={live ? 'is-gone' : ''}>
           <source media="(max-width: 1000px)" srcSet="/hero-phone.webp" />
-          <img src="/hero-wide.webp" alt="" width="1447" height="1350" />
+          <img src="/hero-wide.webp" alt="" width="1448" height="1350" />
         </picture>
         <canvas ref={canvas} className={live ? 'is-live' : ''} role="img" aria-label="An engine with eight pistons on one shaft. Three more blocks are bolted on while it runs, and two pistons cross to each. When a block is lost, the shaft turns on" />
       </div>
