@@ -1197,6 +1197,7 @@ mod tests {
             called_off: None,
             from: None,
             moving: None,
+            lent: None,
             gently: None,
             shape: Some(machine::Shape {
                 cpus: 2,
