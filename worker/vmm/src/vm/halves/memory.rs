@@ -148,8 +148,12 @@ impl Half {
             return Ok(false);
         }
         self.line.step(|talk| {
+            // On a full line it is no sooner there than asked for.
+            let has_room = talk.has_room(follows::ON_ITS_WAY);
             for page in talk.feeds.take(Instant::now()) {
-                self.sends(talk, page, Need::Read, &mut room.goes)?;
+                if has_room {
+                    self.sends(talk, page, Need::Read, &mut room.goes)?;
+                }
             }
             Ok(talk.feeds.is_waiting())
         })
