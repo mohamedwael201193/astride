@@ -555,6 +555,20 @@ impl Twins {
             })
     }
 
+    /// Whether the table above named it at the last look. What was put there
+    /// since is not known to anybody else, and were it taken out again before
+    /// the next look, none would find that it ever went.
+    pub fn was_named(&self, page: u64, table: &Table) -> bool {
+        let Some(above) = table.above else {
+            return true;
+        };
+        let names = |entry: &u64| {
+            below(table.level + 1, *entry).and_then(|at| self.map.page(at)) == Some(page)
+        };
+        self.at(above)
+            .is_some_and(|at| self.twins[at].agreed.iter().any(names))
+    }
+
     /// The page was let go of, and with it every table under it: none is known
     /// any more, nor a twin, but with those of `keep`: these say so themselves.
     fn end(&mut self, page: u64, keep: Ways) {
@@ -807,7 +821,9 @@ impl Twins {
         self.end(page, 1 << way);
     }
 
-    fn parts(&mut self, page: u64, way: usize) {
+    /// The half at the other end of `way` keeps the table no more: whoever else
+    /// does keeps it on.
+    pub fn parts(&mut self, page: u64, way: usize) {
         self.untold[way].changed.remove(&page);
         if let Some(at) = self.at(page) {
             self.twins[at].with &= !(1 << way);

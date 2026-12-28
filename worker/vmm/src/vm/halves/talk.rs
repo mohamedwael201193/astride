@@ -270,6 +270,13 @@ impl Talk {
         self.ways[way].compose(news);
     }
 
+    /// Puts what was said so far to the half at the other end of `way` in its
+    /// place, with no look for what changed: whatever is found from now on is
+    /// said after it.
+    pub fn places(&mut self, way: usize) {
+        self.ways[way].compose(Vec::new());
+    }
+
     /// Ends the step. Whether any of it is left to a writer.
     fn ends(&mut self) -> bool {
         if self.ways.iter().any(|way| way.tells) {

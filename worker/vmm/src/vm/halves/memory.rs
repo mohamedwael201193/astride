@@ -337,8 +337,9 @@ impl Half {
             };
             if !talk.twins.is_named(at, &table) {
                 // The one that keeps it with this half is to say that it let
-                // go of it: what this one asked for is seen to then.
-                return Ok(Some(Answer::Held));
+                // go of it. Or this half did, a moment ago, and the next look
+                // finds it: nobody would say anything of it then.
+                return Ok(Some(Answer::Fresh));
             }
             tables.push(at);
             next = table.above;
@@ -385,8 +386,9 @@ impl Half {
         };
         talk.ways[way].made.says(page);
         talk.ways[way].say(head, &body);
-        // Whatever changes in it from here on is said after it.
-        talk.settle(way);
+        // What changed since its entries were taken down is said after it: with
+        // a look here it would be found, go ahead, and be lost.
+        talk.places(way);
         Ok(true)
     }
 
@@ -663,8 +665,11 @@ impl Half {
                 self.owes(talk, page, left, room)
             }
             Kind::Untwin => {
-                if home && !talk.twins.is_with(page, way) {
-                    // Both let go of it: it is home's.
+                if !talk.twins.is_with(page, way)
+                    && (home || talk.pages.with(page, way)?.has == Has::Nothing)
+                {
+                    // Both let go of it: it is home's. Or this half has said
+                    // that it did, and asks for it since as for any page.
                     return Ok(());
                 }
                 talk.twins.untwinned(page, way);
@@ -673,7 +678,15 @@ impl Half {
                 self.owes(talk, page, left, room)
             }
             Kind::Alone => {
-                talk.twins.untwinned(page, way);
+                // That one half keeps it no more: that it was let go of was
+                // said before, by the table above, and it may be a table again
+                // that others keep. And it answers the last word that made it
+                // one, or an older.
+                let made = &mut talk.ways[way].made;
+                made.heard(head.more);
+                if !made.crossed(page) {
+                    talk.twins.parts(page, way);
+                }
                 self.owes(talk, page, left, room)
             }
             Kind::Untouched => {
@@ -776,12 +789,14 @@ impl Half {
         talk.mine.remove(&page);
         self.arrived(talk, page);
         let table = twins::Table::of(head.how, head.more.checked_sub(1));
-        if !talk.twins.is_named(page, &table) {
-            // It was let go of here meanwhile: it is the other half's alone,
-            // and asked for as any page is.
+        if !talk.twins.was_named(page, &table) {
+            // It was let go of here meanwhile, or named again with nothing
+            // said of it: it is the other half's alone, and asked for as any
+            // page is.
             self.gone(talk, page, way, &mut room.goes)?;
             let head = Head {
                 at: page,
+                more: talk.ways[way].heard_made,
                 ..Head::new(Kind::Alone)
             };
             talk.ways[way].tell(head, &[]);
