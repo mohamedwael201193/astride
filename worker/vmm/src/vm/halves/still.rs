@@ -99,6 +99,11 @@ impl Half {
         }
     }
 
+    /// Whether they are held out now: none looks at a page meanwhile.
+    pub(super) fn is_still(&self) -> bool {
+        self.still.0.load(Ordering::SeqCst) != 0
+    }
+
     /// Calls the processors of this half out of the machine and keeps them
     /// out.
     pub(super) fn hold_still(&self) -> Held<'_> {

@@ -136,20 +136,36 @@ const TURN: Duration = Duration::from_micros(100);
 /// slice of one that computes to end. (A real-time class would do so too, but
 /// the kernel has none to give in a service's control group.)
 fn goes_first() {
-    let first = libc::sched_attr {
+    if let Err(error) = has_turns(-20, TURN) {
+        tracing::warn!(%error, "the threads that pass pages wait their turn");
+    }
+}
+
+/// This thread runs a processor of the machine again, as long at a time as any
+/// thread of the worker.
+fn takes_turns() {
+    if let Err(error) = has_turns(0, Duration::ZERO) {
+        tracing::warn!(%error, "a processor goes before the worker's other threads");
+    }
+}
+
+/// How this thread shares the worker with the others: how much before them,
+/// and how long at a time, zero for as the kernel has it.
+fn has_turns(nice: i32, turn: Duration) -> std::io::Result<()> {
+    let how = libc::sched_attr {
         size: size_of::<libc::sched_attr>() as u32,
         sched_policy: libc::SCHED_OTHER as u32,
         sched_flags: 0,
-        sched_nice: -20,
+        sched_nice: nice,
         sched_priority: 0,
-        sched_runtime: u64::try_from(TURN.as_nanos()).unwrap_or(0),
+        sched_runtime: u64::try_from(turn.as_nanos()).unwrap_or(0),
         sched_deadline: 0,
         sched_period: 0,
     };
     // SAFETY: the call reads the struct, whose size it is told and which lives through it, and sets this thread alone.
-    if unsafe { libc::syscall(libc::SYS_sched_setattr, 0, &raw const first, 0) } != 0 {
-        let error = std::io::Error::last_os_error();
-        tracing::warn!(%error, "the threads that pass pages wait their turn");
+    match unsafe { libc::syscall(libc::SYS_sched_setattr, 0, &raw const how, 0) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
     }
 }
 
@@ -165,6 +181,8 @@ struct Seat {
     here: AtomicBool,
     turn: Mutex<processors::Turn>,
     changed: Condvar,
+    /// It could not leave when it was asked to, and is not asked again.
+    stays: AtomicBool,
     /// Its thread, by the number the kernel knows it by: 0 when none runs it.
     task: AtomicI32,
     asked_where: std::sync::atomic::AtomicU32, // DEBUG
@@ -190,6 +208,7 @@ impl Seat {
             here: AtomicBool::new(here),
             turn: Mutex::default(),
             changed: Condvar::new(),
+            stays: AtomicBool::new(false),
             task: AtomicI32::new(0),
             asked_where: Default::default(), // DEBUG
             dump: Default::default(), // DEBUG
@@ -259,6 +278,9 @@ pub struct Half {
     usage: Mutex<usage::Usage>,
     /// Held while processors go or come, one order of them at a time.
     moving: Mutex<()>,
+    /// Some processor is asked for something: for the thread that calls them.
+    asks: Mutex<bool>,
+    asked: Condvar,
     /// How many processors may be away.
     most: std::sync::atomic::AtomicUsize,
     pub counts: Counts,
@@ -306,6 +328,8 @@ impl Half {
             time: rounds::Time::new(offset),
             usage: Mutex::default(),
             moving: Mutex::default(),
+            asks: Mutex::default(),
+            asked: Condvar::new(),
             most: std::sync::atomic::AtomicUsize::new(0),
             counts: Counts::default(),
             accesses: Mutex::new(None),
@@ -314,6 +338,7 @@ impl Half {
     }
 
     fn start(self: &Arc<Self>, stream: TcpStream) -> std::io::Result<()> {
+        self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-writes", |half| {
             half.line.clone().write(|| half.is_done())

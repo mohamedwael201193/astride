@@ -226,8 +226,9 @@ impl Half {
             return Ok(0);
         }
         let _moving = lock(&self.moving);
-        for cpu in self.away() {
-            self.fetched(cpu as usize)?;
+        let back: Vec<_> = self.away().into_iter().map(|cpu| need::Move::Fetch(cpu as usize)).collect();
+        for (_, made) in self.moved(&back) {
+            made?;
         }
         let mut brought = 0;
         loop {

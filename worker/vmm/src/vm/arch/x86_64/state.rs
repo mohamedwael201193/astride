@@ -354,6 +354,8 @@ const APIC_KEPT: [usize; 9] = [0xf0, 0x80, 0x320, 0x330, 0x340, 0x350, 0x360, 0x
 const APIC_PENDING: std::ops::Range<usize> = 0x200..0x280;
 const APIC_SERVICE: std::ops::Range<usize> = 0x100..0x180;
 const X2APIC_ON: u64 = 1 << 10;
+/// The processor may run machines of its own.
+const EFER_SVME: u64 = 1 << 12;
 
 fn set_msr(vcpu: &VcpuFd, index: u32, data: u64) -> anyhow::Result<()> {
     let entry = kvm_msr_entry {
@@ -379,6 +381,12 @@ pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<save
         return Ok(None);
     }
     let sregs = vcpu.get_sregs()?;
+    // One that may run a machine of its own has more of it in KVM than can be
+    // read here. And only a timer set by the count of time is known where
+    // time goes on the same.
+    if sregs.efer & EFER_SVME != 0 || !has_deadlines(&vcpu.get_lapic()?) {
+        return Ok(None);
+    }
     anyhow::ensure!(
         sregs.apic_base & X2APIC_ON != 0,
         "the machine's processors do not use their local APIC as an x2APIC"
@@ -392,6 +400,13 @@ pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<save
     events.flags &= !kvm_bindings::KVM_VCPUEVENT_VALID_NMI_PENDING;
     saved.events = bytes(&events);
     Ok(Some(saved))
+}
+
+/// Whether a processor's timer is set by its count of time, or not at all.
+fn has_deadlines(lapic: &kvm_bindings::kvm_lapic_state) -> bool {
+    let entry = |at: usize| lapic.regs[0x322 + at] as u8;
+    let (masked, mode) = (entry(0) & 1 != 0, entry(0) >> 1 & 3);
+    masked || mode == 2
 }
 
 /// Whether a processor is in the middle of taking an interrupt or an

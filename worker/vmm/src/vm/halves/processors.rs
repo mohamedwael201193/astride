@@ -12,6 +12,8 @@ pub(super) enum Ask {
 #[derive(Default)]
 pub(super) struct Turn {
     pub ask: Option<Ask>,
+    /// Until when it is asked to leave.
+    pub until: Option<Instant>,
     /// The processor is on its way here: from its state's coming until it is
     /// set.
     pub arriving: bool,
@@ -120,6 +122,8 @@ impl Half {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
                     seat.here.store(false, Ordering::Release);
+                    // Its interrupts are what this thread is woken for from now on.
+                    goes_first();
                     if !flag("bare") { // DEBUG
                     if let Err(error) = self.sends_along(id, &state) {
                         return self.fall(&format!("what processor {id} uses: {error:#}"));
@@ -140,12 +144,14 @@ impl Half {
             Some(Ask::Arrive(_)) if !standin::is_itself(vcpu) => {
                 // The machine started this processor anew meanwhile, and what
                 // runs here is it: the one that comes was turned off.
+                takes_turns();
                 self.is_here(id, seat);
             }
             Some(Ask::Arrive(state)) => {
                 if let Err(error) = arch::arrive_processor(vcpu, &state) {
                     return self.fall(&format!("processor {id} cannot be set: {error:#}"));
                 }
+                takes_turns();
                 self.is_here(id, seat);
             }
         }
@@ -160,7 +166,10 @@ impl Half {
         seat.notes("HERE", 0); // DEBUG
         let mut turn = lock(&seat.turn);
         turn.arriving = false;
-        let held = std::mem::take(&mut turn.held);
+        let mut held = std::mem::take(&mut turn.held);
+        // A kick that KVM took for it before its state was set is forgotten
+        // with that, and one too many does no harm.
+        held.push(standin::KICK);
         drop(turn);
         for vector in held {
             if let Err(error) = self.interrupt(id, vector) {
@@ -198,7 +207,7 @@ impl Half {
     }
 
     /// Processor `cpu` is on its way here: its thread is had to take it in.
-    pub(super) fn comes(self: &Arc<Self>, cpu: usize, state: saved::Processor) -> anyhow::Result<()> {
+    pub(super) fn comes(&self, cpu: usize, state: saved::Processor) -> anyhow::Result<()> {
         let seat = self.seat(cpu)?;
         let mut turn = lock(&seat.turn);
         anyhow::ensure!(
@@ -208,77 +217,75 @@ impl Half {
         turn.ask = Some(Ask::Arrive(Box::new(state)));
         turn.arriving = true;
         drop(turn);
-        let half = self.clone();
-        std::thread::Builder::new()
-            .name("virtax-arrives".into())
-            .spawn(move || {
-                while let Ok(seat) = half.seat(cpu)
-                    && lock(&seat.turn).arriving
-                    && !half.is_done()
-                {
-                    seat.nudge();
-                    std::thread::sleep(NUDGE);
-                }
-            })?;
+        self.asked();
         Ok(())
     }
 
     /// On the far side: has processor `cpu` go home, unless it is on its way.
-    pub(super) fn goes_home(self: &Arc<Self>, cpu: usize) -> anyhow::Result<()> {
-        let half = self.clone();
-        std::thread::Builder::new()
-            .name("virtax-recall".into())
-            .spawn(move || {
-                if let Err(error) = half.leave(cpu) {
-                    half.fall(&format!("processor {cpu} cannot leave: {error:#}"));
-                }
-            })?;
+    pub(super) fn goes_home(&self, cpu: usize) -> anyhow::Result<()> {
+        self.leaves(cpu)?;
         Ok(())
     }
 
-    /// Has processor `cpu` leave this side, and waits until its state is on
-    /// its way.
-    fn leave(self: &Arc<Self>, cpu: usize) -> anyhow::Result<()> {
+    /// Asks processor `cpu` to leave this side. Whether it is here.
+    fn leaves(&self, cpu: usize) -> anyhow::Result<bool> {
         let seat = self.seat(cpu)?;
         let mut turn = lock(&seat.turn);
-        if !seat.here.load(Ordering::Acquire) || matches!(turn.ask, Some(Ask::Leave)) {
-            return Ok(());
+        if !seat.here.load(Ordering::Acquire) {
+            return Ok(false);
         }
-        anyhow::ensure!(turn.ask.is_none(), "processor {cpu} is on its way already");
-        turn.ask = Some(Ask::Leave);
+        if turn.ask.is_none() {
+            turn.ask = Some(Ask::Leave);
+            turn.until = Some(Instant::now() + PATIENCE);
+        }
         drop(turn);
-        let until = Instant::now() + PATIENCE;
-        while seat.here.load(Ordering::Acquire) {
-            if let Some(why) = self.fallen() {
-                anyhow::bail!("{why}");
-            }
-            if Instant::now() > until {
-                let asked = lock(&seat.turn).ask.take();
-                anyhow::ensure!(
-                    asked.is_none(),
-                    "processor {cpu} was never between two instructions it could leave at"
-                );
-            }
-            seat.nudge();
-            std::thread::sleep(NUDGE);
-        }
-        Ok(())
+        self.asked();
+        Ok(true)
     }
 
-    fn arrival(self: &Arc<Self>, cpu: usize) -> anyhow::Result<()> {
-        let seat = self.seat(cpu)?;
-        let until = Instant::now() + PATIENCE;
-        let mut answer = lock(&seat.answer);
-        while answer.take().is_none() {
-            if let Some(why) = self.fallen() {
-                anyhow::bail!("{why}");
+    fn asked(&self) {
+        *lock(&self.asks) = true;
+        self.asked.notify_one();
+    }
+
+    /// A thread of its own: interrupts the thread of each processor that is
+    /// asked for something until it has seen to it.
+    ///
+    /// The threads that pass pages never do so themselves, and start no thread
+    /// for it. That would take this process's lock of its memory, which a
+    /// processor's thread holds while it waits for a page that only they can
+    /// bring.
+    pub(super) fn call(&self) -> anyhow::Result<()> {
+        while !self.is_done() {
+            let mut waits = false;
+            for (id, seat) in self.seats.iter().enumerate() {
+                let Some(seat) = seat else { continue };
+                let mut turn = lock(&seat.turn);
+                if turn.ask.is_none() {
+                    continue;
+                }
+                if matches!(turn.ask, Some(Ask::Leave)) && turn.until.is_some_and(|until| Instant::now() > until) {
+                    // It was in the middle of something at each look. It stays,
+                    // and whoever asked learns that it did.
+                    turn.ask = None;
+                    seat.stays.store(true, Ordering::Release);
+                    tracing::warn!(id, "a processor was never between two instructions it could leave at");
+                    continue;
+                }
+                drop(turn);
+                waits = true;
+                seat.nudge();
             }
-            anyhow::ensure!(Instant::now() < until, "processor {cpu} did not arrive");
-            answer = seat
-                .answered
-                .wait_timeout(answer, Duration::from_millis(50))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            if waits {
+                std::thread::sleep(NUDGE);
+                continue;
+            }
+            let asks = lock(&self.asks);
+            let (mut asks, _) = self
+                .asked
+                .wait_timeout_while(asks, BEATS, |asks| !*asks)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *asks = false;
         }
         Ok(())
     }
@@ -286,74 +293,87 @@ impl Half {
     /// At home: has processor `cpu` go on on the other side. How long it
     /// stood still, from here to there.
     pub fn send(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
-        let _moving = lock(&self.moving);
-        self.sent(cpu)
-    }
-
-    fn sent(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
-        anyhow::ensure!(!self.is_done(), "the machine is on one worker");
-        anyhow::ensure!(!self.is_away(cpu), "processor {cpu} is away already");
-        *lock(&self.seat(cpu)?.answer) = None;
-        let began = Instant::now();
-        self.leave(cpu)?;
-        self.arrival(cpu)?;
-        Ok(began.elapsed())
+        self.moves(&[need::Move::Send(cpu)]).remove(0).1
     }
 
     /// At home: has processor `cpu` come back.
     pub fn fetch(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
-        let _moving = lock(&self.moving);
-        self.fetched(cpu)
+        self.moves(&[need::Move::Fetch(cpu)]).remove(0).1
     }
 
     /// Makes these moves, all at once: what each took, or why it was not made.
     pub fn moves(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         let _moving = lock(&self.moving);
+        self.moved(moves)
+    }
+
+    /// As [`Half::moves`], for one who holds [`Half::moving`].
+    pub(super) fn moved(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         if moves.iter().any(|step| matches!(step, need::Move::Send(_))) && !flag("bare") {
             self.learns_tops();
             if let Err(error) = self.sends_code() {
                 self.fall(&format!("the kernel's code: {error:#}"));
             }
         }
-        std::thread::scope(|scope| {
-            let made: Vec<_> = moves
-                .iter()
-                .map(|step| {
-                    let makes = move || match *step {
-                        need::Move::Send(cpu) => self.sent(cpu),
-                        need::Move::Fetch(cpu) => self.fetched(cpu),
-                    };
-                    (*step, scope.spawn(makes))
-                })
-                .collect();
-            made.into_iter()
-                .map(|(step, made)| {
-                    let took = made.join().unwrap_or_else(|_| Err(anyhow::anyhow!("its thread ended")));
-                    (step, took)
-                })
-                .collect()
-        })
-    }
-
-    pub(super) fn fetched(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
-        anyhow::ensure!(self.is_away(cpu), "processor {cpu} is at home");
-        let seat = self.seat(cpu)?;
+        let mut made: Vec<_> = moves.iter().map(|step| (*step, None)).collect();
         let began = Instant::now();
-        self.say(
-            Head {
-                cpu: cpu as u32,
-                ..Head::new(Kind::Recall)
-            },
-            &[],
-        );
-        let until = began + PATIENCE;
-        while !seat.here.load(Ordering::Acquire) {
-            if let Some(why) = self.fallen() {
-                anyhow::bail!("{why}");
+        for (step, done) in &mut made {
+            if let Err(error) = self.begins(*step) {
+                *done = Some(Err(error));
             }
-            anyhow::ensure!(Instant::now() < until, "processor {cpu} did not come back");
+        }
+        while made.iter().any(|(_, done)| done.is_none()) {
+            for (step, done) in made.iter_mut().filter(|(_, done)| done.is_none()) {
+                *done = match self.is_made(*step, began) {
+                    Ok(true) => Some(Ok(began.elapsed())),
+                    Ok(false) => None,
+                    Err(error) => Some(Err(error)),
+                };
+            }
             std::thread::sleep(NUDGE);
         }
-        Ok(began.elapsed())
+        made.into_iter()
+            .map(|(step, done)| (step, done.unwrap_or_else(|| Err(anyhow::anyhow!("it was not made")))))
+            .collect()
+    }
+
+    fn begins(self: &Arc<Self>, step: need::Move) -> anyhow::Result<()> {
+        match step {
+            need::Move::Send(cpu) => {
+                anyhow::ensure!(!self.is_done(), "the machine is on one worker");
+                anyhow::ensure!(cpu != 0, "the first processor stays: what interrupts it is here");
+                anyhow::ensure!(!self.is_away(cpu), "processor {cpu} is away already");
+                *lock(&self.seat(cpu)?.answer) = None;
+                self.leaves(cpu)?;
+            }
+            need::Move::Fetch(cpu) => {
+                anyhow::ensure!(self.is_away(cpu), "processor {cpu} is at home");
+                let head = Head { cpu: cpu as u32, ..Head::new(Kind::Recall) };
+                self.say(head, &[]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the move that `began` then is made.
+    fn is_made(&self, step: need::Move, began: Instant) -> anyhow::Result<bool> {
+        let (need::Move::Send(cpu) | need::Move::Fetch(cpu)) = step;
+        let seat = self.seat(cpu)?;
+        let made = match step {
+            need::Move::Send(_) => lock(&seat.answer).take().is_some(),
+            need::Move::Fetch(_) => seat.here.load(Ordering::Acquire),
+        };
+        if made {
+            return Ok(true);
+        }
+        if let Some(why) = self.fallen() {
+            anyhow::bail!("{why}");
+        }
+        if matches!(step, need::Move::Send(_)) && seat.here.load(Ordering::Acquire) {
+            // One that could not leave in time is asked no more.
+            anyhow::ensure!(lock(&seat.turn).ask.is_some(), "processor {cpu} could not leave");
+        }
+        anyhow::ensure!(began.elapsed() < 2 * PATIENCE, "processor {cpu} did not arrive");
+        Ok(false)
     }
 }

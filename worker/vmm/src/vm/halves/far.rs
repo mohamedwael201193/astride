@@ -423,6 +423,8 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
 fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) {
     crate::vm::vcpu::sit(&mut vcpu);
     half.sits(id);
+    // Every processor is home still, and this its stand-in's thread.
+    super::goes_first();
     while !half.is_done() {
         half.before_run(id, &mut vcpu);
         if let Err(error) = half.keep_clock(id, &vcpu, &mut timer) {

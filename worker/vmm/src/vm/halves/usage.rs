@@ -208,6 +208,10 @@ impl Half {
                 did.kernel = now.kernel(*was);
                 did.switches = f64::from(now.switches.wrapping_sub(was.switches)) / took;
             }
+            if self.seat(*cpu).is_ok_and(|seat| seat.stays.load(Ordering::Acquire)) {
+                // One that is all the kernel's is not sent.
+                did.kernel = 1.0;
+            }
         }
         usage.counts = counts;
         let now = std::fs::read_to_string("/proc/stat").ok().as_deref().and_then(idle);
