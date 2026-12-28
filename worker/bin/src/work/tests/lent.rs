@@ -24,6 +24,8 @@ pub(super) struct Halves {
     parted: Vec<HalvesLender>,
     /// How many of them are lost since.
     lost: usize,
+    /// This vmm cannot bring its machine together.
+    stays_apart: bool,
     /// Where this vmm reaches nobody.
     unreached: Option<&'static str>,
     most: Vec<u32>,
@@ -74,6 +76,9 @@ impl Halves {
                     self.said.push(format!("most {:?}", most.each));
                     self.most = most.each;
                 }
+            }
+            Order::Gather(_) if self.stays_apart && !self.parted.is_empty() => {
+                return Err(Status::failed_precondition("a half was lost"));
             }
             Order::Gather(_) if !self.parted.is_empty() => {
                 self.parted.clear();
@@ -357,6 +362,22 @@ async fn a_machine_that_lost_a_lender_keeps_the_others_until_all_have_a_vmm_agai
     said_of(&bench, LOSES, &[]).await;
     halves_of(&bench, LOSES, |halves| halves.unreached = None);
     let part = format!("part w1:7/key{} 4, w3:7/key2 3", asked + 3);
+    said_of(&bench, LOSES, &["gather", &part]).await;
+    until_why_of(LOSES, None).await;
+
+    // It cannot be brought together for a while: it goes on with those that are
+    // there, and they are not asked for vmms at every look that wait in vain.
+    halves_of(&bench, LOSES, |halves| halves.stays_apart = true);
+    let asked = one.times_asked();
+    lost();
+    let apart = "it cannot be brought together on its own worker: the vmm refused to have its processors run on other workers: a half was lost";
+    until_why_of(LOSES, Some(apart)).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(one.times_asked(), asked + 1);
+    said_of(&bench, LOSES, &[]).await;
+    assert_eq!(bench.phase(LOSES), Phase::Running);
+    halves_of(&bench, LOSES, |halves| halves.stays_apart = false);
+    let part = format!("part w1:7/key{} 4, w3:7/key4 3", asked + 2);
     said_of(&bench, LOSES, &["gather", &part]).await;
     until_why_of(LOSES, None).await;
 

@@ -689,6 +689,8 @@ struct Running {
     replaced: Arc<std::sync::atomic::AtomicU64>,
     /// The workers that run some of the machine's processors.
     lenders: lent::Lenders,
+    /// Whether it could not be brought together for others the last time.
+    stays_apart: Option<lent::StaysApart>,
 }
 
 /// The asks of how an oci machine's command ended, made of its init while
@@ -2457,6 +2459,7 @@ fn found_running(
         told_begin: Arc::default(),
         replaced: Arc::default(),
         lenders: lent::Lenders::NotKnown,
+        stays_apart: None,
     }
 }
 
@@ -11460,6 +11463,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             told_begin: Arc::default(),
             replaced: Arc::default(),
             lenders: lent::Lenders::default(),
+            stays_apart: None,
         })
     }
 
@@ -11596,6 +11600,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 told_begin: Arc::default(),
                 replaced: Arc::default(),
                 lenders: lent::Lenders::default(),
+                stays_apart: None,
             }),
             Err(error) => {
                 socket.end().await?;

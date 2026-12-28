@@ -70,6 +70,12 @@ const ASKED_AGAIN: Duration = Duration::from_secs(5);
 /// brought together, so it is tried less and less.
 const DOUBLED_AT_MOST: u32 = 6;
 
+/// How long after so many times in a row that it came to nothing something is
+/// tried again.
+fn less_and_less(times: u32) -> Duration {
+    ASKED_AGAIN * 2_u32.pow(times.min(DOUBLED_AT_MOST))
+}
+
 /// Who runs processors of a machine that is here, as its vmm was last asked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) enum Lenders {
@@ -117,6 +123,15 @@ pub(super) struct NotLent {
     why: String,
     /// How many times in a row its vmm was not reached.
     unreached: u32,
+}
+
+/// A machine that could not be brought together for its lenders.
+#[derive(Debug, Clone)]
+pub(super) struct StaysApart {
+    /// It is not tried again before, nor is anyone asked for a vmm.
+    until: Instant,
+    why: String,
+    times: u32,
 }
 
 /// What came of asking a lender.
@@ -214,6 +229,7 @@ impl super::Running {
             .await
             .context("it cannot be brought together on its own worker")?;
         self.lenders = Lenders::Nobody;
+        self.stays_apart = None;
         tracing::info!(%id, took = ?began.elapsed(), "the machine is together on its own worker");
         Ok(())
     }
@@ -293,6 +309,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .map(|now| now.lenders as usize);
         if there.is_none() {
             running.lenders = Lenders::Nobody;
+            running.stays_apart = None;
         }
         if now.as_ref().is_some_and(|now| now.starting) && !wanted.lent.is_empty() {
             return Err(Starting.into());
@@ -372,6 +389,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             Some(_) => wanted.lent.len(),
             None => (there + 1).min(wanted.lent.len()),
         };
+        let apart = self.running.as_ref();
+        if let Some(apart) = apart.and_then(|running| running.stays_apart.as_ref())
+            && apart.until > Instant::now()
+        {
+            bail!("{}", apart.why);
+        }
         loop {
             let (lenders, not) = self.asked_for(id, wanted, least).await?;
             if lenders.len() >= least {
@@ -384,7 +407,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 };
                 // Whole now, for the sake of one that is not reached: the others
                 // are asked at once whether they have a vmm once more.
-                if wanted.kept.is_some() || of < 2 {
+                let apart = self.running.as_ref();
+                let apart = apart.is_none_or(|running| running.stays_apart.is_some());
+                if wanted.kept.is_some() || of < 2 || apart {
                     return Err(error);
                 }
                 least = 1;
@@ -494,10 +519,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 return;
             }
             Came::Refused(error) => (error, ASKED_AGAIN, before),
-            Came::NotReached(error) => {
-                let doubled = (before + 1).min(DOUBLED_AT_MOST);
-                (error, ASKED_AGAIN * 2_u32.pow(doubled), before + 1)
-            }
+            Came::NotReached(error) => (error, less_and_less(before + 1), before + 1),
         };
         let not = NotLent {
             until: now + after,
@@ -518,7 +540,15 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
-        running.together(id).await?;
+        if let Err(error) = running.together(id).await {
+            let times = running.stays_apart.as_ref().map_or(0, |apart| apart.times) + 1;
+            running.stays_apart = Some(StaysApart {
+                until: Instant::now() + less_and_less(times),
+                why: format!("{error:#}"),
+                times,
+            });
+            return Err(error);
+        }
         let (lent, waits): (Vec<Lent>, Vec<_>) = lenders.into_iter().unzip();
         let parted = halves(
             &mut running.orders,
