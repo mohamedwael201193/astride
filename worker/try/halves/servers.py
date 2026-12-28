@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -157,7 +158,49 @@ def built(*names):
     return [made / name for name in names]
 
 
+def is_on(look, many):
+    """Whether so many other servers have a part of the machine."""
+    return bool(look.get("parted")) and look.get("lenders") == many
+
+
 FORGETS = re.compile(r"\x1b\[[0-9;]*m")
+
+
+class Looks:
+    """What the machine's vmm says of its halves, again and again, from one
+    program that runs as long: a new one for each look would take this server's
+    processors away from the machine."""
+
+    def __init__(self, machine, seconds, every_ms=100):
+        self.all, self.over = [], False
+        self.process = subprocess.Popen(["sudo", "halves", "look", machine.id, "--for", str(seconds), "--every", str(every_ms)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.thread = threading.Thread(target=self.hears, daemon=True)
+        self.thread.start()
+
+    def hears(self):
+        for line in self.process.stdout:
+            if line.startswith("{"):
+                self.all.append({"at": time.time(), **json.loads(line)})
+        said = self.process.stderr.read()
+        self.over = True
+        if "unexpected argument" in said:
+            self.all.append({"at": time.time(), "too_old": True})
+
+    @property
+    def last(self):
+        return self.all[-1] if self.all else {}
+
+    def ends(self):
+        if self.process.poll() is None:
+            # It runs as root under sudo, which passes this on to it.
+            run(["sudo", "kill", str(self.process.pid)])
+        self.thread.join(5)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.ends()
 
 
 class Machine:
@@ -218,9 +261,26 @@ class Machine:
         return self.look().get("away", [])
 
     def order(self, what, processors):
-        """Sends processors over, or fetches them: how long it took, in ms."""
+        """Sends processors over, or fetches them: what the vmm says after."""
         out, end = run(["sudo", "halves", what, self.id, *map(str, processors)], 40)
-        return json.loads(out)["took_us"] / 1000 if end == 0 else None
+        return json.loads(out) if end == 0 else None
+
+    def sees(self, seconds, what):
+        """Waits until a look at its halves is such a one: whether it came."""
+        end = time.time() + seconds
+        while time.time() < end:
+            with Looks(self, max(1, round(end - time.time()))) as looks:
+                while not looks.over:
+                    if looks.all and what(looks.last):
+                        return True
+                    if time.time() > end:
+                        return False
+                    time.sleep(0.05)
+                if looks.last.get("too_old"):
+                    raise Stops("the `halves` of this server does not look again and again: it is of an older build")
+            # The machine is not there yet, or starts anew.
+            time.sleep(0.5)
+        return False
 
     def state(self):
         return asked("machine", "get", self.id)
@@ -235,17 +295,19 @@ class Machine:
             at += one["cpus"]
         return each
 
-    def is_on(self, many):
-        """Whether so many other servers have a part of it now."""
-        look = self.look()
-        return bool(look.get("parted")) and look.get("lenders") == many
-
     def spread(self, many, seconds=60):
-        until(seconds, lambda: self.is_on(many), f"the machine is not on {many} other servers within {seconds} s: {self.state().get('waiting') or self.look()}")
+        """Waits until so many other servers have a part of it."""
+        if not self.sees(seconds, lambda look: is_on(look, many)):
+            raise Stops(f"the machine is not on {many} other servers within {seconds} s: {self.state().get('waiting') or self.look()}")
 
     def sent(self, processors):
         """These processors are at the other servers, by order."""
-        until(30, lambda: set(self.away()) == set(processors) or self.order("send", processors) and False, f"processors {processors} do not all go: {self.away()} are away")
+        for _ in range(20):
+            now = self.order("send", processors)
+            if now and set(now["away"]) >= set(processors):
+                return
+            time.sleep(0.5)
+        raise Stops(f"processors {processors} do not all go: {self.away()} are away")
 
     def why(self):
         """What the machine's record says of its end."""

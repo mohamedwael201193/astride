@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from servers import SSH, Machine, Stops, built, faults, run, said_by_vmm, until, vmm_of, vx
+from servers import SSH, Looks, Machine, Stops, built, faults, is_on, run, said_by_vmm, until, vmm_of, vx
 
 PORT = 7007
 # How long the programs run in each try, how long the processors have to go
@@ -20,6 +20,7 @@ PORT = 7007
 RUNS, GO_WITHIN, MOMENTS = 18, 8, (0.5, 6)
 KINDS = {
     "compute": "each program computes on memory of its own",
+    "mixed": "each program computes, and writes a file twenty times a second",
     "kernel": "each program writes and reads files and pipes all the time, and is in the kernel most of it",
 }
 
@@ -204,25 +205,32 @@ class Try:
             subprocess.Popen(victim.words("sudo sh -c 'echo b > /proc/sysrq-trigger'"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return time.time()
         pid = pid_there(victim, ports)
-        self.there = self.on_it()
+        self.foresees()
         at = time.time()
         if victim.do(f"sudo kill -9 {pid}")[1] != 0:
             raise Stops(f"the vmm on {victim.name} was gone before it was killed")
         return at
 
-    def on_it(self):
-        away = self.machine.away()
-        return [cpu for cpu in self.lent[self.victim.name] if cpu in away]
+    def foresees(self):
+        """What the last look before the loss says will come of it."""
+        look = self.looks.last
+        self.there = [cpu for cpu in self.lent[self.victim.name] if cpu in look["away"]]
+        self.foretold = dict(zip(self.lent, look["if_lost"])).get(self.victim.name)
+        self.seen_at = look["at"]
 
-    def looks(self):
-        """When the machine was on fewer servers, and when on all again."""
-        while not self.again and time.time() < self.at + 90 and not self.over:
-            on = self.machine.is_on(len(self.others))
-            if not on and not self.fewer:
-                self.fewer = time.time()
-            if on and self.fewer:
-                self.again = time.time()
-            time.sleep(0.1)
+    def is_again(self, seconds):
+        """When the machine was on all servers again, once it was on fewer."""
+        end, fewer = self.at + seconds, None
+        while time.time() < end:
+            for look in list(self.looks.all):
+                if look["at"] > self.at and not is_on(look, len(self.others)):
+                    fewer = fewer or look["at"]
+                elif fewer and look["at"] > fewer:
+                    return look["at"]
+            if self.looks.over:
+                self.looks = Looks(self.machine, end - time.time() + 1)
+            time.sleep(0.3)
+        return None
 
     def run(self):
         machine = self.machine
@@ -236,29 +244,33 @@ class Try:
         files = Lines(machine.start("/lives", "files", directory, at_home[-1], RUNS))
         load = Lines(machine.start("/lives", self.kind, RUNS))
         began = time.time()
-        until(GO_WITHIN, lambda: len(machine.away()) == sum(map(len, self.lent.values())))
+        self.looks = Looks(machine, RUNS + 60, 50)
+        until(GO_WITHIN, lambda: len(self.looks.last.get("away", ())) == sum(map(len, self.lent.values())))
+        if "if_lost" not in self.looks.last:
+            raise Stops(f"nothing is said of the machine's halves: {self.looks.last}")
         time.sleep(self.draw.uniform(*MOMENTS))
         self.victim = self.draw.choice(self.others)
         pid, ports = vmm_of(machine)
         log = run(["sudo", "readlink", f"/proc/{pid}/fd/1"])[0].strip()
         begins = int(run(["sudo", "stat", "-c", "%s", log])[0])
-        self.there = self.on_it()
+        self.foresees()
         self.at = self.loses(self.victim, ports.get(self.victim.at, ()))
-        self.fewer = self.again = self.over = None
-        looks = threading.Thread(target=self.looks, daemon=True)
-        looks.start()
         ended = None
         while time.time() < began + RUNS + 8:
-            if machine.state()["phase"] != "running":
+            # The vmm has gone, or the programs have done what they had to do.
+            if (self.looks.over or not load.thread.is_alive()) and machine.state()["phase"] != "running":
                 ended = time.time()
                 break
             if not load.thread.is_alive():
                 break
             time.sleep(0.1)
         self.vmm = [line for line in said_by_vmm(log, begins) if "WARN" in line or "ERROR" in line]
-        said = f"{self.number}, {self.kind}: {self.victim.name} {'is reset' if self.resets else 'loses its vmm'} {self.at - began:.1f} s after the programs began, with processors {self.there or 'NONE'} there: "
+        said = f"{self.number}, {self.kind}: {self.victim.name} {'is reset' if self.resets else 'loses its vmm'} {self.at - began:.1f} s after the programs began, with processors {self.there or 'NONE'} there; foretold {1000 * (self.at - self.seen_at):.0f} ms before: "
+        said += f"it ends, for {self.foretold['ends']}. " if "ends" in self.foretold else f"it goes on without {self.foretold['programs']} programs. "
+        said += "What came of it: "
+        self.came_so = bool(ended) == ("ends" in self.foretold)
         if ended:
-            self.over = True
+            self.looks.ends()
             self.went_on = False
             for one in (files, load):
                 one.ends(3)
@@ -267,9 +279,10 @@ class Try:
         else:
             self.went_on = True
             said += self.did_go_on(boot, mark, files, load, echo, directory)
-            looks.join(95)
-            if self.again:
-                said += f"; on all servers again after {self.again - self.at:.1f} s"
+            again = self.is_again(90)
+            self.looks.ends()
+            if again:
+                said += f"; on all servers again after {again - self.at:.1f} s"
             else:
                 said += "; NOT ON ALL SERVERS AGAIN"
                 if not self.resets:
@@ -337,6 +350,8 @@ def tries(given, say, every, resets):
     say(f"One machine of {given.processors} processors on {len(every)} servers, two of its programs at home: one writes files and says the number of each that is confirmed to be on")
     say("the disk, one sends back what a connection from outside says ten times a second. Which server is lost, and when, is drawn by lot;")
     say(f"the lots are those of seed {seed}. A program that ran on a processor of the lost server has to end, every other has to go on.")
+    say("The vmm at home says all the time what the loss of each server would cost. What it said last is written down before each loss; the loss comes some")
+    say("milliseconds after that look, and in that time a program may have entered the machine's kernel or left it, so that the two can differ.")
     say()
     machine = Machine(given.processors, given.memory, files=built("lives"))
     try:
@@ -368,7 +383,7 @@ def tries(given, say, every, resets):
         on = [one for one in mine if one.went_on]
         ended = [one for one in mine if one.went_on is False]
         numbers |= {f"{kind}_losses": len(mine), f"{kind}_went_on": len(on), f"{kind}_ended": len(ended), f"{kind}_stood_still": len(mine) - len(on) - len(ended),
-                    f"{kind}_exactly_those_programs": sum(one.exactly for one in on), f"{kind}_longest_silence_s": f"{max((one.silence for one in on), default=0):.2f}",
+                    f"{kind}_exactly_those_programs": sum(one.exactly for one in on), f"{kind}_came_as_foretold": sum(one.came_so for one in on + ended), f"{kind}_longest_silence_s": f"{max((one.silence for one in on), default=0):.2f}",
                     f"{kind}_latest_end_s": f"{max((one.took for one in ended), default=0):.1f}"}
     whole = [one for one in done if hasattr(one, "gone")]
     bad = sum(bool(one.bad) for one in done)

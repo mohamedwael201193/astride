@@ -15,6 +15,7 @@ of itself is from there (`told` puts them into the README).
     lost       the vmm on one server is killed, again and again, while programs
                compute there
     reset      the same with the whole server reset
+    safe       in how much of the time such a loss would cost programs alone
     memory     a machine with more memory than any server is filled and read
     secret     a word in the machine's memory is looked for in every packet
     programs   real programs, on each server alone and on all of them
@@ -53,7 +54,7 @@ import time
 from pathlib import Path
 
 import killed
-from servers import HERE, Machine, Result, Stops, asked, built, faults, named, run, servers, tried, until, vmm_of, vx, where
+from servers import HERE, Looks, Machine, Result, Stops, asked, built, faults, is_on, named, run, servers, tried, until, vmm_of, vx, where
 
 KIB, MIB, GIB = 1 << 10, 1 << 20, 1 << 30
 
@@ -229,17 +230,17 @@ def moves(given, say, every):
             machine.spread(len(every) - 1)
             may = sum(machine.lent().values(), [])
             machine.sent(may)
-            boot, took, sent, failed = machine.boot(), [], 0, 0
+            boot, took, sent, failed, away = machine.boot(), [], 0, 0, may
             checks = killed.Lines(machine.start("sh", "-c", f"/check {given.each} {most} | tail -1; /maps {given.each} {most} | tail -1"))
             copies = killed.Lines(machine.start("sh", "-c", FILES % (given.each, "")))
             over = time.time() + 2 * given.each + 60
             while checks.thread.is_alive() and time.time() < over:
-                away = machine.away()
                 some = random.sample(may, random.randint(1, len(may)))
                 for what, which in (("fetch", [cpu for cpu in some if cpu in away]), ("send", [cpu for cpu in some if cpu not in away])):
                     if which:
-                        ms = machine.order(what, which)
-                        took, sent, failed = (took + [ms], sent + len(which), failed) if ms is not None else (took, sent, failed + 1)
+                        now = machine.order(what, which)
+                        away = now["away"] if now else machine.away()
+                        took, sent, failed = (took + [now["took_us"] / 1000], sent + len(which), failed) if now else (took, sent, failed + 1)
                 time.sleep(0.05)
             copies.ends(4 * given.each)
             said = [line for one in (checks, copies) for _, line in one.lines]
@@ -293,6 +294,51 @@ def lost(given, say, every):
 
 def reset(given, say, every):
     return killed.tries(given, say, every, resets=True)
+
+
+def safe(given, say, every):
+    most, others, kinds = every[0].cpus * len(every), every[1:], {"nothing": "nothing runs in it", **killed.KINDS}
+    say("The vmm at home says at any time what would come of the machine if one of the other servers were lost now: so many programs, or the end of the")
+    say(f"machine and why. It is asked fifty times a second for {given.each} s with each kind of programs, one on every processor, and all of those that may be away are")
+    say("sent there first. The control has every processor at home: then no loss may cost anything. Whether what is foretold comes so, `lost` tries.\n")
+    numbers, good = {}, True
+    with Machine(most, given.memory, files=built("lives")) as machine:
+        machine.spread(len(others))
+        lent = machine.lent()
+        may = sum(lent.values(), [])
+        for kind, what in [("control", "every processor is at home"), *kinds.items()]:
+            load = None
+            if kind == "control":
+                machine.sent(may)
+                machine.order("fetch", may)
+            else:
+                machine.sent(may)
+                load = machine.start("/lives", kind, given.each + 6) if kind != "nothing" else None
+            time.sleep(3)
+            looks = Looks(machine, given.each, 20)
+            looks.thread.join(given.each + 20)
+            seen, whys = [one for look in looks.all for one in look.get("if_lost", ())], {}
+            if not seen or looks.last.get("lenders") != len(others):
+                raise Stops(f"{kind}: the machine is not on all servers all the time, or its build foretells nothing: {looks.last}")
+            for one in seen:
+                if "ends" in one:
+                    why = re.sub(r"\d+", "N", one["ends"])
+                    whys[why] = whys.get(why, 0) + 1
+            share = 100 * (1 - sum(whys.values()) / len(seen))
+            any_ = 100 * sum(all("ends" not in one for one in look["if_lost"]) for look in looks.all) / len(looks.all)
+            cost = [one["programs"] for one in seen if "programs" in one]
+            say(f"{kind}, {what}: {len(looks.all)} looks at {len(others)} servers. The loss of one would cost programs alone in {share:.1f}% of them, {max(cost, default=0)} at the most; that holds for every server at once in {any_:.1f}%")
+            for why, times in sorted(whys.items(), key=lambda one: -one[1]):
+                say(f"    the machine would END in {100 * times / len(seen):.1f}%: {why}")
+            if kind == "control":
+                good = not whys and not max(cost, default=0)
+                say(f"    control: {verdict(good)}")
+            else:
+                numbers |= {f"{kind}_percent": f"{share:.1f}", f"{kind}_every_server_percent": f"{any_:.1f}"}
+            if load:
+                load.communicate(timeout=60)
+    say.ends(**numbers, seconds_each=given.each, control="found" if good else "NOT FOUND", servers=len(every))
+    return good
 
 
 HELD = "while sudo {look} regions; do sleep 0.25; done"
@@ -545,7 +591,7 @@ def asked_of(given, say, every):
             say(f"  {what}: REFUSED or failed after {took:.1f} s: {why}; the machine {'goes on' if not goes else f'IS NOT AS BEFORE: {goes}'}")
             return False
         until(30, lambda: machine.do("true", seconds=3)[1] == 0)
-        again = until(60, lambda: machine.is_on(on)) if on else True
+        again = machine.sees(60, lambda look: is_on(look, on)) if on else True
         whole = time.time() - began
         time.sleep(1.5)
         why = Inside(machine).went_on(before)
@@ -640,12 +686,13 @@ def flight(given, say, every):
 
         def looks():
             while not over.is_set():
-                at = time.time()
-                samples.append({"at": at, **machine.look()})
-                if len(samples) % 3 == 0:
-                    state = machine.state()
-                    phases.append({"at": time.time(), "phase": state["phase"], "why": (state.get("calledOff") or {}).get("why")})
-                time.sleep(max(0, at + 0.1 - time.time()))
+                with Looks(machine, seconds + 60) as watch:
+                    while not watch.over and not over.is_set():
+                        time.sleep(1)
+                        state = machine.state()
+                        phases.append({"at": time.time(), "phase": state["phase"], "why": (state.get("calledOff") or {}).get("why")})
+                samples.extend(watch.all)
+                over.wait(1)
 
         looker = threading.Thread(target=looks)
         looker.start()
@@ -759,7 +806,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 
 
@@ -772,9 +819,9 @@ def main():
     words.add_argument("--minutes", type=float, default=10, help="order, moves, soak")
     words.add_argument("--rounds", type=int, default=3, help="speed, programs")
     words.add_argument("--seconds", type=int, nargs="+", default=[3, 10, 20], help="speed: how long the programs compute")
-    words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); memory: the most minutes (20)")
+    words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); memory: the most minutes (20)")
     words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (1)")
-    words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=list(killed.KINDS), help="lost, reset: what the programs do")
+    words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["compute", "kernel"], help="lost, reset: what the programs do")
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
     words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")
@@ -783,7 +830,7 @@ def main():
     words.add_argument("--steps", default="5 fetch, 15 send", help="flight")
     words.add_argument("--flight", type=Path, default=HERE / "results/flight.json", help="flight: its record")
     given = words.parse_args()
-    defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "secret": ("1G", 10, None), "memory": (None, 20, 1), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
+    defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "secret": ("1G", 10, None), "safe": ("1G", 20, None), "memory": (None, 20, 1), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
     memory_, each, times = defaults.get(given.what, ("1G", None, None))
     given.memory, given.each, given.times = given.memory or memory_, given.each or each, given.times or times
     if given.what == "disk":

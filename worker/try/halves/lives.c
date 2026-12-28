@@ -8,6 +8,8 @@
  *                   was started anew and stays on its processor, computes on
  *                   memory of its own and finds each word as it left it. Says
  *                   which of them ended before their time, when and by what.
+ * mixed SECONDS     the same, with programs that write 4 KiB into a file twenty
+ *                   times a second beside that
  * kernel SECONDS    the same, with programs that write and read files and pipes
  *                   all the time, and so are in the kernel most of it
  * files DIRECTORY PROCESSOR SECONDS
@@ -92,11 +94,12 @@ static int one(const char *kind, int processor, double seconds)
 {
 	static uint64_t own[OWN_WORDS], back[FILE_WORDS];
 	uint64_t end, wrong = 0, round = 0;
-	int in_kernel = !strcmp(kind, "kernel"), pipes[2], file = -1;
+	int in_kernel = !strcmp(kind, "kernel"), mixed = !strcmp(kind, "mixed"), pipes[2], file = -1;
+	uint64_t next = 0, step;
 	char name[64], said[128];
 
 	only_on(processor);
-	if (in_kernel) {
+	if (in_kernel || mixed) {
 		snprintf(name, sizeof(name), "/var/tmp/lives-%d", processor);
 		file = open(name, O_RDWR | O_CREAT | O_TRUNC, 0600);
 		unlink(name);
@@ -105,7 +108,8 @@ static int one(const char *kind, int processor, double seconds)
 			return 2;
 		}
 	}
-	end = __rdtsc() + seconds * ticks_in_a_second();
+	step = ticks_in_a_second() / 20;
+	end = __rdtsc() + seconds * 20 * step;
 	for (uint64_t at = 0; at < OWN_WORDS; at++)
 		own[at] = word(at, processor);
 	while (__rdtsc() < end) {
@@ -114,6 +118,10 @@ static int one(const char *kind, int processor, double seconds)
 			for (uint64_t at = 0; at < OWN_WORDS; at++) {
 				wrong += own[at] != word(at, processor + (round - 1) * MOST);
 				own[at] = word(at, processor + round * MOST);
+			}
+			if (mixed && __rdtsc() > next) {
+				wrong += pwrite(file, own, 4096, 0) != 4096;
+				next = __rdtsc() + step;
 			}
 			continue;
 		}
@@ -357,7 +365,7 @@ int main(int count, char **words)
 {
 	const char *what = count > 1 ? words[1] : "";
 
-	if (count == 3 && (!strcmp(what, "compute") || !strcmp(what, "kernel")))
+	if (count == 3 && (!strcmp(what, "compute") || !strcmp(what, "mixed") || !strcmp(what, "kernel")))
 		return programs(what, words[2]);
 	if (count == 5 && !strcmp(what, "one"))
 		return one(words[2], atoi(words[3]), atof(words[4]));
@@ -371,6 +379,6 @@ int main(int count, char **words)
 		return counting(words[2]);
 	if (count == 5 && !strcmp(what, "secret"))
 		return secret(words[2], strtoull(words[3], NULL, 10), atof(words[4]));
-	fprintf(stderr, "usage: lives compute|kernel|files|read|echo|counts|secret ...\n");
+	fprintf(stderr, "usage: lives compute|mixed|kernel|files|read|echo|counts|secret ...\n");
 	return 2;
 }
