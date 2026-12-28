@@ -177,6 +177,14 @@ class Told(unittest.TestCase):
         self.assertIn("| redis, a server and its clients | 5 s | 50 s | 0.10× |", table)
 
 
+class States(unittest.TestCase):
+    def test_each_state_of_a_model_counts_once_and_nothing_else_does(self):
+        states_in = program("measure").states_in
+        for line, many in [("18813 states, every one gone through", 18813), ("34276 states with one far half, 750294 with two, every one gone through", 784570),
+                           ("42521 worlds with 2 far, one that waits: every one gone through", 42521), ("5564 orders, in each of 498 states", 0), ("774 pairs of two steps, 927 of three, every order of each", 0)]:
+            self.assertEqual(states_in(line), many, line)
+
+
 class Results(unittest.TestCase):
     def test_a_file_has_its_name_only_once_it_is_whole(self):
         at = Path(tempfile.mkdtemp()) / "one.txt"

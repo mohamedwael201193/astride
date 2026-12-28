@@ -747,6 +747,13 @@ def here(say):
 MODELS = {"pages": "a page between two halves", "star": "a page between home and several", "twins": "the page tables, one at a time", "star_tables": "a page table that several keep"}
 
 
+def states_in(line):
+    """How many states a model says that it went through, all of them together."""
+    if "every one gone through" not in line:
+        return 0
+    return sum(int(one or other) for one, other in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line))
+
+
 def rules(given, say):
     root = HERE.parent.parent.parent
     say("The rules by which servers pass a page and a page table are run by themselves, through every order in which things can happen, and what must")
@@ -769,14 +776,14 @@ def rules(given, say):
             line = re.sub(r"^test \S+ \.\.\. ", "", line)
             if re.search(r"\d+ (states|worlds|orders|pairs|times)", line):
                 say(f"    {line}")
-                states += sum(int(found) for found in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line) for found in found if found)
+                states += states_in(line)
         for line in re.findall(r"^test (\S+) .*?FAILED", ran.stdout, re.M):
             say(f"    FAILED: {line}")
         tests += int(ended[-1][1])
         say()
     ran = subprocess.run([sys.executable, str(HERE / "mistakes"), "old-ignored"], cwd=root, capture_output=True, text=True)
     control = bool(re.search(r"^found ", ran.stdout, re.M))
-    say(f"control: {ran.stdout.strip() or ran.stderr.strip()[-300:]}")
+    say(f"The control, and the mistake:\n{ran.stdout.strip() or ran.stderr.strip()[-300:]}")
     say.ends(tests=tests, states=states, failed="none" if good else "SOME", control="found" if control else "NOT FOUND")
     return good and control
 
