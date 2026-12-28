@@ -96,6 +96,14 @@ const AVOIDED_FOR: Duration = Duration::from_secs(30);
 /// How long one that went over is given before it is said to lose: what its
 /// program uses goes over page by page, at first.
 const WARMS: Duration = Duration::from_millis(1500);
+/// The same for a machine larger than its worker: its processors have nowhere
+/// to be instead, so one that waits for pages is at home for less long, and
+/// only once it is clear that they are not those of a beginning.
+const LARGER_WARMS: Duration = Duration::from_secs(4);
+const LARGER_LOST_FOR: Duration = Duration::from_secs(1);
+const LARGER_AVOIDED_FOR: Duration = Duration::from_secs(10);
+/// One that gets less done than this is better off waiting at home.
+const NEXT_TO_NOTHING: f64 = 0.1;
 /// How long the machine is left whole once a program lost by being away, at
 /// first and at the most.
 const REST: Duration = Duration::from_secs(2);
@@ -285,14 +293,20 @@ impl Judge {
 
     /// As [`Judge::look`], for a machine with more processors than its worker,
     /// of which those that `may_go` belong to other workers.
+    ///
+    /// One that is away and waits for pages most of the time gets more done
+    /// than at home all the same, while those at home keep the worker busy: it
+    /// would only take from them there. So it loses if the worker has more
+    /// room for it than it gets away, or if it gets next to nothing done.
     pub fn look_at_larger(
         &mut self,
         now: Duration,
         may_go: &[u32],
         home: &[(usize, Did)],
         away: &[(usize, Did)],
+        room: f64,
     ) -> Vec<Move> {
-        let (back, lose, warm) = self.losers(now, away);
+        let (back, lose, warm) = self.losers(now, away, room);
         self.rests_after(now, lose, warm);
         if !back.is_empty() {
             return back.into_iter().map(Move::Fetch).collect();
@@ -316,7 +330,12 @@ impl Judge {
 
     /// Those of the ones away that lose by it, how many of them were not worth
     /// sending, and how many are there for long enough to tell.
-    fn losers(&mut self, now: Duration, away: &[(usize, Did)]) -> (Vec<usize>, usize, usize) {
+    fn losers(
+        &mut self,
+        now: Duration,
+        away: &[(usize, Did)],
+        room: f64,
+    ) -> (Vec<usize>, usize, usize) {
         self.away
             .retain(|kept| away.iter().any(|(cpu, _)| *cpu == kept.cpu));
         let mut back = Vec::new();
@@ -341,19 +360,18 @@ impl Judge {
                 kept.since = now;
                 kept.gained = Duration::ZERO;
             }
-            let lost = kept
-                .loses
-                .for_how_long(now, here >= WARMS && did.paged > 0.4);
+            let loses = did.paged > 0.4 && did.ran < room.max(NEXT_TO_NOTHING);
+            let lost = kept.loses.for_how_long(now, here >= LARGER_WARMS && loses);
             if did.ran > 0.7 {
                 kept.gained += now.saturating_sub(kept.looked.max(kept.since));
             }
             kept.looked = now;
-            warm += usize::from(here >= WARMS);
-            if lost >= LOST_FOR {
+            warm += usize::from(here >= LARGER_WARMS);
+            if lost >= LARGER_LOST_FOR {
                 back.push(*cpu);
                 if kept.gained < WORTH {
                     lose += 1;
-                    self.avoided.push((*cpu, now + AVOIDED_FOR));
+                    self.avoided.push((*cpu, now + LARGER_AVOIDED_FOR));
                 }
             } else if here >= GAINS_AFTER && lost.is_zero() {
                 self.rest = REST;
@@ -589,9 +607,11 @@ mod tests {
                 .map(|cpu| {
                     (
                         *cpu,
-                        match self.programs[*cpu] == SLEEPS {
-                            true => SLEEPS,
-                            false => Did {
+                        match self.programs[*cpu] {
+                            SLEEPS => SLEEPS,
+                            // It waits for those that are away in its turn.
+                            LOSES if self.is_larger && !self.away.is_empty() => LOSES,
+                            _ => Did {
                                 ran: share,
                                 waited: 1.0 - share,
                                 paged: 0.0,
@@ -606,11 +626,15 @@ mod tests {
                 .iter()
                 .map(|cpu| (*cpu, self.programs[*cpu]))
                 .collect();
-            let room = (self.cpus - wants).max(0.0);
+            let room = match self.is_larger {
+                true => self.cpus - home.iter().map(|(_, did)| did.ran).sum::<f64>(),
+                false => self.cpus - wants,
+            };
+            let room = room.max(0.0);
             let moves = match self.is_larger {
                 true => self
                     .judge
-                    .look_at_larger(self.now, &self.may_go, &home, &away),
+                    .look_at_larger(self.now, &self.may_go, &home, &away, room),
                 false => self
                     .judge
                     .look(self.now, self.most, &self.may_go, &home, &away, room),
@@ -673,6 +697,35 @@ mod tests {
         world.programs.fill(COMPUTES);
         world.looks(90);
         assert!(world.looks(10) > 7.9);
+    }
+
+    #[test]
+    fn one_that_waits_for_pages_stays_away_while_there_is_no_room_for_it_at_home() {
+        const WAITS: Did = Did {
+            ran: 0.35,
+            paged: 0.65,
+            ..COMPUTES
+        };
+        let mut programs = vec![COMPUTES; 2];
+        programs.extend([WAITS; 6]);
+        let mut world = World::larger(2, programs);
+        world.looks(60);
+        assert_eq!((world.away.len(), world.moves), (6, 6), "it gains there");
+        // The two at home are through with their work.
+        world.programs[..2].fill(SLEEPS);
+        world.looks(8);
+        assert!(world.away.len() < 6, "there is room for it now");
+        // One that gets next to nothing done is better off waiting at home.
+        let mut programs = vec![COMPUTES; 7];
+        programs.push(Did {
+            ran: 0.05,
+            paged: 0.95,
+            ..COMPUTES
+        });
+        let mut world = World::larger(2, programs);
+        world.looks(8);
+        assert_eq!(world.away.len(), 5);
+        assert!(!world.away.contains(&7));
     }
 
     #[test]
