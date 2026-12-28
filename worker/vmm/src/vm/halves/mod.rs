@@ -168,6 +168,7 @@ struct Seat {
     /// Its thread, by the number the kernel knows it by: 0 when none runs it.
     task: AtomicI32,
     asked_where: std::sync::atomic::AtomicU32, // DEBUG
+    ring: Mutex<std::collections::VecDeque<(Instant, &'static str, u32)>>, // DEBUG
     /// The processor is in the machine, or as good as.
     inside: AtomicBool,
     /// On the far side: how its timer is kept.
@@ -187,6 +188,7 @@ impl Seat {
             kicked: AtomicBool::new(false),
             task: AtomicI32::new(0),
             asked_where: Default::default(), // DEBUG
+            ring: Default::default(), // DEBUG
             inside: AtomicBool::new(false),
             clock: rounds::Clock::default(),
             out: AtomicBool::new(false),
@@ -194,6 +196,8 @@ impl Seat {
             answered: Condvar::new(),
         }
     }
+
+    fn notes(&self, what: &'static str, of: u32) { let mut ring = lock(&self.ring); if ring.len() >= 400 { ring.pop_front(); } ring.push_back((Instant::now(), what, of)); } // DEBUG
 
     /// Interrupts the processor's thread out of the machine.
     fn nudge(&self) {

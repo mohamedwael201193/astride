@@ -38,6 +38,7 @@ impl Half {
         let seat = self.seat(cpu)?;
         self.hears_vector(seat, vector);
         let mut turn = lock(&seat.turn);
+        seat.notes(if turn.arriving { "held" } else if seat.here.load(Ordering::Acquire) { "to it" } else { "to its stand-in" }, u32::from(vector)); // DEBUG
         if turn.arriving {
             turn.held.push(vector);
             return Ok(());
@@ -107,6 +108,7 @@ impl Half {
                     lock(&seat.turn).ask.get_or_insert(Ask::Leave);
                 }
                 Ok(Some(mut state)) => {
+                    seat.notes("LEFT", vcpu.get_mp_state().map_or(99, |state| state.mp_state)); // DEBUG
                     if self.side == Side::Far {
                         arch::let_timer(&mut state);
                     }
@@ -143,6 +145,7 @@ impl Half {
     /// is sent to it now.
     fn is_here(self: &Arc<Self>, id: usize, seat: &Seat) {
         seat.here.store(true, Ordering::Release);
+        seat.notes("HERE", 0); // DEBUG
         let mut turn = lock(&seat.turn);
         turn.arriving = false;
         let held = std::mem::take(&mut turn.held);
@@ -174,6 +177,7 @@ impl Half {
             standin::VECTOR => {
                 self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
                 let mut turn = lock(&seat.turn);
+                seat.notes(if turn.arriving { "said and held" } else { "said" }, u32::from(value)); // DEBUG
                 if turn.arriving {
                     turn.held.push(value);
                     return;

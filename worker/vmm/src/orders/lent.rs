@@ -129,8 +129,9 @@ async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool)
         let open = || crate::call::channel(connector, paused);
         Some(held.connections.of(false, run, open))
     });
+    // The machine is being changed this moment, or is gone.
     let Ok(Some(channel)) = channel.await else {
-        return true;
+        return false;
     };
     let said = tokio_stream::once(Ok(proto::CallRequest {
         method: "/virtax.init.Init/Lent".into(),
