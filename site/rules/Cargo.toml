@@ -1,0 +1,22 @@
+# The rules by which the two halves of a machine pass a page, as the vmm has them, for the browser.
+[package]
+name = "astride-rules"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+thiserror = "2.0.21"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Apart from the repository's workspace: it is built for wasm32 alone.
+[workspace]
