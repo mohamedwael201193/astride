@@ -11,7 +11,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tonic::codegen::BoxStream;
 
 use tonic::{Code, Request, Response, Status, Streaming, async_trait};
-use virtax_cluster_proto::{Placed, Wanted};
+use virtax_cluster_proto::{Lent, Placed, Wanted};
 use virtax_control_api::cluster as c;
 use virtax_control_api::disk as d;
 use virtax_control_api::fs as f;
@@ -413,6 +413,18 @@ impl m::machine_server::Machine for Fake {
                 }),
                 ..placed()
             }))
+        } else if machine == "m-lent" {
+            let lent = |by: &str, cpus: u32, memory: u64| Lent {
+                by: by.to_owned(),
+                cpus,
+                memory,
+                ..Default::default()
+            };
+            Ok(Response::new(Placed {
+                id: machine,
+                lent: vec![lent("worker-2", 1, 0), lent("worker-3", 2, 1 << 30)],
+                ..placed()
+            }))
         } else if machine == "m-moving" {
             Ok(Response::new(Placed {
                 id: machine,
@@ -548,8 +560,25 @@ impl m::machine_server::Machine for Fake {
         }))
     }
 
-    async fn lend(&self, _: Request<m::LendRequest>) -> Result<Response<Placed>, Status> {
-        Err(Status::unimplemented("this test lends nothing"))
+    /// Each of the workers named lends one processor, and the last what is left;
+    /// the second has the place of some of the machine's memory.
+    async fn lend(&self, request: Request<m::LendRequest>) -> Result<Response<Placed>, Status> {
+        let request = request.into_inner();
+        let last = request.from.len().saturating_sub(1);
+        let lent = request.from.iter().enumerate().map(|(at, by)| Lent {
+            by: by.clone(),
+            cpus: match at == last {
+                true => request.cpus - u32::try_from(last).unwrap_or(0),
+                false => 1,
+            },
+            asked: true,
+            memory: if at == 1 { 1 << 30 } else { 0 },
+            room: 2 << 30,
+        });
+        Ok(Response::new(Placed {
+            lent: lent.collect(),
+            ..placed()
+        }))
     }
 
     async fn resize(&self, _: Request<m::ResizeRequest>) -> Result<Response<Placed>, Status> {
@@ -1734,6 +1763,31 @@ async fn get_shows_where_a_machine_is_moving_to() {
     );
     let output = vx(api, &["machine", "get", "m-1"], b"").await;
     assert!(!text(&output.stdout).contains("Moving to"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lend_names_several_workers_and_says_what_each_runs() {
+    let api = serve(83).await;
+    let words = [
+        "machine", "lend", "m-1", "3", "--from", "worker-2", "--from", "worker-3",
+    ];
+    let lent = vx(api, &words, b"").await;
+    assert_eq!(lent.status.code(), Some(0), "{}", text(&lent.stderr));
+    assert_eq!(
+        text(&lent.stdout).trim_end(),
+        "Processors of machine m-1 now run elsewhere: 1 on worker-2, 2 with 1 GiB on worker-3."
+    );
+    let whole = vx(api, &["machine", "lend", "m-1", "0"], b"").await;
+    assert_eq!(
+        text(&whole.stdout).trim_end(),
+        "The machine m-1 has all its processors to itself."
+    );
+    let get = vx(api, &["machine", "get", "m-lent"], b"").await;
+    assert!(
+        text(&get.stdout).contains("        Lent: 1 on worker-2, 2 with 1 GiB on worker-3\n"),
+        "{}",
+        text(&get.stdout)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

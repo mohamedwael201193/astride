@@ -15,7 +15,7 @@ $ vx machine create debian --cpus 8 --memory 2G -- sleep infinity
        Phase: running
       Worker: worker-0
   Processors: 8 of at most 8
-        Lent: 4 of them run on worker-1
+        Lent: 4 on worker-1
 ```
 
 Inside is an ordinary Linux with eight processors and one memory. A program, a thread or a lock does not know that four
