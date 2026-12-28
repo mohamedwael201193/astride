@@ -103,6 +103,8 @@ pub struct Talk {
     /// And those that were tables until a moment ago: what they hold goes with
     /// the next lot, whether or not something writes them.
     pub untold: std::collections::HashSet<u64>,
+    /// What home was told that some of the pages here hold.
+    pub told: super::kept::Told,
     /// Home is to have what it needs to go on without this half.
     pub is_kept: bool,
 }
@@ -140,6 +142,19 @@ impl Way {
     pub fn tell(&mut self, head: Head, body: &[u8]) {
         self.tells = true;
         self.shows(head, body);
+    }
+
+    /// As [`Way::tell`], of something that home knows already: with the news of
+    /// the twins ahead of it, and no lot if there is none.
+    pub fn tells_again(&mut self, head: Head, body: &[u8]) {
+        self.tells = true;
+        self.say(head, body);
+    }
+
+    /// Whether what was said may have to go with news of the twins, and shows
+    /// nothing itself.
+    pub fn may_show(&self) -> bool {
+        self.tells && !self.shows
     }
 
     /// Says something that shows what this half's processors did.
@@ -303,6 +318,7 @@ impl Talk {
             others: super::rooms::Others::default(),
             unkept: std::collections::HashSet::new(),
             untold: std::collections::HashSet::new(),
+            told: super::kept::Told::default(),
             is_kept: false,
         }
     }

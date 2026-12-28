@@ -169,6 +169,9 @@ const TURN: Duration = Duration::from_micros(100);
 /// slice of one that computes to end. (A real-time class would do so too, but
 /// the kernel has none to give in a service's control group.)
 fn goes_first() {
+    // A sleep of it ends when it should, and not 50 us later.
+    // SAFETY: the call takes numbers alone.
+    unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1000) };
     if let Err(error) = has_turns(-20, TURN) {
         tracing::warn!(%error, "the threads that pass pages wait their turn");
     }
@@ -322,6 +325,9 @@ pub struct Counts {
     pub lots_us: AtomicU64,
     pub kept: AtomicU64,
     pub bad_lots: AtomicU64,
+    /// The pages it gave that home knew all of already.
+    pub known: AtomicU64,
+    pub t: [AtomicU64; 8],
 }
 
 pub struct Half {

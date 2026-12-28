@@ -138,8 +138,6 @@ impl Half {
     /// On the far side, a thread of its own: sends the ticks.
     /// `per_us`: how many counts of time a microsecond has.
     pub(super) fn keep_time(self: &Arc<Self>, per_us: u64) -> anyhow::Result<()> {
-        // SAFETY: the call takes numbers alone. A sleep of this thread ends when it should, not 50 us later.
-        unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1000) };
         let mut paces: Vec<Option<Pace>> = vec![None; self.seats.len()];
         let mut halted = vec![0; self.seats.len()];
         let mut room = Room::new();

@@ -32,6 +32,8 @@ fn need_of(code: u32) -> anyhow::Result<Need> {
 /// Said with a page that is given: the other half has its bytes already, and
 /// gets the right to write them.
 const AS_IT_IS: u64 = 1;
+/// Said with a page that a far half gives: home has kept its bytes as they are.
+const AS_KEPT: u64 = 2;
 /// How long a processor that waited for a page is given for its first look at
 /// it, before the page is taken as old.
 const LOOKS_ONCE: Duration = Duration::from_micros(200);
@@ -368,6 +370,7 @@ impl Half {
         // It is this half's alone before its entries are read and marked, and
         // what was said before it was a twin goes before it.
         self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
+        talk.told.leaves(page);
         // Home may have shared it, and writes it from here on: should it be no
         // table any more, what it writes has to go with it.
         talk.pages.change(page, way, Page::is_alone)?;
@@ -406,13 +409,14 @@ impl Half {
         lent: Lent,
         room: &PageBuffer,
     ) -> anyhow::Result<()> {
+        let is_known = lent == Lent::Bytes && self.is_known(talk, page, room);
         let says = talk.pages.change(page, way, Page::answer)??;
         let Says::Give { bytes, .. } = says else {
             anyhow::bail!("page {page:#x} is here and is not given");
         };
         self.counts.lent.fetch_add(1, Ordering::Relaxed);
         let body: &[u8] = match lent {
-            Lent::Bytes if bytes => &room.0,
+            Lent::Bytes if bytes && !is_known => &room.0,
             _ => &[],
         };
         if need == Need::Write && lent == Lent::Bytes {
@@ -421,11 +425,29 @@ impl Half {
         let head = Head {
             how: Holds::from(need).code(),
             at: page,
-            more: if bytes { 0 } else { AS_IT_IS },
+            more: match (bytes, is_known) {
+                (true, true) => AS_KEPT,
+                (true, false) => 0,
+                (false, _) => AS_IT_IS,
+            },
             ..Head::new(Kind::Give)
         };
-        talk.ways[way].tell(head, body);
+        match is_known {
+            true => talk.ways[way].tells_again(head, body),
+            false => talk.ways[way].tell(head, body),
+        }
         Ok(())
+    }
+
+    /// On the far side, of a page that has just been given up with these bytes:
+    /// whether home has them, as they were in the last lot or before.
+    fn is_known(&self, talk: &mut Talk, page: u64, holds: &PageBuffer) -> bool {
+        let is_known = talk.is_kept && talk.told.has(page, holds);
+        talk.told.leaves(page);
+        self.counts
+            .known
+            .fetch_add(u64::from(is_known), Ordering::Relaxed);
+        is_known
     }
 
     /// On the far side: gives the page back before home asks for it. Whether
@@ -448,9 +470,11 @@ impl Half {
         };
         let used = self.memory.look(page, room)? & 8 == 0;
         let lent = self.memory.lend(page, Holds::Sole, false, room)?;
+        let is_known = lent == Lent::Bytes && self.is_known(talk, page, room);
         talk.kept.remove(&page);
         let (how, body): (_, &[u8]) = match (says, lent) {
             (Says::Back { bytes: false }, _) => (Holds::Shared, &[]),
+            (_, Lent::Bytes) if is_known => (Holds::Sole, &[]),
             (_, Lent::Bytes) => (Holds::Sole, &room.0),
             (_, Lent::Zeros) => (Holds::Sole, &[]),
             (_, other) => anyhow::bail!(
@@ -460,9 +484,13 @@ impl Half {
         let head = Head {
             how: how.code(),
             at: page,
+            more: if is_known { AS_KEPT } else { 0 },
             ..Head::new(Kind::Back)
         };
-        talk.ways[HOME].tell(head, body);
+        match is_known {
+            true => talk.ways[HOME].tells_again(head, body),
+            false => talk.ways[HOME].tell(head, body),
+        }
         Ok(Some(used))
     }
 
@@ -578,6 +606,10 @@ impl Half {
                     (0, Says::Back { bytes: false } | Says::Give { bytes: false, .. }) => {
                         Came::AsItIs
                     }
+                    (0, _) if head.more == AS_KEPT => {
+                        anyhow::ensure!(home, "home keeps nothing on the far side");
+                        Came::AsItIs
+                    }
                     (0, _) => Came::Zeros,
                     (wire::PAGE, _) => {
                         from.read_exact(&mut room.came.0)?;
@@ -607,6 +639,12 @@ impl Half {
                 }
                 if had == Has::Nothing {
                     self.lodges(talk, page);
+                }
+                if need == Need::Write
+                    && talk.is_kept
+                    && let Came::Bytes(holds) = &what
+                {
+                    talk.told.comes(page, holds);
                 }
                 if head.kind == Kind::Give {
                     self.came(talk, page, need);
@@ -773,6 +811,7 @@ impl Half {
         way: usize,
         room: &mut PageBuffer,
     ) -> anyhow::Result<()> {
+        talk.told.leaves(page);
         // What was asked for of a twin was asked for before it was one.
         talk.pages.change(page, way, |page| *page = Page::far())?;
         talk.since.remove(&page);

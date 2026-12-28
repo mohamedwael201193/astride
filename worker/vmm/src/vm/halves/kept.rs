@@ -54,6 +54,12 @@ const SOON: Duration = Duration::from_millis(1);
 /// How many pages of programs a lot carries at the most: 8 MiB. When more were
 /// written they are left out, and go with later ones as there is room.
 const MOST_KEPT: usize = 2048;
+/// How many pages are looked at for each lot rather than protected.
+const LOOKED_AT: usize = 256;
+/// How the host module says that nothing has used a page yet since it came.
+const UNUSED: u32 = 8;
+/// Of how many pages it is remembered what home was told.
+const REMEMBERED: usize = 4 * LOOKED_AT;
 /// How much of a list goes in one message.
 const MOST_SAID: usize = 1 << 20;
 /// The largest lot.
@@ -104,18 +110,103 @@ impl Keeper {
         }
     }
 
-    /// The pages written since this was last asked. Each is protected before it
-    /// is named here: a write after that is told of the next time.
+    /// The pages that may have been written since the last lot.
+    ///
+    /// To be told of the next write to a page costs a protect now and a fault
+    /// then, and what the machine's kernel writes it writes again and again. So
+    /// while there are few they are left as they are, and each is looked at for
+    /// every lot whether it is as home was told ([`Told`]). Only once there are
+    /// many are all protected, and it begins anew. That is done before they are
+    /// named here, so that a write after it is told of the next time.
     fn written(&self) -> anyhow::Result<Vec<u64>> {
         const PAGE: u64 = wire::PAGE as u64;
-        let runs = self
+        let failed = |error| anyhow::anyhow!("{error:?}");
+        let few = self
             .control
-            .written(&self.region, self.size)?
-            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+            .looks_written(&self.region, LOOKED_AT)?
+            .map_err(failed)?;
+        let many: u64 = few.runs.iter().map(|run| run.size.0 / PAGE).sum();
+        let runs = match few.next.is_none() && many <= LOOKED_AT as u64 {
+            true => few.runs,
+            false => self
+                .control
+                .written(&self.region, self.size)?
+                .map_err(failed)?,
+        };
         Ok(runs
             .iter()
             .flat_map(|run| run.from.0 / PAGE..(run.from.0 + run.size.0) / PAGE)
             .collect())
+    }
+}
+
+/// On the far side: what home was told that some pages hold, or told this half,
+/// those that were here alone ever since.
+#[derive(Default)]
+pub struct Told {
+    pages: HashMap<u64, Box<[u64; twins::ENTRIES]>>,
+    /// Those that came since the last lot. A fault may wait for such a page
+    /// still, and it is lent to nobody before that has used it: so it is not to
+    /// be touched here before.
+    came: std::collections::HashSet<u64>,
+}
+
+impl Told {
+    /// The page goes to another half: what it holds is not this one's to know.
+    pub fn leaves(&mut self, page: u64) {
+        self.pages.remove(&page);
+        self.came.remove(&page);
+    }
+
+    /// The page has come with these bytes, to be written here.
+    pub fn comes(&mut self, page: u64, holds: &PageBuffer) {
+        self.came.insert(page);
+        let words = holds
+            .0
+            .as_chunks()
+            .0
+            .iter()
+            .map(|word| u64::from_ne_bytes(*word));
+        let told = self.of(page);
+        told.iter_mut()
+            .zip(words)
+            .for_each(|(told, word)| *told = word);
+    }
+
+    /// Whether these bytes of the page are what home was told.
+    pub fn has(&self, page: u64, holds: &PageBuffer) -> bool {
+        let words = holds
+            .0
+            .as_chunks()
+            .0
+            .iter()
+            .map(|word| u64::from_ne_bytes(*word));
+        let told = self.pages.get(&page);
+        told.is_some_and(|told| told.iter().copied().eq(words))
+    }
+
+    /// Whether the page holds what home was told.
+    fn is_so(&self, page: u64, holds: &[AtomicU64; twins::ENTRIES]) -> bool {
+        let told = self.pages.get(&page);
+        told.is_some_and(|told| twins::is_same(holds, told))
+    }
+
+    fn of(&mut self, page: u64) -> &mut [u64; twins::ENTRIES] {
+        if self.pages.len() >= REMEMBERED && !self.pages.contains_key(&page) {
+            self.pages.clear();
+        }
+        self.pages
+            .entry(page)
+            .or_insert_with(|| Box::new([0; twins::ENTRIES]))
+    }
+
+    /// Home is told now.
+    fn now(&mut self, page: u64, holds: &[AtomicU64; twins::ENTRIES]) -> &[u64; twins::ENTRIES] {
+        let told = self.of(page);
+        for (told, holds) in told.iter_mut().zip(holds) {
+            *told = holds.load(Ordering::Relaxed);
+        }
+        told
     }
 }
 
@@ -132,6 +223,12 @@ pub(super) struct Accounts {
 pub(super) struct Own {
     /// It has left, and home has not been told what it is at.
     pub leaves: Option<Box<saved::Processor>>,
+}
+
+fn tock(at: &AtomicU64, since: &mut Instant) {
+    let now = Instant::now();
+    at.fetch_add((now - *since).as_nanos() as u64 / 100, Ordering::Relaxed);
+    *since = now;
 }
 
 impl Half {
@@ -156,7 +253,13 @@ impl Half {
 
     fn makes_lot(&self, talk: &mut Talk) -> Option<Held<'_>> {
         let keeper = self.keeper.get()?;
-        if !talk.ways[HOME].shows || !talk.ways[HOME].is_there() {
+        if !talk.ways[HOME].is_there() {
+            return None;
+        }
+        if talk.ways[HOME].may_show() {
+            talk.settle(HOME);
+        }
+        if !talk.ways[HOME].shows {
             return None;
         }
         let began = Instant::now();
@@ -256,9 +359,11 @@ impl Half {
     /// of them is in the machine: none when one does not come out.
     fn are_at(&self, keeper: &Keeper) -> anyhow::Result<Option<Vec<proto::HalvesLeft>>> {
         let since = Instant::now();
+        let mut tick = since;
         if !self.are_out(since) {
             return Ok(None);
         }
+        tock(&self.counts.t[0], &mut tick);
         let mut all = Vec::new();
         for (id, seat) in self.seats.iter().enumerate() {
             let Some(seat) = seat else { continue };
@@ -291,6 +396,7 @@ impl Half {
                 leaves: own.leaves.is_some(),
             });
         }
+        tock(&self.counts.t[1], &mut tick);
         Ok(Some(all))
     }
 
@@ -338,7 +444,9 @@ impl Half {
         left: &[proto::HalvesLeft],
         lot: &mut Vec<u8>,
     ) -> anyhow::Result<()> {
+        let mut tick = Instant::now();
         let mut written = keeper.written()?;
+        tock(&self.counts.t[2], &mut tick);
         // What a page holds that was a table until now was never told of.
         written.extend(talk.untold.drain());
         written.sort_unstable();
@@ -346,9 +454,21 @@ impl Half {
         let is_alone = |talk: &Talk, page: u64| -> anyhow::Result<bool> {
             Ok(talk.pages.has(page)? == Has::Write && !talk.twins.is_twin(page))
         };
+        let mut looked = PageBuffer([0; wire::PAGE]);
         let mut alone = Vec::with_capacity(written.len());
         for page in written.drain(..) {
-            if is_alone(talk, page)? {
+            if !is_alone(talk, page)? {
+                continue;
+            }
+            if talk.told.came.contains(&page) {
+                if self.memory.look(page, &mut looked)? & UNUSED != 0 {
+                    continue;
+                }
+                talk.told.came.remove(&page);
+            }
+            // Its bytes are home's already, but for one that was left out.
+            let holds = self.map.table(page).context("a page of no memory")?;
+            if !talk.told.is_so(page, holds) {
                 alone.push(page);
             }
         }
@@ -369,6 +489,7 @@ impl Half {
                 };
                 wire::put(lot, head, said);
             }
+            out.iter().for_each(|page| talk.told.leaves(*page));
             talk.unkept.extend(out);
         }
         for page in &alone {
@@ -383,19 +504,22 @@ impl Half {
                 alone.push(page);
             }
         }
-        let mut holds = PageBuffer([0; wire::PAGE]);
+        tock(&self.counts.t[3], &mut tick);
         for page in &alone {
-            self.memory.look(*page, &mut holds)?;
+            let holds = self.map.table(*page).context("a page of no memory")?;
+            let holds = talk.told.now(*page, holds);
             let head = Head {
                 at: *page,
                 ..Head::new(Kind::Kept)
             };
-            let body: &[u8] = match holds.0.iter().all(|byte| *byte == 0) {
+            let body: &[u8] = match holds.iter().all(|word| *word == 0) {
                 true => &[],
-                false => &holds.0,
+                // SAFETY: the words are whole bytes of a page, and live through the call.
+                false => unsafe { std::slice::from_raw_parts(holds.as_ptr().cast(), wire::PAGE) },
             };
             wire::put(lot, head, body);
         }
+        tock(&self.counts.t[4], &mut tick);
         self.counts
             .kept
             .fetch_add(alone.len() as u64, Ordering::Relaxed);

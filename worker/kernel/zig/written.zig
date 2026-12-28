@@ -119,9 +119,10 @@ const Streak = struct {
 
 /// Tells the runs of pages written since last asked, from `from` on, and
 /// write-protects and cleans them in place, every page before the runs that
-/// hold it are copied to the caller. With neither the module's lock nor a bucket
+/// hold it are copied to the caller. With `look` they are only told: the marks
+/// and the mappings stay, and the next call tells the same pages. With neither the module's lock nor a bucket
 /// lock held, and the region pinned so that it stays.
-pub fn list(region: *Region, from: u64, to: u64, capacity: u64, count: *u64, next: *u64) c_int {
+pub fn list(region: *Region, from: u64, to: u64, capacity: u64, look: bool, count: *u64, next: *u64) c_int {
     const runs = kernel.heap.make(Runs) orelse return -E.NOMEM;
     defer kernel.heap.free(runs);
     runs.* = .{ .to = to, .capacity = capacity };
@@ -134,13 +135,13 @@ pub fn list(region: *Region, from: u64, to: u64, capacity: u64, count: *u64, nex
         if (@atomicLoad(u64, &region.written[word], .monotonic) == 0) continue;
         const bucket = Region.bucketOfWord(word);
         kernel.lock.holdBucket(region.table, bucket);
-        const bits = @atomicRmw(u64, &region.written[word], .Xchg, 0, .monotonic);
+        const bits = if (look) @atomicLoad(u64, &region.written[word], .monotonic) else @atomicRmw(u64, &region.written[word], .Xchg, 0, .monotonic);
         var left = bits;
         while (left != 0) {
             const low: u6 = @intCast(@ctz(left));
             const length: u7 = @intCast(@min(@ctz(~(left >> low)), 64 - @as(u7, low)));
             if (!runs.add(word * 64 + low, length)) {
-                _ = @atomicRmw(u64, &region.written[word], .Or, left, .monotonic);
+                if (!look) _ = @atomicRmw(u64, &region.written[word], .Or, left, .monotonic);
                 full = true;
                 next.* = word * 64;
                 break;
@@ -149,7 +150,7 @@ pub fn list(region: *Region, from: u64, to: u64, capacity: u64, count: *u64, nex
         }
         kernel.lock.releaseBucket(region.table, bucket);
         const taken = bits & ~left;
-        if (taken != 0) streak.include(region, word, taken);
+        if (taken != 0 and !look) streak.include(region, word, taken);
         if (runs.nearlyFull()) {
             streak.close(region);
             runs.flush();

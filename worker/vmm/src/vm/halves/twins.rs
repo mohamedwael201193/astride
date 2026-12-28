@@ -133,7 +133,7 @@ impl Map {
     }
 
     /// The entries of the table in `page`, as the machine's processors see them.
-    fn table(&self, page: u64) -> Option<&[AtomicU64; ENTRIES]> {
+    pub fn table(&self, page: u64) -> Option<&[AtomicU64; ENTRIES]> {
         let offset = page << 12;
         let stretch = self
             .0
@@ -292,7 +292,7 @@ pub struct Twins {
 
 /// Whether the table is as it was agreed. The machine's processors write it
 /// meanwhile: what they do while this looks is found at the next look.
-fn is_same(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool {
+pub fn is_same(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
         // SAFETY: the processor has AVX2.

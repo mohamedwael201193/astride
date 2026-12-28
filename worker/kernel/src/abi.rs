@@ -111,7 +111,7 @@ pub struct Written {
     pub from: u64,
     pub next: u64,
     pub failure: u32,
-    pub reserved: u32,
+    pub look: u32,
 }
 
 #[repr(C)]
