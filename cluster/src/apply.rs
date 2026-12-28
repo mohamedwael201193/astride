@@ -1351,6 +1351,9 @@ fn health(state: &mut State, change: proto::FoundHealth) -> Applied {
         proto::Found::Dead => proto::Health::Dead,
     };
     in_place(state, &change.node, |member| member.set_health(health));
+    if health == proto::Health::Dead {
+        lent::died(state, &change.node);
+    }
     Ok(Answer::of(member_at(state, &change.node)?))
 }
 

@@ -139,7 +139,7 @@ impl Need {
 
     /// The need of `machine` as the state has it: its shape, from the eighth
     /// rules what it needs of a worker, and the memory under it. The
-    /// processors another worker lends it, it does not need of its own.
+    /// processors other workers lend it, it does not need of its own.
     pub fn of_machine(state: &State, machine: &proto::Placed) -> Self {
         let whole = Self::of(machine.shape.as_ref());
         let lent = super::lent::cpus_of(&machine.lent);
@@ -757,7 +757,7 @@ pub fn short_of_whom(
 }
 
 /// Names as a list: "a", "a and b", "a, b and c".
-fn listed(names: &[&str]) -> String {
+pub(super) fn listed(names: &[&str]) -> String {
     match names.split_last() {
         None => String::new(),
         Some((last, [])) => (*last).to_owned(),

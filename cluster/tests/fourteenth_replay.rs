@@ -249,3 +249,59 @@ fn below_the_raise_a_build_of_the_thirteenth_leaves_what_this_one_leaves_and_hol
         }
     }
 }
+
+/// At the fourteenth the generator's machines are lent processors by several
+/// workers at once, and what each worker was given of them is the same in a
+/// state read back from its bytes as in the one that applied every change.
+#[test]
+fn at_the_fourteenth_several_workers_lend_and_a_state_read_back_gives_them_the_same() {
+    use virtax_cluster::apply::memory_given;
+    use virtax_cluster::state::{MachineLentBy, Machines, Members, member_name};
+    for seed in SEEDS {
+        let mut state = adapter::hold_whole(&generator::start(14, seed));
+        let (mut done, mut refused, mut several) = (0, 0, 0);
+        for change in generator::generated(seed, STEPS, 14) {
+            let lending = match &change.change {
+                Some(Change::LendProcessors(lending)) => Some(lending.machine.clone()),
+                _ => None,
+            };
+            let outcome = adapter::apply(&mut state, change);
+            let Some(machine) = lending else {
+                continue;
+            };
+            match outcome {
+                virtax_cluster::apply::Outcome::Done(_) => done += 1,
+                virtax_cluster::apply::Outcome::Refused(_) => refused += 1,
+            }
+            let machine = state
+                .table::<Machines>()
+                .get(&machine)
+                .expect("the machine is there");
+            several += usize::from(machine.lent.len() > 1);
+            let again = virtax_cluster::state::State::decode(&state.encode())
+                .expect("the state reads back");
+            for member in state.table::<Members>().in_order() {
+                let Some(worker) = member_name(member) else {
+                    continue;
+                };
+                assert_eq!(
+                    memory_given(&again, worker),
+                    memory_given(&state, worker),
+                    "seed {seed}: {worker} is given another sum"
+                );
+                let lent_by = |state: &virtax_cluster::state::State| {
+                    let worker = String::from(worker);
+                    state.table::<Machines>().count::<MachineLentBy>(&worker)
+                };
+                assert_eq!(lent_by(&again), lent_by(&state), "seed {seed}: {worker}");
+            }
+        }
+        // Of what each of the log's three rounds asks, three times it is lent
+        // and three times refused, and each time two lend.
+        assert_eq!(
+            (done, refused, several),
+            (9, 9, 18),
+            "seed {seed}: what the log asks of lenders"
+        );
+    }
+}
