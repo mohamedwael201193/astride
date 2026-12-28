@@ -14,12 +14,24 @@
 //! the first come before those of the second. So whoever lends keeps its place
 //! in that order for as long as it lends, and what changes is changed at the
 //! end first: the processors of the others stay whose they are.
+//!
+//! A machine may have more memory than any worker has room for too. Then its
+//! memory is shared out ([`parts`]): each worker is the place of some of it, and
+//! holds that and a quarter more at most, which is what it is given. That is
+//! settled as the machine starts and stays so while it runs, as nowhere is room
+//! to bring it together: neither can anything be done to it for which it has to
+//! be whole ([`can_be_whole`]), nor does it go on without any of its workers.
 
-use super::place::{Need, Placing, holds_memory, listed, takes_machines};
+use self::parts::{Could, STEP, parts};
+use super::place::{
+    Need, Placing, holds_all, holds_memory, listed, room_left, takes_machines,
+};
 use super::{
     Answer, Applied, Refusal, change_machine, machine_at, malformed, model, proto, worker_at,
 };
 use crate::state::{MachineLentBy, Machines, MemberTakingMachines, Members, State, member_name};
+
+mod parts;
 
 /// How many of a machine's processors other workers run.
 pub fn cpus_of(lent: &[proto::Lent]) -> u32 {
@@ -35,6 +47,13 @@ fn no_room(why: String) -> Refusal {
     .into()
 }
 
+/// Whether `member` covers what a machine of `need` needs of a worker.
+fn covers(member: &proto::Member, need: &Need) -> bool {
+    need.needs.is_none_or(|needs| {
+        super::architecture::covers(&super::architecture::has_of(member), needs).is_empty()
+    })
+}
+
 /// The most processors `member` may lend a machine of `need`: as many as it
 /// has. None when it may lend it nothing: it takes no machines, does not cover
 /// what the machine needs of a worker, or has no room for all of the machine's
@@ -46,11 +65,12 @@ fn may_lend(
     need: &Need,
     now: Option<&proto::Lent>,
 ) -> Option<u32> {
-    let covers = need.needs.is_none_or(|needs| {
-        super::architecture::covers(&super::architecture::has_of(member), needs).is_empty()
-    });
-    let more = need.memory.saturating_sub(now.map_or(0, |lent| lent.room));
-    (takes_machines(member) && covers && holds_memory(state, member, more))
+    let room = match now {
+        Some(lent) if lent.memory > 0 => holds_all(state, member, need.memory, lent.room),
+        Some(lent) => holds_memory(state, member, need.memory.saturating_sub(lent.room)),
+        None => holds_memory(state, member, need.memory),
+    };
+    (takes_machines(member) && covers(member, need) && room)
         .then(|| member.cpus.unwrap_or(u32::MAX))
 }
 
@@ -151,14 +171,30 @@ fn recorded(shares: Vec<Share>, need: &Need, asked: bool) -> Vec<proto::Lent> {
         .collect()
 }
 
-/// Where a machine goes that has more processors than any one worker with room
-/// for it: on `asked`, or on the one with the most, with the rest lent by as
-/// few others as have them. None when all of them together have not enough, or
-/// when it is not processors it is short of.
-pub fn across(state: &State, asked: &str, need: &Need) -> Option<(String, Vec<proto::Lent>)> {
+/// Where a machine goes that is more than one worker takes: the worker it is
+/// on, the most of its memory that one holds when that is not all, and what the
+/// others run and hold of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Across {
+    pub on: String,
+    pub kept: Option<u64>,
+    pub lent: Vec<proto::Lent>,
+}
+
+/// Where a machine goes that no worker has enough processors or room for: on
+/// `asked`, or on the one that is best for it, with the rest on as few others as
+/// have it. None when all of them together have not enough, or when it is
+/// neither that it is short of.
+pub fn across(state: &State, asked: &str, need: &Need) -> Option<Across> {
     if !crate::rules::fourteenth(state) {
         return None;
     }
+    lent_the_rest(state, asked, need).or_else(|| spread(state, asked, need))
+}
+
+/// [`across`] for a machine whose memory each of its workers has room for all
+/// of: on the worker with the most processors, and lent the rest.
+fn lent_the_rest(state: &State, asked: &str, need: &Need) -> Option<Across> {
     by_processors(state)
         .into_iter()
         .filter_map(|member| Some((member_name(member)?, member)))
@@ -178,8 +214,111 @@ pub fn across(state: &State, asked: &str, need: &Need) -> Option<(String, Vec<pr
             )
             .ok()?;
             let shares = lenders(state, home, need, rest, &[]);
-            (shared(&shares) == rest).then(|| (String::from(home), recorded(shares, need, false)))
+            (shared(&shares) == rest).then(|| Across {
+                on: String::from(home),
+                kept: None,
+                lent: recorded(shares, need, false),
+            })
         })
+}
+
+/// How many homes a machine whose memory is shared out is tried on, once it
+/// goes on them, for one that needs fewer lenders.
+const HOMES_TRIED: usize = 8;
+
+/// Whether these have the processors and the room a machine of `need` takes.
+fn enough<'a>(need: &Need, of: impl Iterator<Item = &'a Could> + Clone) -> bool {
+    let cpus: u64 = of.clone().map(|one| u64::from(one.cpus)).sum();
+    let memory = of.fold(0, |all: u64, one| all.saturating_add(one.place(need.memory)));
+    cpus >= u64::from(need.cpus) && memory >= need.memory
+}
+
+/// [`across`] for a machine whose memory not every one of its workers has room
+/// for all of: on as few as have it, with a share of its memory placed on each.
+/// Never one that starts over memory that is there already: all of that comes
+/// to the worker it starts on.
+fn spread(state: &State, asked: &str, need: &Need) -> Option<Across> {
+    if super::place::starts_over_memory(state, &need.under) {
+        return None;
+    }
+    let able: Vec<(&str, Could)> = by_processors(state)
+        .into_iter()
+        .filter(|member| covers(member, need))
+        .filter_map(|member| {
+            let could = Could {
+                cpus: member.cpus.unwrap_or(need.cpus),
+                memory: room_left(state, member),
+            };
+            // Less than that is the place of nothing.
+            (could.place(need.memory) >= 2 * STEP).then_some((member_name(member)?, could))
+        })
+        .collect();
+    let mut roomy = able.clone();
+    roomy.sort_by_key(|(_, could)| std::cmp::Reverse(could.memory));
+    // Each has a processor of it at least, so it goes on no more workers than
+    // it has processors, nor if the best of so many have not enough.
+    let most = usize::try_from(need.cpus).unwrap_or(usize::MAX);
+    let all = able.iter().take(most).map(|(_, could)| could.cpus);
+    let cpus = all.fold(0, u32::saturating_add);
+    let all = roomy.iter().take(most).map(|(_, could)| could.place(need.memory));
+    if cpus < need.cpus || all.fold(0, u64::saturating_add) < need.memory {
+        return None;
+    }
+    let homes = able
+        .iter()
+        .filter(|(name, _)| asked.is_empty() || *name == asked)
+        .filter(|(name, _)| {
+            let nothing = Need {
+                cpus: 1,
+                memory: 0,
+                ..need.clone()
+            };
+            super::place::check(state, name, &nothing).is_ok()
+        });
+    homes
+        .filter_map(|home| spread_from(home, [&able, &roomy], need))
+        .take(HOMES_TRIED)
+        .min_by_key(|across| across.lent.len())
+}
+
+/// [`spread`] with the machine on `home`: with the first of the others in one
+/// of these orders, as few as have enough.
+fn spread_from(
+    home: &(&str, Could),
+    orders: [&[(&str, Could)]; 2],
+    need: &Need,
+) -> Option<Across> {
+    let orders = orders.map(|order| {
+        let others = order.iter().filter(|(name, _)| *name != home.0);
+        std::iter::once(home)
+            .chain(others)
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    let most = usize::try_from(need.cpus).unwrap_or(usize::MAX);
+    (2..=orders[0].len().min(most)).find_map(|few| {
+        orders.iter().find_map(|order| {
+            let on = &order[..few];
+            if !enough(need, on.iter().map(|(_, could)| could)) {
+                return None;
+            }
+            let could: Vec<Could> = on.iter().map(|(_, could)| *could).collect();
+            let parts = parts(need.cpus, need.memory, &could)?;
+            let (own, others) = parts.split_first()?;
+            let lent = on[1..].iter().zip(others).map(|((by, _), part)| proto::Lent {
+                by: String::from(*by),
+                cpus: part.cpus,
+                asked: false,
+                memory: part.memory,
+                room: part.room,
+            });
+            Some(Across {
+                on: String::from(home.0),
+                kept: (own.room < need.memory).then_some(own.room),
+                lent: lent.collect(),
+            })
+        })
+    })
 }
 
 /// The need of all of `machine`, whoever runs its processors.
@@ -190,14 +329,14 @@ fn need_of_all(state: &State, machine: &proto::Placed) -> Need {
     }
 }
 
-/// What `machine` is to be lent where it is now: what was asked for, no less
-/// than it has more than its worker, and always less than all it has. Of what
-/// was asked for, it is lent what the others can still lend; what it cannot do
-/// without, all or the answer is why.
-fn wished(state: &State, machine: &proto::Placed) -> Result<Vec<proto::Lent>, Refusal> {
-    let Some(home) = machine.on.as_deref() else {
-        return Ok(machine.lent.clone());
-    };
+/// What `machine` is lent on `home`, and how many processors it has more than
+/// that one: what was asked for, no less than it has more, and always less than
+/// all it has; or of all this what the others can still lend.
+fn lendable(
+    state: &State,
+    machine: &proto::Placed,
+    home: &str,
+) -> Result<(Vec<proto::Lent>, u32), Refusal> {
     let need = need_of_all(state, machine);
     let over = worker_at(state, home)?
         .cpus
@@ -209,20 +348,74 @@ fn wished(state: &State, machine: &proto::Placed) -> Result<Vec<proto::Lent>, Re
     }
     .max(over);
     if cpus == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), over));
     }
     let shares = lenders(state, home, &need, cpus, &machine.lent);
-    if shared(&shares) < over {
+    Ok((recorded(shares, &need, asked), over))
+}
+
+/// What `machine` is to be lent where it is now: what was asked for as far as
+/// the others can lend it, and what it cannot do without, all or the answer is
+/// why. One whose worker holds only a part of it keeps the lenders it has.
+fn wished(state: &State, machine: &proto::Placed) -> Result<Vec<proto::Lent>, Refusal> {
+    let Some(home) = machine.on.as_deref() else {
+        return Ok(machine.lent.clone());
+    };
+    if machine.kept.is_some() {
+        let stay = |lent: &proto::Lent| worker_at(state, &lent.by).is_ok_and(takes_machines);
+        return match machine.lent.iter().all(stay) {
+            true => Ok(machine.lent.clone()),
+            false => Err(no_room(in_parts(machine, home))),
+        };
+    }
+    let (lent, over) = lendable(state, machine, home)?;
+    if cpus_of(&lent) < over {
         return Err(no_room(format!(
             "the machine has {over} processors more than {home}, and the other workers cannot lend it as many"
         )));
     }
-    Ok(recorded(shares, &need, asked))
+    Ok(lent)
+}
+
+/// Why nothing can be done to `machine` on `home` for which it has to be whole.
+fn in_parts(machine: &proto::Placed, home: &str) -> String {
+    let names: Vec<&str> = machine.lent.iter().map(|lent| lent.by.as_str()).collect();
+    format!(
+        "some of the machine's memory has its place on {}, and {home} has no room for all of it: until it stops, nothing can be done to it for which it has to be on one worker",
+        listed(&names)
+    )
+}
+
+/// Whether what is asked of `machine` next can be done to it, for which all of
+/// it has to be on its own worker: to move it, to pause, hibernate or capture
+/// it, or to change its size or its devices. A machine whose memory that worker
+/// has room for is brought together for it and lent its processors again after.
+/// Of another only a part is there, and it is refused before anything is done.
+pub fn can_be_whole(state: &State, id: &str) -> Result<(), Refusal> {
+    let machine = machine_at(state, id)?;
+    let (Some(kept), Some(home)) = (machine.kept, machine.on.as_deref()) else {
+        return Ok(());
+    };
+    let memory = machine.shape.as_ref().map_or(0, |shape| shape.memory);
+    match holds_all(state, worker_at(state, home)?, memory, kept) {
+        true => Ok(()),
+        false => Err(no_room(in_parts(machine, home))),
+    }
+}
+
+/// The worker `machine` is on holds all of its memory from now on, as
+/// [`can_be_whole`] found that it has room for.
+pub fn made_whole(state: &mut State, id: &str) -> Result<(), Refusal> {
+    if machine_at(state, id)?.kept.is_some() {
+        change_machine(state, id, |machine| machine.kept = None)?;
+    }
+    Ok(())
 }
 
 /// Where a machine starts, as [`super::place::to_start`] has it. One that no
-/// worker has enough processors for starts on several, and is settled as it is
-/// placed.
+/// worker has enough processors or room for starts on several, and with where
+/// goes what each has of it. It is judged whole, whoever ran its processors the
+/// last time: they lend it none until it is there.
 pub fn to_start(
     state: &State,
     asked: &str,
@@ -230,26 +423,59 @@ pub fn to_start(
     disks: &[String],
     point: Option<&str>,
     id: &str,
-) -> Result<Placing, Refusal> {
-    let refusal = match super::place::to_start(state, asked, need, disks, point) {
-        Ok(placing) => return Ok(placing),
-        Err(refusal) if !crate::rules::fourteenth(state) => return Err(refusal),
-        Err(refusal) => refusal,
+) -> Result<(Placing, Option<Across>), Refusal> {
+    if !crate::rules::fourteenth(state) {
+        let placing = super::place::to_start(state, asked, need, disks, point)?;
+        return Ok((placing, None));
+    }
+    let need = Need {
+        cpus: need_of_all(state, machine_at(state, id)?).cpus,
+        ..need.clone()
     };
-    let whole = machine_at(state, id)?
-        .shape
-        .as_ref()
-        .map_or(0, |shape| shape.cpus);
-    match across(
-        state,
-        asked,
-        &Need {
-            cpus: whole,
-            ..need.clone()
-        },
-    ) {
-        Some((on, _)) => Ok(Placing::On(on)),
-        None => Err(refusal),
+    let placing = super::place::to_start(state, asked, &need, disks, point);
+    let on = match &placing {
+        Ok(Placing::On(_)) => None,
+        Err(_) => Some(String::from(asked)),
+        // Its disks are held somewhere: there it starts at once or, as any
+        // other, once they are let go.
+        Ok(Placing::Waits(_)) => {
+            super::place::where_held(state, disks.iter().map(String::as_str))
+                .map(|(_, holder)| holder)
+                .filter(|holder| asked.is_empty() || asked == holder)
+        }
+    };
+    match on.and_then(|on| across(state, &on, &need)) {
+        Some(across) => Ok((Placing::On(across.on.clone()), Some(across))),
+        None => placing.map(|placing| (placing, None)),
+    }
+}
+
+/// Settles what others run and hold of a machine that was just placed to start,
+/// `across` several workers when no one takes it. What they did the last time it
+/// ran is over. Only what someone asked for is lent again, while its worker
+/// holds all of its memory.
+pub fn settle_start(state: &mut State, id: &str, across: Option<Across>) {
+    if !crate::rules::fourteenth(state) {
+        return;
+    }
+    let Ok(machine) = machine_at(state, id) else {
+        return;
+    };
+    let across = across.unwrap_or_default();
+    let in_parts = across.lent.iter().any(|lent| lent.memory > 0);
+    let asked = machine.lent.iter().any(|lent| lent.asked) && !in_parts;
+    let lent = match asked {
+        true => machine.lent.clone(),
+        false => across.lent.clone(),
+    };
+    if machine.kept != across.kept || machine.lent != lent {
+        let _ = change_machine(state, id, |machine| {
+            machine.kept = across.kept;
+            machine.lent = lent;
+        });
+    }
+    if asked && settle(state, id).is_err() {
+        let _ = change_machine(state, id, |machine| machine.lent = across.lent);
     }
 }
 
@@ -266,6 +492,22 @@ pub fn settle(state: &mut State, id: &str) -> Result<(), Refusal> {
         change_machine(state, id, |machine| machine.lent = lent)?;
     }
     Ok(())
+}
+
+/// [`settle`] for a machine that has moved. It is where it went, whatever the
+/// others can lend it there, so it is lent as much as they can: the rest of its
+/// processors take turns.
+pub fn settle_moved(state: &mut State, id: &str) {
+    if settle(state, id).is_ok() {
+        return;
+    }
+    let Ok(machine) = machine_at(state, id) else {
+        return;
+    };
+    let home = machine.on.as_deref().unwrap_or_default();
+    if let Ok((lent, _)) = lendable(state, machine, home) {
+        let _ = change_machine(state, id, |machine| machine.lent = lent);
+    }
 }
 
 /// The machines that `node` lends processors.
@@ -286,10 +528,16 @@ pub const LENDER_STAYS: &str = "its processors stay lent while their worker drai
 /// the worker drains no further until it can.
 pub fn drains(state: &mut State, node: &str) {
     for id in lent_by(state, node) {
+        // One that can be brought together by now may have another lender.
+        let kept = machine_at(state, &id).ok().and_then(|machine| machine.kept);
+        if can_be_whole(state, &id).is_ok() {
+            let _ = made_whole(state, &id);
+        }
         if let Err(refusal) = settle(state, &id) {
             let why: Option<model::NoRoom> = refusal.decode().ok();
             let why = why.and_then(|why| why.why).unwrap_or(refusal.reason);
             let _ = change_machine(state, &id, |machine| {
+                machine.kept = kept;
                 machine.waiting = Some(format!("{LENDER_STAYS}{why}"));
             });
         }
@@ -356,9 +604,10 @@ fn of_those_named(
 /// machine this many of its processors from now on, whatever it was lent
 /// before; none gives them back.
 pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
+    can_be_whole(state, &change.machine)?;
     let machine = machine_at(state, &change.machine)?;
     let need = need_of_all(state, machine);
-    let before = machine.lent.clone();
+    let (before, kept) = (machine.lent.clone(), machine.kept);
     let shares = match (change.cpus, change.by.is_empty()) {
         (0, _) => Vec::new(),
         (cpus, _) if cpus >= need.cpus => {
@@ -384,9 +633,15 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
         )));
     }
     let lent = recorded(shares, &need, true);
-    change_machine(state, &change.machine, |machine| machine.lent = lent)?;
+    change_machine(state, &change.machine, |machine| {
+        machine.kept = None;
+        machine.lent = lent;
+    })?;
     if let Err(refusal) = settle(state, &change.machine) {
-        change_machine(state, &change.machine, |machine| machine.lent = before)?;
+        change_machine(state, &change.machine, |machine| {
+            machine.kept = kept;
+            machine.lent = before;
+        })?;
         return Err(refusal);
     }
     Ok(Answer::of(machine_at(state, &change.machine)?))

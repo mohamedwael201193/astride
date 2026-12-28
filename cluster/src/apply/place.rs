@@ -243,7 +243,7 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
         .on::<crate::state::MachineLentBy>(&named)
         .filter(|machine| {
             matches!(machine.wanted(), Phase::Running | Phase::Paused)
-                && machine.on.as_deref() != Some(worker)
+                && machine.on.as_deref().is_some_and(|on| on != worker)
                 && machine.moving.as_deref() != Some(worker)
         })
         .flat_map(|machine| &machine.lent)
@@ -491,6 +491,51 @@ fn takes(
 pub fn holds_memory(state: &State, member: &proto::Member, more: u64) -> bool {
     member_name(member)
         .is_some_and(|name| memory_for(state, name, member, more, &Under::Nothing, None))
+}
+
+/// The most memory of a machine, with nothing under it, that `member` has room
+/// for: what [`holds_memory`] takes and not a byte more.
+pub fn room_left(state: &State, member: &proto::Member) -> u64 {
+    let (Some(worker), Some(total)) = (member_name(member), member.memory_total) else {
+        return u64::MAX;
+    };
+    let free = total.saturating_sub(member.memory_in_use.unwrap_or(0));
+    let Some(times) = ratio(member) else {
+        return free;
+    };
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "bytes of memory are far below 2^53, and the most is never negative"
+    )]
+    let may_give = (total as f64 * times) as u64;
+    let given = reckoned(state, worker, member, 0, &Under::Nothing, None).given;
+    free.min(may_give.saturating_sub(given))
+}
+
+/// Whether `member` has room for all `memory` of a machine that is given only
+/// `counted` of it there and is there already. Of what is in use there nobody
+/// says how much is that machine's: so either all of it fits in what is free, or
+/// what is missing does, and with all that the worker gave to others it is no
+/// more than the worker has.
+pub fn holds_all(state: &State, member: &proto::Member, memory: u64, counted: u64) -> bool {
+    let missing = memory.saturating_sub(counted);
+    if !holds_memory(state, member, missing) {
+        return false;
+    }
+    let (Some(worker), Some(total)) = (member_name(member), member.memory_total) else {
+        return true;
+    };
+    let free = total.saturating_sub(member.memory_in_use.unwrap_or(0));
+    let given = reckoned(state, worker, member, missing, &Under::Nothing, None);
+    free >= memory || given.given.saturating_add(given.more_given) <= total
+}
+
+/// Whether a machine starts over memory that is there already, of a point or
+/// of its own.
+pub fn starts_over_memory(state: &State, under: &Under) -> bool {
+    !under_of(state, under).is_empty()
 }
 
 fn memory_for(

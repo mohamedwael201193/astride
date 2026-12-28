@@ -29,8 +29,8 @@ impl Kind for Machines {
 
 /// The workers a machine is given memory on and how much: the one it is on,
 /// all of its memory or as much as that one keeps of it, and those that lend it
-/// processors, the most that each holds of it, while it is wanted running or
-/// paused; and the one it moves to, all of it.
+/// processors there, the most that each holds of it, while it is wanted running
+/// or paused; and the one it moves to, all of it.
 pub(crate) fn given(machine: &proto::Placed) -> impl Iterator<Item = (String, u64)> {
     let memory = machine.shape.as_ref().map_or(0, |shape| shape.memory);
     let kept = machine.kept.unwrap_or(memory);
@@ -43,7 +43,9 @@ pub(crate) fn given(machine: &proto::Placed) -> impl Iterator<Item = (String, u6
     let lends: Vec<(String, u64)> = machine
         .lent
         .iter()
-        .filter(|lent| up && on.as_ref() != Some(&lent.by) && moving.as_ref() != Some(&lent.by))
+        .filter(|lent| {
+            on.as_ref().is_some_and(|on| *on != lent.by) && moving.as_ref() != Some(&lent.by)
+        })
         .map(|lent| (lent.by.clone(), lent.room))
         .collect();
     on.map(|on| (on, kept))
@@ -87,8 +89,13 @@ crate::index!(
     pub MachineMoving on Machines: String = |machine: &proto::Placed| machine.moving.clone()
 );
 crate::index!(
-    /// The machines by each worker that lends them processors.
-    pub MachineLentBy on Machines: String = |machine: &proto::Placed| machine.lent.iter().map(|lent| lent.by.clone())
+    /// The machines that are on a worker, by each of the others that lends them
+    /// processors there. One that is on none is lent nothing: its record says
+    /// who did last.
+    pub MachineLentBy on Machines: String = |machine: &proto::Placed| {
+        let lent = machine.lent.iter().filter(|_| machine.on.is_some());
+        lent.map(|lent| lent.by.clone())
+    }
 );
 crate::index!(
     /// The machines by the point they carry on from.
