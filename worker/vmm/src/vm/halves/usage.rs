@@ -176,7 +176,8 @@ impl Half {
     /// processors' next timers: none where its module does neither.
     fn counted(&self) -> (Vec<Counted>, u64) {
         let mut page = Box::new(PageBuffer([0; wire::PAGE]));
-        if self.memory.look(arch::COMEBACK >> 12, &mut page).is_err() {
+        let looked = self.map.page(arch::COMEBACK).map(|at| self.memory.look(at, &mut page));
+        if !matches!(looked, Some(Ok(_))) {
             return (Vec::new(), 0);
         }
         let word = |bytes: &[u8]| bytes.iter().rev().fold(0, |word, byte| word << 8 | u64::from(*byte));
@@ -192,7 +193,8 @@ impl Half {
             })
             .take(self.seats.len())
             .collect();
-        (counts, word(&page.0[TIMERS_AT..TIMERS_AT + 8]))
+        let frame = word(&page.0[TIMERS_AT..TIMERS_AT + 8]);
+        (counts, kept_in(&self.map, frame))
     }
 
     /// At home: what to move now, that at most `most` processors are away.
@@ -277,9 +279,29 @@ impl Half {
     }
 }
 
+/// The page of the memory behind the machine's page frame `frame`, 0 for none:
+/// past the hole below 4 GiB that every machine's memory has, the two differ.
+fn kept_in(map: &twins::Map, frame: u64) -> u64 {
+    match frame {
+        0 => 0,
+        frame => frame.checked_mul(wire::PAGE as u64).and_then(|at| map.page(at)).unwrap_or(0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_machine_keeps_above_its_hole_is_found_in_its_memory() {
+        let stretch = |at, size, offset| twins::Stretch { at, size, offset, here: 0 };
+        let map = twins::Map(vec![stretch(0, 3 << 30, 0), stretch(4 << 30, 1 << 30, 3 << 30)]);
+        assert_eq!(kept_in(&map, 77), 77);
+        assert_eq!(kept_in(&map, (4 << 18) + 77), (3 << 18) + 77);
+        assert_eq!(kept_in(&map, (3 << 18) + 77), 0, "nothing is in the hole");
+        assert_eq!(kept_in(&map, u64::MAX), 0);
+        assert_eq!(kept_in(&map, 0), 0, "it keeps none");
+    }
 
     #[test]
     fn a_thread_that_never_halts_and_does_not_run_waits_for_pages() {
