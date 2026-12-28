@@ -184,6 +184,7 @@ fn key() -> anyhow::Result<String> {
 fn run(flags: Flags) -> anyhow::Result<()> {
     let (machine, what) = match flags.order {
         What::Host { listen, again } => {
+            virtax_program::logs();
             let key = key()?;
             let listener = std::net::TcpListener::bind(&listen)?;
             loop {
