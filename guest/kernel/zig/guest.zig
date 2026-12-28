@@ -123,8 +123,9 @@ export fn virtax_guest_switched(page: *volatile Page, cpu: u32) callconv(.c) voi
     switches[cpu] +%= 1;
 }
 
-// Where the vmm finds when each processor's next timer is due: the frame of a
-// page of the module's, a word for each processor. 0 for none.
+// Where the vmm finds when each processor's next timer is due: the frame of
+// the first of the module's pages, one for each processor, whose first word
+// says it. 0 for none.
 const timers_at = 512;
 
 export fn virtax_guest_timers_at(page: *volatile Page, frame: u64) callconv(.c) void {

@@ -24,8 +24,8 @@ pub(super) struct Halves {
     parted: Vec<HalvesLender>,
     /// How many of them are lost since.
     lost: usize,
-    /// This vmm cannot bring its machine together.
-    stays_apart: bool,
+    /// This vmm refuses so many times to bring its machine together.
+    stays_apart: u32,
     /// Where this vmm reaches nobody.
     unreached: Option<&'static str>,
     most: Vec<u32>,
@@ -77,7 +77,8 @@ impl Halves {
                     self.most = most.each;
                 }
             }
-            Order::Gather(_) if self.stays_apart && !self.parted.is_empty() => {
+            Order::Gather(_) if self.stays_apart > 0 && !self.parted.is_empty() => {
+                self.stays_apart -= 1;
                 return Err(Status::failed_precondition("a half was lost"));
             }
             Order::Gather(_) if !self.parted.is_empty() => {
@@ -365,9 +366,17 @@ async fn a_machine_that_lost_a_lender_keeps_the_others_until_all_have_a_vmm_agai
     said_of(&bench, LOSES, &["gather", &part]).await;
     until_why_of(LOSES, None).await;
 
+    // Its vmm still sees to the loss as it is asked to bring it together, and
+    // is asked again at once.
+    halves_of(&bench, LOSES, |halves| halves.stays_apart = 3);
+    let asked = one.times_asked();
+    lost();
+    let part = format!("part w1:7/key{} 4, w3:7/key3 3", asked + 1);
+    said_of(&bench, LOSES, &["gather", &part]).await;
+
     // It cannot be brought together for a while: it goes on with those that are
     // there, and they are not asked for vmms at every look that wait in vain.
-    halves_of(&bench, LOSES, |halves| halves.stays_apart = true);
+    halves_of(&bench, LOSES, |halves| halves.stays_apart = u32::MAX);
     let asked = one.times_asked();
     lost();
     let apart = "it cannot be brought together on its own worker: the vmm refused to have its processors run on other workers: a half was lost";
@@ -376,8 +385,8 @@ async fn a_machine_that_lost_a_lender_keeps_the_others_until_all_have_a_vmm_agai
     assert_eq!(one.times_asked(), asked + 1);
     said_of(&bench, LOSES, &[]).await;
     assert_eq!(bench.phase(LOSES), Phase::Running);
-    halves_of(&bench, LOSES, |halves| halves.stays_apart = false);
-    let part = format!("part w1:7/key{} 4, w3:7/key4 3", asked + 2);
+    halves_of(&bench, LOSES, |halves| halves.stays_apart = 0);
+    let part = format!("part w1:7/key{} 4, w3:7/key5 3", asked + 2);
     said_of(&bench, LOSES, &["gather", &part]).await;
     until_why_of(LOSES, None).await;
 
