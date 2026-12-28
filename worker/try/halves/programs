@@ -1,6 +1,9 @@
 #!/bin/sh
 # programs NAME THREADS: does one fixed piece of work inside a machine and says
-# how many seconds it took. Each program is as Debian ships it.
+# how many seconds it took. Each program is as Debian ships it. A NAME alone is
+# one program with that many threads; NAME-jobs is a queue of 16 jobs of that
+# program with one thread each, that many at once, as a machine for builds,
+# tests or renderings runs them.
 #
 # The list was fixed on 28 December 2026 at 08:17 UTC, before any of them but
 # openssl had been measured on a machine in two halves, with what was expected
@@ -13,6 +16,11 @@ set -eu
 
 all="openssl:gains primesieve:gains john:gains povray:gains x265:gains 7zip:gains xz:gains zstd:gains openblas:gains
     stockfish:loses gcc:loses sysbench-threads:loses redis:loses"
+# These were put on the list on the same day at 09:15 UTC, once a first round of
+# those above had shown that most programs of many threads share too much to
+# gain, and before any of these had been run.
+all="$all primesieve-jobs:gains povray-jobs:gains x265-jobs:gains 7zip-jobs:gains xz-jobs:gains zstd-jobs:gains
+    openblas-jobs:gains stockfish-jobs:gains python-jobs:gains gcc-jobs:loses"
 
 if [ "${1:-}" = list ]; then
     for each in $all; do echo "$each"; done
@@ -73,10 +81,44 @@ CC
     done
 }
 
+# One job of a queue, number $2.
+job() {
+    case $1 in
+    primesieve) primesieve 3e10 --threads=1 --quiet ;;
+    povray) povray +I"$kept/scene.pov" +O/dev/null +FN +W800 +H450 +A0.1 +R3 +WT1 -D >/dev/null 2>&1 ;;
+    x265)
+        ffmpeg -loglevel error -threads 1 -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 60 -c:v libx265 \
+            -x265-params "pools=none:frame-threads=1:log-level=error" -f null - 2>/dev/null
+        ;;
+    7zip) 7z a -mmt1 -mx7 -si -so -txz none <"$kept/part$2" >/dev/null 2>&1 ;;
+    xz) xz -T1 -6 -c "$kept/part$2" >/dev/null ;;
+    zstd) zstd -q -T1 -17 -c "$kept/part$2" >/dev/null ;;
+    openblas) OPENBLAS_NUM_THREADS=1 python3 -c 'import numpy
+one = numpy.random.default_rng(1).random((4500, 4500)); print((one @ (one + 1)).trace())' >/dev/null ;;
+    stockfish) stockfish bench 64 1 17 >/dev/null 2>&1 ;;
+    # What a test suite does: objects made, sorted, joined and hashed.
+    python) python3 -c 'import hashlib, json
+for turn in range(60):
+    all = [{"id": at * turn % 7919, "name": str(at), "of": [at, at + 1]} for at in range(20000)]
+    all.sort(key=lambda one: (one["id"], one["name"]))
+    hashlib.sha256(json.dumps(all).encode()).hexdigest()' ;;
+    gcc) for more in 1 2 3; do g++ -std=c++20 -O2 -c "$kept/sources/$(($2 * 3 - more + 1)).cc" -o "$kept/sources/$2.o"; done ;;
+    esac
+}
+
+if [ "$what" = job ]; then
+    job "$2" "$3"
+    exit
+fi
 case $what in
 xz | zstd) text ;;
-povray) scene ;;
-gcc) sources ;;
+povray | povray-jobs) scene ;;
+gcc | gcc-jobs) sources ;;
+xz-jobs | zstd-jobs | 7zip-jobs)
+    text
+    [ -s "$kept/part16" ] || split -n 16 --numeric-suffixes=1 -a 2 "$kept/text" "$kept/part"
+    for at in 1 2 3 4 5 6 7 8 9; do [ -e "$kept/part$at" ] || ln "$kept/part0$at" "$kept/part$at"; done
+    ;;
 redis)
     redis-server --save "" --appendonly no --daemonize yes >/dev/null
     sleep 1
@@ -114,6 +156,7 @@ stockfish) stockfish bench 256 "$threads" 20 >/dev/null 2>&1 ;;
 gcc) seq 48 | xargs -P "$threads" -I @ g++ -std=c++20 -O2 -c "$kept/sources/@.cc" -o "$kept/sources/@.o" ;;
 sysbench-threads) sysbench threads --threads="$threads" --events=1000000 --time=0 --thread-yields=100 --thread-locks=4 run >/dev/null ;;
 redis) redis-benchmark -q -n 1000000 -c 50 --threads "$threads" -t set,get >/dev/null ;;
+*-jobs) seq 16 | xargs -P "$threads" -I @ sh "$0" job "${what%-jobs}" @ ;;
 *)
     echo "programs: no program $what" >&2
     exit 2
