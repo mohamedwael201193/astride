@@ -16,7 +16,7 @@ set -eu
 
 all="openssl:gains primesieve:gains john:gains povray:gains x265:gains 7zip:gains xz:gains zstd:gains openblas:gains
     stockfish:loses gcc:loses sysbench-threads:loses redis:loses"
-# These were put on the list on the same day at 09:15 UTC, once a first round of
+# These were put on the list on the same day at 09:11 UTC, once a first round of
 # those above had shown that most programs of many threads share too much to
 # gain, and before any of these had been run.
 all="$all primesieve-jobs:gains povray-jobs:gains x265-jobs:gains 7zip-jobs:gains xz-jobs:gains zstd-jobs:gains
