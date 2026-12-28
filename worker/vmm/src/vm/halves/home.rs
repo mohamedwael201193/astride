@@ -233,6 +233,7 @@ impl Half {
             map,
             time_offset: home.time_offset,
             rooms,
+            is_larger: home.nodes.len() > 1,
         };
         let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
@@ -339,7 +340,9 @@ impl Half {
             .values_mut()
             .for_each(|waits| waits.retain(|waits| *waits != way));
         talk.waits.retain(|_, waits| !waits.is_empty());
-        let last = !talk.ways.iter().any(Way::is_there);
+        talk.ways[way].is_seen_to = true;
+        // Another may be lost as well, and wait for its turn.
+        let last = talk.ways.iter().all(|way| way.is_seen_to);
         self.alone.store(last, Ordering::Release);
         drop(talk);
         tracing::warn!(

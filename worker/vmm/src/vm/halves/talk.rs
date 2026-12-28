@@ -62,6 +62,9 @@ pub struct Way {
     stream: Option<TcpStream>,
     /// Why nothing more reaches it, when that was found as it was spoken to.
     pub why: Option<String>,
+    /// At home: it is lost, and the machine goes on without. Until then what
+    /// was there alone may be missing, though its line is closed.
+    pub is_seen_to: bool,
 }
 
 pub struct Talk {
@@ -110,6 +113,7 @@ impl Way {
             behind: false,
             stream: Some(stream),
             why: None,
+            is_seen_to: false,
         }
     }
 
