@@ -6184,6 +6184,7 @@ dependencies = [
  "opentelemetry",
  "prost",
  "protox",
+ "ring",
  "sha2 0.11.1",
  "tempfile",
  "thiserror",

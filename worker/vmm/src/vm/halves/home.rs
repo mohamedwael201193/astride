@@ -2,6 +2,7 @@
 //! them, and how it is gathered on its own.
 
 use super::pages::Has;
+use super::sealed::Sealed;
 use super::*;
 
 /// How often it is looked whether the machine's kernel has started, and what it
@@ -28,47 +29,37 @@ pub struct Home<'a> {
     pub time_offset: u64,
 }
 
-/// A worker that lends processors: where its half waits, and what it is shown
-/// to let this one in.
+/// A worker that lends processors: where its half waits, and the key that both
+/// were given.
 pub struct Lender {
     pub with: String,
     pub key: String,
 }
 
-/// Has the half that waits at a lender make its part of the machine, of what
-/// `setup` says and with these assets.
-fn meets(
-    lender: &Lender,
-    setup: &[u8],
-    assets: &[u8],
-    time_offset: u64,
-) -> anyhow::Result<TcpStream> {
-    use std::io::Write;
-    let mut stream = TcpStream::connect(&lender.with)?;
+/// A connection to a lender, sealed with its key.
+fn reaches(lender: &Lender, what: &str) -> anyhow::Result<Sealed> {
+    let stream = TcpStream::connect(&lender.with)?;
     watch(&stream)?;
     stream.set_read_timeout(Some(PATIENCE))?;
-    wire::send(&mut stream, Head::new(Kind::Hello), lender.key.as_bytes())?;
-    wire::send(&mut stream, Head::new(Kind::Machine), setup)?;
-    stream.write_all(assets)?;
-    // The far half asks what time it is here until it knows it well.
-    loop {
-        let head = wire::receive(&mut stream)?;
-        match head.kind {
-            Kind::Time => wire::send(
-                &mut stream,
-                Head {
-                    at: arch::time_here().wrapping_add(time_offset),
-                    ..Head::new(Kind::Time)
-                },
-                &[],
-            )?,
-            Kind::Welcome => return Ok(stream),
-            Kind::End => {
-                let why = wire::body(&mut stream, &head)?;
-                anyhow::bail!("it refuses: {}", String::from_utf8_lossy(&why));
-            }
-            other => anyhow::bail!("{other:?} before a welcome"),
+    Sealed::greets(stream, lender.key.as_bytes(), what)
+}
+
+/// Has the half that waits at a lender make its part of the machine, of what
+/// `setup` says and with these assets.
+fn meets(lender: &Lender, setup: &[u8], assets: &[u8], time_offset: u64) -> anyhow::Result<Sealed> {
+    use std::io::Write;
+    let mut line = reaches(lender, far::PAGES)?;
+    wire::send(&mut line, Head::new(Kind::Machine), setup)?;
+    line.write_all(assets)?;
+    clock::says_time(reaches(lender, far::TIME)?, time_offset)?;
+    let head = wire::receive(&mut line)?;
+    match head.kind {
+        Kind::Welcome => Ok(line),
+        Kind::End => {
+            let why = wire::body(&mut line, &head)?;
+            anyhow::bail!("it refuses: {}", String::from_utf8_lossy(&why));
         }
+        other => anyhow::bail!("{other:?} before a welcome"),
     }
 }
 
@@ -144,10 +135,11 @@ impl Half {
             assets_at: home.assets.map_or(0, |(at, _)| at),
             assets_bytes: home.assets.map_or(0, |(_, bytes)| bytes.len() as u64),
         };
-        // All of them at once: each takes some hundred messages to and fro.
+        // All of them at once: each makes a machine for it, and finds out what
+        // time it is here.
         let setup = setup.encode_to_vec();
         let assets = home.assets.map_or(&[][..], |(_, bytes)| bytes);
-        let streams: Vec<TcpStream> = std::thread::scope(|threads| {
+        let lines: Vec<Sealed> = std::thread::scope(|threads| {
             let met: Vec<_> = lenders
                 .iter()
                 .map(|lender| {
@@ -164,17 +156,20 @@ impl Half {
                 })
                 .collect::<anyhow::Result<_>>()
         })?;
-        let ways = streams
-            .iter()
-            .map(TcpStream::try_clone)
-            .collect::<std::io::Result<_>>()?;
+        let (mut ways, mut heard) = (Vec::new(), Vec::new());
+        for line in lines {
+            let stream = line.stream().try_clone()?;
+            let (seals, hears) = line.parts();
+            ways.push(Way::new(stream, seals));
+            heard.push(hears);
+        }
         let begun = Begun {
             side: Side::Home,
             vm: home.vm,
             memory: home.memory.clone(),
             present: &home.present,
             ways,
-            twins: twins::Twins::new(map.clone(), tops, tables, streams.len()),
+            twins: twins::Twins::new(map.clone(), tops, tables, heard.len()),
             map,
             time_offset: home.time_offset,
         };
@@ -183,7 +178,7 @@ impl Half {
         home.memory
             .part(true)
             .context("this worker's host module cannot keep a memory in halves")?;
-        half.start(streams)?;
+        half.start(heard)?;
         half.runs("virtax-code", |half| {
             // The machine's kernel may be starting still.
             while !half.is_done() && !half.sends_code()? {

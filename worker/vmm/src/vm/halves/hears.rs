@@ -5,85 +5,31 @@
 use std::io::{self, Read};
 
 use super::memory::{Left, Room};
+use super::sealed::{AT_ONCE, Heard};
 use super::*;
 
-/// How much is read of the connection at once.
-const AT_ONCE: usize = 256 << 10;
-
-/// What was read of the connection and is not heard yet.
-struct Heard {
-    stream: TcpStream,
-    bytes: Box<[u8]>,
-    from: usize,
-    to: usize,
-}
-
-impl Heard {
-    fn new(stream: TcpStream) -> Self {
-        Self {
-            stream,
-            bytes: vec![0; AT_ONCE].into(),
-            from: 0,
-            to: 0,
-        }
-    }
-
-    fn buffer(&self) -> &[u8] {
-        &self.bytes[self.from..self.to]
-    }
-
-    /// Whether the next message is here whole, or as much of it as there can
-    /// be.
-    fn has_next(&self) -> io::Result<bool> {
-        let Some(head) = self.buffer().first_chunk() else {
-            return Ok(false);
-        };
-        let whole = wire::HEAD + Head::decode(head)?.bytes as usize;
-        Ok(self.buffer().len() >= whole || whole > self.bytes.len())
-    }
-
-    /// Reads what comes next, once something does.
-    fn fill(&mut self) -> io::Result<()> {
-        if self.bytes.len() - self.to < wire::HEAD + wire::PAGE {
-            self.bytes.copy_within(self.from..self.to, 0);
-            self.to -= self.from;
-            self.from = 0;
-        }
-        match self.stream.read(&mut self.bytes[self.to..])? {
-            0 => Err(io::ErrorKind::UnexpectedEof.into()),
-            more => {
-                self.to += more;
-                Ok(())
-            }
-        }
-    }
-}
-
-impl Read for Heard {
-    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        if self.from == self.to {
-            return self.stream.read(into);
-        }
-        let many = self.buffer().read(into)?;
-        self.from += many;
-        Ok(many)
-    }
+/// Whether the next message is here whole, or as much of it as there can be.
+fn has_next(from: &Heard) -> io::Result<bool> {
+    let Some(head) = from.buffer().first_chunk() else {
+        return Ok(false);
+    };
+    let whole = wire::HEAD + Head::decode(head)?.bytes as usize;
+    Ok(from.buffer().len() >= whole || whole > AT_ONCE)
 }
 
 impl Half {
     /// Hears the half at the other end of `way` until the machine is whole.
-    pub(super) fn hear(self: &Arc<Self>, way: usize, stream: TcpStream) -> anyhow::Result<()> {
+    pub(super) fn hear(self: &Arc<Self>, way: usize, mut from: Heard) -> anyhow::Result<()> {
         // A half that goes silent in the middle of a message is as gone as
         // one that does between two.
-        stream.set_read_timeout(Some(GONE_AFTER))?;
-        let quick = stream.try_clone()?;
-        let mut from = Heard::new(stream);
+        from.stream().set_read_timeout(Some(GONE_AFTER))?;
+        let quick = from.stream().try_clone()?;
         let mut room = Room::new();
         let mut left = Left::default();
         let mut step = None;
         let mut held = None;
         loop {
-            if !from.has_next()? {
+            if !has_next(&from)? {
                 // Nothing is held while the rest of a message is on its way.
                 if let Some(talk) = step.take() {
                     self.line.end(talk);
@@ -92,7 +38,7 @@ impl Half {
                 if from.buffer().is_empty() && !self.wait_to_hear(&quick, &mut left, &mut room)? {
                     return Ok(());
                 }
-                while !from.has_next()? {
+                while !has_next(&from)? {
                     from.fill()?;
                 }
             }
@@ -169,7 +115,6 @@ impl Half {
                 drop(talk);
                 self.hear_did(way, &said);
             }
-            Kind::Time => self.hear_of_time(way, head)?,
             Kind::Timers => self.timers.store(head.at, Ordering::Release),
             Kind::Interrupt => self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?,
             Kind::Io => self.hear_of_access(way, head, from)?,
@@ -261,10 +206,8 @@ mod tests {
     /// connection may cut them, are each heard whole and in their order.
     #[test]
     fn a_message_is_heard_once_all_of_it_is_here() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let mut says =
-            TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
-        let mut from = Heard::new(listener.accept().expect("accepted").0);
+        let (mut says, hears) = sealed::pair();
+        let (_, mut from) = hears.parts();
         let size = |at: u64| (at * 613 % 5000) as usize;
         let speaks = std::thread::spawn(move || {
             let mut all = Vec::new();
@@ -283,7 +226,7 @@ mod tests {
             }
         });
         for at in 0..400 {
-            while !from.has_next().expect("a head") {
+            while !has_next(&from).expect("a head") {
                 from.fill().expect("more");
             }
             let here = from.buffer().len();

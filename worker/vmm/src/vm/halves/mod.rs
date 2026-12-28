@@ -13,8 +13,8 @@
 //!   through in every order; [`star`]: the same for home and any number of far
 //!   halves; [`memory`]: both with real pages.
 //! - [`twins`]: the page tables, which both halves keep.
-//! - [`talk`], [`wire`]: what is said, and in which order; [`hears`]: how it is
-//!   heard; [`still`]: how a half's processors are held out of the machine
+//! - [`talk`], [`wire`]: what is said, and in which order; [`sealed`]: how it
+//!   goes over the line, for nobody else to read; [`hears`]: how it is heard; [`still`]: how a half's processors are held out of the machine
 //!   while many pages leave at once.
 //! - [`processors`]: how one goes over, and who gets its interrupts;
 //!   [`along`]: the pages it takes with it; [`follows`]: those that come after.
@@ -40,6 +40,7 @@ pub mod need;
 pub mod pages;
 mod processors;
 mod rounds;
+mod sealed;
 mod standin;
 pub mod star;
 mod still;
@@ -338,7 +339,7 @@ struct Begun<'a> {
     /// Which of the machine's processors there are, by their numbers.
     present: &'a [bool],
     /// The connection to each other half.
-    ways: Vec<TcpStream>,
+    ways: Vec<Way>,
     twins: twins::Twins,
     map: twins::Map,
     /// How far ahead of this host's count of time the machine's is.
@@ -365,7 +366,6 @@ impl Half {
         };
         let many = ways.len();
         let pages = pages::Pages::new(memory.size().0 >> 12, many, each);
-        let ways = ways.into_iter().map(Way::new).collect();
         Ok(Self {
             side,
             vm,
@@ -404,18 +404,18 @@ impl Half {
         })
     }
 
-    /// `streams`: each way's own, to hear by.
-    fn start(self: &Arc<Self>, streams: Vec<TcpStream>) -> std::io::Result<()> {
+    /// `heard`: what comes by each way.
+    fn start(self: &Arc<Self>, heard: Vec<sealed::Heard>) -> std::io::Result<()> {
         self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-follows", |half| half.follow())?;
-        for (way, stream) in streams.into_iter().enumerate() {
+        for (way, heard) in heard.into_iter().enumerate() {
             self.runs("virtax-writes", move |half| {
                 half.line.clone().write(way, || half.is_done());
                 Ok(())
             })?;
             self.runs("virtax-hears", move |half| {
-                if let Err(error) = half.hear(way, stream) {
+                if let Err(error) = half.hear(way, heard) {
                     half.loses(way, &error);
                 }
                 Ok(())

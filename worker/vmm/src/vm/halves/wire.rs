@@ -1,8 +1,7 @@
 //! What the two halves say to each other, on one TCP connection: in order,
 //! so that a page given up is never overtaken by an ask for it.
 
-use std::io::{self, IoSlice, Read, Write};
-use std::net::TcpStream;
+use std::io::{self, Read, Write};
 
 pub const HEAD: usize = 32;
 pub const PAGE: usize = 4096;
@@ -141,15 +140,10 @@ impl Head {
     }
 }
 
-pub fn send(to: &mut TcpStream, mut head: Head, body: &[u8]) -> io::Result<()> {
-    head.bytes = u32::try_from(body.len()).map_err(io::Error::other)?;
-    let encoded = head.encode();
-    let sent = to.write_vectored(&[IoSlice::new(&encoded), IoSlice::new(body)])?;
-    if sent < HEAD {
-        to.write_all(&encoded[sent..])?;
-        return to.write_all(body);
-    }
-    to.write_all(&body[sent - HEAD..])
+pub fn send(to: &mut impl Write, head: Head, body: &[u8]) -> io::Result<()> {
+    let mut said = Vec::with_capacity(HEAD + body.len());
+    put(&mut said, head, body);
+    to.write_all(&said)
 }
 
 /// Composes a message, to be sent with others.

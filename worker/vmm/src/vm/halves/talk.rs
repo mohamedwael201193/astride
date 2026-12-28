@@ -25,6 +25,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::pages::Pages;
+use super::sealed::Seals;
 use super::twins::{News, Twins};
 use super::wire::{self, Head, Kind};
 use crate::vm::bus::lock;
@@ -47,8 +48,11 @@ pub struct Way {
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
     tells: bool,
-    /// Composed and not yet taken by the connection.
+    /// Composed and not yet sealed.
     queue: Vec<u8>,
+    seals: Seals,
+    /// Sealed and not yet taken by the connection.
+    sealed: Vec<u8>,
     /// The writer has what was before, and takes what is in the queue next.
     behind: bool,
     stream: Option<TcpStream>,
@@ -84,7 +88,7 @@ pub struct Talk {
 }
 
 impl Way {
-    pub fn new(stream: TcpStream) -> Self {
+    pub fn new(stream: TcpStream, seals: Seals) -> Self {
         Self {
             olds: super::pages::Olds::default(),
             heard_olds: 0,
@@ -93,6 +97,8 @@ impl Way {
             said: Vec::new(),
             tells: false,
             queue: Vec::new(),
+            seals,
+            sealed: Vec::new(),
             behind: false,
             stream: Some(stream),
             why: None,
@@ -145,20 +151,27 @@ impl Way {
     }
 
     /// What was composed goes out, or is left to the writer. Whether it was.
+    /// It is sealed once, in the order in which it goes.
     fn flush(&mut self) -> bool {
         let Some(stream) = &self.stream else {
             self.queue.clear();
             return false;
         };
-        if self.queue.is_empty() || self.behind {
-            if self.queue.len() > MOST {
+        let sealed = self.seals.seal(&self.queue, &mut self.sealed);
+        self.queue.clear();
+        if let Err(error) = sealed {
+            self.is_lost(&error.to_string());
+            return false;
+        }
+        if self.sealed.is_empty() || self.behind {
+            if self.sealed.len() > MOST {
                 self.is_lost("it asks and does not read");
             }
             return false;
         }
         let mut sent = 0;
-        while sent < self.queue.len() {
-            match at_once(stream, &self.queue[sent..]) {
+        while sent < self.sealed.len() {
+            match at_once(stream, &self.sealed[sent..]) {
                 Ok(more) => sent += more,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -168,11 +181,11 @@ impl Way {
                 }
             }
         }
-        if sent == self.queue.len() {
-            self.queue.clear();
+        if sent == self.sealed.len() {
+            self.sealed.clear();
             return false;
         }
-        self.queue.drain(..sent);
+        self.sealed.drain(..sent);
         self.behind = true;
         true
     }
@@ -187,7 +200,7 @@ impl Way {
         // SAFETY: the order writes one int, which lives through the call.
         let asked = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &raw mut waits) };
         !self.behind
-            && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.queue.len() <= most)
+            && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.sealed.len() <= most)
     }
 
     /// Whether what is said is said to somebody.
@@ -208,6 +221,7 @@ impl Way {
         }
         self.said.clear();
         self.queue.clear();
+        self.sealed.clear();
         self.behind = false;
     }
 
@@ -330,7 +344,7 @@ impl Line {
         // What was said before the end is sent still.
         while talk.ways[way].behind || !over() {
             let here = &mut talk.ways[way];
-            if !here.behind || here.queue.is_empty() {
+            if !here.behind || here.sealed.is_empty() {
                 here.behind = false;
                 talk = self
                     .writes
@@ -339,7 +353,7 @@ impl Line {
                     .0;
                 continue;
             }
-            std::mem::swap(&mut bytes, &mut here.queue);
+            std::mem::swap(&mut bytes, &mut here.sealed);
             let sent = match here.stream.as_ref().map(TcpStream::try_clone) {
                 None => return,
                 Some(stream) => {
@@ -359,26 +373,20 @@ impl Line {
 #[cfg(test)]
 mod tests {
     use std::io::Read;
-    use std::net::TcpListener;
 
     use super::*;
     use crate::vm::halves::pages::Page;
 
-    fn pair() -> (TcpStream, TcpStream) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let one =
-            TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
-        let (other, _) = listener.accept().expect("its other end");
-        (one, other)
-    }
-
     #[test]
     fn a_half_that_does_not_read_holds_up_no_step_and_reads_all_in_order() {
-        let (one, mut other) = pair();
+        let (one, other) = crate::vm::halves::sealed::pair();
+        let stream = one.stream().try_clone().expect("the same");
+        let (seals, _heard) = one.parts();
+        let (_, mut other) = other.parts();
         let line = Arc::new(Line::new(Talk::new(
             Pages::new(1, 1, Page::home()),
             Twins::default(),
-            vec![Way::new(one)],
+            vec![Way::new(stream, seals)],
         )));
         let writer = line.clone();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));

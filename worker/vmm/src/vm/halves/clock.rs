@@ -5,7 +5,7 @@ use std::fs::File;
 use std::sync::atomic::{AtomicU8, AtomicU32};
 use std::sync::{LazyLock, OnceLock};
 
-use super::memory::HOME;
+use super::sealed::Sealed;
 use super::*;
 
 /// How a processor's timer is kept, as its own thread and the one that keeps
@@ -212,23 +212,110 @@ impl Timer {
     }
 }
 
-/// How far ahead of this host's count of time the machine's is, by what home
-/// answers. It is known exactly but for the way: the quickest answer is the
-/// one that says the most.
-pub(super) struct Time {
-    offset: AtomicU64,
-    asks: Mutex<Asks>,
-}
+/// How far ahead of this host's count of time the machine's is.
+pub(super) struct Time(AtomicU64);
 
-#[derive(Default)]
-struct Asks {
-    left: u32,
-    /// The quickest answer's way there and back, and what it said.
-    best: Option<(u64, u64)>,
-}
-
-/// How often it is asked at a time.
+/// How often it is asked at a time, and at first; and how often it is.
 const ASKS: u32 = 24;
+const FIRST_ASKS: u32 = 400;
+const ASKS_EVERY: Duration = Duration::from_millis(250);
+
+/// What the far half asks what time it is at home by: a connection of its own,
+/// so that no question waits behind pages.
+///
+/// The answer is known exactly but for the way: it was given somewhere between
+/// the asking and its coming, and is taken for the middle. So the quickest of
+/// some answers says the most. But when all of them were held up, and on one of
+/// the two ways only, the middle is far off: then this half goes by what it
+/// knew before, for as long as two clocks do not drift apart by more.
+pub(super) struct Asks {
+    line: Sealed,
+    /// The quickest answer's way there and back, lately.
+    shortest: u64,
+    /// The quickest since one was gone by: its way, and what it said.
+    best: Option<(u64, u64)>,
+    /// How often in a row none was quick enough.
+    slow: u32,
+}
+
+/// How often all may be slow before the best of them is gone by after all.
+const SLOW: u32 = 8;
+
+impl Asks {
+    pub fn new(line: Sealed) -> Self {
+        Self {
+            line,
+            shortest: u64::MAX,
+            best: None,
+            slow: 0,
+        }
+    }
+
+    /// What the machine's count is ahead by, and the way there and back.
+    pub fn first(&mut self) -> anyhow::Result<(u64, u64)> {
+        let (way, found) = self.ask(FIRST_ASKS)?;
+        self.shortest = way;
+        Ok((found, way))
+    }
+
+    /// The quickest answer of so many, as its way and what it found.
+    fn ask(&mut self, many: u32) -> anyhow::Result<(u64, u64)> {
+        let mut best = (u64::MAX, 0);
+        for _ in 0..many {
+            let asked = arch::time_here();
+            wire::send(&mut self.line, Head::new(Kind::Time), &[])?;
+            let head = wire::receive(&mut self.line)?;
+            let way = arch::time_here().wrapping_sub(asked);
+            anyhow::ensure!(
+                head.kind == Kind::Time,
+                "{:?} for an answer of time",
+                head.kind
+            );
+            if way < best.0 {
+                best = (way, head.at.wrapping_sub(asked.wrapping_add(way / 2)));
+            }
+        }
+        Ok(best)
+    }
+
+    /// An answer that is as quick as they are, or the best of many slow ones.
+    fn is_gone_by(&mut self, (way, found): (u64, u64)) -> Option<(u64, u64)> {
+        // What was the shortest way once may be none any more.
+        self.shortest = way.min(self.shortest.saturating_add(self.shortest / 256));
+        if self.best.is_none_or(|(best, _)| way < best) {
+            self.best = Some((way, found));
+        }
+        self.slow += 1;
+        if way > self.shortest.saturating_add(self.shortest / 4) && self.slow < SLOW {
+            return None;
+        }
+        self.slow = 0;
+        self.best.take()
+    }
+}
+
+/// At home, on a thread of its own: says what time it is in the machine, whose
+/// count is this far ahead of this host's, to a far half that asks, until that
+/// one leaves.
+pub(super) fn says_time(mut line: Sealed, ahead: u64) -> std::io::Result<()> {
+    line.stream().set_read_timeout(None)?;
+    std::thread::Builder::new()
+        .name("virtax-time".into())
+        .spawn(move || {
+            goes_first();
+            while let Ok(head) = wire::receive(&mut line) {
+                let now = Head {
+                    at: arch::time_here().wrapping_add(ahead),
+                    ..head
+                };
+                if wire::send(&mut line, now, &[]).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(())
+}
+
 /// The most a processor's count is moved back at once: about a microsecond,
 /// and it was out of the machine for longer.
 const STEP: i64 = 2500;
@@ -251,15 +338,12 @@ fn moved(offset: u64, to: u64) -> u64 {
 
 impl Time {
     pub fn new(offset: u64) -> Self {
-        Self {
-            offset: AtomicU64::new(offset),
-            asks: Mutex::default(),
-        }
+        Self(AtomicU64::new(offset))
     }
 
     /// The machine's count of time now.
     pub fn count(&self) -> u64 {
-        arch::time_here().wrapping_add(self.offset.load(Ordering::Acquire))
+        arch::time_here().wrapping_add(self.0.load(Ordering::Acquire))
     }
 }
 
@@ -281,7 +365,7 @@ impl Half {
         timer: &mut Timer,
     ) -> anyhow::Result<()> {
         let seat = self.seat(id)?;
-        let to = self.time.offset.load(Ordering::Acquire);
+        let to = self.time.0.load(Ordering::Acquire);
         let mine = seat.clock.offset.load(Ordering::Acquire);
         if mine != to {
             // A stand-in runs no program that could tell.
@@ -317,7 +401,7 @@ impl Half {
     /// Has each processor set right whose count of time is not as far ahead as
     /// it is to be.
     pub(super) fn keeps_time_together(&self) {
-        let to = self.time.offset.load(Ordering::Acquire);
+        let to = self.time.0.load(Ordering::Acquire);
         let off = |seat: &&Seat| seat.clock.offset.load(Ordering::Acquire) != to;
         self.seats
             .iter()
@@ -326,63 +410,35 @@ impl Half {
             .for_each(Seat::nudge);
     }
 
-    /// Says that this half is there. The far one asks for the time.
+    /// At home: says that this half is there. The far one says so with what its
+    /// processors do.
     pub(super) fn beat(&self) -> anyhow::Result<()> {
-        if self.side == Side::Home {
-            return self.line.step(|talk| {
-                for way in &mut talk.ways {
-                    way.say(Head::new(Kind::Beat), &[]);
-                }
-                Ok(())
-            });
+        if self.side == Side::Far {
+            return Ok(());
         }
-        *lock(&self.time.asks) = Asks {
-            left: ASKS,
-            best: None,
-        };
-        self.ask_time()
-    }
-
-    fn ask_time(&self) -> anyhow::Result<()> {
         self.line.step(|talk| {
-            let head = Head {
-                more: arch::time_here(),
-                ..Head::new(Kind::Time)
-            };
-            talk.ways[HOME].say(head, &[]);
+            for way in &mut talk.ways {
+                way.say(Head::new(Kind::Beat), &[]);
+            }
             Ok(())
         })
     }
 
-    pub(super) fn hear_of_time(&self, way: usize, head: &Head) -> anyhow::Result<()> {
-        if self.side == Side::Home {
-            let offset = self.time.offset.load(Ordering::Acquire);
-            return self.line.step(|talk| {
-                let answer = Head {
-                    at: arch::time_here().wrapping_add(offset),
-                    ..*head
-                };
-                talk.ways[way].say(answer, &[]);
-                Ok(())
-            });
-        }
-        let now = arch::time_here();
-        let way = now.wrapping_sub(head.more);
-        let found = head.at.wrapping_sub(head.more.wrapping_add(way / 2));
-        let mut asks = lock(&self.time.asks);
-        if asks.best.is_none_or(|(best, _)| way < best) {
-            asks.best = Some((way, found));
-        }
-        asks.left = asks.left.saturating_sub(1);
-        if asks.left > 0 {
-            drop(asks);
-            return self.ask_time();
-        }
-        if let Some((way, found)) = asks.best.take() {
-            let offset = self.time.offset.load(Ordering::Acquire);
-            self.time
-                .offset
-                .store(followed(offset, found, way), Ordering::Release);
+    /// On the far side, a thread of its own: sees that the two workers' counts
+    /// of time stay together.
+    pub(super) fn asks_time(&self, mut asks: Asks) -> anyhow::Result<()> {
+        while !self.is_done() {
+            std::thread::sleep(ASKS_EVERY);
+            let answer = match asks.ask(ASKS) {
+                Ok(answer) => answer,
+                Err(_) if self.is_done() => break,
+                Err(error) => return Err(error).context("home does not say what time it is"),
+            };
+            if let Some((way, found)) = asks.is_gone_by(answer) {
+                let offset = self.time.0.load(Ordering::Acquire);
+                let to = followed(offset, found, way);
+                self.time.0.store(to, Ordering::Release);
+            }
         }
         Ok(())
     }

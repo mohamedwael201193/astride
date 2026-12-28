@@ -3,7 +3,6 @@
 //! the program that runs them. Threads are the processors here, as many on
 //! each side, and what they write is counted outside of the memory.
 
-use std::net::TcpListener;
 use std::sync::Barrier;
 use std::sync::atomic::fence;
 
@@ -41,21 +40,14 @@ impl Whose {
 /// A memory of `pages` pages at home, all of it at first, and in so many far
 /// halves.
 fn halves(pages: usize, far: usize) -> Vec<Whose> {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let at = listener.local_addr().expect("an address");
-    let (homes, fars): (Vec<_>, Vec<_>) = (0..far)
-        .map(|_| {
-            let home = TcpStream::connect(at).expect("a connection");
-            (home, listener.accept().expect("a connection").0)
-        })
-        .unzip();
+    let (homes, fars): (Vec<_>, Vec<_>) = (0..far).map(|_| sealed::pair()).unzip();
     std::iter::once((Side::Home, homes))
-        .chain(fars.into_iter().map(|stream| (Side::Far, vec![stream])))
-        .map(|(side, streams)| half(side, streams, pages))
+        .chain(fars.into_iter().map(|line| (Side::Far, vec![line])))
+        .map(|(side, lines)| half(side, lines, pages))
         .collect()
 }
 
-fn half(side: Side, streams: Vec<TcpStream>, pages: usize) -> Whose {
+fn half(side: Side, lines: Vec<sealed::Sealed>, pages: usize) -> Whose {
     let size = pages * wire::PAGE;
     let held = Held::make(size as u64).expect("a memory in the host module");
     let memory = held.memory.clone().expect("a memory");
@@ -81,13 +73,15 @@ fn half(side: Side, streams: Vec<TcpStream>, pages: usize) -> Whose {
         above: None,
         program: false,
     };
-    let ways = streams
-        .iter()
-        .map(|stream| {
-            watch(stream).expect("watched");
-            stream.try_clone().expect("its other end")
+    let (ways, heard): (Vec<_>, Vec<_>) = lines
+        .into_iter()
+        .map(|line| {
+            watch(line.stream()).expect("watched");
+            let stream = line.stream().try_clone().expect("its other end");
+            let (seals, heard) = line.parts();
+            (Way::new(stream, seals), heard)
         })
-        .collect();
+        .unzip();
     let begun = Begun {
         side,
         vm: Arc::new(vm),
@@ -98,7 +92,7 @@ fn half(side: Side, streams: Vec<TcpStream>, pages: usize) -> Whose {
             map.clone(),
             Some(twins::Tops { levels: 4, kernel }),
             [(TABLE as u64, table)],
-            streams.len(),
+            heard.len(),
         ),
         map,
         time_offset: 0,
@@ -113,7 +107,7 @@ fn half(side: Side, streams: Vec<TcpStream>, pages: usize) -> Whose {
     if side == Side::Home {
         memory.part(true).expect("parted");
     }
-    made.half.start(streams).expect("begun");
+    made.half.start(heard).expect("begun");
     made
 }
 

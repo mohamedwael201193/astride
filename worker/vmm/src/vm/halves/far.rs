@@ -3,7 +3,7 @@
 //! stand-ins. What its processors ask of devices is asked at home.
 
 use std::io::Read;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,15 +17,18 @@ use virtax_machine::Bytes;
 use vm_memory::FileOffset;
 use vm_memory::mmap::MmapRegion;
 
+use super::sealed::Sealed;
 use super::wire::{self, Head, Kind};
-use super::{Begun, Half, PATIENCE, Side, clock, standin, twins};
+use super::{Begun, Half, PATIENCE, Side, Way, clock, memory, standin, twins};
 use crate::proto;
 use crate::vm::arch;
 
 const PINS: u64 = 24;
-/// How often the far half asks what time it is at home: the quickest answer
-/// is the one it goes by.
-const ASKS_OF_TIME: u32 = 400;
+/// What each of the two connections of a half is for: with one the machine's
+/// pages and all that has to come in one order with them, with the other what
+/// time it is at home, which is to wait for nothing.
+pub(super) const PAGES: &str = "pages";
+pub(super) const TIME: &str = "time";
 
 /// What a region of the host module with such a half in it is named by, before
 /// the vmm that made it.
@@ -103,29 +106,6 @@ fn clear_left(control: &Control) {
     }
 }
 
-/// How far ahead of this host's count of time the machine's is: asked of
-/// home many times, and taken from the answer that came quickest, in the
-/// middle of its way there and back.
-fn time(stream: &mut TcpStream) -> anyhow::Result<(u64, u64)> {
-    let mut best = (u64::MAX, 0);
-    for _ in 0..ASKS_OF_TIME {
-        let asked = arch::time_here();
-        wire::send(stream, Head::new(Kind::Time), &[])?;
-        let head = wire::receive(stream)?;
-        let came = arch::time_here();
-        anyhow::ensure!(
-            head.kind == Kind::Time,
-            "{:?} for an answer of time",
-            head.kind
-        );
-        let way = came.wrapping_sub(asked);
-        if way < best.0 {
-            best = (way, head.at.wrapping_sub(asked.wrapping_add(way / 2)));
-        }
-    }
-    Ok((best.1, best.0))
-}
-
 struct Mapped(
     #[expect(dead_code, reason = "kept for as long as the machine's slots name it")] MmapRegion,
 );
@@ -157,18 +137,20 @@ pub struct Guest {
     pub memory: u64,
 }
 
-/// Lends this worker's processors to one machine: waits at `listener` for its
-/// home, and returns once the machine is whole there again. One that shows
-/// another key is sent away, and the machine's own is waited for still.
-pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
-    listener.set_nonblocking(true)?;
-    let until = Instant::now() + COMES_WITHIN;
+/// The connection for `what` of the one that has the key: whoever comes and has
+/// another is sent away, and the machine's own is waited for still.
+fn comes(
+    listener: &TcpListener,
+    guest: &Guest,
+    what: &str,
+    until: Instant,
+) -> anyhow::Result<Sealed> {
     loop {
         anyhow::ensure!(
             Instant::now() < until,
             "the machine's home did not come within {COMES_WITHIN:?}"
         );
-        let (mut stream, from) = match listener.accept() {
+        let (stream, from) = match listener.accept() {
             Ok(came) => came,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(2));
@@ -178,59 +160,62 @@ pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
         };
         stream.set_nonblocking(false)?;
         super::watch(&stream)?;
-        let setup = match introduced(&mut stream, guest) {
-            Ok(setup) => setup,
-            Err(error) => {
-                tracing::warn!(%from, "sent away: {error:#}");
-                let _ = wire::send(&mut stream, Head::new(Kind::End), b"it is not let in here");
-                continue;
+        let says_until = Instant::now() + SAYS_WITHIN;
+        match Sealed::greeted(stream, guest.key.as_bytes(), what, says_until) {
+            Ok(line) => {
+                line.stream().set_read_timeout(Some(PATIENCE))?;
+                tracing::info!(%from, what, "a machine's home is here");
+                return Ok(line);
             }
-        };
-        tracing::info!(%from, "a machine's home is here");
-        let mut refuse = stream.try_clone()?;
-        let hosted = hosted(&mut stream, setup);
-        if let Err(error) = &hosted {
-            let _ = wire::send(
-                &mut refuse,
-                Head::new(Kind::End),
-                format!("{error:#}").as_bytes(),
-            );
+            Err(error) => tracing::warn!(%from, "sent away: {error:#}"),
         }
-        return hosted;
     }
 }
 
-/// Reads who comes, and what its machine is made of once it has shown the key.
-/// Who has none is not listened to for long, nor for much.
-fn introduced(stream: &mut TcpStream, guest: &Guest) -> anyhow::Result<proto::HalvesSetup> {
-    let mut hello = vec![0; wire::HEAD + guest.key.len()];
-    let (mut heard, until) = (0, Instant::now() + SAYS_WITHIN);
-    while let Some(rest) = hello.get_mut(heard..).filter(|rest| !rest.is_empty()) {
-        let left = until.saturating_duration_since(Instant::now());
-        anyhow::ensure!(!left.is_zero(), "it says nothing");
-        stream.set_read_timeout(Some(left))?;
-        match stream.read(rest)? {
-            0 => anyhow::bail!("it left"),
-            more => heard += more,
+/// Lends this worker's processors to one machine: waits at `listener` for its
+/// home, and returns once the machine is whole there again.
+pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
+    listener.set_nonblocking(true)?;
+    let until = Instant::now() + COMES_WITHIN;
+    let mut line = comes(listener, guest, PAGES, until)?;
+    let made = introduced(&mut line, guest).and_then(|setup| {
+        let assets = assets(&mut line, &setup)?;
+        let time = comes(listener, guest, TIME, until)?;
+        make(setup, assets, time)
+    });
+    match made {
+        Ok(made) => made.runs(line),
+        Err(error) => {
+            // Home says why the machine is not on this worker.
+            let _ = wire::send(
+                &mut line,
+                Head::new(Kind::End),
+                format!("{error:#}").as_bytes(),
+            );
+            Err(error)
         }
     }
-    let (head, shown) = hello.split_first_chunk().context("no hello")?;
-    let head = Head::decode(head)?;
-    let same = shown
-        .iter()
-        .zip(guest.key.as_bytes())
-        .fold(0, |differ, (shown, key)| differ | (shown ^ key))
-        == 0;
-    anyhow::ensure!(
-        head.kind == Kind::Hello && head.bytes as usize == shown.len() && same,
-        "it shows another key"
-    );
-    stream.set_read_timeout(Some(PATIENCE))?;
-    let head = wire::receive(stream)?;
+}
+
+/// Reads what the machine is made of.
+fn introduced(line: &mut Sealed, guest: &Guest) -> anyhow::Result<proto::HalvesSetup> {
+    let head = wire::receive(line)?;
     anyhow::ensure!(head.kind == Kind::Machine, "{:?} for a machine", head.kind);
-    let setup = proto::HalvesSetup::decode(wire::body(stream, &head)?.as_slice())?;
+    let setup = proto::HalvesSetup::decode(wire::body(line, &head)?.as_slice())?;
     fits(&setup, guest.memory)?;
     Ok(setup)
+}
+
+/// The assets the machine is shown, which come after what it is made of.
+fn assets(line: &mut Sealed, setup: &proto::HalvesSetup) -> anyhow::Result<Option<MmapRegion>> {
+    if setup.assets_bytes == 0 {
+        return Ok(None);
+    }
+    let region = MmapRegion::new(usize::try_from(setup.assets_bytes)?)?;
+    // SAFETY: the region is a fresh private mapping of this size that nothing else has yet.
+    let into = unsafe { std::slice::from_raw_parts_mut(region.as_ptr(), region.size()) };
+    line.read_exact(into)?;
+    Ok(Some(region))
 }
 
 /// Whether what a home says of its machine holds together, before anything is
@@ -301,7 +286,26 @@ fn fits(setup: &proto::HalvesSetup, memory: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<()> {
+/// A machine made here of what its home says of it, with no page of its memory
+/// and no processor yet.
+struct Made {
+    vm: Arc<VmFd>,
+    held: Held,
+    memory: Arc<Memory>,
+    kept: Vec<Mapped>,
+    map: twins::Map,
+    twins: twins::Twins,
+    present: Vec<bool>,
+    vcpus: Vec<(usize, VcpuFd)>,
+    time: clock::Asks,
+    offset: u64,
+}
+
+fn make(
+    setup: proto::HalvesSetup,
+    assets: Option<MmapRegion>,
+    time: Sealed,
+) -> anyhow::Result<Made> {
     let kvm = Kvm::new().context("cannot open KVM")?;
     let vm = Arc::new(kvm.create_vm()?);
     let held = Held::make(setup.memory)?;
@@ -327,11 +331,7 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
         });
         kept.push(Mapped(region));
     }
-    if setup.assets_bytes > 0 {
-        let region = MmapRegion::new(usize::try_from(setup.assets_bytes)?)?;
-        // SAFETY: the region is a fresh private mapping of this size that nothing else has yet.
-        let into = unsafe { std::slice::from_raw_parts_mut(region.as_ptr(), region.size()) };
-        std::io::Read::read_exact(stream, into)?;
+    if let Some(region) = assets {
         slot(
             &vm,
             setup.stretches.len(),
@@ -380,70 +380,104 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
             .context("a processor past the machine's most")? = true;
         vcpus.push((*id as usize, vcpu));
     }
-    let (offset, way) = time(stream)?;
+    let mut time = clock::Asks::new(time);
+    let (offset, way) = time.first()?;
     for (_, vcpu) in &vcpus {
         arch::set_time_offset(vcpu, offset)?;
     }
     tracing::info!(way_and_back = way, "the machine's time is known here");
-    let (fell, falls) = mpsc::channel::<String>();
-    let fell = Mutex::new(fell);
-    let begun = Begun {
-        side: Side::Far,
-        vm: vm.clone(),
-        memory: memory.clone(),
-        present: &present,
-        ways: vec![stream.try_clone()?],
+    Ok(Made {
+        vm,
+        held,
+        memory,
+        kept,
         twins: twins::Twins::new(map.clone(), tops, tables, 1),
         map,
-        time_offset: offset,
-    };
-    let fallen = Box::new(move |why: &str| {
-        let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
-    });
-    let half = Arc::new(Half::new(begun, fallen)?);
-    for (id, vcpu) in &vcpus {
-        arch::see_breakpoints(vcpu, true)?;
-        standin::stand_in(vcpu, *id)?;
-    }
-    wire::send(stream, Head::new(Kind::Welcome), &[])?;
-    let per_us = match vcpus.first() {
-        Some((_, vcpu)) => u64::from(vcpu.get_tsc_khz()?) / 1000,
-        None => 1,
-    };
-    let mut threads = Vec::new();
-    for (id, vcpu) in vcpus {
-        let half = half.clone();
-        let timer = clock::Timer::new(&vcpu)?;
-        half.has_halts(id, &vcpu)?;
-        threads.push(
-            std::thread::Builder::new()
-                .name(format!("virtax-cpu-{id}"))
-                .spawn(move || run(id, vcpu, &half, timer))?,
-        );
-    }
-    half.start(vec![stream.try_clone()?])?;
-    half.runs("virtax-ticks", move |half| half.keep_time(per_us))?;
-    while !half.is_over() && half.fallen().is_none() {
-        let _ = falls.recv_timeout(Duration::from_millis(50));
-    }
-    for seat in half.seats.iter().flatten() {
-        seat.nudge();
-    }
-    for thread in threads {
-        while !thread.is_finished() {
-            for seat in half.seats.iter().flatten() {
-                seat.nudge();
-            }
-            std::thread::sleep(Duration::from_millis(1));
+        present,
+        vcpus,
+        time,
+        offset,
+    })
+}
+
+impl Made {
+    /// Has the machine's processors come and go until it is whole at home.
+    fn runs(self, line: Sealed) -> anyhow::Result<()> {
+        let Self {
+            vm,
+            held,
+            memory,
+            kept,
+            map,
+            twins,
+            present,
+            vcpus,
+            time,
+            offset,
+        } = self;
+        let (fell, falls) = mpsc::channel::<String>();
+        let fell = Mutex::new(fell);
+        let stream = line.stream().try_clone()?;
+        let (seals, heard) = line.parts();
+        let begun = Begun {
+            side: Side::Far,
+            vm: vm.clone(),
+            memory: memory.clone(),
+            present: &present,
+            ways: vec![Way::new(stream, seals)],
+            twins,
+            map,
+            time_offset: offset,
+        };
+        let fallen = Box::new(move |why: &str| {
+            let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
+        });
+        let half = Arc::new(Half::new(begun, fallen)?);
+        for (id, vcpu) in &vcpus {
+            arch::see_breakpoints(vcpu, true)?;
+            standin::stand_in(vcpu, *id)?;
         }
-        let _ = thread.join();
-    }
-    tracing::info!(counts = ?half.counts, "the machine left");
-    let why = half.fallen();
-    drop((kept, half, memory));
-    match why {
-        Some(why) => anyhow::bail!("{why}"),
-        None => Ok(()),
+        half.say(memory::HOME, Head::new(Kind::Welcome), &[]);
+        let per_us = match vcpus.first() {
+            Some((_, vcpu)) => u64::from(vcpu.get_tsc_khz()?) / 1000,
+            None => 1,
+        };
+        let mut threads = Vec::new();
+        for (id, vcpu) in vcpus {
+            let half = half.clone();
+            let timer = clock::Timer::new(&vcpu)?;
+            half.has_halts(id, &vcpu)?;
+            threads.push(
+                std::thread::Builder::new()
+                    .name(format!("virtax-cpu-{id}"))
+                    .spawn(move || run(id, vcpu, &half, timer))?,
+            );
+        }
+        half.start(vec![heard])?;
+        half.runs("virtax-ticks", move |half| half.keep_time(per_us))?;
+        half.runs("virtax-time", move |half| half.asks_time(time))?;
+        while !half.is_over() && half.fallen().is_none() {
+            let _ = falls.recv_timeout(Duration::from_millis(50));
+        }
+        for seat in half.seats.iter().flatten() {
+            seat.nudge();
+        }
+        for thread in threads {
+            while !thread.is_finished() {
+                for seat in half.seats.iter().flatten() {
+                    seat.nudge();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let _ = thread.join();
+        }
+        tracing::info!(counts = ?half.counts, "the machine left");
+        let why = half.fallen();
+        drop((kept, half, memory, held));
+        match why {
+            Some(why) => anyhow::bail!("{why}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -507,7 +541,7 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::net::TcpStream;
 
     use super::*;
 
@@ -574,7 +608,7 @@ mod tests {
     }
 
     /// Whoever comes first and is not the machine's home does not take its
-    /// place, nor learn why.
+    /// place, nor learn why; and home itself learns what is wrong.
     #[test]
     fn one_with_another_key_is_sent_away_and_the_next_is_still_heard() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -584,27 +618,27 @@ mod tests {
             memory: MEMORY,
         };
         let waits = std::thread::spawn(move || lend(&listener, &guest));
-        let says = |key: &str, memory: u64| {
-            let mut stream = TcpStream::connect(at).expect("a connection");
-            let said = proto::HalvesSetup { memory, ..setup() };
-            let mut hello = Vec::new();
-            wire::put(&mut hello, Head::new(Kind::Hello), key.as_bytes());
-            wire::put(&mut hello, Head::new(Kind::Machine), &said.encode_to_vec());
-            stream.write_all(&hello).expect("said");
-            let head = wire::receive(&mut stream).expect("an answer");
-            assert_eq!(head.kind, Kind::End);
-            wire::body(&mut stream, &head).expect("why")
-        };
-        assert_eq!(says(&"x".repeat(64), MEMORY), b"it is not let in here");
-        assert_eq!(says("", MEMORY), b"it is not let in here");
-        assert_eq!(says(&"k".repeat(64), MEMORY * 4), b"it is not let in here");
+        let connects = || TcpStream::connect(at).expect("a connection");
+        let greets = |key: &str| Sealed::greets(connects(), key.as_bytes(), PAGES);
         // One that says nothing does not keep the others waiting.
-        let silent = TcpStream::connect(at).expect("a connection");
+        let silent = connects();
         let since = Instant::now();
-        assert_eq!(says(&"x".repeat(64), MEMORY), b"it is not let in here");
+        assert!(greets(&"x".repeat(64)).is_err());
         assert!(since.elapsed() < SAYS_WITHIN * 2);
         drop(silent);
+        assert!(greets("").is_err());
         assert!(!waits.is_finished());
+        let mut line = greets(&"k".repeat(64)).expect("it is let in");
+        let said = proto::HalvesSetup {
+            memory: MEMORY * 4,
+            ..setup()
+        };
+        wire::send(&mut line, Head::new(Kind::Machine), &said.encode_to_vec()).expect("said");
+        let head = wire::receive(&mut line).expect("an answer");
+        assert_eq!(head.kind, Kind::End);
+        let why = String::from_utf8(wire::body(&mut line, &head).expect("why")).expect("words");
+        assert!(why.contains("were agreed on"), "{why}");
+        assert!(waits.join().expect("no panic").is_err());
     }
 
     #[test]
