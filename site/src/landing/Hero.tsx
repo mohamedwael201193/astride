@@ -97,7 +97,8 @@ export function Hero() {
           {still && lost !== null ? (
             <button onClick={() => show.current?.mends()}>Bolt on a new one</button>
           ) : (
-            <button disabled={!whole} onClick={() => show.current?.pulls(show.current.victim)}>
+            // Not `disabled`: whoever is on it by keyboard would lose their place each time.
+            <button aria-disabled={!whole} onClick={() => show.current?.pulls(show.current.victim)}>
               Pull the plug on worker-{lost ?? show.current?.victim}
             </button>
           )}

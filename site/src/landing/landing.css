@@ -273,13 +273,13 @@
   font-weight: 650;
   transition: background-color 0.25s, transform 0.15s var(--ease);
 }
-.hero__plug button:hover:not(:disabled) {
+.hero__plug button:hover:not([aria-disabled='true']) {
   background: var(--ink);
 }
-.hero__plug button:active:not(:disabled) {
+.hero__plug button:active:not([aria-disabled='true']) {
   transform: scale(0.97);
 }
-.hero__plug button:disabled {
+.hero__plug button[aria-disabled='true'] {
   background: color-mix(in srgb, var(--key) 78%, var(--ink));
   color: var(--ink);
   cursor: default;

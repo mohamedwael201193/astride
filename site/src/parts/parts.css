@@ -338,14 +338,17 @@
   .costs ul {
     grid-template-columns: 1fr 1fr;
   }
-}
-@media (max-width: 760px) {
-  .asked__more,
   .speed__size {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .speed__size {
     gap: 6px;
+  }
+  .term pre {
+    min-height: 0;
+  }
+}
+@media (max-width: 760px) {
+  .asked__more {
+    grid-template-columns: minmax(0, 1fr);
   }
   .speed li {
     grid-template-columns: 60px minmax(0, 1fr) 70px;
@@ -371,5 +374,6 @@
   .term pre {
     font-size: 12px;
     padding: 16px;
+    white-space: pre-wrap;
   }
 }

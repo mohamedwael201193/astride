@@ -96,7 +96,7 @@ function Replay({ record }: { record: Record }) {
           face: '"Big Shoulders Variable"',
           servers: record.servers,
           on: record.servers.length,
-          camera: { from: [0.1, 5.4, 10.7], to: [-0.3, 1, 0], angle: 27, phoneDistance: 19 },
+          camera: { from: [0.1, 5.4, 10.7], to: [-0.3, 1, 0], angle: 27, phoneDistance: record.servers.length > 2 ? 19 : 16 },
           turn: 0.36,
         });
         if (!made) return;
