@@ -10,6 +10,7 @@ pub const PAGE: usize = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Kind {
+    /// The key, before anything else.
     Hello = 1,
     Welcome,
     Time,
@@ -25,7 +26,8 @@ pub enum Kind {
     Twin,
     Untwin,
     Changed,
-    Where,
+    /// What the machine is made of.
+    Machine,
     Gone,
     Alone,
     Beat,
@@ -72,7 +74,7 @@ impl Kind {
             13 => Self::Twin,
             14 => Self::Untwin,
             15 => Self::Changed,
-            16 => Self::Where,
+            16 => Self::Machine,
             17 => Self::Gone,
             18 => Self::Alone,
             19 => Self::Beat,

@@ -60,8 +60,6 @@ impl Half {
         let (tops, tables) = twins::kernel_tables(&map, top, levels);
         let setup = proto::HalvesSetup {
             levels: u32::from(levels),
-            clock: home.vm.get_clock()?.clock,
-            clock_at: arch::time_here().wrapping_add(home.time_offset),
             kernel: tops.map_or_else(Vec::new, |tops| tops.kernel.to_vec()),
             tables: tables
                 .iter()
@@ -71,7 +69,6 @@ impl Half {
                     above: table.above,
                 })
                 .collect(),
-            key: key.to_owned(),
             memory: home.memory.size().0,
             stretches: home
                 .guest
@@ -98,7 +95,8 @@ impl Half {
             assets_at: home.assets.map_or(0, |(at, _)| at),
             assets_bytes: home.assets.map_or(0, |(_, bytes)| bytes.len() as u64),
         };
-        wire::send(&mut stream, Head::new(Kind::Hello), &setup.encode_to_vec())?;
+        wire::send(&mut stream, Head::new(Kind::Hello), key.as_bytes())?;
+        wire::send(&mut stream, Head::new(Kind::Machine), &setup.encode_to_vec())?;
         if let Some((_, bytes)) = home.assets {
             use std::io::Write;
             stream.write_all(bytes)?;

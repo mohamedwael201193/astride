@@ -2,10 +2,11 @@
 //! and no boot, only the machine's memory, its processors and their
 //! stand-ins. What its processors ask of devices is asked at home.
 
+use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use kvm_bindings::{KVM_CAP_SPLIT_IRQCHIP, kvm_enable_cap, kvm_userspace_memory_region};
@@ -17,7 +18,7 @@ use vm_memory::FileOffset;
 use vm_memory::mmap::MmapRegion;
 
 use super::wire::{self, Head, Kind};
-use super::{Half, PATIENCE, Side, rounds, standin, twins};
+use super::{Half, PATIENCE, Side, clock, standin, twins};
 use crate::proto;
 use crate::vm::arch;
 
@@ -139,6 +140,8 @@ fn slot(vm: &VmFd, number: usize, region: &MmapRegion, at: u64, flags: u32) -> a
 const MOST_ASSETS: u64 = 1 << 30;
 /// How long a machine's home may take to come once it was told where to.
 const COMES_WITHIN: Duration = Duration::from_secs(30);
+/// How long one that came may take to show the key.
+const SAYS_WITHIN: Duration = Duration::from_secs(1);
 
 /// Who may have the other half of its machine here, and with how much memory.
 pub struct Guest {
@@ -151,15 +154,15 @@ pub struct Guest {
 /// another key is sent away, and the machine's own is waited for still.
 pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
     listener.set_nonblocking(true)?;
-    let until = std::time::Instant::now() + COMES_WITHIN;
+    let until = Instant::now() + COMES_WITHIN;
     loop {
+        anyhow::ensure!(
+            Instant::now() < until,
+            "the machine's home did not come within {COMES_WITHIN:?}"
+        );
         let (mut stream, from) = match listener.accept() {
             Ok(came) => came,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                anyhow::ensure!(
-                    std::time::Instant::now() < until,
-                    "the machine's home did not come within {COMES_WITHIN:?}"
-                );
                 std::thread::sleep(Duration::from_millis(2));
                 continue;
             }
@@ -167,7 +170,6 @@ pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
         };
         stream.set_nonblocking(false)?;
         super::watch(&stream)?;
-        stream.set_read_timeout(Some(PATIENCE))?;
         let setup = match introduced(&mut stream, guest) {
             Ok(setup) => setup,
             Err(error) => {
@@ -187,18 +189,34 @@ pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
 }
 
 /// Reads who comes, and what its machine is made of once it has shown the key.
+/// Who has none is not listened to for long, nor for much.
 fn introduced(stream: &mut TcpStream, guest: &Guest) -> anyhow::Result<proto::HalvesSetup> {
+    let mut hello = vec![0; wire::HEAD + guest.key.len()];
+    let (mut heard, until) = (0, Instant::now() + SAYS_WITHIN);
+    while let Some(rest) = hello.get_mut(heard..).filter(|rest| !rest.is_empty()) {
+        let left = until.saturating_duration_since(Instant::now());
+        anyhow::ensure!(!left.is_zero(), "it says nothing");
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(rest)? {
+            0 => anyhow::bail!("it left"),
+            more => heard += more,
+        }
+    }
+    let (head, shown) = hello.split_first_chunk().context("no hello")?;
+    let head = Head::decode(head)?;
+    let same = shown
+        .iter()
+        .zip(guest.key.as_bytes())
+        .fold(0, |differ, (shown, key)| differ | (shown ^ key))
+        == 0;
+    anyhow::ensure!(
+        head.kind == Kind::Hello && head.bytes as usize == shown.len() && same,
+        "it shows another key"
+    );
+    stream.set_read_timeout(Some(PATIENCE))?;
     let head = wire::receive(stream)?;
-    anyhow::ensure!(head.kind == Kind::Hello, "{:?} for a hello", head.kind);
+    anyhow::ensure!(head.kind == Kind::Machine, "{:?} for a machine", head.kind);
     let setup = proto::HalvesSetup::decode(wire::body(stream, &head)?.as_slice())?;
-    let shown = setup.key.as_bytes();
-    let same = shown.len() == guest.key.len()
-        && shown
-            .iter()
-            .zip(guest.key.as_bytes())
-            .fold(0, |differ, (shown, key)| differ | (shown ^ key))
-            == 0;
-    anyhow::ensure!(same, "it shows another key");
     fits(&setup, guest.memory)?;
     Ok(setup)
 }
@@ -351,14 +369,6 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
     for (_, vcpu) in &vcpus {
         arch::set_time_offset(vcpu, offset)?;
     }
-    if let Some((_, vcpu)) = vcpus.first() {
-        let passed = arch::time_here().wrapping_add(offset).wrapping_sub(setup.clock_at);
-        let passed = u128::from(passed) * 1_000_000 / u128::from(vcpu.get_tsc_khz()?.max(1));
-        vm.set_clock(&kvm_bindings::kvm_clock_data {
-            clock: setup.clock + u64::try_from(passed)?,
-            ..Default::default()
-        })?;
-    }
     tracing::info!(way_and_back = way, "the machine's time is known here");
     let (fell, falls) = mpsc::channel::<String>();
     let fell = Mutex::new(fell);
@@ -386,7 +396,7 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
     let mut threads = Vec::new();
     for (id, vcpu) in vcpus {
         let half = half.clone();
-        let timer = rounds::Timer::new(&vcpu)?;
+        let timer = clock::Timer::new(&vcpu)?;
         half.has_halts(id, &vcpu)?;
         threads.push(
             std::thread::Builder::new()
@@ -420,7 +430,7 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
     }
 }
 
-fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) {
+fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
     crate::vm::vcpu::sit(&mut vcpu);
     half.sits(id);
     // Every processor is home still, and this its stand-in's thread.
@@ -432,6 +442,7 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) 
         }
         let away = half.is_away(id);
         half.goes_in(id);
+        half.looks_again(id, &vcpu);
         let ran = vcpu.run();
         half.comes_out(id);
         let why = match ran {
@@ -455,7 +466,7 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) 
                 half.read(id, false, at, data);
                 continue;
             }
-            Ok(VcpuExit::Debug(met)) => match half.meets_breakpoint(&vcpu, met.pc) {
+            Ok(VcpuExit::Debug(met)) => match half.meets_breakpoint(id, &vcpu, met.pc) {
                 Ok(()) => continue,
                 Err(error) => format!("a breakpoint: {error:#}"),
             },
@@ -479,6 +490,8 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) 
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
 
     const MEMORY: u64 = 1 << 30;
@@ -548,12 +561,11 @@ mod tests {
         let waits = std::thread::spawn(move || lend(&listener, &guest));
         let says = |key: &str, memory: u64| {
             let mut stream = TcpStream::connect(at).expect("a connection");
-            let said = proto::HalvesSetup {
-                key: key.into(),
-                memory,
-                ..setup()
-            };
-            wire::send(&mut stream, Head::new(Kind::Hello), &said.encode_to_vec()).expect("said");
+            let said = proto::HalvesSetup { memory, ..setup() };
+            let mut hello = Vec::new();
+            wire::put(&mut hello, Head::new(Kind::Hello), key.as_bytes());
+            wire::put(&mut hello, Head::new(Kind::Machine), &said.encode_to_vec());
+            stream.write_all(&hello).expect("said");
             let head = wire::receive(&mut stream).expect("an answer");
             assert_eq!(head.kind, Kind::End);
             wire::body(&mut stream, &head).expect("why")
@@ -561,6 +573,12 @@ mod tests {
         assert_eq!(says(&"x".repeat(64), MEMORY), b"it is not let in here");
         assert_eq!(says("", MEMORY), b"it is not let in here");
         assert_eq!(says(&"k".repeat(64), MEMORY * 4), b"it is not let in here");
+        // One that says nothing does not keep the others waiting.
+        let silent = TcpStream::connect(at).expect("a connection");
+        let since = Instant::now();
+        assert_eq!(says(&"x".repeat(64), MEMORY), b"it is not let in here");
+        assert!(since.elapsed() < SAYS_WITHIN * 2);
+        drop(silent);
         assert!(!waits.is_finished());
     }
 
