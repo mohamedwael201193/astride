@@ -1,5 +1,6 @@
 //! How a machine begins to be on two workers, and how it is gathered on one.
 
+use super::pages::Has;
 use super::*;
 
 /// How many pages are asked for at once as the machine is gathered.
@@ -147,9 +148,83 @@ impl Half {
         Ok(())
     }
 
+    /// The other half is gone, for `why`. Whether the machine loses nothing by
+    /// it, and goes on here: no processor of it was there or on its way, and
+    /// of every page this half has at least what both had to read. The far half
+    /// gives home what it alone has as soon as no processor is left there, so
+    /// that this holds whenever the machine does not use what it is lent.
+    pub(super) fn goes_on_alone(self: &Arc<Self>, why: &str) -> bool {
+        if self.side != Side::Home {
+            return false;
+        }
+        if self.alone.load(Ordering::Acquire) {
+            return true;
+        }
+        let Ok(moving) = self.moving.try_lock() else {
+            return false;
+        };
+        let mut talk = self.line.lock();
+        let many = self.memory.size().0 >> 12;
+        let has = |page| talk.pages.get(page).is_ok_and(|page| page.has != Has::Nothing);
+        if self.is_done() || !self.away().is_empty() || !(0..many).all(has) {
+            return false;
+        }
+        self.alone.store(true, Ordering::Release);
+        // From here on nothing that is said goes anywhere.
+        talk.leave();
+        drop((talk, moving));
+        tracing::warn!(why, "the other half is gone and had nothing of the machine: it goes on here");
+        let half = self.clone();
+        let joins = move || {
+            if let Err(error) = half.join_alone() {
+                tracing::error!("the memory cannot be made whole: {error:#}");
+                half.alone.store(false, Ordering::Release);
+                half.fall(&format!("{error:#}"));
+            }
+        };
+        if let Err(error) = std::thread::Builder::new().name("virtax-alone".into()).spawn(joins) {
+            tracing::error!(%error, "no thread to make the memory whole on");
+            self.alone.store(false, Ordering::Release);
+            return false;
+        }
+        true
+    }
+
+    /// Whether the other half was lost and the machine goes on without.
+    pub fn is_alone(&self) -> bool {
+        self.alone.load(Ordering::Acquire)
+    }
+
+    /// What both had to read is this half's alone from now on.
+    fn join_alone(&self) -> anyhow::Result<()> {
+        let _moving = lock(&self.moving);
+        loop {
+            let (mut from, mut left) = (0, false);
+            while let Some(page) = self.memory.next_not_sole(from)? {
+                from = page + 1;
+                left = true;
+                self.line.step(|talk| {
+                    talk.pages.change(page, |page| *page = pages::Page::home())?;
+                    self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
+                    Ok(())
+                })?;
+            }
+            if !left {
+                break;
+            }
+        }
+        self.joined()
+    }
+
     /// At home: one machine on one worker again. Every processor comes back,
     /// then every page that is not here alone.
     pub fn gather(self: &Arc<Self>) -> anyhow::Result<u64> {
+        while self.is_alone() && !self.is_done() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if self.is_alone() && self.is_over() {
+            return Ok(0);
+        }
         let _moving = lock(&self.moving);
         for cpu in self.away() {
             self.fetched(cpu as usize)?;
@@ -180,15 +255,21 @@ impl Half {
             brought += asked;
             self.wait_for(|talk| talk.pages.asked() == 0)?;
         }
+        self.joined()?;
+        self.say(Head::new(Kind::End), &[]);
+        self.line.lock().close();
+        Ok(brought)
+    }
+
+    /// Every page is here alone: the memory is whole.
+    fn joined(&self) -> anyhow::Result<()> {
         self.memory.join()?;
         self.over.store(true, Ordering::Release);
         self.serves_no_more();
-        self.say(Head::new(Kind::End), &[]);
-        self.line.lock().close();
         // No stand-in runs any more: their slot goes.
         if let Some(slot) = lock(&self.slot).take() {
             slot.close(&self.vm)?;
         }
-        Ok(brought)
+        Ok(())
     }
 }

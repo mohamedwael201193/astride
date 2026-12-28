@@ -792,7 +792,10 @@ impl Stopping {
                         started.index
                     )));
                 }
-                if asked.elapsed() >= IN_FLIGHT {
+                // A machine that was on two workers and lost one may have had
+                // this ring on the other: the index is gone, and no answer
+                // ever shows in it. The link is dropped at once.
+                if asked.elapsed() >= IN_FLIGHT || crate::vm::halves::is_lost() {
                     return Err(Waited::InFlight(InFlight {
                         ring: started.index,
                         volume: volume.clone(),

@@ -235,6 +235,8 @@ pub struct Half {
     ended: Mutex<Option<String>>,
     over: AtomicBool,
     falling: AtomicBool,
+    /// The other half is gone and had nothing of the machine, which goes on.
+    alone: AtomicBool,
     still: still::Still,
     /// How far ahead of this host's count of time the machine's is.
     time: rounds::Time,
@@ -282,6 +284,7 @@ impl Half {
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
             falling: AtomicBool::new(false),
+            alone: AtomicBool::new(false),
             still: still::Still::default(),
             time: rounds::Time::new(offset),
             usage: Mutex::default(),
@@ -358,12 +361,15 @@ impl Half {
     }
 
     /// The connection is gone or a processor cannot go on: the machine
-    /// cannot, on either side. First every processor here is taken out of the
+    /// cannot, on either side, unless all of it is at home. First every processor here is taken out of the
     /// machine, so that none goes on with what is left of its memory; then
     /// the memory is said to be lost, so that nothing waits any longer for a
     /// page that never comes, and nothing read from it from then on is passed
     /// on, to a disk or to anybody; and then the machine ends, with why.
     fn fall(self: &Arc<Self>, why: &str) {
+        if self.goes_on_alone(why) {
+            return;
+        }
         let mut ended = lock(&self.ended);
         if ended.is_some() || self.is_over() {
             return;

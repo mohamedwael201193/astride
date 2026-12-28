@@ -28,7 +28,7 @@ pub(super) struct Usage {
 const TICKS_AT: usize = 2048;
 
 /// How old what the other half said may be to be judged by.
-const HEARD_WITHIN: Duration = Duration::from_secs(1);
+const HEARD_WITHIN: Duration = Duration::from_millis(500);
 
 /// The first two numbers of a thread's schedstat: how long it ran, and how long
 /// it waited to.
@@ -189,6 +189,10 @@ impl Half {
             }
             _ => 0.0,
         };
+        let hears = usage
+            .away
+            .as_ref()
+            .is_some_and(|(heard, _)| heard.elapsed() < HEARD_WITHIN);
         let away = usage
             .away
             .as_ref()
@@ -214,7 +218,19 @@ impl Half {
                 .join(" ")
         };
         tracing::info!(room, "LOOK home {} | away {}", said(&home), said(&away));
-        judge.look(since.elapsed(), most, &home, &away, room)
+        if flag("out") { let n = most.saturating_sub(away.len()); return home.iter().filter(|(cpu, _)| *cpu != 0).take(n).map(|(cpu, _)| Move::Send(*cpu)).collect(); } // DEBUG
+        if flag("shake") { // DEBUG
+            let mut x = since.elapsed().as_nanos() as u64 | 1; let mut next = |n: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as usize % n.max(1) };
+            let mut moves = Vec::new();
+            for _ in 0..1 + next(3) { let (h, a): (Vec<usize>, Vec<usize>) = (home.iter().map(|(cpu, _)| *cpu).filter(|cpu| *cpu != 0).collect(), away.iter().map(|(cpu, _)| *cpu).collect());
+                let step = if !a.is_empty() && (a.len() >= most || next(2) == 0) { Move::Fetch(a[next(a.len())]) } else if !h.is_empty() && a.len() < most { Move::Send(h[next(h.len())]) } else { continue }; if !moves.contains(&step) { moves.push(step); } }
+            return moves;
+        }
+        let mut moves = judge.look(since.elapsed(), most, &home, &away, room);
+        // None goes to a half that has fallen silent: it may be gone, and what
+        // is there then is lost with it.
+        moves.retain(|step| hears || matches!(step, Move::Fetch(_)));
+        moves
     }
 }
 

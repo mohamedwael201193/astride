@@ -10,6 +10,7 @@ use tokio_stream::StreamExt as _;
 
 use super::{Holding, Shared, lock};
 use crate::proto;
+use crate::vm::Vm;
 use crate::vm::halves::Half;
 use crate::vm::halves::need::{Judge, Move};
 
@@ -35,6 +36,7 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
     // Init is told beside the judging: it takes its time over it when the
     // machine is busy, and the last word is the one that counts.
     let (said, mut says) = watch::channel(half.away());
+    let asked = Arc::clone(&shared);
     let teller = tokio::spawn(async move {
         loop {
             let away = says.borrow_and_update().clone();
@@ -90,6 +92,18 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
         });
     }
     drop(said);
+    if half.is_alone() {
+        let whole = tokio::task::spawn_blocking(move || {
+            let holding = lock(&asked.holding);
+            match &*holding {
+                Holding::Busy(held) if held.run == run => held.vm.as_ref().map(Vm::gather),
+                _ => None,
+            }
+        });
+        if let Ok(Some(Err(error))) = whole.await {
+            tracing::error!("the machine is whole, and its vmm does not have it so: {error:#}");
+        }
+    }
     let _ = teller.await;
 }
 

@@ -154,6 +154,15 @@ impl Talk {
         Ok(())
     }
 
+    /// The other half is gone: what is said from now on is said to nobody.
+    pub fn leave(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        self.queue.clear();
+        self.behind = false;
+    }
+
     /// Nothing more is said. The far half ends the connection once it heard
     /// so, whether or not all of it went at once.
     pub fn close(&mut self) {
