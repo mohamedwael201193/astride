@@ -336,6 +336,10 @@ message LentRequest {
   // The machine is on two workers: some of its processors may go to the other
   // one at any time.
   bool split = 2;
+  // Those that may go, with those that are there: what the kernel does for the
+  // machine is kept off them for as long as it is on two workers, so that
+  // nothing has to be moved as one goes or comes.
+  repeated uint32 may_go = 3;
 }
 
 // What the kernel does for the machine is off them.

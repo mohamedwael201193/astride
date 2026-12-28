@@ -49,6 +49,9 @@ pub struct Handoff {
     /// Whether the machine is on two workers, with any of them lent or none.
     #[prost(bool, tag = "101")]
     pub split: bool,
+    /// Which processors may go to another worker.
+    #[prost(uint32, repeated, tag = "102")]
+    pub may_go: Vec<u32>,
     /// What the library knew of the machine's nets: none from a library
     /// before it was handed.
     #[prost(message, optional, tag = "17")]

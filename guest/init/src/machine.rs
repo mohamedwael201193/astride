@@ -1023,6 +1023,7 @@ impl Machine {
             lent: crate::lent::Lent::start(crate::lent::Said {
                 split: handoff.split,
                 lent: handoff.lent.clone(),
+                may_go: handoff.may_go.clone(),
             }),
             state: Mutex::new(State {
                 begun: handoff.begun,
@@ -1139,6 +1140,7 @@ impl Machine {
         Handoff {
             lent: self.lent.now().lent,
             split: self.lent.now().split,
+            may_go: self.lent.now().may_go,
             begun: state.begun.clone(),
             dropped: state.dropped,
             command,
@@ -1919,6 +1921,7 @@ impl Init for Service {
         let said = crate::lent::Said {
             split: said.split,
             lent: said.processors,
+            may_go: said.may_go,
         };
         self.0.lent.are(said).await;
         Ok(Response::new(virtax_init_proto::init::LentAnswer {}))

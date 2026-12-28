@@ -49,6 +49,10 @@ impl Processors {
         Self(std::array::from_fn(|at| self.0[at] & !others.0[at]))
     }
 
+    fn and(self, others: Self) -> Self {
+        Self(std::array::from_fn(|at| self.0[at] | others.0[at]))
+    }
+
     fn is_empty(self) -> bool {
         self == Self::NONE
     }
@@ -118,6 +122,8 @@ struct Keeper<K> {
     moved: HashSet<i32>,
     split: bool,
     lent: Processors,
+    /// Those that what the kernel does for the machine is kept off.
+    off: Processors,
 }
 
 impl<K: Kernel> Keeper<K> {
@@ -127,30 +133,38 @@ impl<K: Kernel> Keeper<K> {
             moved: HashSet::new(),
             split: false,
             lent: Processors::NONE,
+            off: Processors::NONE,
         }
     }
 
-    /// The machine is on two workers now or it is not, and these processors
-    /// are lent, no others.
-    fn lent(&mut self, split: bool, lent: Processors) {
-        if (self.split, self.lent) == (split, lent) {
-            return;
+    /// The machine is on two workers now or it is not, these processors are
+    /// lent, no others, and these may be.
+    fn lent(&mut self, split: bool, lent: Processors, may_go: Processors) {
+        if (self.split, self.lent) != (split, lent) {
+            (self.split, self.lent) = (split, lent);
+            self.kernel.say(split, lent);
         }
-        self.split = split;
-        self.kernel.say(split, lent);
-        if self.lent == lent {
-            return;
-        }
+        self.keeps_off(if split { may_go.and(lent) } else { Processors::NONE });
+    }
+
+    /// Has what the kernel does for the machine be off these from now on. It
+    /// is not done as each of them goes: every thread that is moved then takes
+    /// the queue of the processor it ran on last, on the other worker perhaps.
+    fn keeps_off(&mut self, off: Processors) {
         let all = self.kernel.online();
-        let own = all.without(lent);
-        // Neither the first nor any later one lent of all there are: what the
+        let own = all.without(off);
+        // Neither the first nor any later one of all there are: what the
         // kernel does has to be somewhere.
-        let none = lent.is_empty() || own.is_empty();
+        let none = off.is_empty() || own.is_empty();
+        let off = if none { Processors::NONE } else { off };
+        if self.off == off {
+            return;
+        }
         let own = if none { Processors::EVERY } else { own };
-        if none != self.lent.is_empty() {
+        if none != self.off.is_empty() {
             self.kernel.share_out(!none);
         }
-        self.lent = if none { Processors::NONE } else { lent };
+        self.off = off;
         self.kernel.have_the_rest_on(if none { all } else { own });
         for id in std::mem::take(&mut self.moved) {
             // One that ended meanwhile refuses.
@@ -221,6 +235,8 @@ pub struct Said {
     pub split: bool,
     /// The processors that are on the other one.
     pub lent: Vec<u32>,
+    /// Those that may go there at any time.
+    pub may_go: Vec<u32>,
 }
 
 /// Which processors are lent, as the vmm says.
@@ -246,7 +262,7 @@ impl Lent {
                     keeper
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .lent(word.split, Processors::of(word.lent));
+                        .lent(word.split, Processors::of(word.lent), Processors::of(word.may_go));
                 })
                 .await;
                 let _ = does.send(number);
@@ -310,6 +326,14 @@ impl Here {
 /// How often the scheduler shares out the work while processors are lent, in
 /// milliseconds.
 const SELDOM: &str = "500";
+/// How long the kernel leaves its processors to say by themselves that they
+/// are through with what it is about to free, before it looks at each, in its
+/// ticks. It looks at what each keeps for itself, and an away one says so at
+/// its next tick.
+const LOOKS: [(&str, &str); 2] = [
+    ("/sys/module/rcutree/parameters/jiffies_till_first_fqs", "50"),
+    ("/sys/module/rcutree/parameters/jiffies_till_next_fqs", "50"),
+];
 
 /// The kernel's debugging file system, mounted nowhere: reached by the
 /// descriptor alone.
@@ -443,6 +467,13 @@ impl Kernel for Here {
             // Of a processor that went meanwhile there is none.
             let _ = std::fs::write(file, was.trim());
         }
+        for (file, what) in LOOKS.into_iter().filter(|_| seldom) {
+            if let Ok(was) = std::fs::read_to_string(file)
+                && std::fs::write(file, what).is_ok()
+            {
+                self.were.push((file.into(), was));
+            }
+        }
         if seldom && let Err(error) = self.seldom() {
             tracing::warn!(%error, "the kernel's scheduler goes on comparing the lent processors with the others as often as before");
         }
@@ -562,37 +593,55 @@ mod tests {
     #[test]
     fn what_the_kernel_does_leaves_the_lent_processors_and_comes_back() {
         let mut keeper = keeper();
-        keeper.lent(true, set([2, 3]));
+        keeper.lent(true, set([2, 3]), Processors::NONE);
         assert_eq!(runs(&keeper), ["0-1", "0-1", "0-3", "2", "0-1"]);
         assert!(keeper.kernel.kept.get());
         assert_eq!(*keeper.kernel.said.borrow(), "true 2-3");
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 1])));
-        keeper.lent(true, set([1]));
+        keeper.lent(true, set([1]), Processors::NONE);
         assert_eq!(runs(&keeper), ["0,2-3", "0,2-3", "0-3", "2", "0,2-3"]);
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set([0, 2, 3])));
-        keeper.lent(true, Processors::NONE);
+        keeper.lent(true, Processors::NONE, Processors::NONE);
         assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
         assert!(!keeper.kernel.kept.get());
         assert_eq!(*keeper.kernel.said.borrow(), "true ");
-        keeper.lent(false, Processors::NONE);
+        keeper.lent(false, Processors::NONE, Processors::NONE);
         assert_eq!(*keeper.kernel.said.borrow(), "false ");
         assert_eq!(*keeper.kernel.rest.borrow(), Some(set(0..4)));
+        assert_eq!(keeper.kernel.shared, [true, false], "once each way");
+    }
+
+    /// Every move is a word to the module and nothing more.
+    #[test]
+    fn nothing_moves_as_one_goes_that_might() {
+        let mut keeper = keeper();
+        let may_go = set([2, 3]);
+        keeper.lent(true, Processors::NONE, may_go);
+        assert_eq!(runs(&keeper), ["0-1", "0-1", "0-3", "2", "0-1"]);
+        keeper.kernel.threads.borrow_mut().insert(1, set([1]));
+        for lent in [set([3]), may_go, Processors::NONE] {
+            keeper.lent(true, lent, may_go);
+            assert_eq!(*keeper.kernel.said.borrow(), format!("true {}", lent.list()));
+            assert_eq!(runs(&keeper), ["1", "0-1", "0-3", "2", "0-1"]);
+        }
+        keeper.lent(false, Processors::NONE, may_go);
+        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
         assert_eq!(keeper.kernel.shared, [true, false], "once each way");
     }
 
     #[test]
     fn a_thread_that_ended_is_forgotten() {
         let mut keeper = keeper();
-        keeper.lent(true, set([3]));
+        keeper.lent(true, set([3]), Processors::NONE);
         keeper.kernel.threads.borrow_mut().remove(&2);
-        keeper.lent(true, Processors::NONE);
+        keeper.lent(true, Processors::NONE, Processors::NONE);
         assert!(keeper.moved.is_empty());
     }
 
     #[test]
     fn a_machine_with_no_processor_of_its_own_left_keeps_nothing() {
         let mut keeper = keeper();
-        keeper.lent(true, set(0..4));
+        keeper.lent(true, set(0..4), Processors::NONE);
         assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
         assert!(keeper.kernel.shared.is_empty());
     }
