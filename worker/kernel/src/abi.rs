@@ -271,7 +271,7 @@ pub const PAGE_SOLE: u32 = 2;
 #[derive(Default)]
 pub struct Part {
     pub all_here: u32,
-    pub reserved: u32,
+    pub keeps: u32,
 }
 
 #[repr(C)]
@@ -342,6 +342,7 @@ nix::ioctl_none!(lose, b'x', 10);
 nix::ioctl_none!(lost, b'x', 11);
 nix::ioctl_readwrite!(untouched, b'x', 12, Untouched);
 nix::ioctl_readwrite!(waits, b'x', 13, Waits);
+nix::ioctl_write_int!(hurry, b'x', 14);
 nix::ioctl_readwrite!(outgoing, b'x', 1, Open);
 nix::ioctl_readwrite!(incoming, b'x', 2, Open);
 nix::ioctl_readwrite!(pages, b'x', 3, Runs);

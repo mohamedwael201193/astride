@@ -37,6 +37,8 @@ struct virtax_apart {
 	u32 count;
 	bool ended;
 	bool lost;
+	/* Whoever a signal is pending for is waited for: it waits for no page. */
+	bool hurry;
 	/* When the vmm last asked what is wanted, in jiffies. */
 	unsigned long asked;
 	/* How often it was, since the memory was made: never less again. */
@@ -108,6 +110,16 @@ void virtax_apart_lose(struct virtax_apart *apart)
 bool virtax_apart_lost(struct virtax_apart *apart)
 {
 	return smp_load_acquire(&apart->lost);
+}
+
+/* Those that wait look for a signal of theirs again: it was sent before this is said. */
+void virtax_apart_hurry(struct virtax_apart *apart, bool on)
+{
+	u32 at;
+
+	smp_store_release(&apart->hurry, on);
+	for (at = 0; on && at < VIRTAX_CAME; at++)
+		wake_up_all(&apart->came[at]);
 }
 
 u32 virtax_apart_losses(struct virtax_apart *apart)
@@ -252,22 +264,25 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
  * other, and meanwhile it tells the machine's kernel to run something else.
  *
  * Without `vmf` it is a wait of a thread that a signal is pending for, a few
- * milliseconds long. Only the end of the program cuts either short: a
- * processor's thread that is wanted for something else is had a moment later,
- * when the page is here.
+ * milliseconds long. The end of the program cuts either short: a processor's
+ * thread that is wanted for something else is had a moment later, when the
+ * page is here. The first is cut short by a signal too while the vmm says that
+ * it cannot wait: it holds all processors out, and the page may come from
+ * another worker that waits for this one to have done so.
  */
 bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, struct vm_fault *vmf)
 {
 	u32 at = page % VIRTAX_CAME, left = vmf ? VIRTAX_BRIEFLY : VIRTAX_WANTED;
 	u64 since = ktime_get_ns();
-	bool came = false;
+	bool came = false, called = false;
 
 	while (left--) {
 		if (!wait_event_hrtimeout(apart->came[at],
 					  atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) ||
-						  READ_ONCE(apart->lost),
+						  READ_ONCE(apart->lost) ||
+						  (called = vmf && READ_ONCE(apart->hurry) && signal_pending(current)),
 					  ms_to_ktime(1))) {
-			came = true;
+			came = !called;
 			break;
 		}
 		if (fatal_signal_pending(current) || (vmf && mmap_lock_is_contended(vmf->vma->vm_mm)))

@@ -63,7 +63,8 @@ struct virtax_release {
 
 struct virtax_part {
 	u32 all_here;
-	u32 reserved;
+	/* A page given up stays as it was, out of reach, for the day the other side is lost. */
+	u32 keeps;
 };
 
 /* pages: where up to capacity wants go, each a page shifted left once, its lowest bit set when it is to be written. */
@@ -127,6 +128,7 @@ struct virtax_waits {
 #define VIRTAX_MEMORY_LOST _IO(VIRTAX_KIND, 11)
 #define VIRTAX_MEMORY_UNTOUCHED _IOWR(VIRTAX_KIND, 12, struct virtax_untouched)
 #define VIRTAX_MEMORY_WAITS _IOWR(VIRTAX_KIND, 13, struct virtax_waits)
+#define VIRTAX_MEMORY_HURRY _IOW(VIRTAX_KIND, 14, int)
 
 #define VIRTAX_STORAGE_OUTGOING _IOWR(VIRTAX_KIND, 1, struct virtax_open)
 #define VIRTAX_STORAGE_INCOMING _IOWR(VIRTAX_KIND, 2, struct virtax_open)

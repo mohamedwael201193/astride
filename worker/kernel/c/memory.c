@@ -166,7 +166,7 @@ static long virtax_memory_halves(struct file *file, unsigned int command, void _
 	case VIRTAX_MEMORY_PART:
 		if (copy_from_user(&part, argument, sizeof(part)))
 			return -EFAULT;
-		answer = virtax_memory_part(memory, part.all_here);
+		answer = virtax_memory_part(memory, part.all_here, part.keeps);
 		if (!answer)
 			WRITE_ONCE(((struct virtax_taken *)file->private_data)->parted, current->files);
 		return answer;
@@ -192,6 +192,11 @@ static long virtax_memory_halves(struct file *file, unsigned int command, void _
 		if (answer)
 			return answer;
 		return copy_to_user(argument, &waits, sizeof(waits)) ? -EFAULT : 0;
+	case VIRTAX_MEMORY_HURRY:
+		if (!virtax_memory_waits(memory))
+			return -EINVAL;
+		virtax_apart_hurry(virtax_memory_waits(memory), !!argument);
+		return 0;
 	case VIRTAX_MEMORY_LEND:
 		return virtax_memory_lend_out(memory, argument);
 	case VIRTAX_MEMORY_COME:

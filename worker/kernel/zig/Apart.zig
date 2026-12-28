@@ -27,6 +27,9 @@ fresh: [*]u64,
 /// fetched ahead, keeps nobody waiting.
 awaited: [*]u64,
 waits: *kernel.apart.Waits,
+/// A page given up stays here as it was, where nothing can reach it: should
+/// the other side be lost, it is this side's again as it lies there.
+keeps: bool,
 
 pub const State = enum(u32) { there = 0, shared = 1, sole = 2 };
 
@@ -49,7 +52,7 @@ fn put(words: [*]u64, index: u64, set: bool) void {
     }
 }
 
-fn create(pages: u64, all_here: bool) ?*Apart {
+fn create(pages: u64, all_here: bool, keeps: bool) ?*Apart {
     const words = (pages + 63) / 64;
     const apart = kernel.heap.make(Apart) orelse return null;
     const bits = kernel.heap.words(5 * words) orelse {
@@ -69,6 +72,7 @@ fn create(pages: u64, all_here: bool) ?*Apart {
         .fresh = bits + 3 * words,
         .awaited = bits + 4 * words,
         .waits = waits,
+        .keeps = keeps,
     };
     if (all_here) @memset(bits[0 .. 2 * words], ~@as(u64, 0));
     return apart;
@@ -115,7 +119,7 @@ fn found(memory: *Memory, page: u64, index: *u64) ?*Region {
 /// Starts keeping the memory in two halves: every page is here, or none is.
 /// The pages mapped now stay mapped: each may be read and written here until
 /// the other side asks for it.
-export fn virtax_memory_part(memory: *Memory, all_here: bool) callconv(.c) c_int {
+export fn virtax_memory_part(memory: *Memory, all_here: bool, keeps: bool) callconv(.c) c_int {
     kernel.lock.hold();
     defer kernel.lock.release();
     if (@atomicLoad(?*Apart, &memory.apart, .acquire)) |before| {
@@ -125,10 +129,11 @@ export fn virtax_memory_part(memory: *Memory, all_here: bool) callconv(.c) c_int
         const mark: u64 = if (all_here) ~@as(u64, 0) else 0;
         for (0..2 * words) |at| @atomicStore(u64, &before.here[at], mark, .monotonic);
         for (0..3 * words) |at| @atomicStore(u64, &before.asked[at], 0, .monotonic);
+        before.keeps = keeps;
         kernel.apart.again(before.waits);
         return 0;
     }
-    const apart = create(memory.pages, all_here) orelse return -E.NOMEM;
+    const apart = create(memory.pages, all_here, keeps) orelse return -E.NOMEM;
     @atomicStore(?*Apart, &memory.apart, apart, .release);
     return 0;
 }
@@ -206,7 +211,9 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
     if (how == @backingInt(State.sole)) {
         put(apart.here, page, false);
         region.zap(index, 1);
-        if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);
+        if (!apart.keeps) {
+            if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);
+        }
     } else {
         region.zap(index, 1);
     }
@@ -217,6 +224,9 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
 /// zeros (`zero`), or stays as it is here (it was shared, and may be written
 /// from now on). Wakes the faults that wait for it. The layer keeps the
 /// reference of the page given; when this fails, the caller still has it.
+///
+/// `State.there`: the page stays the other side's, and this is what it holds
+/// there by now. It is laid under what this side may not reach.
 export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kernel.Page, zero: bool) callconv(.c) c_int {
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
     if (page >= apart.pages) return -E.INVAL;
@@ -224,6 +234,11 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
     const region = found(memory, page, &index) orelse return -E.INVAL;
     const bucket = Region.bucketOf(index);
     kernel.lock.holdBucket(region.table, bucket);
+    const is_kept = how == @backingInt(State.there);
+    if (is_kept and (has(apart.here, page) or !apart.keeps)) {
+        kernel.lock.releaseBucket(region.table, bucket);
+        return -E.INVAL;
+    }
     var failed: c_int = 0;
     const laid: ?*kernel.Page = came orelse if (zero) kernel.page.zero() else null;
     if (laid) |new| {
@@ -232,6 +247,10 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
         // What is not here is mapped nowhere here (virtax_memory_lend).
         if (has(apart.here, page)) region.zap(index, 1);
         region.markWritten(index);
+    }
+    if (is_kept) {
+        kernel.lock.releaseBucket(region.table, bucket);
+        return failed;
     }
     if (failed == 0) {
         put(apart.here, page, true);
