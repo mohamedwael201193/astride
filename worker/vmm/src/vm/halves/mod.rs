@@ -9,12 +9,19 @@
 //! - [`pages`]: the rules by which a page is passed, alone, and gone through
 //!   in every order; [`memory`]: the same with real pages.
 //! - [`twins`]: the page tables, which both halves keep.
-//! - [`talk`], [`wire`]: what is said, and in which order.
-//! - [`processors`]: how one goes over, and who gets its interrupts.
-//! - [`rounds`], [`ahead`]: the ticks of processors that are away, and what is
-//!   fetched before it is needed.
+//! - [`talk`], [`wire`]: what is said, and in which order; [`hears`]: how it is
+//!   heard; [`still`]: how a half's processors are held out of the machine
+//!   while many pages leave at once.
+//! - [`processors`]: how one goes over, and who gets its interrupts;
+//!   [`along`]: the pages it takes with it.
+//! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
+//!   processors that are away, and what is fetched before it is needed.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
 //! - [`home`], [`far`]: how each half begins and ends.
+//!
+//! Of the locks, whoever takes more than one takes them in this order:
+//! [`Half::moving`], [`Half::usage`], the line's. That of a seat's turn is held
+//! alone, and nothing is waited for with it.
 
 mod ahead;
 mod along;
@@ -32,6 +39,8 @@ mod standin;
 mod still;
 mod talk;
 pub mod twins;
+#[cfg(test)]
+mod two;
 mod usage;
 mod wire;
 
@@ -437,11 +446,12 @@ impl Half {
     }
 
     /// The connection is gone or a processor cannot go on: the machine
-    /// cannot, on either side, unless all of it is at home. First every processor here is taken out of the
-    /// machine, so that none goes on with what is left of its memory; then
-    /// the memory is said to be lost, so that nothing waits any longer for a
-    /// page that never comes, and nothing read from it from then on is passed
-    /// on, to a disk or to anybody; and then the machine ends, with why.
+    /// cannot, on either side, unless all of it is at home. First every
+    /// processor here is taken out of the machine, so that none goes on with
+    /// what is left of its memory; then the memory is said to be lost, so that
+    /// nothing waits any longer for a page that never comes, and nothing read
+    /// from it from then on is passed on, to a disk or to anybody; and then
+    /// the machine ends, with why.
     fn fall(self: &Arc<Self>, why: &str) {
         if self.goes_on_alone(why) {
             return;

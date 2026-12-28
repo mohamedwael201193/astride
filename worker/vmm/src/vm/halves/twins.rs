@@ -34,7 +34,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const ENTRIES: usize = 512;
+pub(super) const ENTRIES: usize = 512;
 const PRESENT: u64 = 1;
 /// The entry maps memory itself, above the last level.
 const LEAF: u64 = 1 << 7;

@@ -35,6 +35,7 @@ use prost::Message;
 use std::path::PathBuf;
 use virtax_cluster::proto;
 use virtax_cluster::proto::change::Change;
+use virtax_machine::proto as model;
 
 const SEEDS: [u64; 2] = [3, 6];
 const STEPS: usize = 300;

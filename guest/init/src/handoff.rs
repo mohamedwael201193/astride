@@ -179,6 +179,7 @@ mod tests {
             last_end_goes_off: true,
             lent: vec![2, 3],
             split: true,
+            may_go: vec![1, 2, 3],
             nets: Some(Nets {
                 interfaces: vec![NetIndex {
                     net: "eth0".into(),

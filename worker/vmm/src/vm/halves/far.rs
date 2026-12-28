@@ -32,14 +32,14 @@ const ASKS_OF_TIME: u32 = 400;
 const NAMED: &str = "half-";
 
 /// The memory of this half, made in the host module and taken out again.
-struct Held {
+pub(super) struct Held {
     control: Control,
     region: RegionName,
-    memory: Option<Arc<Memory>>,
+    pub(super) memory: Option<Arc<Memory>>,
 }
 
 impl Held {
-    fn make(size: u64) -> anyhow::Result<Self> {
+    pub(super) fn make(size: u64) -> anyhow::Result<Self> {
         let control = Control::open().context("this worker has no host module")?;
         clear_left(&control);
         let name = format!("{NAMED}{}-{:x}", std::process::id(), arch::time_here());
