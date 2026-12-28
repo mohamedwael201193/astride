@@ -91,6 +91,7 @@ impl Half {
                 self.hear_did(&said);
             }
             Kind::Time => self.hear_of_time(head)?,
+            Kind::Timers => self.timers.store(head.at, Ordering::Release),
             Kind::Interrupt => self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?,
             Kind::Kick => {
                 let seat = self.seat(head.cpu as usize)?;

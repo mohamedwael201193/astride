@@ -378,6 +378,10 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
         standin::stand_in(vcpu, *id)?;
     }
     wire::send(stream, Head::new(Kind::Welcome), &[])?;
+    let per_us = match vcpus.first() {
+        Some((_, vcpu)) => u64::from(vcpu.get_tsc_khz()?) / 1000,
+        None => 1,
+    };
     let mut threads = Vec::new();
     for (id, vcpu) in vcpus {
         let half = half.clone();
@@ -390,7 +394,7 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
         );
     }
     half.start(stream.try_clone()?)?;
-    half.runs("virtax-ticks", Half::keep_time)?;
+    half.runs("virtax-ticks", move |half| half.keep_time(per_us))?;
     while !half.is_over() && half.fallen().is_none() {
         let _ = falls.recv_timeout(Duration::from_millis(50));
     }

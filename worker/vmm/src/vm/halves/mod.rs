@@ -237,6 +237,9 @@ pub struct Half {
     falling: AtomicBool,
     /// The other half is gone and had nothing of the machine, which goes on.
     alone: AtomicBool,
+    /// On the far side: the page in which the machine says when each of its
+    /// processors' next timers is due, by its count of time. 0 for none.
+    timers: AtomicU64,
     still: still::Still,
     /// How far ahead of this host's count of time the machine's is.
     time: rounds::Time,
@@ -285,6 +288,7 @@ impl Half {
             over: AtomicBool::new(false),
             falling: AtomicBool::new(false),
             alone: AtomicBool::new(false),
+            timers: AtomicU64::new(0),
             still: still::Still::default(),
             time: rounds::Time::new(offset),
             usage: Mutex::default(),

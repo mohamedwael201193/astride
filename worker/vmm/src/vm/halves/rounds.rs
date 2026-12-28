@@ -11,7 +11,9 @@
 //! each as often as that does something for it ([`Pace`]): the pages the ticks are known to use ([`ahead::Habit`])
 //! are fetched first, all at once and while the processors still compute, then
 //! each is sent its tick, and right after that the pages go back before home
-//! has asked for them. A tick that comes late counts for those it stands for:
+//! has asked for them. What else a processor's timers are for comes in its
+//! time all the same: the machine's guest module says when the next one is,
+//! and the processor ticks then. A tick that comes late counts for those it stands for:
 //! Linux reckons by the time, not by the ticks, as on any machine whose
 //! processor was taken away for a while.
 //!
@@ -37,6 +39,9 @@ const SELDOM: Duration = Duration::from_millis(500);
 /// How soon after another processor woke something on one that is away it
 /// ticks, whatever else it does: the scheduler looks at it then.
 const WOKEN: Duration = Duration::from_millis(10);
+/// How soon after a tick that may have woken something it ticks once more: what
+/// ran before has had its slice by then, and gives way.
+const GIVES_WAY: Duration = Duration::from_millis(5);
 /// The vectors by which Linux has another processor run something new.
 const WAKES: [u8; 2] = [0xfb, 0xfd];
 /// How long no processor is here before the pages go home as well; and how
@@ -92,11 +97,17 @@ pub(super) struct Clock {
 struct Pace {
     every: Duration,
     next: Instant,
+    /// The next tick may wake something: another follows it.
+    wakes: bool,
 }
 
 impl Pace {
     fn new(now: Instant) -> Self {
-        Self { every: OFTEN, next: now + OFTEN }
+        Self {
+            every: OFTEN,
+            next: now + OFTEN,
+            wakes: false,
+        }
     }
 
     /// Whether it ticks in a round `now`: also a little before its time, for
@@ -111,11 +122,21 @@ impl Pace {
             false => (self.every * 2).min(if flag("slow4") { SELDOM * 8 } else if flag("slow") { SELDOM * 2 } else { SELDOM }),
         };
         self.next = now + self.every;
+        if std::mem::take(&mut self.wakes) {
+            self.next = self.next.min(now + GIVES_WAY);
+        }
+    }
+
+    /// It has a timer that is due then.
+    fn timer(&mut self, at: Instant, now: Instant) {
+        self.next = self.next.min(at);
+        self.wakes |= at <= now;
     }
 
     /// Something was woken on it.
     fn woken(&mut self, now: Instant) {
         self.next = self.next.min(now + WOKEN);
+        self.wakes = true;
     }
 }
 
@@ -347,7 +368,8 @@ impl Half {
     }
 
     /// On the far side, a thread of its own: sends the ticks.
-    pub(super) fn keep_time(self: &Arc<Self>) -> anyhow::Result<()> {
+    /// `per_us`: how many counts of time a microsecond has.
+    pub(super) fn keep_time(self: &Arc<Self>, per_us: u64) -> anyhow::Result<()> {
         // SAFETY: the call takes numbers alone. A sleep of this thread ends when it should, not 50 us later.
         unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1000) };
         let mut paces: Vec<Option<Pace>> = vec![None; self.seats.len()];
@@ -355,12 +377,15 @@ impl Half {
         let mut room = Room::new();
         let mut clocks = Clocks::Apart;
         let (mut empty, mut next) = (None, 0);
+        let mut told = vec![0; self.seats.len()];
         while !self.is_done() {
             clocks = self.to_one_clock(clocks);
             let now = Instant::now();
             let mut wake = now + LOOK;
             let mut due = false;
-            for ((seat, halted), pace) in self.seats.iter().zip(&mut halted).zip(&mut paces) {
+            let timers = self.next_timers(&mut room)?;
+            let count = arch::time_here().wrapping_add(self.time.offset.load(Ordering::Acquire));
+            for (id, ((seat, halted), pace)) in self.seats.iter().zip(&mut halted).zip(&mut paces).enumerate() {
                 let Some(seat) = seat.as_ref().filter(|seat| seat.here.load(Ordering::Acquire)) else {
                     *pace = None;
                     continue;
@@ -368,6 +393,16 @@ impl Half {
                 let pace = pace.get_or_insert_with(|| Pace::new(now));
                 if seat.clock.woken.swap(false, Ordering::AcqRel) {
                     pace.woken(now);
+                }
+                // A timer of the machine's own, said by its count of time. One
+                // that is said still after the tick it was due with is not
+                // waited for again.
+                if let Some(at) = timers.get(id).copied().filter(|at| *at != 0 && *at != told[id]) {
+                    let ahead = at.saturating_sub(count) / per_us.max(1);
+                    pace.timer(now + Duration::from_micros(ahead), now);
+                    if ahead == 0 {
+                        told[id] = at;
+                    }
                 }
                 due |= pace.next <= now;
                 wake = wake.min(pace.next);
@@ -407,6 +442,21 @@ impl Half {
             std::thread::sleep(wake.saturating_duration_since(Instant::now()));
         }
         Ok(())
+    }
+
+    /// When the next timer of each processor is due, as the machine says: by
+    /// its count of time, 0 for one that has none.
+    fn next_timers(&self, room: &mut Room) -> anyhow::Result<Vec<u64>> {
+        let page = self.timers.load(Ordering::Acquire);
+        if page == 0 {
+            return Ok(Vec::new());
+        }
+        if self.memory.look(page, &mut room.goes)? & 1 == 0 {
+            // A processor at home set a timer of one that is here.
+            self.line.step(|talk| self.need(talk, page, Need::Read))?;
+            return Ok(Vec::new());
+        }
+        Ok(room.goes.0.as_chunks().0.iter().map(|at| u64::from_le_bytes(*at)).collect())
     }
 
     /// No processor is here: what this half alone has of the memory goes home
@@ -771,6 +821,15 @@ mod tests {
         assert_eq!(pace.next, after(310));
         pace.woken(after(305));
         assert_eq!(pace.next, after(310), "the first time it is woken counts");
+        pace.ticked(after(310), false);
+        assert_eq!(pace.next, after(315), "what was woken has its turn");
+        pace.ticked(after(315), false);
+        assert_eq!(pace.next, after(815));
+        pace.timer(after(400), after(350));
+        assert_eq!(pace.next, after(400));
+        pace.timer(after(400), after(400));
+        pace.ticked(after(400), false);
+        assert_eq!(pace.next, after(405));
     }
 
     /// Fifty parts in a million either way, at 2.5 GHz and with a way of
