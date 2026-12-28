@@ -327,7 +327,9 @@ pub fn boot(
         Boot::Kernel { .. } => None,
         Boot::Firmware { .. } => Some(layout::ACPI_TIMER),
     };
-    acpi::write(memory, size, cpus, room, timer)?;
+    let worker = std::thread::available_parallelism()?.get();
+    let far = acpi::Far::of(size, cpus, room, worker);
+    acpi::write(memory, size, cpus, room, timer, far)?;
     match how {
         Boot::Kernel {
             kernel,
