@@ -344,7 +344,9 @@ class Machine:
             raise Stops(f"the machine is not on {many} other servers within {seconds} s: {self.state().get('waiting') or self.look()}")
 
     def sent(self, processors):
-        """These processors are at the other servers, by order."""
+        """These processors are at the other servers, by order: from the first
+        order on, one for no processor too, the vmm sends and fetches none itself."""
+        self.order("send", [])
         for _ in range(20):
             here = sorted(set(processors) - set(self.away()))
             if not here:
