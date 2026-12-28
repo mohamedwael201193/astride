@@ -28,7 +28,7 @@ The host's KVM is used as it is. The machine runs an ordinary Linux.
 | The host module owns every mapping of a machine's memory | It may own a memory in two halves: a fault waits for a page the other half has (`worker/kernel/zig/Apart.zig`, `c/apart.c`) |
 | A move saves and sets all processors at once | One processor leaves and arrives alone, while the others run (`vm/arch/x86_64/state.rs`) |
 | Workers reach each other's vmms for a move | The same way leads to a lender, with a key for each machine |
-| The cluster's rules place a machine, and refuse one larger than any worker | The thirteenth rules lend: who, how many, and again after every change (`cluster/src/apply/lent.rs`) |
+| The cluster's rules place a machine, and refuse one larger than any worker | The fourteenth rules lend: who, how many, and again after every change (`cluster/src/apply/lent.rs`) |
 | The guest module and init | They keep the kernel's own work at home while processors are away (`guest/kernel/c/split.c`, `guest/init/src/lent.rs`) |
 
 `vx machine lend MACHINE N`, the API and the three SDKs ask for it. A machine with more processors than its worker is

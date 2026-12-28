@@ -3,7 +3,7 @@
 **One virtax machine, running on two servers at once.** It can have more processors than any server you own. It can be
 given another server's processors while it runs, and be whole on its own server again a moment later.
 
-Two workers of four processors each. First virtax 0.1.24, then this fork of it:
+Two workers of four processors each. First virtax 0.1.25, then this fork of it:
 
 ```console
 $ vx machine create debian --cpus 8 --memory 2G -- sleep infinity
@@ -33,16 +33,20 @@ It helps programs that compute on memory of their own. It slows down programs wh
 those that start, sleep and wake all the time. Every program below was named in this repository
 [before it was run](worker/try/halves/programs), and none was left out after.
 
-@@TABLE
+One machine on both servers did <!--speed-20--><!--/--> the work of the largest machine one server holds, when its programs only
+compute for 20 seconds. That is <!--share-20--><!--/--> of what both servers do side by side. In the first 3 seconds, while everything
+moves over, it is <!--speed-3--><!--/-->. Real programs do more than compute:
+<!--programs--><!--/-->
 
 Nobody has to know which kind a program is. The vmm watches what the machine's processors do and fetches them home when
 it gets no more done with some away. That takes a few seconds each time, and those are in the numbers above.
 
 ## What it costs
 
-- **If either server dies while processors are away, the machine dies.** It ends within seconds, says why, and starts
-  again from its disks. It is no kind of high availability, and two servers fail more often than one.
-- A page that both servers write takes about @@CROSS to cross. Inside one server that takes well under a microsecond.
+- **If either server dies while processors are away, the machine dies.** It ends within seconds and says why, and
+  can be started again from its disks. It is no kind of high availability, and two servers fail more often than one.
+- A page that both servers write takes <!--crossing--><!--/--> to go there and back. Inside one server that is a
+  fraction of a microsecond.
 - The machine's memory crosses the network between your workers unencrypted. A key made for each machine decides who may
   be its other half, and that is all it does.
 - AMD processors only, so far. Hosts whose KVM uses AVIC were not tried.
@@ -79,21 +83,22 @@ memory between its processors a thousand times a second, so all of that has to b
 
 | Tried | Came of it |
 |---|---|
-| Every order of messages about a page, by a program that goes through all of them on the code that runs | @@STATES states, no old page read, nobody waits for ever |
-| The order of memory between processors of both servers (message passing, store buffering, independent reads, ...) | @@LITMUS |
-| Processors sent over and fetched back all the time, while every write inside is checked | @@MOVES |
-| One of the two vmms killed at named places in its own code | @@DEATHS |
-| New machines one after another, three jobs each | @@SOAK |
-| Mistakes planted in this code one at a time | @@MISTAKES |
+| Every order of messages about a page, by a program that goes through all of them on the code that runs | <!--states--><!--/-->, no old page read, nobody waits for ever |
+| The order of memory between processors of both servers (message passing, store buffering, independent reads, ...) | <!--order--><!--/--> |
+| Processors sent over and fetched back all the time, while every write inside is checked | <!--moves--><!--/--> |
+| One of the two vmms killed at named places in its own code | <!--deaths--><!--/--> |
+| New machines one after another, three jobs each | <!--soak--><!--/--> |
+| The other server reset, as if its power had failed | The machine ended <!--reset--><!--/--> after the order. Started again on its own server, it had every file it had confirmed |
+| Mistakes planted in this code one at a time | <!--mistakes--><!--/--> |
 
 Reading a page that was lost with a server fails, for a program and for a disk alike. Nothing is made up.
 
 ## How it was measured
 
 Everything above is printed by [`worker/try/halves/measure`](worker/try/halves/measure), on two AMD servers of Google
-Cloud that Google was asked to keep on separate hosts (`n4d-standard-4`, 4 vCPUs each, @@PING ms there and back). These are
-virtual servers with neighbours, so the numbers move by some percent from hour to hour. Programs were run @@ROUNDS times,
-and the middle one counts. What it printed is in [`results`](worker/try/halves/results), and names the sources and the
+Cloud that Google was asked to keep on separate hosts (`n4d-standard-4`, 4 vCPUs each, <!--ping--><!--/--> there and back). These are
+virtual servers with neighbours, so the numbers move by some percent from hour to hour. Programs were run <!--rounds--><!--/-->,
+and the middle one counts, on each server alone and on both, right after each other. What it printed is in [`results`](worker/try/halves/results), and names the sources and the
 program it ran.
 
 A thousand things about larger servers, faster networks and longer days are not known.
@@ -116,7 +121,7 @@ OTHER=root@worker-1 DISK=debian NETWORK=lab worker/try/halves/measure moves --mi
 ```
 
 Every worker and control node of the cluster needs this build: lending is a new rule of the cluster's state (the
-thirteenth), and old and new nodes run side by side until all have it.
+fourteenth), and old and new nodes run side by side until all have it.
 
 ## Where the idea comes from
 
@@ -128,5 +133,5 @@ machine that is already running and that everything else virtax does still works
 
 ## Based on
 
-virtax 0.1.24, by [Boxd](https://boxd.sh), under [its license](LICENSE), which this fork keeps. All that is new is in the
+virtax 0.1.25, by [Boxd](https://boxd.sh), under [its license](LICENSE), which this fork keeps. All that is new is in the
 commits after that release.
