@@ -343,8 +343,10 @@ pub struct Half {
     line: Arc<Line>,
     /// How many other halves this one speaks to: the far one to home alone.
     ways: usize,
-    /// Where the machine's memory is in this vmm.
+    /// Where the machine's memory is in this vmm, and what keeps it there: the
+    /// half's threads read it until the last of them has ended.
     map: twins::Map,
+    _mapped: Mapped,
     /// The last page that a tick was waiting for came.
     all_came: Condvar,
     /// Where each part of the memory has its house, when no half has room for
@@ -398,6 +400,9 @@ pub struct Half {
     fallen: Box<dyn Fn(&str) + Send + Sync>,
 }
 
+/// Whatever has the machine's memory mapped.
+type Mapped = Box<dyn std::any::Any + Send + Sync>;
+
 /// What a half is begun with.
 struct Begun<'a> {
     side: Side,
@@ -409,6 +414,7 @@ struct Begun<'a> {
     ways: Vec<Way>,
     twins: twins::Twins,
     map: twins::Map,
+    mapped: Mapped,
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
     rooms: Option<rooms::Rooms>,
@@ -426,6 +432,7 @@ impl Half {
             ways,
             twins,
             map,
+            mapped,
             time_offset,
             rooms,
             is_larger,
@@ -450,6 +457,7 @@ impl Half {
             line: Arc::new(Line::new(Talk::new(pages, twins, ways))),
             ways: many,
             map,
+            _mapped: mapped,
             all_came: Condvar::new(),
             rooms,
             crowded: Condvar::new(),

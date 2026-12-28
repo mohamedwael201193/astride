@@ -124,6 +124,7 @@ fn half(
             heard.len(),
         ),
         map,
+        mapped: Box::new(()),
         time_offset: 0,
         rooms,
         is_larger: false,

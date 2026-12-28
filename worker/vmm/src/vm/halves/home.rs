@@ -235,6 +235,7 @@ impl Half {
             ways,
             twins: twins::Twins::new(map.clone(), tops, tables, heard.len()),
             map,
+            mapped: Box::new(home.guest.clone()),
             time_offset: home.time_offset,
             rooms,
             is_larger: home.nodes.len() > 1,

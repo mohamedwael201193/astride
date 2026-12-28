@@ -39,9 +39,11 @@ use super::pages::Has;
 use super::still::Held;
 use super::*;
 
-/// How long the processors are given to come out of the machine for a lot. One
-/// that does not may wait for a page that comes only after this lot has gone.
-const OUT_WITHIN: Duration = Duration::from_millis(3);
+/// How long the processors are given to come out of the machine for a lot: longer
+/// than any other thread of a busy worker goes before theirs. Nothing is said
+/// meanwhile, so home can go on from the last lot. But one that is not out by
+/// then may wait for a page that comes only after this lot has gone.
+const OUT_WITHIN: Duration = Duration::from_millis(20);
 /// How soon their waits for pages are cut short.
 const HURRIES_AFTER: Duration = Duration::from_micros(15);
 /// How often they are called again.
@@ -440,6 +442,12 @@ impl Half {
         if hurries {
             let _ = self.memory.hurry(false);
         }
+        for seat in &inside {
+            let task = seat.task.load(Ordering::Acquire);
+            let at = std::fs::read_to_string(format!("/proc/self/task/{task}/stack"));
+            let at = at.unwrap_or_default().lines().take(12).collect::<String>();
+            tracing::debug!(task, at, "a processor does not come out");
+        }
         inside.is_empty()
     }
 
@@ -786,7 +794,7 @@ mod tests {
             ..Default::default()
         });
         assert!(known.cannot(&[2]).is_some());
-        assert_eq!(known.cannot(&[]).is_some(), true, "a page may be too new");
+        assert!(known.cannot(&[]).is_some(), "a page may be too new");
         known.hears(account(vec![left(2, 4)], 0));
         assert_eq!(known.goes_on(2).expect("known").state.regs, [4]);
     }

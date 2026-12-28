@@ -608,7 +608,7 @@ mod tests {
         fn word(&self, side: usize, page: usize, says: Says) -> u16 {
             let word = WORDS.iter().position(|word| *word == says).expect("a word");
             let holds = usize::from(self.holds[page][side]);
-            (word + 1 | page << 4 | holds << 5) as u16
+            ((word + 1) | (page << 4) | (holds << 5)) as u16
         }
 
         fn at_home<R>(
