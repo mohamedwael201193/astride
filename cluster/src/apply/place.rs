@@ -493,21 +493,6 @@ pub fn holds_memory(state: &State, member: &proto::Member, more: u64) -> bool {
         .is_some_and(|name| memory_for(state, name, member, more, &Under::Nothing, None))
 }
 
-/// Whether any worker of the cluster that covers a machine of `need`, whatever
-/// is on it now and whether or not it takes machines, has as much memory.
-pub fn some_worker_has(state: &State, need: &Need) -> bool {
-    let covers = |member: &proto::Member| {
-        need.needs.is_none_or(|needs| {
-            super::architecture::covers(&super::architecture::has_of(member), needs).is_empty()
-        })
-    };
-    state
-        .table::<Members>()
-        .in_order()
-        .filter(|member| crate::state::is_worker(member) && covers(member))
-        .any(|member| member.memory_total.is_none_or(|total| need.memory <= total))
-}
-
 /// The most memory of a machine, with nothing under it, that `member` has room
 /// for: what [`holds_memory`] takes and not a byte more.
 pub fn room_left(state: &State, member: &proto::Member) -> u64 {

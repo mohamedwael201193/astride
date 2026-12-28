@@ -29,7 +29,9 @@ use super::place::{Need, Placing, holds_memory, listed, room_left, takes_machine
 use super::{
     Answer, Applied, Refusal, change_machine, machine_at, malformed, model, proto, worker_at,
 };
-use crate::state::{MachineLentBy, Machines, MemberTakingMachines, Members, State, member_name};
+use crate::state::{
+    MachineLentBy, Machines, MemberTakingMachines, Members, State, is_worker, member_name,
+};
 
 mod parts;
 
@@ -199,7 +201,10 @@ pub fn across(
     if !crate::rules::fourteenth(state) {
         return Err(refusal);
     }
-    match lent_the_rest(state, asked, need).or_else(|| spread(state, asked, need)) {
+    let workers = by_processors(state);
+    let across = lent_the_rest(state, &workers, asked, need)
+        .or_else(|| spread(state, &workers, asked, need));
+    match across {
         Some(across) if grows && across.kept.is_some() => Err(no_room(String::from(
             "the machine has more memory than any worker, so each of several would hold a part of it, and such a machine cannot be one that may grow: the most it may have is to be what it has",
         ))),
@@ -215,10 +220,15 @@ pub fn may_grow(cpus: u32, memory: u64, most: Option<model::Most>) -> bool {
 
 /// [`across`] for a machine whose memory each of its workers has room for all
 /// of: on the worker with the most processors, and lent the rest.
-fn lent_the_rest(state: &State, asked: &str, need: &Need) -> Option<Across> {
-    by_processors(state)
-        .into_iter()
-        .filter_map(|member| Some((member_name(member)?, member)))
+fn lent_the_rest(
+    state: &State,
+    workers: &[&proto::Member],
+    asked: &str,
+    need: &Need,
+) -> Option<Across> {
+    workers
+        .iter()
+        .filter_map(|member| Some((member_name(member)?, *member)))
         .filter(|(name, _)| asked.is_empty() || *name == asked)
         .find_map(|(home, member)| {
             let rest = need
@@ -260,14 +270,27 @@ fn enough<'a>(need: &Need, of: impl Iterator<Item = &'a Could> + Clone) -> bool 
 /// have room for it, with a share of its memory placed on each. Never one that
 /// starts over memory that is there already: all of that comes to the worker it
 /// starts on.
-fn spread(state: &State, asked: &str, need: &Need) -> Option<Across> {
-    if super::place::some_worker_has(state, need)
+fn spread(state: &State, workers: &[&proto::Member], asked: &str, need: &Need) -> Option<Across> {
+    // Each of several has a processor of it at least.
+    if need.cpus < 2 {
+        return None;
+    }
+    let has = |member: &proto::Member| {
+        covers(member, need) && member.memory_total.is_none_or(|total| need.memory <= total)
+    };
+    // One that takes no machines just now is waited for all the same. All are
+    // looked at only for a machine that none of those that do is as large as.
+    if workers.iter().any(|member| has(member))
+        || state
+            .taken_order::<Members>()
+            .any(|member| is_worker(member) && has(member))
         || super::place::starts_over_memory(state, &need.under)
     {
         return None;
     }
-    let able: Vec<(&str, Could)> = by_processors(state)
-        .into_iter()
+    let able: Vec<(&str, Could)> = workers
+        .iter()
+        .copied()
         .filter(|member| covers(member, need))
         .filter_map(|member| {
             let could = Could {
@@ -280,8 +303,8 @@ fn spread(state: &State, asked: &str, need: &Need) -> Option<Across> {
         .collect();
     let mut roomy = able.clone();
     roomy.sort_by_key(|(_, could)| std::cmp::Reverse(could.memory));
-    // Each has a processor of it at least, so it goes on no more workers than
-    // it has processors, nor if the best of so many have not enough.
+    // So it goes on no more workers than it has processors, nor if the best of
+    // so many have not enough.
     let most = usize::try_from(need.cpus).unwrap_or(usize::MAX);
     let all = able.iter().take(most).map(|(_, could)| could.cpus);
     let cpus = all.fold(0, u32::saturating_add);
@@ -442,14 +465,12 @@ pub fn to_start(
         let placing = super::place::to_start(state, asked, need, disks, point)?;
         return Ok((placing, None));
     }
+    let shape = machine_at(state, id)?.shape.as_ref();
     let need = Need {
-        cpus: need_of_all(state, machine_at(state, id)?).cpus,
+        cpus: shape.map_or(0, |shape| shape.cpus),
         ..need.clone()
     };
-    let grows = machine_at(state, id)?
-        .shape
-        .as_ref()
-        .is_some_and(|shape| may_grow(shape.cpus, shape.memory, shape.most));
+    let grows = shape.is_some_and(|shape| may_grow(shape.cpus, shape.memory, shape.most));
     let across = |on: &str, refusal: Refusal| {
         let across = across(state, on, &need, grows, refusal)?;
         Ok((Placing::On(across.on.clone()), Some(across)))
