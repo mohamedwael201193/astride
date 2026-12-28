@@ -1,0 +1,23 @@
+# 2026-12-28 12:41:03 UTC; two servers, each 4 processors of an AMD EPYC 9B45, Linux 7.0.0-1022-gcp, 0.174 ms there and back; worker/vmm is the tree f4f1fe6c0db2, its program 1bcf8b06766e
+other, it makes its half (Half>::new): the machine goes on; 91 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, it makes the processors (state::seat_processor): the machine ended 2.9 s after and said why; 26 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, it begins to hear (Half>::start): the machine ended 1.7 s after and said why; 33 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a processor's state is being set (state::arrive_processor): it was never there within 25 s
+other, the processor is set and has not run yet (Half>::is_here): the machine ended 2.7 s after and said why; 30 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, an interrupt is passed on (Half>::interrupt): the machine ended 3.3 s after and said why; 24 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a processor is about to run (Half>::keep_clock): it was never there within 25 s
+other, a processor is asked to go home (state::leave_processor): it was never there within 25 s
+other, it left, and its state is not sent (Half>::sends_along): the machine ended 3.2 s after and said why; 26 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a page table becomes one that both keep (Twins>::twinned): the machine ended 3.1 s after and said why; 24 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a change of such a table is heard (Twins>::changed): the machine ended 3.0 s after and said why; 28 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a page table is about to be given to both (Twins>::twin): the machine goes on; 81 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a page is about to be given (Half>::answer): the machine ended 3.2 s after and said why; 24 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a page is about to be put back (Half>::put_back): the machine ended 5.0 s after and said why; 30 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, its processors are being called out (Half>::hold_still): the machine ended 3.0 s after and said why; 24 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, a page came that somebody waits for (Half>::came): the machine ended 3.2 s after and said why; 25 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+other, it reads what comes (Heard>::fill): it was never there within 25 s
+other, it is about to say something (Talk>::compose): the machine ended 3.0 s after and said why; 31 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+home, a processor left home, and its state is not sent (Half>::sends_along): the machine ended 1.5 s after and said why; 43 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+home, a processor is home again and has not run yet (Half>::is_here): the machine ended 1.1 s after and said why; 41 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+home, a page is about to be given (Half>::answer): the machine ended 1.9 s after and said why; 25 files it had confirmed read back, 0 differ; faults of the file system: 0; halves left there: 0
+21 places, 4 not as they should be

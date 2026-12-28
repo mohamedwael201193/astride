@@ -1,0 +1,7 @@
+# 2026-12-28 13:57:40 UTC; two servers, each 4 processors of an AMD EPYC 9B45, Linux 7.0.0-1022-gcp, 0.180 ms there and back; worker/vmm is the tree ?, its program 1bcf8b06766e
+READY 1798466269.4819763 away [4, 5, 6, 7]
+1798466269.50 phase running {}
+1798466284.62 phase stopped {}
+started again 1798466288.7533884 cpus 8
+files confirmed, differ, faults: 259 0 0
+the command to reset was given at 13:57:51.17 UTC and returned at 13:57:57.92 UTC
