@@ -54,7 +54,7 @@ message HalvesRequest {
   oneof order {
     HalvesPart part = 1;
     // Moves processors. From then on no other is moved but by such an order,
-    // until `most` is said again.
+    // until another `most` is said.
     HalvesMoves moves = 2;
     HalvesGather gather = 3;
     HalvesLook look = 4;

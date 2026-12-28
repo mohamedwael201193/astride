@@ -539,10 +539,12 @@ impl Half {
         self.most.load(Ordering::Acquire)
     }
 
-    /// From now on `most` processors may be away, as this vmm judges.
+    /// From now on `most` processors may be away, as this vmm judges. The
+    /// worker says it again and again: what it said before changes nothing.
     pub fn may_lend(&self, most: usize) {
-        self.most.store(most, Ordering::Release);
-        self.by_itself.store(true, Ordering::Release);
+        if self.most.swap(most, Ordering::AcqRel) != most {
+            self.by_itself.store(true, Ordering::Release);
+        }
     }
 
     /// From now on processors are moved by order alone.
