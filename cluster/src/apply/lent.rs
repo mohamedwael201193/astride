@@ -154,6 +154,7 @@ pub fn to_start(
 ) -> Result<Placing, Refusal> {
     let refusal = match super::place::to_start(state, asked, need, disks, point) {
         Ok(placing) => return Ok(placing),
+        Err(refusal) if !crate::rules::fourteenth(state) => return Err(refusal),
         Err(refusal) => refusal,
     };
     let whole = machine_at(state, id)?

@@ -102,6 +102,9 @@ message HalvesAnswer {
   uint64 accesses = 7;
   // The page tables that both halves keep one of.
   uint64 twins = 8;
+  // It is on one worker, and its kernel has not started all of its processors
+  // yet: it cannot be on two before.
+  bool starting = 9;
 }
 
 // What a home says to the worker that is to have the other half.

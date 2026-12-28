@@ -1,0 +1,9 @@
+#!/bin/sh
+# The page's rules from the vmm's pages.rs: site/rules/build [OUT]. The same bytes on any Linux, as no path of this one
+# goes into them.
+set -eu
+cd "$(dirname "$0")"
+root=$(cd ../.. && pwd)
+export RUSTFLAGS="--remap-path-prefix=$root=/ --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+cargo build --quiet --locked --release --target wasm32-unknown-unknown --target-dir "${CARGO_TARGET_DIR:-$root/target}/rules"
+cp "${CARGO_TARGET_DIR:-$root/target}/rules/wasm32-unknown-unknown/release/astride_rules.wasm" "${1:-../public/rules.wasm}"

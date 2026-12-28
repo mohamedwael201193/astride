@@ -49,7 +49,7 @@ def moves():
 
 def deaths():
     lines = [line for line in read("deaths.txt").splitlines() if re.match(r"(home|other), ", line)]
-    ended = [float(re.search(r"ended ([\d.]+) s after", line)[1]) for line in lines if "ended" in line]
+    ended = [float(found[1]) for line in lines if (found := re.search(r'ended ([\d.]+) s after, as "the machine was on two workers and lost one', line))]
     on, never = (sum(word in line for line in lines) for word in ("the machine goes on", "never there"))
     files = sum(int(found) for line in lines for found in re.findall(r"; (\d+) files it had confirmed", line))
     differ = sum(int(found) for line in lines for found in re.findall(r"(\d+) differ", line))

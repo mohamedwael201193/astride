@@ -42,6 +42,11 @@ pub(super) enum Lender {
     NotKnown,
 }
 
+/// A machine is lent processors once it uses all of its own.
+#[derive(Debug, thiserror::Error)]
+#[error("its kernel has not started all of its processors yet")]
+struct Starting;
+
 /// None from the vmm of a build that has no halves: a machine keeps the vmm it
 /// runs in when its worker is replaced by a newer one.
 async fn halves(orders: &mut Orders, order: Order) -> anyhow::Result<Option<orders::HalvesAnswer>> {
@@ -90,6 +95,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     pub(super) async fn lend(&mut self, id: &MachineId, wanted: &Machine) {
         match self.lent(id, wanted).await {
             Ok(()) => waiting::over(id, Source::Lent),
+            Err(error) if error.is::<Starting>() => {
+                waiting::says(id, Source::Lent, error.to_string());
+            }
             Err(error) => {
                 tracing::warn!(%id, "another worker does not run the machine's processors yet: {error:#}");
                 waiting::says(id, Source::Lent, format!("{error:#}"));
@@ -112,6 +120,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let parted = now.as_ref().is_some_and(|now| now.parted);
         if !parted {
             running.lender = Lender::Nobody;
+        }
+        if now.as_ref().is_some_and(|now| now.starting) && wanted.lent.is_some() {
+            return Err(Starting.into());
         }
         let Some(lent) = &wanted.lent else {
             return running.together(id).await;

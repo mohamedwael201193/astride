@@ -171,6 +171,10 @@ class Machine:
     def state(self):
         return json.loads(vx("machine", "get", self.id, "--json"))
 
+    def why(self):
+        """What the machine's record says of its end."""
+        return (self.state().get("calledOff") or {}).get("why", "NOT SAID WHY")
+
     def boot(self):
         return self.do("cat", "/proc/sys/kernel/random/boot_id", seconds=5)[0].strip()
 
@@ -388,12 +392,12 @@ def deaths(given):
             if seconds is None:
                 how = "the machine goes on" if machine.boot() == boot else "THE MACHINE STANDS"
             else:
-                how = f"the machine ended {seconds:.1f} s after and said why"
+                how = f"the machine ended {seconds:.1f} s after, as \"{machine.why()}\""
                 vx("machine", "start", machine.id)
                 machine.up()
             read, differ, faults = machine.do("sh", "-c", READER, seconds=90)[0].split()
             left = there("sudo virtax-module-look regions 2>/dev/null | grep -c half- || true")[0].strip()
-            wrong = differ != "0" or faults != "0" or "STANDS" in how
+            wrong = differ != "0" or faults != "0" or "STANDS" in how or "NOT SAID" in how
             bad += wrong
             said(f"{side}, {at_what} ({place}): {how}; {read} files it had confirmed read back, {differ} differ; "
                  f"faults of the file system: {faults}; halves left there: {left}")
@@ -414,7 +418,7 @@ def reset(given):
         took = time.time() - given_at
         for one in (writes, load):
             one.kill()
-        said(f"the machine stopped by itself {took:.1f} s after the order to reset the other server")
+        said(f"the machine stopped by itself {took:.1f} s after the order to reset the other server, as \"{machine.why()}\"")
         ordered.wait()
         vx("machine", "start", machine.id)
         machine.up()
@@ -461,7 +465,7 @@ def flight(given):
                 samples.append({"at": at, **machine.look()})
                 if over.is_set() or len(samples) % 3 == 0:
                     state = machine.state()
-                    phases.append({"at": time.time(), "phase": state["phase"], "why": state.get("ended") or state.get("waiting")})
+                    phases.append({"at": time.time(), "phase": state["phase"], "why": (state.get("calledOff") or {}).get("why")})
                 time.sleep(max(0, at + 0.1 - time.time()))
 
         looker = threading.Thread(target=looks)

@@ -2047,6 +2047,20 @@ impl Vm {
         Ok((state, steps))
     }
 
+    /// Whether the machine's kernel has started all of its processors.
+    #[cfg(target_arch = "x86_64")]
+    pub fn is_started(&self) -> anyhow::Result<bool> {
+        let paused = self.processors.pause();
+        let present = self.processors.present();
+        let mut vcpus = self.processors.vcpus().iter().zip(present);
+        let started = vcpus.try_fold(true, |all, (vcpu, present)| {
+            Ok(all && (!present || arch::is_started(&lock(vcpu))?))
+        });
+        self.processors.resume();
+        // One that is ending says so to whoever asks for more.
+        started.map(|started| started || paused != vcpu::Paused::Whole)
+    }
+
     /// Has the machine be on two workers from now on: this one, and the one
     /// that waits at `with`.
     #[cfg(target_arch = "x86_64")]

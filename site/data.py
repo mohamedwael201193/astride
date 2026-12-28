@@ -52,7 +52,7 @@ def main():
     write = lambda name, what: (out / name).write_text(json.dumps(what, separators=(",", ":")) + "\n")
     alone = passes((RESULTS / "speed.txt").read_text())
     write("run-moves.json", flight("flight-moves", alone))
-    write("run-dies.json", flight("flight-death", alone))
+    write("run-dies.json", flight("flight-dies", alone))
     write("programs.json", programs((RESULTS / "programs.txt").read_text()))
 
 

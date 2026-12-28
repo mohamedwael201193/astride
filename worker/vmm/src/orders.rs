@@ -1486,7 +1486,10 @@ impl vmm_server::Vmm for Orders {
             let count =
                 |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);
             let half = vm.half();
+            // One that is on two has started them all.
+            let starting = half.is_none() && !vm.is_started().map_err(refused)?;
             Ok(Response::new(proto::HalvesAnswer {
+                starting,
                 parted: half.is_some(),
                 took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
                 away: half.as_ref().map_or_else(Vec::new, |half| half.away()),

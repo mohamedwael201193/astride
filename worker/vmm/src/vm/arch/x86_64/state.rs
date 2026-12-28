@@ -407,6 +407,12 @@ pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<save
     Ok(Some(saved))
 }
 
+/// Whether the machine's kernel has started a processor: it has its local APIC
+/// as an x2APIC from then on.
+pub fn is_started(vcpu: &VcpuFd) -> anyhow::Result<bool> {
+    Ok(vcpu.get_sregs()?.apic_base & X2APIC_ON != 0)
+}
+
 /// Whether a processor's timer is set by its count of time, or not at all.
 fn has_deadlines(lapic: &kvm_bindings::kvm_lapic_state) -> bool {
     let entry = |at: usize| lapic.regs[0x322 + at] as u8;

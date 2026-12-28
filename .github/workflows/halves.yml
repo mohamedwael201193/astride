@@ -41,18 +41,43 @@ jobs:
           built=$(cargo test -p virtax-host-module --test memory --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
           sudo "$built" --ignored --test-threads 1 parted
   platform:
-    name: The cluster, the worker, the command line and the SDKs
+    name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: The cluster's rules, the fourteenth replayed against the release before
+            run: cargo test -p virtax-cluster
+          - part: The worker
+            run: cargo test -p virtax-worker --bin virtax-worker
+          - part: The command line, the clients and init
+            run: |
+              cargo test -p virtax-cli -p virtax -p virtax-client -p virtax-control-api
+              cargo build -p virtax-init && cargo test -p virtax-init
+          - part: The TypeScript and Python SDKs
+            run: |
+              (cd sdk/typescript && bun install --frozen-lockfile && bun run check && bun test --timeout 120000)
+              cd sdk/python
+              export UV_PROJECT_ENVIRONMENT="$PWD/../../target/python/venv"
+              uv sync --frozen --quiet && ./generate && uv run --frozen mypy && uv run --frozen pytest -q
     steps:
       - uses: actions/checkout@v5
       - run: ./setup
-      - run: cargo test -p virtax-cluster
-      - run: cargo test -p virtax-worker --bin virtax-worker
-      - run: cargo test -p virtax-cli -p virtax -p virtax-client -p virtax-control-api
-      - run: cargo build -p virtax-init && cargo test -p virtax-init
-      - run: cd sdk/typescript && bun install --frozen-lockfile && bun run check && bun test --timeout 120000
-      - run: |
-          cd sdk/python
-          export UV_PROJECT_ENVIRONMENT="$PWD/../../target/python/venv"
-          uv sync --frozen --quiet && ./generate && uv run --frozen mypy && uv run --frozen pytest -q
+      - run: ${{ matrix.run }}
+  site:
+    name: The page, and the README's numbers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: The numbers in the README are those of the results
+        run: worker/try/halves/told --check
+      - name: The page's rules are the vmm's own file, compiled
+        run: |
+          rustup target add wasm32-unknown-unknown
+          site/rules/build /tmp/rules.wasm && cmp /tmp/rules.wasm site/public/rules.wasm
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: cd site && npm ci && npx tsc --noEmit && npx vitest run && npm run build
