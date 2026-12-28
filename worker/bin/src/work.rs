@@ -689,6 +689,8 @@ struct Running {
     replaced: Arc<std::sync::atomic::AtomicU64>,
     /// The workers that run some of the machine's processors.
     lenders: lent::Lenders,
+    /// Whether it could not be brought together for others the last time.
+    stays_apart: Option<lent::StaysApart>,
 }
 
 /// The asks of how an oci machine's command ended, made of its init while
@@ -1104,9 +1106,9 @@ struct Shared<C, P> {
     /// The work of the loop's pass that runs on a blocking thread now, each
     /// at most once at a time.
     in_background: Mutex<BTreeSet<Background>>,
-    /// The machines whose lenders were asked for a vmm in vain, for a moment
-    /// after.
-    not_lent: Mutex<BTreeMap<MachineId, lent::NotLent>>,
+    /// The lenders of the machines here that had no vmm for them when they were
+    /// asked last, for a while after.
+    not_lent: Mutex<lent::NotLentBy>,
     /// When the host's outside table was last looked at.
     outside_looked: Mutex<Option<Instant>>,
     /// Whether the last look could not read the table back: said once,
@@ -2457,6 +2459,7 @@ fn found_running(
         told_begin: Arc::default(),
         replaced: Arc::default(),
         lenders: lent::Lenders::NotKnown,
+        stays_apart: None,
     }
 }
 
@@ -11460,6 +11463,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             told_begin: Arc::default(),
             replaced: Arc::default(),
             lenders: lent::Lenders::default(),
+            stays_apart: None,
         })
     }
 
@@ -11596,6 +11600,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 told_begin: Arc::default(),
                 replaced: Arc::default(),
                 lenders: lent::Lenders::default(),
+                stays_apart: None,
             }),
             Err(error) => {
                 socket.end().await?;

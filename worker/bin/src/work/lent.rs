@@ -14,9 +14,16 @@
 //! hibernated, moved and changed as any other.
 //!
 //! A vmm takes all of its lenders at once. So a machine that is to have other
-//! ones, or that lost one and goes on with the rest, is brought together and
-//! parted anew; and only once every lender has answered, so that one that does
-//! not costs the machine none of the others.
+//! ones is brought together and parted anew: with those that have answered, and
+//! only once these are more than it is on, so that one that does not answer
+//! costs the machine none of the others.
+//!
+//! So a machine heals that lost one and goes on with the rest. While that one is
+//! down it keeps those that it has, and is lent processors by them again after
+//! whatever it had to be whole for. As soon as the lost one is back, or the
+//! record names another in its place, and that one answers, it is parted with
+//! all. Nothing that comes to nothing here ends the machine or holds it up: the
+//! processors that nobody runs elsewhere run at home.
 //!
 //! A machine may have more memory than this worker is to hold of it. It is
 //! never brought together: nothing is asked of it for which it has to be, as the
@@ -25,6 +32,7 @@
 //! begins only once each has its part, so that this worker never has to hold
 //! all that the machine writes.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -53,16 +61,28 @@ const STARTS_WITHIN: Duration = Duration::from_secs(20);
 /// answered first wait for the machine meanwhile, for longer than this.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 
-/// How soon lenders are asked again after one of them did not answer or
-/// refused: the vmms of those that did wait in vain for as long as they do.
+/// How soon a lender is asked again after it did not answer or refused. One that
+/// the cluster has found dead is asked as soon as it is back, and not before.
 const ASKED_AGAIN: Duration = Duration::from_secs(5);
+
+/// How often that time is doubled at the most for a lender that answers, and
+/// whose vmm the machine's own does not reach: to try it the machine has to be
+/// brought together, so it is tried less and less.
+const DOUBLED_AT_MOST: u32 = 6;
+
+/// How long after so many times in a row that it came to nothing something is
+/// tried again.
+fn less_and_less(times: u32) -> Duration {
+    ASKED_AGAIN * 2_u32.pow(times.min(DOUBLED_AT_MOST))
+}
 
 /// Who runs processors of a machine that is here, as its vmm was last asked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) enum Lenders {
     #[default]
     Nobody,
-    /// These, in this order, each with room for so much of its memory.
+    /// These, in this order, each with room for so much of its memory. Some of
+    /// them may be lost since.
     By(Vec<(NodeName, u64)>),
     /// The vmm was found running by a worker started since: it is asked.
     NotKnown,
@@ -77,25 +97,54 @@ impl Lenders {
         )
     }
 
-    /// Whether one of them is none of the machine's lenders any more.
-    fn has_one_that_is_not_among(&self, lent: &[Lent]) -> bool {
+    /// Whether one that is there still is none of the machine's lenders any
+    /// more, when `there` of them are left. Which are lost the vmm does not say:
+    /// they are taken for those that the record does not name any more, as it
+    /// names others in the place of the dead.
+    fn has_one_too_many(&self, lent: &[Lent], there: usize) -> bool {
         match self {
             Self::Nobody => false,
-            Self::By(by) => by
-                .iter()
-                .any(|(name, _)| lent.iter().all(|lent| lent.by != *name)),
+            Self::By(by) => {
+                let lost = by.len().saturating_sub(there);
+                let named = |name: &NodeName| lent.iter().any(|lent| lent.by == *name);
+                by.iter().filter(|(name, _)| !named(name)).count() > lost
+            }
             Self::NotKnown => true,
         }
     }
 }
 
-/// The lenders that were asked last, when that came to nothing, and why.
+/// A lender of a machine that did not have a vmm for it when it was last asked,
+/// or whose vmm the machine's own did not reach.
 #[derive(Debug, Clone)]
 pub(super) struct NotLent {
-    at: Instant,
-    by: Lenders,
+    /// It is not asked again before.
+    until: Instant,
     why: String,
+    /// How many times in a row its vmm was not reached.
+    unreached: u32,
 }
+
+/// A machine that could not be brought together for its lenders.
+#[derive(Debug, Clone)]
+pub(super) struct StaysApart {
+    /// It is not tried again before, nor is anyone asked for a vmm.
+    until: Instant,
+    why: String,
+    times: u32,
+}
+
+/// What came of asking a lender.
+#[derive(Debug, Clone, Copy)]
+enum Came<'a> {
+    Answered,
+    Refused(&'a anyhow::Error),
+    NotReached(&'a anyhow::Error),
+    Reached,
+}
+
+/// By machine, its lenders that had none.
+pub(super) type NotLentBy = BTreeMap<MachineId, BTreeMap<NodeName, NotLent>>;
 
 /// A machine is lent processors once it uses all of its own.
 #[derive(Debug, thiserror::Error)]
@@ -180,6 +229,7 @@ impl super::Running {
             .await
             .context("it cannot be brought together on its own worker")?;
         self.lenders = Lenders::Nobody;
+        self.stays_apart = None;
         tracing::info!(%id, took = ?began.elapsed(), "the machine is together on its own worker");
         Ok(())
     }
@@ -195,8 +245,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 waiting::says(id, Source::Lent, error.to_string());
             }
             Err(error) => {
-                tracing::warn!(%id, "other workers do not run the machine's processors yet: {error:#}");
-                waiting::says(id, Source::Lent, format!("{error:#}"));
+                let why = format!("{error:#}");
+                // Once for each reason: it is tried again for as long as one of
+                // them is down.
+                if waiting::reason(id, Source::Lent).as_ref() != Some(&why) {
+                    tracing::warn!(%id, "other workers do not run all of the processors they are to yet: {why}");
+                }
+                waiting::says(id, Source::Lent, why);
             }
         }
     }
@@ -254,6 +309,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .map(|now| now.lenders as usize);
         if there.is_none() {
             running.lenders = Lenders::Nobody;
+            running.stays_apart = None;
         }
         if now.as_ref().is_some_and(|now| now.starting) && !wanted.lent.is_empty() {
             return Err(Starting.into());
@@ -275,125 +331,281 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
         // Whoever is to lend no more is let go before any other is asked. So is
         // each after a restart of this worker, which does not know who lends.
-        if running.lenders.has_one_that_is_not_among(&wanted.lent) {
+        if running
+            .lenders
+            .has_one_too_many(&wanted.lent, there.unwrap_or(0))
+        {
             running.together(id).await?;
         }
         if wanted.lent.is_empty() {
-            return Ok(());
+            return running.together(id).await;
         }
         if now.is_none() {
             bail!(
                 "its vmm is of a build that lends none: it is once it has moved or started again"
             );
         }
-        let as_wanted = running.lenders == Lenders::of(&wanted.lent);
-        let lost = as_wanted && there.is_some_and(|there| there < wanted.lent.len());
-        if lost {
-            tracing::warn!(%id, there, of = wanted.lent.len(), "a worker that lent the machine processors is lost: the machine goes on, and is parted anew");
-        }
-        if lost || !as_wanted {
-            self.part(id, wanted).await?;
-        }
-        let running = self
-            .running
-            .as_mut()
-            .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
+        let there = match &running.lenders {
+            Lenders::Nobody => 0,
+            _ => there.unwrap_or(0),
+        };
+        let done = running.lenders == Lenders::of(&wanted.lent) && there == wanted.lent.len();
+        let healed = match done {
+            true => Ok(()),
+            false => self.part(id, wanted, there).await,
+        };
+        self.shares(wanted).await?;
+        healed
+    }
+
+    /// Says how many processors each of the workers it is on may run: none one
+    /// that the record does not name any more.
+    async fn shares(&mut self, wanted: &Machine) -> anyhow::Result<()> {
+        let Some(running) = self.running.as_mut() else {
+            return Ok(());
+        };
+        let Lenders::By(by) = &running.lenders else {
+            return Ok(());
+        };
+        let share = |name: &NodeName| {
+            let lent = wanted.lent.iter().find(|lent| lent.by == *name);
+            lent.map_or(0, |lent| lent.cpus)
+        };
+        let each = by.iter().map(|(name, _)| share(name)).collect();
         halves(
             &mut running.orders,
-            Order::Most(orders::HalvesMost {
-                each: wanted.lent.iter().map(|lent| lent.cpus).collect(),
-            }),
+            Order::Most(orders::HalvesMost { each }),
         )
-        .await?;
-        Ok(())
+        .await
+        .map(drop)
     }
 
-    /// Asks every lender for a vmm that waits for the machine, and once all
-    /// have one, has the machine's own vmm reach them.
-    async fn part(&mut self, id: &MachineId, wanted: &Machine) -> anyhow::Result<()> {
-        let lenders = self.each_has_one(id, wanted).await?;
-        let parted = self.parted(id, wanted, lenders).await;
-        if let Err(error) = &parted {
-            self.not_lent(id, wanted, error);
+    /// Has the machine, which is on `there` other workers now, be on all of its
+    /// lenders: or on as many as have a vmm for it, when these are more. Why not
+    /// on all, when one has none.
+    async fn part(&mut self, id: &MachineId, wanted: &Machine, there: usize) -> anyhow::Result<()> {
+        // One of which only a part is here is on all or on none.
+        let mut least = match wanted.kept {
+            Some(_) => wanted.lent.len(),
+            None => (there + 1).min(wanted.lent.len()),
+        };
+        let apart = self.running.as_ref();
+        if let Some(apart) = apart.and_then(|running| running.stays_apart.as_ref())
+            && apart.until > Instant::now()
+        {
+            bail!("{}", apart.why);
         }
-        parted
+        loop {
+            let (lenders, not) = self.asked_for(id, wanted, least).await?;
+            if lenders.len() >= least {
+                let of = lenders.len();
+                let Err(error) = self.parted(id, wanted, lenders).await else {
+                    break match not.is_empty() {
+                        true => Ok(()),
+                        false => Err(anyhow!("{}", not.join("; "))),
+                    };
+                };
+                // Whole now, for the sake of one that is not reached: the others
+                // are asked at once whether they have a vmm once more.
+                let apart = self.running.as_ref();
+                let apart = apart.is_none_or(|running| running.stays_apart.is_some());
+                if wanted.kept.is_some() || of < 2 || apart {
+                    return Err(error);
+                }
+                least = 1;
+                continue;
+            }
+            break Err(anyhow!("{}", not.join("; ")));
+        }
     }
 
-    /// A vmm of each lender that waits for the machine: why not, when one has
-    /// none, and for a moment after without asking any of them again.
+    /// Whether each lender has a vmm that waits for the machine: why not, when
+    /// one has none.
     pub(super) async fn each_has_one(
         &mut self,
         id: &MachineId,
         wanted: &Machine,
-    ) -> anyhow::Result<Vec<orders::HalvesLender>> {
-        let by = Lenders::of(&wanted.lent);
-        if let Some(not) = super::lock(&self.shared.not_lent).get(id)
-            && not.by == by
-            && not.at.elapsed() < ASKED_AGAIN
-        {
-            bail!("{}", not.why);
+    ) -> anyhow::Result<()> {
+        let (_, not) = self.asked_for(id, wanted, wanted.lent.len()).await?;
+        match not.is_empty() {
+            true => Ok(()),
+            false => bail!("{}", not.join("; ")),
         }
-        let asked = self.asked_of_each(id, wanted).await;
-        if let Err(error) = &asked {
-            self.not_lent(id, wanted, error);
-        }
-        asked
     }
 
-    fn not_lent(&self, id: &MachineId, wanted: &Machine, error: &anyhow::Error) {
-        let not = NotLent {
-            at: Instant::now(),
-            by: Lenders::of(&wanted.lent),
-            why: format!("{error:#}"),
-        };
+    /// The vmms that lenders have for the machine, in the order of the record,
+    /// and why others have none. Nobody is asked who cannot make them `least`
+    /// or more, as what waits in vain waits for half a minute: so those that had
+    /// none the last time are asked before the others.
+    async fn asked_for(
+        &mut self,
+        id: &MachineId,
+        wanted: &Machine,
+        least: usize,
+    ) -> anyhow::Result<(Vec<(Lent, orders::HalvesLender)>, Vec<String>)> {
+        let before = super::lock(&self.shared.not_lent)
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let mut not: BTreeMap<NodeName, String> = BTreeMap::new();
+        let (mut again, mut others) = (Vec::new(), Vec::new());
+        for lent in &wanted.lent {
+            let last = before.get(&lent.by);
+            if self.shared.parts.cluster.is_down(&lent.by) {
+                not.insert(lent.by.clone(), format!("{} is down", lent.by));
+            } else if let Some(last) = last.filter(|last| last.until > Instant::now()) {
+                not.insert(lent.by.clone(), last.why.clone());
+            } else {
+                match last {
+                    Some(_) => again.push(lent.clone()),
+                    None => others.push(lent.clone()),
+                }
+            }
+        }
+        let mut lenders: BTreeMap<NodeName, orders::HalvesLender> = BTreeMap::new();
+        let mut waves = vec![again, others];
+        if waves[1].len() >= least {
+            waves = vec![waves.concat()];
+        }
+        while !waves.is_empty() {
+            let left: usize = waves.iter().map(Vec::len).sum();
+            if lenders.len() + left < least {
+                break;
+            }
+            for (by, asked) in self.asked_at_once(id, wanted, waves.remove(0)).await? {
+                match asked {
+                    Ok(lender) => {
+                        lenders.insert(by, lender);
+                    }
+                    Err(error) => {
+                        not.insert(by, format!("{error:#}"));
+                    }
+                }
+            }
+        }
+        let answered: Vec<_> = wanted
+            .lent
+            .iter()
+            .filter_map(|lent| Some((lent.clone(), lenders.remove(&lent.by)?)))
+            .collect();
+        let not = wanted
+            .lent
+            .iter()
+            .filter_map(|lent| not.remove(&lent.by))
+            .collect();
+        Ok((answered, not))
+    }
+
+    /// Keeps in mind what came of asking `by` for the machine.
+    fn remembers(&self, id: &MachineId, by: &NodeName, came: Came<'_>) {
+        let now = Instant::now();
         let mut all = super::lock(&self.shared.not_lent);
-        all.retain(|_, not| not.at.elapsed() < ASKED_AGAIN);
-        all.insert(id.clone(), not);
+        // What is long over is of a machine or a lender that is no more.
+        all.retain(|_, lenders| {
+            lenders.retain(|_, not| not.until + 20 * ASKED_AGAIN > now);
+            !lenders.is_empty()
+        });
+        let lenders = all.entry(id.clone()).or_default();
+        let before = lenders.get(by).map_or(0, |not| not.unreached);
+        let (error, after, unreached) = match came {
+            Came::Reached => {
+                lenders.remove(by);
+                return;
+            }
+            Came::Answered => {
+                if before == 0 {
+                    lenders.remove(by);
+                }
+                return;
+            }
+            Came::Refused(error) => (error, ASKED_AGAIN, before),
+            Came::NotReached(error) => (error, less_and_less(before + 1), before + 1),
+        };
+        let not = NotLent {
+            until: now + after,
+            why: format!("{error:#}"),
+            unreached,
+        };
+        lenders.insert(by.clone(), not);
     }
 
+    /// Has the machine's vmm reach these, which wait for it, and be on no other.
     async fn parted(
         &mut self,
         id: &MachineId,
         wanted: &Machine,
-        lenders: Vec<orders::HalvesLender>,
+        lenders: Vec<(Lent, orders::HalvesLender)>,
     ) -> anyhow::Result<()> {
         let running = self
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
-        running.together(id).await?;
-        halves(
+        if let Err(error) = running.together(id).await {
+            let times = running.stays_apart.as_ref().map_or(0, |apart| apart.times) + 1;
+            running.stays_apart = Some(StaysApart {
+                until: Instant::now() + less_and_less(times),
+                why: format!("{error:#}"),
+                times,
+            });
+            return Err(error);
+        }
+        let (lent, waits): (Vec<Lent>, Vec<_>) = lenders.into_iter().unzip();
+        let parted = halves(
             &mut running.orders,
             Order::Part(orders::HalvesPart {
-                lenders,
+                lenders: waits.clone(),
                 room: wanted.kept.unwrap_or(0),
             }),
         )
-        .await
-        .with_context(|| format!("its vmm does not reach those of {}", names(&wanted.lent)))?;
-        running.lenders = Lenders::of(&wanted.lent);
-        tracing::info!(%id, by = %names(&wanted.lent), "the machine is on other workers too");
+        .await;
+        if let Err(error) = parted {
+            // It names the one that it does not reach. When it names none, it is
+            // not for the sake of any of them.
+            let said = format!("{error:#}");
+            let named = |waits: &orders::HalvesLender| said.contains(&waits.with);
+            let one = waits.iter().any(named);
+            for (lent, waits) in lent.iter().zip(&waits) {
+                match (one, named(waits)) {
+                    (true, true) => self.remembers(id, &lent.by, Came::NotReached(&error)),
+                    (true, false) => {}
+                    (false, _) => self.remembers(id, &lent.by, Came::Refused(&error)),
+                }
+            }
+            return Err(error.context(format!("its vmm does not reach those of {}", names(&lent))));
+        }
+        for lent in &lent {
+            self.remembers(id, &lent.by, Came::Reached);
+        }
+        let running = self
+            .running
+            .as_mut()
+            .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
+        running.lenders = Lenders::of(&lent);
+        tracing::info!(%id, by = %names(&lent), of = wanted.lent.len(), "the machine is on other workers too");
         Ok(())
     }
 
-    /// What each of the lenders has for the machine, all asked at once.
-    async fn asked_of_each(
+    /// What each of `lent` has for the machine, all asked at once.
+    async fn asked_at_once(
         &mut self,
         id: &MachineId,
         wanted: &Machine,
-    ) -> anyhow::Result<Vec<orders::HalvesLender>> {
+        lent: Vec<Lent>,
+    ) -> anyhow::Result<Vec<(NodeName, anyhow::Result<orders::HalvesLender>)>> {
+        if lent.is_empty() {
+            return Ok(Vec::new());
+        }
         let (built, _) = self.asked_built(true).await;
         // With what it may grow to: its memory is made for that.
         let memory = built.as_ref().map_or(wanted.most().memory, |built| {
             built.memory.saturating_add(built.room_memory)
         });
         let from = self.shared.node();
-        let asked: Vec<_> = wanted
-            .lent
-            .iter()
-            .cloned()
+        let asked: Vec<_> = lent
+            .into_iter()
             .map(|lent| {
-                let peer = self.shared.parts.cluster.peer(&lent.by);
+                let by = lent.by.clone();
+                let peer = self.shared.parts.cluster.peer(&by);
                 let request = crate::proto::LendRequest {
                     machine: id.0.clone(),
                     from: from.0.clone(),
@@ -401,20 +613,20 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     built: built.clone(),
                     room: room_of(&lent),
                 };
-                tokio::spawn(asked_of(peer, lent, request).in_current_span())
+                let asked = asked_of(peer, lent, request).in_current_span();
+                (by, tokio::spawn(asked))
             })
             .collect();
-        let (mut lenders, mut not) = (Vec::new(), Vec::new());
-        for asked in asked {
-            match asked.await.context("asking a lender was cut short")? {
-                Ok(lender) => lenders.push(lender),
-                Err(error) => not.push(format!("{error:#}")),
-            }
+        let mut answers = Vec::new();
+        for (by, asked) in asked {
+            let answer = asked.await.context("asking a lender was cut short")?;
+            let came = answer
+                .as_ref()
+                .map_or_else(Came::Refused, |_| Came::Answered);
+            self.remembers(id, &by, came);
+            answers.push((by, answer));
         }
-        match not.is_empty() {
-            true => Ok(lenders),
-            false => Err(anyhow!("{}", not.join("; "))),
-        }
+        Ok(answers)
     }
 }
 

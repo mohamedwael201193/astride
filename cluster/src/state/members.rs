@@ -50,7 +50,19 @@ crate::index!(
         member.membership()
     )
 );
-crate::indexes!(pub MemberIndexes for Members { MemberByMembership, MemberTakingMachines });
+crate::index!(
+    /// The workers that lend no more, found dead or draining, under `true`:
+    /// others are looked for in their place (`apply::lent::looked_again`).
+    pub MemberLendingNoMore on Members: bool = |member: &proto::Member| (is_worker(member)
+        && (member.health() == proto::Health::Dead
+            || member.membership() == proto::Membership::Draining))
+    .then_some(true)
+);
+crate::indexes!(pub MemberIndexes for Members {
+    MemberByMembership,
+    MemberTakingMachines,
+    MemberLendingNoMore,
+});
 
 crate::ordered!(Members => "members_taken");
 

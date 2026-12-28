@@ -2724,6 +2724,15 @@ impl Cluster for Real {
             })
     }
 
+    fn is_down(&self, worker: &NodeName) -> bool {
+        self.cluster
+            .repository()
+            .merged()
+            .table::<virtax_cluster::state::Members>()
+            .get(&worker.0)
+            .is_none_or(|member| member.health() == cluster::Health::Dead)
+    }
+
     fn peer(&self, worker: &NodeName) -> Option<crate::peers::Client> {
         let at = self.worker_at(worker)?;
         let channel =

@@ -176,8 +176,8 @@ pub use maps::{
     PoolSizes, Pools,
 };
 pub use members::{
-    MemberByMembership, MemberIndexes, MemberTakingMachines, Members, is_worker, member_name,
-    takes_machines,
+    MemberByMembership, MemberIndexes, MemberLendingNoMore, MemberTakingMachines, Members,
+    is_worker, member_name, takes_machines,
 };
 pub use networks::{
     GatewayByAddress, GatewayByKey, GatewayByMachine, GatewayByRange, GatewayIndexes, Gateways,
