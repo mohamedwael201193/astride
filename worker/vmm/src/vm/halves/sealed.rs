@@ -459,6 +459,30 @@ mod tests {
         }
     }
 
+    /// One that speaks as home does, has not the key, and goes on whatever the
+    /// lender shows it: the lender does not go on with it.
+    #[test]
+    fn whoever_comes_without_the_key_is_not_let_in_however_it_goes_on() {
+        let random = ring::rand::SystemRandom::new();
+        let (mut stranger, lender) = connected();
+        let waits = std::thread::spawn(move || {
+            Sealed::greeted(lender, b"the key", "pages", soon())
+                .map(drop)
+                .map_err(|error| format!("{error:#}"))
+        });
+        let own = agreement::EphemeralPrivateKey::generate(&agreement::X25519, &random)
+            .expect("a key of its own");
+        let public = own.compute_public_key().expect("its public part");
+        stranger.write_all(NAMED).expect("said");
+        stranger.write_all(public.as_ref()).expect("said");
+        let mut shown = [0; PUBLIC + 32];
+        stranger.read_exact(&mut shown).expect("the lender shows");
+        // What it was shown is the lender's word, and no home's.
+        stranger.write_all(&shown[PUBLIC..]).expect("said");
+        let why = waits.join().expect("no panic").expect_err("it was let in");
+        assert_eq!(why, "it shows another key");
+    }
+
     /// Whoever repeats to each side what it said itself is none of them.
     #[test]
     fn a_side_that_hears_itself_is_not_met() {
