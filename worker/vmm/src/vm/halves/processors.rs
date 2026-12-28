@@ -14,6 +14,8 @@ pub(super) struct Turn {
     pub ask: Option<Ask>,
     /// Until when it is asked to leave.
     pub until: Option<Instant>,
+    /// It was in the middle of something until then, and stayed.
+    pub stayed: bool,
     /// The processor is on its way here: from its state's coming until it is
     /// set.
     pub arriving: bool,
@@ -246,6 +248,7 @@ impl Half {
         if turn.ask.is_none() {
             turn.ask = Some(Ask::Leave);
             turn.until = Some(Instant::now() + PATIENCE);
+            turn.stayed = false;
         }
         drop(turn);
         self.asked();
@@ -277,6 +280,7 @@ impl Half {
                     // It was in the middle of something at each look. It stays,
                     // and whoever asked learns that it did.
                     turn.ask = None;
+                    turn.stayed = true;
                     seat.stays.store(true, Ordering::Release);
                     tracing::warn!(id, "a processor was never between two instructions it could leave at");
                     continue;
@@ -365,9 +369,8 @@ impl Half {
         if let Some(why) = self.fallen() {
             anyhow::bail!("{why}");
         }
-        if matches!(step, need::Move::Send(_)) && seat.here.load(Ordering::Acquire) {
-            // One that could not leave in time is asked no more.
-            anyhow::ensure!(lock(&seat.turn).ask.is_some(), "processor {cpu} could not leave");
+        if matches!(step, need::Move::Send(_)) {
+            anyhow::ensure!(!lock(&seat.turn).stayed, "processor {cpu} could not leave");
         }
         anyhow::ensure!(began.elapsed() < 2 * PATIENCE, "processor {cpu} did not arrive");
         Ok(false)
