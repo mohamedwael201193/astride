@@ -155,6 +155,7 @@ impl Clock {
     }
 }
 
+pub(super) static BYTIMER: AtomicU64 = AtomicU64::new(0); // DEBUG
 pub(super) static WHY: AtomicU64 = AtomicU64::new(0); // DEBUG
 /// How far KVM is with keeping one clock for all the processors here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,6 +402,7 @@ impl Half {
                     let ahead = at.saturating_sub(count) / per_us.max(1);
                     pace.timer(now + Duration::from_micros(ahead), now);
                     if ahead == 0 {
+                        BYTIMER.fetch_add(1, Ordering::Relaxed); // DEBUG
                         told[id] = at;
                     }
                 }
