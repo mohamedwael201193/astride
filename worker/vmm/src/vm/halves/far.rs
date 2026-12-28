@@ -392,10 +392,8 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
         vm: vm.clone(),
         memory: memory.clone(),
         present: &present,
-        ways: vec![(
-            stream.try_clone()?,
-            twins::Twins::new(map.clone(), tops, tables),
-        )],
+        ways: vec![stream.try_clone()?],
+        twins: twins::Twins::new(map.clone(), tops, tables, 1),
         map,
         time_offset: offset,
     };

@@ -30,9 +30,16 @@
 //!   back a page that nothing changed.
 //! - That it was used (accessed) is a hint to the kernel, and stays where it
 //!   was set.
+//!
+//! Home keeps a table with any number of far halves. It is one twin for all of
+//! them: what one of them or home itself changed is noted for each of the
+//! others, and said to it before anything else that is ([`Twins::look`],
+//! [`Twins::news`]). So looking for changes takes as long with many far halves
+//! as with one.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering, fence};
+use std::time::{Duration, Instant};
 
 pub(super) const ENTRIES: usize = 512;
 const PRESENT: u64 = 1;
@@ -46,8 +53,11 @@ const WRITTEN: u64 = 1 << 6;
 const MARKS: u64 = USED | WRITTEN;
 const HALF: usize = ENTRIES / 2;
 pub const FRAME: u64 = 0x000f_ffff_ffff_f000;
-/// The asks for a table to write after which it becomes a twin.
+/// The asks for a table to write after which it becomes a twin, and how long
+/// after the last one they are forgotten: one that crosses now and then costs
+/// less than a twin, which is looked at each time that anything is said.
 const HOT: u32 = 3;
+const FADES: Duration = Duration::from_secs(1);
 
 /// Where the machine's memory is mapped in this vmm: stretches of
 /// (machine's address, size, offset in the memory, address here).
@@ -215,10 +225,26 @@ impl Tops {
     }
 }
 
+/// Some of the other halves, a bit for each way to one.
+type Ways = u16;
+
 struct Twin {
     page: u64,
     table: Table,
+    /// The entries as they were when this half looked last: whatever is not
+    /// noted as untold, all who keep the twin have like this.
     agreed: Box<[u64; ENTRIES]>,
+    /// The halves that keep it too.
+    with: Ways,
+}
+
+/// What one other half was not told yet.
+#[derive(Default)]
+struct Untold {
+    /// The pages that are no twins any more.
+    ended: Vec<u64>,
+    /// The entries that changed, a bit for each.
+    changed: BTreeMap<u64, [u64; ENTRIES / 64]>,
 }
 
 #[derive(Default)]
@@ -226,28 +252,60 @@ pub struct Twins {
     map: Map,
     tops: Option<Tops>,
     tables: HashMap<u64, Table>,
+    /// The tables known under each.
+    under: HashMap<u64, HashSet<u64>>,
     twins: Vec<Twin>,
     /// Where each twin is among them.
     places: HashMap<u64, usize>,
-    asks: HashMap<u64, u32>,
-    /// Entries that both halves had changed: the kernel's own locks keep that
+    asks: HashMap<u64, (u32, Instant)>,
+    untold: Vec<Untold>,
+    /// Entries that two halves had changed: the kernel's own locks keep that
     /// from happening, so any is worth a look.
     pub crossed: u64,
 }
 
-impl Twin {
-    fn agrees(&self, map: &Map) -> bool {
-        let Some(entries) = map.table(self.page) else {
-            return true;
-        };
-        entries
-            .iter()
-            .zip(self.agreed.iter())
-            .fold(0, |differ, (entry, agreed)| {
-                differ | (entry.load(Ordering::Relaxed) ^ agreed)
-            })
-            == 0
+/// Whether the table is as it was agreed. The machine's processors write it
+/// meanwhile: what they do while this looks is found at the next look.
+fn is_same(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2.
+        return unsafe { is_same_by_fours(entries, agreed) };
     }
+    entries
+        .iter()
+        .zip(agreed)
+        .fold(0, |differ, (entry, agreed)| {
+            differ | (entry.load(Ordering::Relaxed) ^ agreed)
+        })
+        == 0
+}
+
+/// As [`is_same`], four entries at a time: every table is looked at each time
+/// that anything is said, and most of that time went into it.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn is_same_by_fours(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool {
+    use std::arch::x86_64::{
+        __m256i, _mm256_load_si256, _mm256_loadu_si256, _mm256_or_si256, _mm256_setzero_si256,
+        _mm256_testz_si256, _mm256_xor_si256,
+    };
+    let mut differ = _mm256_setzero_si256();
+    for (some, agreed) in entries
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(agreed.as_chunks::<4>().0)
+    {
+        // SAFETY: both are four words, and a table lies on a page of its own, so the first are aligned. These are the
+        // machine's words, which its processors write: a load of aligned words finds each of them whole.
+        differ = unsafe {
+            let now = _mm256_load_si256(some.as_ptr().cast::<__m256i>());
+            let was = _mm256_loadu_si256(agreed.as_ptr().cast::<__m256i>());
+            _mm256_or_si256(differ, _mm256_xor_si256(now, was))
+        };
+    }
+    _mm256_testz_si256(differ, differ) == 1
 }
 
 /// What goes to the other half ahead of anything else.
@@ -311,33 +369,50 @@ pub fn kernel_tables(map: &Map, top: u64, levels: u8) -> (Option<Tops>, Vec<(u64
     (tops, found)
 }
 
-/// An entry of a program that maps memory it may write, not marked written:
-/// marked so, that no half can set the mark without the other.
-fn marked(table: &Table, entry: u64) -> Option<u64> {
-    let maps = table.level == 1 || entry & LEAF != 0;
-    (table.program
-        && maps
-        && !table.is_top()
-        && entry & (PRESENT | WRITABLE | WRITTEN) == PRESENT | WRITABLE)
-        .then_some(entry | WRITTEN)
+/// The entry, which was `found` so, as the others are to have it: one of a
+/// program that maps memory it may write is marked written, that no half can
+/// set the mark without the other. What it may have become since is found at
+/// the next look.
+fn mark(table: &Table, entry: &AtomicU64, found: u64) -> u64 {
+    let maps = table.level == 1 || found & LEAF != 0;
+    let is_clean = |entry: u64| entry & (PRESENT | WRITABLE | WRITTEN) == PRESENT | WRITABLE;
+    if !table.program || !maps || table.is_top() || !is_clean(found) {
+        return found;
+    }
+    let mut now = found;
+    // The processors here walk it and write it meanwhile.
+    while is_clean(now) && (now ^ found) & !MARKS == 0 {
+        match entry.compare_exchange(now, now | WRITTEN, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => break,
+            Err(other) => now = other,
+        }
+    }
+    found | WRITTEN
+}
+
+/// The way of each bit.
+fn each(ways: Ways) -> impl Iterator<Item = usize> {
+    (0..Ways::BITS as usize).filter(move |way| ways >> way & 1 == 1)
 }
 
 impl Twins {
+    /// `ways`: how many other halves this one speaks to.
     pub fn new(
         map: Map,
         tops: Option<Tops>,
         tables: impl IntoIterator<Item = (u64, Table)>,
+        ways: usize,
     ) -> Self {
-        Self {
+        let mut twins = Self {
             map,
             tops,
-            tables: tables.into_iter().collect(),
+            untold: std::iter::repeat_with(Untold::default).take(ways).collect(),
             ..Self::default()
+        };
+        for (page, table) in tables {
+            twins.knows(page, table);
         }
-    }
-
-    pub fn map(&self) -> &Map {
-        &self.map
+        twins
     }
 
     /// How many levels the machine's tables have, once that is known.
@@ -349,67 +424,94 @@ impl Twins {
         self.places.get(&page).copied()
     }
 
-    fn put(&mut self, twin: Twin) {
-        self.places.insert(twin.page, self.twins.len());
-        self.twins.push(twin);
+    /// Whether any other half keeps the page as a table too.
+    pub fn is_twin(&self, page: u64) -> bool {
+        self.places.contains_key(&page)
     }
 
-    /// Whether it was one.
-    fn take(&mut self, page: u64) -> bool {
+    /// Whether this one does.
+    pub fn is_with(&self, page: u64, way: usize) -> bool {
+        self.at(page)
+            .is_some_and(|at| self.twins[at].with >> way & 1 == 1)
+    }
+
+    /// How many there are.
+    pub fn many(&self) -> usize {
+        self.twins.len()
+    }
+
+    /// What table the page is, by what is known of it.
+    pub fn table(&self, page: u64) -> Option<Table> {
+        match self.at(page) {
+            Some(at) => Some(self.twins[at].table),
+            None => self.tables.get(&page).copied(),
+        }
+    }
+
+    fn knows(&mut self, page: u64, table: Table) {
+        self.knows_not(page);
+        self.tables.insert(page, table);
+        if let Some(above) = table.above {
+            self.under.entry(above).or_default().insert(page);
+        }
+    }
+
+    /// The page is no table that is known: what is under it stays so.
+    fn knows_not(&mut self, page: u64) {
+        let above = self.tables.remove(&page).and_then(|table| table.above);
+        if let Some(above) = above
+            && let Some(under) = self.under.get_mut(&above)
+        {
+            under.remove(&page);
+            if under.is_empty() {
+                self.under.remove(&above);
+            }
+        }
+    }
+
+    fn put(&mut self, page: u64, table: Table, agreed: Box<[u64; ENTRIES]>, way: usize) {
+        self.places.insert(page, self.twins.len());
+        self.twins.push(Twin {
+            page,
+            table,
+            agreed,
+            with: 1 << way,
+        });
+    }
+
+    fn take(&mut self, page: u64) {
         let Some(at) = self.places.remove(&page) else {
-            return false;
+            return;
         };
         self.twins.swap_remove(at);
         if let Some(moved) = self.twins.get(at) {
             self.places.insert(moved.page, at);
         }
-        true
     }
 
-    pub fn is_twin(&self, page: u64) -> bool {
-        self.at(page).is_some()
-    }
-
-    /// What table the page is, by what is known of it.
-    pub fn table(&self, page: u64) -> Option<Table> {
-        self.tables.get(&page).copied()
-    }
-
-    /// The page is such a table: what the half that keeps one with another
-    /// knows before it keeps it with this one as well.
-    pub fn knows(&mut self, page: u64, table: Table) {
-        self.tables.insert(page, table);
-    }
-
-    /// Some other half let go of the page: it is no table any more, nor are
-    /// those under it, and these were twins.
-    pub fn ends(&mut self, page: u64) -> Vec<u64> {
-        let mut ended = Vec::new();
-        self.end(page, &mut ended);
-        ended
-    }
-
-    /// The other half asks for `page` to write it: whether both are to have it
-    /// from now on.
-    pub fn is_hot(&mut self, page: u64) -> bool {
+    /// The half at the other end of `way` asks for `page` to write it: whether
+    /// both are to have it from now on.
+    pub fn is_hot(&mut self, page: u64, way: usize) -> bool {
         let Some(table) = self.tables.get(&page).copied() else {
             return false;
         };
-        let asks = self.asks.entry(page).or_default();
+        let now = Instant::now();
+        let (asks, last) = self.asks.entry(page).or_insert((0, now));
+        if now - std::mem::replace(last, now) > FADES {
+            *asks = 0;
+        }
         *asks += 1;
         if *asks < HOT {
             return false;
         }
-        match self.is_named(page, &table) {
-            true => true,
-            false => {
-                // It was let go of while it was no twin: any other page now.
-                if table.above.is_some_and(|above| self.is_twin(above)) {
-                    self.forget(page);
-                }
-                false
+        if !self.is_named(page, &table) {
+            // It was let go of while it was no twin: any other page now.
+            if table.above.is_some_and(|above| self.is_twin(above)) {
+                self.end(page, 0);
             }
+            return false;
         }
+        table.above.is_none_or(|above| self.is_with(above, way))
     }
 
     /// Whether the table above, a twin, names the page as a table now.
@@ -427,23 +529,44 @@ impl Twins {
             })
     }
 
-    /// The page and the tables under it are known no more, unless they are
-    /// twins: those end when the half that let go of them says so.
-    fn forget(&mut self, page: u64) {
-        if self.is_twin(page) {
-            return;
+    /// The page was let go of, and with it every table under it: none is known
+    /// any more, nor a twin, but with those of `keep`: these say so themselves.
+    fn end(&mut self, page: u64, keep: Ways) {
+        let mut next = vec![page];
+        while let Some(page) = next.pop() {
+            if let Some(at) = self.at(page) {
+                let twin = &mut self.twins[at];
+                for way in each(twin.with & !keep) {
+                    self.untold[way].ended.push(page);
+                    self.untold[way].changed.remove(&page);
+                }
+                twin.with &= keep;
+                if twin.with == 0 {
+                    self.take(page);
+                }
+            }
+            self.knows_not(page);
+            self.asks.remove(&page);
+            next.extend(self.under.remove(&page).unwrap_or_default());
         }
-        self.tables.remove(&page);
-        self.asks.remove(&page);
-        let under: Vec<u64> = self
-            .tables
-            .iter()
-            .filter(|(_, table)| table.above == Some(page))
-            .map(|(page, _)| *page)
-            .collect();
-        for page in under {
-            self.forget(page);
-        }
+    }
+
+    /// Whether these are the entries of the top of a program's address space:
+    /// it has the kernel's half every top has, and in the program's half at
+    /// least one entry, each either nothing at all or a table of the
+    /// machine's. A program that ends has every entry taken out before its top
+    /// is given back, so whatever is in the page after that was put there
+    /// since.
+    fn is_top(&self, page: u64, entries: &[u64; ENTRIES]) -> bool {
+        const TABLE: u64 = PRESENT | WRITABLE | USER;
+        self.tops
+            .as_ref()
+            .is_some_and(|tops| tops.is_top(&self.map, page, entries))
+            && entries[..HALF].iter().all(|entry| {
+                *entry == 0
+                    || (entry & !(FRAME | MARKS | NOT_RUN) == TABLE
+                        && self.map.page(entry & FRAME).is_some())
+            })
     }
 
     /// A page goes to the other half to be written there, with these bytes:
@@ -455,63 +578,48 @@ impl Twins {
             word.copy_from_slice(&bytes[at * 8..at * 8 + 8]);
             u64::from_le_bytes(word)
         };
-        if (entry(ENTRIES - 1) ^ tops.kernel[HALF - 1]) & !MARKS != 0 || tops.kernel[HALF - 1] == 0
-        {
+        let levels = tops.levels;
+        let kernels = tops.kernel[HALF - 1];
+        if (entry(ENTRIES - 1) ^ kernels) & !MARKS != 0 || kernels == 0 {
             // No top now, whatever it was.
             if self.tables.get(&page).is_some_and(Table::is_top) {
-                self.tables.remove(&page);
+                self.knows_not(page);
                 self.asks.remove(&page);
             }
             return;
         }
-        if tops.is_top(&self.map, page, &std::array::from_fn(entry)) {
-            let level = tops.levels;
-            self.tables.entry(page).or_insert(Table {
-                level,
+        if !self.tables.contains_key(&page) && self.is_top(page, &std::array::from_fn(entry)) {
+            let top = Table {
+                level: levels,
                 above: None,
                 program: true,
-            });
+            };
+            self.knows(page, top);
         }
     }
 
     /// Makes the table in `page`, which is here and which nothing writes for
-    /// now, a twin: its entries are what the other half gets. None when it is
-    /// no table any more.
-    pub fn twin(&mut self, page: u64) -> Option<(Table, Box<[u64; ENTRIES]>)> {
+    /// now, a twin with the half at the other end of `way`: its entries are
+    /// what that one gets. None when it is no table any more.
+    pub fn twin(&mut self, page: u64, way: usize) -> Option<(Table, Box<[u64; ENTRIES]>)> {
+        if let Some(at) = self.at(page) {
+            // What changed since the last look is noted at the next.
+            let twin = &mut self.twins[at];
+            twin.with |= 1 << way;
+            return Some((twin.table, twin.agreed.clone()));
+        }
         let table = *self.tables.get(&page)?;
         let entries = self.map.table(page)?;
         let agreed: Box<[u64; ENTRIES]> = Box::new(std::array::from_fn(|at| {
-            // The processors here walk it and write it meanwhile.
-            let mut entry = entries[at].load(Ordering::Acquire);
-            while let Some(marked) = marked(&table, entry) {
-                match entries[at].compare_exchange(
-                    entry,
-                    marked,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
-                    Ok(_) => entry = marked,
-                    Err(other) => entry = other,
-                }
-            }
-            entry
+            mark(&table, &entries[at], entries[at].load(Ordering::Acquire))
         }));
-        if table.is_top()
-            && !self
-                .tops
-                .as_ref()
-                .is_some_and(|tops| tops.is_top(&self.map, page, &agreed))
-        {
-            self.tables.remove(&page);
+        if table.is_top() && !self.is_top(page, &agreed) {
+            self.knows_not(page);
             self.asks.remove(&page);
             return None;
         }
         self.learn(page, &table, agreed.iter().copied().enumerate());
-        self.put(Twin {
-            page,
-            table,
-            agreed: agreed.clone(),
-        });
+        self.put(page, table, agreed.clone(), way);
         Some((table, agreed))
     }
 
@@ -524,147 +632,177 @@ impl Twins {
             if let Some(at) = below(table.level, entry)
                 && let Some(under) = self.map.page(at)
             {
-                self.tables.insert(
-                    under,
-                    Table {
-                        level: table.level - 1,
-                        above: Some(page),
-                        program: table.program,
-                    },
-                );
+                let table = Table {
+                    level: table.level - 1,
+                    above: Some(page),
+                    program: table.program,
+                };
+                self.knows(under, table);
             }
         }
     }
 
     /// The other half has `page` too, as `entries`, which are laid here
     /// already.
-    pub fn twinned(&mut self, page: u64, table: Table, entries: &[u64; ENTRIES]) {
-        self.tables.insert(page, table);
+    pub fn twinned(&mut self, page: u64, table: Table, entries: &[u64; ENTRIES], way: usize) {
+        self.knows(page, table);
         self.learn(page, &table, entries.iter().copied().enumerate());
-        self.put(Twin {
-            page,
-            table,
-            agreed: Box::new(*entries),
-        });
+        self.put(page, table, Box::new(*entries), way);
     }
 
-    /// Whether the page is the top of a program's address space still: it has
-    /// the kernel's half every top has, and in the program's half at least
-    /// one entry, each either nothing at all or a table of the machine's. A
-    /// program that ends has every entry taken out before its top is given
-    /// back, so whatever is in the page after that was put there since.
-    fn is_still_top(&self, page: u64) -> bool {
-        const TABLE: u64 = PRESENT | WRITABLE | 1 << 2;
-        let (Some(tops), Some(entries)) = (&self.tops, self.map.table(page)) else {
-            return false;
+    /// Notes what changed here since the last look, to be told to each half
+    /// that keeps the table: before it hears anything that it could learn of
+    /// the change by.
+    ///
+    /// From the top down: a page whose table above let it go may hold anything
+    /// by now, and is not read as a table, let alone written. A table that is
+    /// named at another place than before ends, and is known as a table there:
+    /// so all that ends does before anything is learned.
+    pub fn look(&mut self) {
+        // What was written before the pages were given up is found.
+        fence(Ordering::SeqCst);
+        let map = &self.map;
+        let differs = |twin: &&Twin| {
+            map.table(twin.page)
+                .is_some_and(|entries| !is_same(entries, &twin.agreed))
         };
-        let entries: Box<[u64; ENTRIES]> = Box::new(std::array::from_fn(|at| {
-            entries[at].load(Ordering::Acquire)
-        }));
-        tops.is_top(&self.map, page, &entries)
-            && entries[..HALF].iter().all(|entry| {
-                *entry == 0
-                    || (entry & !(FRAME | MARKS) == TABLE && self.map.page(entry & FRAME).is_some())
-            })
-    }
-
-    /// The page and every table under it are twins no more, nor known.
-    fn end(&mut self, page: u64, ended: &mut Vec<u64>) {
-        if self.take(page) {
-            ended.push(page);
-        }
-        self.tables.remove(&page);
-        self.asks.remove(&page);
-        let under: Vec<u64> = self
-            .tables
-            .iter()
-            .filter(|(_, table)| table.above == Some(page))
-            .map(|(page, _)| *page)
-            .collect();
-        for page in under {
-            self.end(page, ended);
-        }
-    }
-
-    /// What changed here since the halves last agreed: said to the other half
-    /// before anything it could learn of the change by. From the top down: a
-    /// page whose table above let it go may hold anything by now, and is not
-    /// read as a table.
-    pub fn news(&mut self) -> Vec<News> {
-        let mut news = Vec::new();
-        if self.twins.iter().all(|twin| twin.agrees(&self.map)) {
-            return news;
-        }
         let mut order: Vec<(u8, u64)> = self
             .twins
             .iter()
+            .filter(differs)
             .map(|twin| (twin.table.level, twin.page))
             .collect();
         order.sort_unstable_by(|one, other| other.cmp(one));
+        let mut found = Vec::new();
         for (_, page) in order {
+            let changes = self.changes(page);
+            if changes.is_empty() {
+                continue;
+            }
             let Some(at) = self.at(page) else { continue };
-            let twin = &mut self.twins[at];
-            let table = twin.table;
-            let Some(entries) = self.map.table(page) else {
-                continue;
-            };
-            let mut told = Vec::new();
-            for (at, (entry, agreed)) in entries.iter().zip(twin.agreed.iter_mut()).enumerate() {
-                let mut now = entry.load(Ordering::Acquire);
-                if now == *agreed {
-                    continue;
-                }
-                while let Some(marked) = marked(&table, now) {
-                    match entry.compare_exchange(now, marked, Ordering::AcqRel, Ordering::Acquire) {
-                        Ok(_) => now = marked,
-                        Err(other) => now = other,
-                    }
-                }
-                if (now ^ *agreed) & !USED != 0 && (table.program || (now ^ *agreed) & !MARKS != 0)
-                {
-                    told.push((at, *agreed, now));
-                }
-                *agreed = now;
-            }
-            if told.is_empty() {
-                continue;
-            }
-            let mut ended = Vec::new();
+            let table = self.twins[at].table;
+            let agreed = &self.twins[at].agreed;
+            let gone: Vec<u64> = changes
+                .iter()
+                .filter(|(at, now)| below(table.level, agreed[*at]) != below(table.level, *now))
+                .filter_map(|(at, _)| self.map.page(below(table.level, agreed[*at])?))
+                .collect();
             if table.is_top() && !self.is_still_top(page) {
-                self.end(page, &mut ended);
-                news.extend(ended.into_iter().map(News::Untwinned));
+                self.end(page, 0);
                 continue;
             }
-            for (_, was, now) in &told {
-                let (was, now) = (below(table.level, *was), below(table.level, *now));
-                if was != now
-                    && let Some(gone) = was.and_then(|at| self.map.page(at))
-                {
-                    self.end(gone, &mut ended);
-                }
+            if !self.is_named(page, &table) {
+                // It was let go of this moment, and by nothing that is said
+                // now: at the next look it ends.
+                continue;
             }
-            news.extend(ended.into_iter().map(News::Untwinned));
-            self.learn(page, &table, told.iter().map(|(at, _, now)| (*at, *now)));
-            news.push(News::Changed(
-                page,
-                told.into_iter()
-                    .map(|(at, _, now)| (at as u16, now))
-                    .collect(),
-            ));
+            for gone in gone {
+                self.end(gone, 0);
+            }
+            self.notes(page, &table, &changes);
+            found.push((page, table, changes));
         }
-        news
+        for (page, table, changes) in found {
+            if self.is_twin(page) {
+                self.learn(page, &table, changes.into_iter());
+            }
+        }
     }
 
-    /// The other half's page is no twin any more, nor here.
-    pub fn untwinned(&mut self, page: u64) {
-        self.take(page);
-        self.tables.remove(&page);
-        self.asks.remove(&page);
-        self.tables.retain(|_, table| table.above != Some(page));
+    /// The entries of the twin in `page` that differ from what was agreed by
+    /// more than what stays where it was set.
+    fn changes(&mut self, page: u64) -> Vec<(usize, u64)> {
+        let (Some(at), Some(entries)) = (self.at(page), self.map.table(page)) else {
+            return Vec::new();
+        };
+        let twin = &mut self.twins[at];
+        let stays = match twin.table.program {
+            true => USED,
+            false => MARKS,
+        };
+        let mut changes = Vec::new();
+        for (at, (entry, agreed)) in entries.iter().zip(twin.agreed.iter_mut()).enumerate() {
+            let now = entry.load(Ordering::Acquire);
+            match (now ^ *agreed) & !stays {
+                0 => *agreed = now,
+                _ => changes.push((at, now)),
+            }
+        }
+        changes
     }
 
-    /// Sets what the other half changed in the twin in `page`.
-    pub fn changed(&mut self, page: u64, entries: &[(u16, u64)]) -> anyhow::Result<()> {
+    /// These entries of the twin are as they are from now on, and all who keep
+    /// it are to be told.
+    fn notes(&mut self, page: u64, table: &Table, changes: &[(usize, u64)]) {
+        let (Some(at), Some(entries)) = (self.at(page), self.map.table(page)) else {
+            return;
+        };
+        let twin = &mut self.twins[at];
+        for (at, now) in changes {
+            twin.agreed[*at] = mark(table, &entries[*at], *now);
+            for way in each(twin.with) {
+                self.untold[way].changed.entry(page).or_default()[at / 64] |= 1 << (at % 64);
+            }
+        }
+    }
+
+    /// Whether the page is the top of a program's address space still.
+    fn is_still_top(&self, page: u64) -> bool {
+        self.map.table(page).is_some_and(|entries| {
+            let entries = std::array::from_fn(|at| entries[at].load(Ordering::Acquire));
+            self.is_top(page, &entries)
+        })
+    }
+
+    /// What the half at the other end of `way` is to hear before anything it
+    /// could learn of the changes by, as of the last look.
+    pub fn news(&mut self, way: usize) -> Vec<News> {
+        let untold = std::mem::take(&mut self.untold[way]);
+        let changed = untold.changed.into_iter().filter_map(|(page, bits)| {
+            let agreed = &self.twins[self.at(page)?].agreed;
+            let entries = (0..ENTRIES)
+                .filter(|at| bits[at / 64] >> (at % 64) & 1 == 1)
+                .map(|at| (at as u16, agreed[at]))
+                .collect();
+            Some(News::Changed(page, entries))
+        });
+        untold
+            .ended
+            .into_iter()
+            .map(News::Untwinned)
+            .chain(changed)
+            .collect()
+    }
+
+    /// The half at the other end of `way` says that the page is a twin with it
+    /// no more: it is one with nobody then, as nobody's table names it.
+    pub fn untwinned(&mut self, page: u64, way: usize) {
+        self.parts(page, way);
+        self.end(page, 1 << way);
+    }
+
+    fn parts(&mut self, page: u64, way: usize) {
+        self.untold[way].changed.remove(&page);
+        if let Some(at) = self.at(page) {
+            self.twins[at].with &= !(1 << way);
+            if self.twins[at].with == 0 {
+                self.take(page);
+            }
+        }
+    }
+
+    /// There is no half at the other end of `way` any more.
+    pub fn loses(&mut self, way: usize) {
+        let pages: Vec<u64> = self.places.keys().copied().collect();
+        for page in pages {
+            self.parts(page, way);
+        }
+        self.untold[way] = Untold::default();
+    }
+
+    /// Sets what the half at the other end of `way` changed in the twin in
+    /// `page`: the others are to be told.
+    pub fn changed(&mut self, page: u64, entries: &[(u16, u64)], way: usize) -> anyhow::Result<()> {
         let at = self
             .at(page)
             .ok_or_else(|| anyhow::anyhow!("page {page:#x} is no twin"))?;
@@ -686,7 +824,7 @@ impl Twins {
             }
             let entry = &table[place];
             let mut now = entry.load(Ordering::Acquire);
-            loop {
+            let kept = loop {
                 // A mark set here stays with the memory it is about.
                 let same = now & new & PRESENT != 0 && (now ^ new) & FRAME == 0;
                 let stays = match (same, new & WRITABLE != 0) {
@@ -696,19 +834,33 @@ impl Twins {
                 };
                 let kept = new | (now & stays);
                 match entry.compare_exchange(now, kept, Ordering::AcqRel, Ordering::Acquire) {
-                    Ok(_) => {
-                        if (now ^ twin.agreed[place]) & !MARKS != 0 {
-                            self.crossed += 1;
-                        }
-                        twin.agreed[place] = kept;
-                        break;
-                    }
+                    Ok(_) => break kept,
                     Err(other) => now = other,
                 }
+            };
+            let bit = 1 << (place % 64);
+            let untold = self.untold[way].changed.get_mut(&page);
+            let crossed = untold.is_some_and(|untold| {
+                let was = untold[place / 64];
+                untold[place / 64] &= !bit;
+                was & bit != 0
+            });
+            if crossed || (now ^ twin.agreed[place]) & !MARKS != 0 {
+                self.crossed += 1;
+            }
+            twin.agreed[place] = kept;
+            for other in each(twin.with & !(1 << way)) {
+                self.untold[other].changed.entry(page).or_default()[place / 64] |= bit;
             }
         }
-        for page in gone {
-            self.forget(page);
+        for gone in gone {
+            // It may be named elsewhere by now, as was heard before this.
+            if self
+                .table(gone)
+                .is_some_and(|table| table.above == Some(page))
+            {
+                self.end(gone, 1 << way);
+            }
         }
         self.learn(
             page,
@@ -768,27 +920,32 @@ mod tests {
         };
         let (a, b) = (build(), build());
         let (tops, tables) = kernel_tables(&a, 12 << 12, 4);
-        let twins = |map: &Map| Twins::new(map.clone(), tops, tables.clone());
+        let twins = |map: &Map| Twins::new(map.clone(), tops, tables.clone(), 1);
         let (ta, tb) = (twins(&a), twins(&b));
         (a, ta, b, tb)
     }
 
     fn twin(of: &mut Twins, with: &mut Twins, page: u64) {
-        let hot = (0..HOT).filter(|_| of.is_hot(page)).count();
+        let hot = (0..HOT).filter(|_| of.is_hot(page, 0)).count();
         assert_eq!(hot, 1, "hot at the last ask, not before");
-        let (table, entries) = of.twin(page).expect("a table");
+        let (table, entries) = of.twin(page, 0).expect("a table");
         for (at, entry) in entries.iter().enumerate() {
-            set(&with.map().clone(), page, at, *entry);
+            set(&with.map.clone(), page, at, *entry);
         }
-        with.twinned(page, table, &entries);
+        with.twinned(page, table, &entries, 0);
+    }
+
+    fn says(from: &mut Twins, way: usize) -> Vec<News> {
+        from.look();
+        from.news(way)
     }
 
     fn pass(from: &mut Twins, to: &mut Twins) -> Vec<News> {
-        let news = from.news();
+        let news = says(from, 0);
         for one in &news {
             match one {
-                News::Untwinned(page) => to.untwinned(*page),
-                News::Changed(page, entries) => to.changed(*page, entries).expect("a twin"),
+                News::Untwinned(page) => to.untwinned(*page, 0),
+                News::Changed(page, entries) => to.changed(*page, entries, 0).expect("a twin"),
             }
         }
         news
@@ -819,11 +976,11 @@ mod tests {
     fn a_table_is_a_twin_once_asked_for_often_and_only_under_one() {
         let (_, mut ta, _, mut tb) = halves();
         for _ in 0..10 {
-            assert!(!ta.is_hot(3), "the table above is no twin");
-            assert!(!ta.is_hot(9), "a table of the user's half");
+            assert!(!ta.is_hot(3, 0), "the table above is no twin");
+            assert!(!ta.is_hot(9, 0), "a table of the user's half");
         }
         twin(&mut ta, &mut tb, 2);
-        assert!(ta.is_hot(3));
+        assert!(ta.is_hot(3, 0));
     }
 
     #[test]
@@ -831,14 +988,14 @@ mod tests {
         let (a, mut ta, b, mut tb) = halves();
         twin(&mut ta, &mut tb, 2);
         set(&a, 2, 0, get(&a, 2, 0) | MARKS);
-        assert!(ta.news().is_empty());
+        assert!(says(&mut ta, 0).is_empty());
         set(&a, 2, 9, 6 << 12 | 3);
         assert_eq!(
             pass(&mut ta, &mut tb),
             [News::Changed(2, vec![(9, 6 << 12 | 3)])]
         );
         assert_eq!(get(&b, 2, 9), 6 << 12 | 3);
-        assert!(ta.news().is_empty() && tb.news().is_empty());
+        assert!(says(&mut ta, 0).is_empty() && says(&mut tb, 0).is_empty());
         assert!(
             tb.tables.contains_key(&6),
             "the new table under it is known there too"
@@ -916,10 +1073,10 @@ mod tests {
         let (a, mut ta, ..) = halves();
         ta.seen(9, &bytes(&a, 9));
         ta.seen(12, &bytes(&a, 12));
-        let hot = |of: &mut Twins, page| (0..HOT).any(|_| of.is_hot(page));
+        let hot = |of: &mut Twins, page| (0..HOT).any(|_| of.is_hot(page, 0));
         assert!(!hot(&mut ta, 9) && hot(&mut ta, 12));
         set(&a, 12, 5, 0);
-        assert!(ta.twin(12).is_none(), "no program has an empty half");
+        assert!(ta.twin(12, 0).is_none(), "no program has an empty half");
     }
 
     #[test]
@@ -931,7 +1088,7 @@ mod tests {
             set(&a, page, 7, user);
         }
         let (tops, tables) = kernel_tables(&a, 6 << 12, 4);
-        let mut twins = Twins::new(a.clone(), tops, tables);
+        let mut twins = Twins::new(a.clone(), tops, tables, 1);
         for page in [6, 2, 3] {
             twins.seen(page, &bytes(&a, page));
         }
@@ -1030,9 +1187,9 @@ mod tests {
         assert!(ta.tables.contains_key(&10));
         pass(&mut tb, &mut ta);
         assert!(!ta.tables.contains_key(&10));
-        assert!((0..HOT * 2).all(|_| !ta.is_hot(10)));
+        assert!((0..HOT * 2).all(|_| !ta.is_hot(10, 0)));
         // Known from before and never told of: what the table above names now decides.
-        ta.tables.insert(
+        ta.knows(
             11,
             Table {
                 level: 2,
@@ -1040,6 +1197,169 @@ mod tests {
                 program: true,
             },
         );
-        assert!((0..HOT * 2).all(|_| !ta.is_hot(11)));
+        assert!((0..HOT * 2).all(|_| !ta.is_hot(11, 0)));
+    }
+
+    /// Home with two far halves, which all keep the table in page 2 and the one
+    /// in 3 under it.
+    fn star() -> [(Map, Twins); 3] {
+        let (home, _, far, one) = halves();
+        let (_, _, other, two) = halves();
+        let (tops, tables) = kernel_tables(&home, 12 << 12, 4);
+        let mut twins = Twins::new(home.clone(), tops, tables, 2);
+        let mut fars = [one, two];
+        for page in [2, 3] {
+            for (way, far) in fars.iter_mut().enumerate() {
+                assert!((0..HOT).any(|_| way == 1 || twins.is_hot(page, way)));
+                let (table, entries) = twins.twin(page, way).expect("a table");
+                far.twinned(page, table, &entries, 0);
+            }
+        }
+        let [one, two] = fars;
+        [(home, twins), (far, one), (other, two)]
+    }
+
+    /// Home hears a far half, and then tells the others.
+    fn heard(home: &mut Twins, way: usize, news: Vec<News>) {
+        for one in news {
+            match one {
+                News::Untwinned(page) => home.untwinned(page, way),
+                News::Changed(page, entries) => {
+                    home.changed(page, &entries, way).expect("a twin");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_one_far_half_changed_home_tells_the_other_and_not_the_one() {
+        let [(home, mut twins), (a, mut ta), (b, mut tb)] = star();
+        set(&a, 3, 20, 0x7000 | LEAF | 3);
+        heard(&mut twins, 0, says(&mut ta, 0));
+        assert_eq!(get(&home, 3, 20), 0x7000 | LEAF | 3);
+        assert!(says(&mut twins, 0).is_empty(), "it knows");
+        // Home changes another entry of it: that goes to both.
+        set(&home, 3, 21, 0x8000 | LEAF | 3);
+        for (way, far) in [(0, &mut ta), (1, &mut tb)] {
+            for news in says(&mut twins, way) {
+                let News::Changed(page, entries) = news else {
+                    panic!("{news:?}");
+                };
+                assert_eq!(entries.len(), 1 + way);
+                far.changed(page, &entries, 0).expect("a twin");
+            }
+        }
+        for map in [&a, &b] {
+            assert_eq!(get(map, 3, 20), 0x7000 | LEAF | 3);
+            assert_eq!(get(map, 3, 21), 0x8000 | LEAF | 3);
+        }
+        assert_eq!((twins.crossed, ta.crossed, tb.crossed), (0, 0, 0));
+    }
+
+    #[test]
+    fn what_one_far_half_let_go_of_is_no_twin_with_the_other_either() {
+        let [(_, mut twins), (a, mut ta), (_, mut tb)] = star();
+        assert!(twins.is_with(3, 0) && twins.is_with(3, 1));
+        set(&a, 2, 0, 0);
+        let news = says(&mut ta, 0);
+        assert_eq!(news[0], News::Untwinned(3));
+        heard(&mut twins, 0, news);
+        assert!(!twins.is_twin(3) && twins.is_with(2, 1));
+        let told = says(&mut twins, 1);
+        assert_eq!(told[0], News::Untwinned(3), "before the change itself");
+        heard(&mut tb, 0, told);
+        assert!(!tb.is_twin(3) && tb.table(3).is_none());
+        assert!(says(&mut twins, 0).is_empty());
+    }
+
+    #[test]
+    fn a_half_that_is_lost_keeps_no_twin_and_the_others_do() {
+        let [(home, mut twins), ..] = star();
+        set(&home, 3, 30, 0x9000 | LEAF | 3);
+        twins.look();
+        twins.loses(0);
+        assert!(twins.news(0).is_empty());
+        assert!(!twins.is_with(2, 0) && twins.is_with(2, 1));
+        assert_eq!(twins.news(1).len(), 1);
+    }
+
+    #[test]
+    fn a_table_that_moves_is_known_at_its_new_place() {
+        // From an entry of a table to one of another, before and after it.
+        for (from, to) in [(9, 13), (13, 9)] {
+            let (a, mut ta, b, mut tb) = halves();
+            for map in [&a, &b] {
+                set(map, 12, 6, 13 << 12 | 7);
+                set(map, from, 0, 10 << 12 | 7);
+                set(map, to, 3, 14 << 12 | 7);
+            }
+            ta.seen(12, &bytes(&a, 12));
+            for page in [12, 9, 13, 10] {
+                twin(&mut ta, &mut tb, page);
+            }
+            set(&a, from, 0, 0);
+            set(&a, to, 5, 10 << 12 | 7);
+            let news = pass(&mut ta, &mut tb);
+            assert_eq!(news[0], News::Untwinned(10));
+            for twins in [&ta, &tb] {
+                assert!(!twins.is_twin(10));
+                let known = twins.table(10).expect("known still");
+                assert_eq!((known.level, known.above), (2, Some(to)));
+            }
+            twin(&mut ta, &mut tb, 10);
+        }
+    }
+
+    #[test]
+    fn a_page_of_text_that_ends_as_a_top_does_is_none() {
+        let (a, mut ta, ..) = halves();
+        let mut text = bytes(&a, 12);
+        text[40..48].copy_from_slice(b"abc and!");
+        ta.seen(12, &text);
+        assert!(ta.table(12).is_none());
+    }
+
+    /// The look for what changed is made each time that anything is said, and
+    /// a program that ends takes all of its tables with it at once: neither
+    /// may take longer than the other half waits. Printed, as a debug build
+    /// says nothing of the time.
+    #[test]
+    fn many_tables_are_looked_at_and_let_go_of_soon() {
+        const TABLES: usize = 20_000;
+        let map = memory(TABLES + 100);
+        set(&map, 1, 511, 3);
+        set(&map, 1, 0, 3 << 12 | 7);
+        let uppers = TABLES.div_ceil(ENTRIES);
+        for upper in 0..uppers {
+            set(&map, 3, upper, ((4 + upper) as u64) << 12 | 7);
+        }
+        for table in 0..TABLES {
+            let page = 4 + uppers + table;
+            let at = (4 + table / ENTRIES) as u64;
+            set(&map, at, table % ENTRIES, (page as u64) << 12 | 7);
+        }
+        let (tops, tables) = kernel_tables(&map, 1 << 12, 4);
+        let mut twins = Twins::new(map.clone(), tops, tables, 1);
+        twins.seen(1, &bytes(&map, 1));
+        for page in [1].into_iter().chain(3..(4 + uppers + TABLES) as u64) {
+            assert!(twins.twin(page, 0).is_some(), "{page}");
+        }
+        let took = |twins: &mut Twins| {
+            let since = Instant::now();
+            twins.look();
+            (since.elapsed(), twins.news(0).len())
+        };
+        let nothing = took(&mut twins);
+        set(&map, (4 + uppers) as u64, 7, 0x5000 | 7);
+        let one = took(&mut twins);
+        set(&map, 1, 0, 0);
+        let all = took(&mut twins);
+        println!(
+            "{TABLES} tables: {nothing:?} with nothing new, {one:?} with one, {all:?} let go of"
+        );
+        assert_eq!((nothing.1, one.1), (0, 1));
+        assert_eq!(all.1, TABLES + uppers + 2);
+        assert_eq!(twins.many(), 0);
+        assert!(all.0 < Duration::from_secs(3));
     }
 }

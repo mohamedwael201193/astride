@@ -163,7 +163,10 @@ impl Half {
         match head.kind {
             Kind::Beat => {
                 let said = wire::body(from, head)?;
-                self.line.lock().ways[way].olds.heard(head.more);
+                let mut talk = self.line.lock();
+                talk.ways[way].olds.heard(head.more);
+                talk.ways[way].made.heard(head.at);
+                drop(talk);
                 self.hear_did(way, &said);
             }
             Kind::Time => self.hear_of_time(way, head)?,

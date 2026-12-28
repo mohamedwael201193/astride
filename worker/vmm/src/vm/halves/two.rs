@@ -85,9 +85,7 @@ fn half(side: Side, streams: Vec<TcpStream>, pages: usize) -> Whose {
         .iter()
         .map(|stream| {
             watch(stream).expect("watched");
-            let tops = twins::Tops { levels: 4, kernel };
-            let twins = twins::Twins::new(map.clone(), Some(tops), [(TABLE as u64, table)]);
-            (stream.try_clone().expect("its other end"), twins)
+            stream.try_clone().expect("its other end")
         })
         .collect();
     let begun = Begun {
@@ -96,6 +94,12 @@ fn half(side: Side, streams: Vec<TcpStream>, pages: usize) -> Whose {
         memory: memory.clone(),
         present: &[],
         ways,
+        twins: twins::Twins::new(
+            map.clone(),
+            Some(twins::Tops { levels: 4, kernel }),
+            [(TABLE as u64, table)],
+            streams.len(),
+        ),
         map,
         time_offset: 0,
     };
@@ -153,14 +157,9 @@ fn ends(sides: &[Whose]) {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(sides.iter().all(|side| side.half.fallen().is_none()));
-    for way in sides.iter().flat_map(|side| {
-        let talk = side.half.line.lock();
-        talk.ways
-            .iter()
-            .map(|way| way.twins.crossed)
-            .collect::<Vec<_>>()
-    }) {
-        assert_eq!(way, 0, "two changed one entry");
+    for side in sides {
+        let crossed = side.half.line.lock().twins.crossed;
+        assert_eq!(crossed, 0, "two changed one entry");
     }
 }
 

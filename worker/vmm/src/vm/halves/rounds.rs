@@ -311,7 +311,7 @@ impl Half {
             talk.held = Some(Instant::now() + HELD_FOR);
             let pages = talk.habit.pages();
             for (page, need) in &pages {
-                if !talk.is_twin(*page) && !talk.pages.has(*page)?.allows(*need) {
+                if !talk.twins.is_twin(*page) && !talk.pages.has(*page)?.allows(*need) {
                     self.need(talk, *page, *need)?;
                     talk.awaited.insert(*page);
                 }
@@ -389,7 +389,7 @@ impl Half {
                 }
             }
             for (page, need) in during {
-                if talk.is_twin(page) {
+                if talk.twins.is_twin(page) {
                     continue;
                 }
                 self.counts.missed.fetch_add(1, Ordering::Relaxed);

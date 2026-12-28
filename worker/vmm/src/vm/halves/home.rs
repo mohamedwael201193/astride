@@ -166,17 +166,15 @@ impl Half {
         })?;
         let ways = streams
             .iter()
-            .map(|stream| {
-                let twins = twins::Twins::new(map.clone(), tops, tables.clone());
-                Ok((stream.try_clone()?, twins))
-            })
-            .collect::<anyhow::Result<_>>()?;
+            .map(TcpStream::try_clone)
+            .collect::<std::io::Result<_>>()?;
         let begun = Begun {
             side: Side::Home,
             vm: home.vm,
             memory: home.memory.clone(),
             present: &home.present,
             ways,
+            twins: twins::Twins::new(map.clone(), tops, tables, streams.len()),
             map,
             time_offset: home.time_offset,
         };
@@ -255,7 +253,7 @@ impl Half {
         if self.is_done() || self.seats.iter().flatten().any(there) || (0..many).any(lost) {
             return Ok(false);
         }
-        talk.ways[way].twins = twins::Twins::default();
+        talk.twins.loses(way);
         for page in 0..many {
             talk.pages.change(page, way, |page| {
                 (page.asked, page.again, page.owes) = (None, None, None);

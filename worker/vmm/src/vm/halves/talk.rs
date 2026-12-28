@@ -4,10 +4,10 @@
 //! together, so nothing said later can overtake it, and what home says to all
 //! of them has one order ([`super::star`]).
 //!
-//! What changed in the page tables that both halves keep ([`twins`]) goes
-//! ahead of whatever the other half could learn of the change by. It is looked
-//! for once for each step, at its end, when the last page of the step has been
-//! taken from this half's processors.
+//! What changed in the page tables that the halves keep in common ([`twins`])
+//! goes ahead of whatever another half could learn of the change by. It is
+//! looked for once for each step, at its end, when the last page of the step
+//! has been taken from this half's processors.
 //!
 //! A step never waits for another half to read: what the connection does not
 //! take at once is left to a thread that does nothing else. The two halves
@@ -33,13 +33,16 @@ use crate::vm::bus::lock;
 /// for at once, many times over. A half that asks and does not read is gone.
 const MOST: usize = 256 << 20;
 
-/// What is said to one other half, and what the two have in common.
+/// What is said to one other half, and what it is known to have heard.
 pub struct Way {
-    pub twins: Twins,
     /// At home, the pages that far may put back still while its copy is old;
     /// on the far side, how many such words it heard.
     pub olds: super::pages::Olds,
     pub heard_olds: u64,
+    /// The same of the pages that home made twins: far may have asked for one
+    /// before it heard so, and asks no more since.
+    pub made: super::pages::Olds,
+    pub heard_made: u64,
     /// Said in this step so far.
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
@@ -55,6 +58,8 @@ pub struct Way {
 
 pub struct Talk {
     pub pages: Pages,
+    /// The page tables that this half keeps with others.
+    pub twins: Twins,
     pub ways: Vec<Way>,
     /// The pages that came to be written, with until when each is kept.
     pub kept: HashMap<u64, Instant>,
@@ -79,11 +84,12 @@ pub struct Talk {
 }
 
 impl Way {
-    pub fn new(stream: TcpStream, twins: Twins) -> Self {
+    pub fn new(stream: TcpStream) -> Self {
         Self {
-            twins,
             olds: super::pages::Olds::default(),
             heard_olds: 0,
+            made: super::pages::Olds::default(),
+            heard_made: 0,
             said: Vec::new(),
             tells: false,
             queue: Vec::new(),
@@ -106,52 +112,40 @@ impl Way {
         self.say(head, body);
     }
 
-    /// As [`Way::compose`], with the news of the twins whatever was said.
-    pub fn settle(&mut self) {
-        self.tells = true;
-        self.compose();
-    }
-
     /// Puts what was said so far in its place on the wire, the news of the
     /// twins ahead of it: what is said from now on comes after both.
-    pub fn compose(&mut self) {
-        if std::mem::take(&mut self.tells) {
-            for news in self.twins.news() {
-                let (page, kind, body) = match news {
-                    News::Untwinned(page) => (page, Kind::Untwin, Vec::new()),
-                    News::Changed(page, entries) => {
-                        let body = entries
-                            .iter()
-                            .flat_map(|(at, entry)| {
-                                let mut bytes = [0; 10];
-                                bytes[..2].copy_from_slice(&at.to_le_bytes());
-                                bytes[2..].copy_from_slice(&entry.to_le_bytes());
-                                bytes
-                            })
-                            .collect();
-                        (page, Kind::Changed, body)
-                    }
-                };
-                let head = Head {
-                    at: page,
-                    ..Head::new(kind)
-                };
-                wire::put(&mut self.queue, head, &body);
-            }
+    fn compose(&mut self, news: Vec<News>) {
+        for news in news {
+            let (page, kind, body) = match news {
+                News::Untwinned(page) => (page, Kind::Untwin, Vec::new()),
+                News::Changed(page, entries) => {
+                    let body = entries
+                        .iter()
+                        .flat_map(|(at, entry)| {
+                            let mut bytes = [0; 10];
+                            bytes[..2].copy_from_slice(&at.to_le_bytes());
+                            bytes[2..].copy_from_slice(&entry.to_le_bytes());
+                            bytes
+                        })
+                        .collect();
+                    (page, Kind::Changed, body)
+                }
+            };
+            let head = Head {
+                at: page,
+                ..Head::new(kind)
+            };
+            wire::put(&mut self.queue, head, &body);
         }
+        self.tells = false;
         match self.queue.is_empty() {
             true => std::mem::swap(&mut self.queue, &mut self.said),
             false => self.queue.append(&mut self.said),
         }
     }
 
-    /// Ends the step: what was said goes out, or is left to the writer. Whether
-    /// it was.
+    /// What was composed goes out, or is left to the writer. Whether it was.
     fn flush(&mut self) -> bool {
-        if self.said.is_empty() && !self.tells && self.queue.is_empty() {
-            return false;
-        }
-        self.compose();
         let Some(stream) = &self.stream else {
             self.queue.clear();
             return false;
@@ -229,9 +223,10 @@ impl Way {
 }
 
 impl Talk {
-    pub fn new(pages: Pages, ways: Vec<Way>) -> Self {
+    pub fn new(pages: Pages, twins: Twins, ways: Vec<Way>) -> Self {
         Self {
             pages,
+            twins,
             ways,
             kept: HashMap::new(),
             since: HashMap::new(),
@@ -244,9 +239,32 @@ impl Talk {
         }
     }
 
-    /// Whether both this half and some other one keep the page as a table.
-    pub fn is_twin(&self, page: u64) -> bool {
-        self.ways.iter().any(|way| way.twins.is_twin(page))
+    /// Puts what was said so far to the half at the other end of `way` in its
+    /// place, with the news of the twins ahead of it whatever was said.
+    pub fn settle(&mut self, way: usize) {
+        self.twins.look();
+        let news = self.twins.news(way);
+        self.ways[way].compose(news);
+    }
+
+    /// Ends the step. Whether any of it is left to a writer.
+    fn ends(&mut self) -> bool {
+        if self.ways.iter().any(|way| way.tells) {
+            self.twins.look();
+        }
+        let mut left = false;
+        for (at, way) in self.ways.iter_mut().enumerate() {
+            let news = match way.tells {
+                true => self.twins.news(at),
+                false => Vec::new(),
+            };
+            if !(news.is_empty() && way.said.is_empty() && way.queue.is_empty()) {
+                way.compose(news);
+                left |= way.flush();
+            }
+            way.tells = false;
+        }
+        left
     }
 
     /// Whether the page, a table's perhaps, can be read here.
@@ -254,11 +272,6 @@ impl Talk {
         self.pages
             .has(page)
             .is_ok_and(|has| has != super::pages::Has::Nothing)
-    }
-
-    /// How many levels the machine's tables have, once that is known.
-    pub fn levels(&self) -> Option<u8> {
-        self.ways.iter().find_map(|way| way.twins.levels())
     }
 }
 
@@ -304,11 +317,7 @@ impl Line {
     }
 
     pub fn end(&self, mut talk: std::sync::MutexGuard<'_, Talk>) {
-        let mut left = false;
-        for way in &mut talk.ways {
-            left |= way.flush();
-        }
-        if left {
+        if talk.ends() {
             self.writes.notify_all();
         }
     }
@@ -368,7 +377,8 @@ mod tests {
         let (one, mut other) = pair();
         let line = Arc::new(Line::new(Talk::new(
             Pages::new(1, 1, Page::home()),
-            vec![Way::new(one, Twins::default())],
+            Twins::default(),
+            vec![Way::new(one)],
         )));
         let writer = line.clone();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));

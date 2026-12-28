@@ -244,7 +244,7 @@ impl Half {
         let mut pages = Vec::new();
         let mut ways = 0;
         self.line.step(|talk| {
-            if let Some((top, levels)) = top.zip(talk.levels()) {
+            if let Some((top, levels)) = top.zip(talk.twins.levels()) {
                 pages = code(&self.map, top, levels, &|page| talk.is_here(page));
             }
             ways = talk.ways.len();
@@ -326,7 +326,7 @@ impl Half {
     ) -> anyhow::Result<()> {
         let to = &talk.ways[way];
         let crossed = to.olds.crossed(page);
-        if !to.is_there() || talk.is_twin(page) {
+        if !to.is_there() || talk.twins.is_twin(page) {
             return Ok(());
         }
         let goes = talk.pages.all(page, |each| {
@@ -348,9 +348,8 @@ impl Half {
                 "page {page:#x} is here by the rules and not in the host module ({other:?})"
             ),
         };
-        let to = &mut talk.ways[way];
         if need == Need::Write && lent == Lent::Bytes {
-            to.twins.seen(page, &room.0);
+            talk.twins.seen(page, &room.0);
         }
         self.counts.along.fetch_add(1, Ordering::Relaxed);
         let head = Head {
@@ -358,7 +357,7 @@ impl Half {
             at: page,
             ..Head::new(Kind::Along)
         };
-        to.tell(head, body);
+        talk.ways[way].tell(head, body);
         Ok(())
     }
 }

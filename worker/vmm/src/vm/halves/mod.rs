@@ -337,8 +337,9 @@ struct Begun<'a> {
     memory: Arc<Memory>,
     /// Which of the machine's processors there are, by their numbers.
     present: &'a [bool],
-    /// The connection to each other half, and the tables known of with it.
-    ways: Vec<(TcpStream, twins::Twins)>,
+    /// The connection to each other half.
+    ways: Vec<TcpStream>,
+    twins: twins::Twins,
     map: twins::Map,
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
@@ -353,6 +354,7 @@ impl Half {
             memory,
             present,
             ways,
+            twins,
             map,
             time_offset,
         } = begun;
@@ -363,10 +365,7 @@ impl Half {
         };
         let many = ways.len();
         let pages = pages::Pages::new(memory.size().0 >> 12, many, each);
-        let ways = ways
-            .into_iter()
-            .map(|(stream, twins)| Way::new(stream, twins))
-            .collect();
+        let ways = ways.into_iter().map(Way::new).collect();
         Ok(Self {
             side,
             vm,
@@ -377,7 +376,7 @@ impl Half {
                 .iter()
                 .map(|present| present.then(|| Seat::new(side == Side::Home)))
                 .collect(),
-            line: Arc::new(Line::new(Talk::new(pages, ways))),
+            line: Arc::new(Line::new(Talk::new(pages, twins, ways))),
             ways: many,
             map,
             all_came: Condvar::new(),
