@@ -103,7 +103,7 @@ A thousand things about larger servers, faster networks and longer days are not 
 It needs two workers with AMD processors, KVM and one fast network. On Ubuntu 24.04:
 
 ```sh
-git clone https://github.com/mohamedwael201193/@@REPO && cd @@REPO
+git clone https://github.com/mohamedwael201193/astride && cd astride
 ./setup                                      # what the build needs, as in virtax
 cargo test -p virtax-vmm --lib halves::      # the rules, in every order; needs no KVM
 cargo build --release                        # then install a cluster as VIRTAX.md says
