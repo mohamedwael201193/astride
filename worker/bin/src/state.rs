@@ -309,6 +309,11 @@ impl Machine {
             memory: self.shape.memory,
         })
     }
+
+    /// The most of its memory that the worker it is on holds.
+    pub fn held_here(&self) -> u64 {
+        self.kept.unwrap_or(self.shape.memory)
+    }
 }
 
 /// The places of a worker's share in use, each with the layer, layer of

@@ -10,9 +10,10 @@ use crate::proto::{LendAnswer, LendRequest};
 use crate::state::Lent;
 use crate::waiting::Source;
 
-/// The machine: a name of its own, as why a machine waits is one table for all
-/// tests.
+/// The machines: names of their own, as why a machine waits is one table for
+/// all tests.
 const M: &str = "m-lent";
+const IN_PART: &str = "m-in-part";
 
 /// What a stand-in vmm has of its machine on other workers.
 #[derive(Default)]
@@ -23,12 +24,20 @@ pub(super) struct Halves {
     /// How many of them are lost since.
     lost: usize,
     most: Vec<u32>,
+    /// The most of the machine's memory this vmm is to hold: 0 for all.
+    room: u64,
+    /// How many times its init had been told what it runs as it was parted.
+    begun: usize,
     /// The orders that changed something, in words.
     said: Vec<String>,
 }
 
 impl Halves {
-    pub(super) fn ordered(&mut self, order: Order) -> Result<Response<vmm::HalvesAnswer>, Status> {
+    pub(super) fn ordered(
+        &mut self,
+        order: Order,
+        begun: usize,
+    ) -> Result<Response<vmm::HalvesAnswer>, Status> {
         if self.has_none {
             return Err(Status::unimplemented("this vmm has no halves"));
         }
@@ -46,6 +55,8 @@ impl Halves {
                 self.said.push(format!("part {}", each.join(", ")));
                 self.parted = part.lenders;
                 self.lost = 0;
+                self.room = part.room;
+                self.begun = begun;
             }
             Order::Most(most) => {
                 if self.parted.is_empty() {
@@ -138,15 +149,18 @@ fn lends(bench: &Bench, each: &[(&str, u32)]) {
         .unwrap();
 }
 
-/// What the machine's vmm has of halves.
-fn halves<T>(bench: &Bench, read: impl FnOnce(&mut Halves) -> T) -> T {
+/// What the vmm of the machine `id` has of halves, once one has the machine.
+fn halves_of<T>(bench: &Bench, id: &str, read: impl FnOnce(&mut Halves) -> T) -> Option<T> {
     let running = bench.processes.running.lock().unwrap();
     let mut held = running
         .values()
         .map(|(_, vmm)| vmm.0.lock().unwrap())
-        .find(|held| held.holding.as_ref().is_some_and(|(m, _)| m.id == M))
-        .expect("a vmm has the machine");
-    read(&mut held.halves)
+        .find(|held| held.holding.as_ref().is_some_and(|(m, _)| m.id == id))?;
+    Some(read(&mut held.halves))
+}
+
+fn halves<T>(bench: &Bench, read: impl FnOnce(&mut Halves) -> T) -> T {
+    halves_of(bench, M, read).expect("a vmm has the machine")
 }
 
 /// Waits until the machine's vmm was told exactly this since it was last asked.
@@ -271,6 +285,113 @@ async fn a_machine_is_on_all_the_workers_its_record_names_and_on_no_other() {
     bench.end().await;
 }
 
+/// Waits until `done`, and says `what` if that does not come.
+async fn until_done(what: &str, done: impl Fn() -> bool) {
+    let comes = async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let within = tokio::time::timeout(Duration::from_secs(20), comes);
+    within.await.unwrap_or_else(|_| panic!("{what}"));
+}
+
+/// A machine with more memory than this worker holds of it is not made here
+/// before each of its lenders has a vmm for it, its command is begun only once
+/// each has its part, and it is never brought together.
+#[tokio::test]
+async fn a_machine_that_is_here_only_in_part_runs_once_all_of_it_is_somewhere() {
+    let bench = Bench::new().await;
+    let (one, two) = (Lender::of(&bench, "w1"), Lender::of(&bench, "w2"));
+    *two.refuses.lock().unwrap() = Some("it starts");
+    let volume = format!("{IN_PART}.root");
+    let made = Want::Volume {
+        volume: volume.as_str().into(),
+        size: 64 * MIB,
+        over: Vec::new(),
+    };
+    want(&bench.local, made).await;
+    let id = MachineId::from(IN_PART);
+    bench
+        .local
+        .change(|state| {
+            machines::lone_machine(state, IN_PART, None);
+            let machine = state.machines.get_mut(&id).unwrap();
+            machine.phase = Phase::Stopped;
+            machine.wanted = Phase::Running;
+            machine.boot = Boot::Kernel {
+                kernel: "/kernel".into(),
+                command_line: String::new(),
+                assets: None,
+            };
+            machine.disks = vec![Disk {
+                name: "root".into(),
+                volume: volume.as_str().into(),
+            }];
+            machine.begin = Some(begin_of(IN_PART, &[]));
+            machine.shape.memory = 96 * MIB;
+            machine.kept = Some(40 * MIB);
+            machine.lent = [("w1", 32), ("w2", 32)]
+                .map(|(by, memory)| Lent {
+                    by: by.into(),
+                    cpus: 1,
+                    memory: memory * MIB,
+                    room: 40 * MIB,
+                })
+                .into();
+        })
+        .unwrap();
+    let why = |source: Source| crate::waiting::reason(&id, source).unwrap_or_default();
+    until_done("it says who does not answer", || {
+        why(Source::Worker) == "w2 does not lend it processors: it starts"
+    })
+    .await;
+    assert_eq!(halves_of(&bench, IN_PART, |_| ()), None, "no vmm has it");
+
+    *two.refuses.lock().unwrap() = None;
+    want(&bench.local, phase_of(IN_PART, Phase::Running)).await;
+    let (room, rooms, begun) = halves_of(&bench, IN_PART, |halves| {
+        let rooms: Vec<u64> = halves.parted.iter().map(|one| one.room).collect();
+        (halves.room, rooms, halves.begun)
+    })
+    .unwrap();
+    assert_eq!((room, rooms), (40 * MIB, vec![40 * MIB, 40 * MIB]));
+    assert_eq!(begun, 0, "its command begins only then");
+    let asked = one.asked.lock().unwrap().last().cloned().unwrap();
+    assert_eq!((asked.memory, asked.room), (96 * MIB, 40 * MIB));
+
+    // Nothing brings it together: neither an order, were the record to allow
+    // it, nor the loss of a lender.
+    want(
+        &bench.local,
+        Want::Want {
+            machine: IN_PART.into(),
+            phase: Phase::Paused,
+        },
+    )
+    .await;
+    until_done("it says why it is not paused", || {
+        why(Source::Worker).contains("all of it would have to be here")
+    })
+    .await;
+    want(
+        &bench.local,
+        Want::Want {
+            machine: IN_PART.into(),
+            phase: Phase::Running,
+        },
+    )
+    .await;
+    halves_of(&bench, IN_PART, |halves| halves.lost = 1);
+    until_done("it says that one is lost", || {
+        why(Source::Lent).starts_with("1 of the 2 workers that have a part of it are lost")
+    })
+    .await;
+    let said = halves_of(&bench, IN_PART, |halves| halves.said.clone()).unwrap();
+    assert_eq!(said.len(), 1, "parted once, and never gathered: {said:?}");
+    bench.end().await;
+}
+
 #[test]
 fn a_machine_larger_than_this_worker_has_a_node_for_each_that_lends() {
     let here = u32::try_from(std::thread::available_parallelism().unwrap().get()).unwrap();
@@ -295,6 +416,14 @@ fn a_machine_larger_than_this_worker_has_a_node_for_each_that_lends() {
     assert_eq!(nodes(&machine), [(here, 0), (4, 0), (3, 0)]);
     machine.shape.cpus = here;
     assert_eq!(nodes(&machine), [], "all of them may run here");
+    // Memory that has its place elsewhere makes nodes of it too.
+    machine.shape.memory = 100 * MIB;
+    machine.lent[0].memory = 30 * MIB;
+    machine.lent[1].memory = 20 * MIB;
+    assert_eq!(
+        nodes(&machine),
+        [(here - 7, 50 * MIB), (4, 30 * MIB), (3, 20 * MIB)]
+    );
     machine.shape.cpus = here + 7;
     machine.lent.clear();
     assert_eq!(nodes(&machine), []);

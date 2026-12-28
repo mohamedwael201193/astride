@@ -475,6 +475,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .iter()
             .map(|disk| disk.volume.clone())
             .collect();
+        self.may_be_whole(id)?;
         if self.still.is_none() {
             self.still = Some(self.shared.gate.hold(id)?);
         }

@@ -17,6 +17,13 @@
 //! ones, or that lost one and goes on with the rest, is brought together and
 //! parted anew; and only once every lender has answered, so that one that does
 //! not costs the machine none of the others.
+//!
+//! A machine may have more memory than this worker is to hold of it. It is
+//! never brought together: nothing is asked of it for which it has to be, as the
+//! record refuses that before, and one that lost a lender goes on without if it
+//! can at all. It is not made here before every lender answers, and its command
+//! begins only once each has its part, so that this worker never has to hold
+//! all that the machine writes.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,6 +44,10 @@ use crate::waiting::{self, Source};
 
 /// How long an order of one processor, or the gathering, may take.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long the kernel of a machine of which this worker holds only a part is
+/// given to start all of its processors, before anything else is done to it.
+const STARTS_WITHIN: Duration = Duration::from_secs(20);
 
 /// How long a lender has to answer that a vmm of its own waits. The ones that
 /// answered first wait for the machine meanwhile, for longer than this.
@@ -105,20 +116,35 @@ async fn halves(orders: &mut Orders, order: Order) -> anyhow::Result<Option<orde
     }
 }
 
-/// How many of a machine's processors each worker is to run, this one first and
-/// then its lenders in their order, for a machine that has more than this one:
-/// none for any other, whose processors may all run here.
+/// How many of a machine's processors each worker is to run, and how much of its
+/// memory has its place there, this one first and then its lenders in their
+/// order: for a machine that has more processors than this one, or some of whose
+/// memory has its place elsewhere. None for any other, which may be here whole.
 pub(super) fn nodes(wanted: &Machine) -> Vec<orders::Node> {
     let here = std::thread::available_parallelism().map_or(usize::MAX, usize::from);
-    if wanted.lent.is_empty() || wanted.shape.cpus as usize <= here {
+    let away: u64 = wanted.lent.iter().map(|lent| lent.memory).sum();
+    if wanted.lent.is_empty() || (wanted.shape.cpus as usize <= here && away == 0) {
         return Vec::new();
     }
-    let away: u32 = wanted.lent.iter().map(|lent| lent.cpus).sum();
-    let own = wanted.shape.cpus.saturating_sub(away);
-    std::iter::once(own)
-        .chain(wanted.lent.iter().map(|lent| lent.cpus))
-        .map(|cpus| orders::Node { cpus, memory: 0 })
-        .collect()
+    let lent: u32 = wanted.lent.iter().map(|lent| lent.cpus).sum();
+    let own = orders::Node {
+        cpus: wanted.shape.cpus.saturating_sub(lent),
+        memory: match away {
+            0 => 0,
+            away => wanted.shape.memory.saturating_sub(away),
+        },
+    };
+    let others = wanted.lent.iter().map(|lent| orders::Node {
+        cpus: lent.cpus,
+        memory: lent.memory,
+    });
+    std::iter::once(own).chain(others).collect()
+}
+
+/// Whether each of its lenders has its part of a machine that this worker is to
+/// hold only a part of; true for any other machine.
+pub(super) fn is_laid_out(running: &super::Running, wanted: &Machine) -> bool {
+    wanted.kept.is_none() || running.lenders == Lenders::of(&wanted.lent)
 }
 
 fn look() -> Order {
@@ -165,6 +191,37 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
     }
 
+    /// Whether the machine may be brought together on this worker, for what its
+    /// vmm is asked next: not while the record has it hold only a part.
+    pub(super) fn may_be_whole(&self, id: &MachineId) -> anyhow::Result<()> {
+        let state = self.shared.parts.cluster.state();
+        match state.machines.get(id).and_then(|machine| machine.kept) {
+            None => Ok(()),
+            Some(kept) => bail!(
+                "this worker holds {} GiB of its memory at most, and all of it would have to be here",
+                crate::fits::gib(kept)
+            ),
+        }
+    }
+
+    /// The first look at the machine's halves; for one that is here only in
+    /// part, once its kernel has started all of its processors.
+    async fn looked(&mut self, wanted: &Machine) -> anyhow::Result<Option<orders::HalvesAnswer>> {
+        let since = Instant::now();
+        loop {
+            let running = self
+                .running
+                .as_mut()
+                .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
+            let now = halves(&mut running.orders, look()).await?;
+            let starts = now.as_ref().is_some_and(|now| now.starting);
+            if !starts || wanted.kept.is_none() || since.elapsed() > STARTS_WITHIN {
+                return Ok(now);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn lent(&mut self, id: &MachineId, wanted: &Machine) -> anyhow::Result<()> {
         let Some(running) = self.running.as_mut() else {
             return Ok(());
@@ -176,7 +233,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         {
             return Ok(());
         }
-        let now = halves(&mut running.orders, look()).await?;
+        let now = self.looked(wanted).await?;
+        let running = self
+            .running
+            .as_mut()
+            .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
         let there = now
             .as_ref()
             .filter(|now| now.parted)
@@ -186,6 +247,21 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
         if now.as_ref().is_some_and(|now| now.starting) && !wanted.lent.is_empty() {
             return Err(Starting.into());
+        }
+        if wanted.kept.is_some()
+            && let Some(there) = there
+        {
+            // Who has a part of it is as the record says for as long as it
+            // runs, before a restart of this worker too.
+            running.lenders = Lenders::of(&wanted.lent);
+            if there < wanted.lent.len() {
+                bail!(
+                    "{} of the {} workers that have a part of it are lost: it goes on without, and cannot be brought together for others",
+                    wanted.lent.len() - there,
+                    wanted.lent.len()
+                );
+            }
+            return Ok(());
         }
         // Whoever is to lend no more is let go before any other is asked. So is
         // each after a restart of this worker, which does not know who lends.
@@ -225,29 +301,44 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     /// Asks every lender for a vmm that waits for the machine, and once all
     /// have one, has the machine's own vmm reach them.
     async fn part(&mut self, id: &MachineId, wanted: &Machine) -> anyhow::Result<()> {
-        let by = Lenders::of(&wanted.lent);
-        let not = self
-            .running
-            .as_mut()
-            .and_then(|running| running.not_lent.take())
-            .filter(|not| not.by == by && not.at.elapsed() < ASKED_AGAIN);
-        let parted = match &not {
-            Some(not) => Err(anyhow!("{}", not.why)),
-            None => match self.asked_of_each(id, wanted).await {
-                Ok(lenders) => self.parted(id, wanted, lenders).await,
-                Err(error) => Err(error),
-            },
-        };
-        if let Err(error) = &parted
-            && let Some(running) = self.running.as_mut()
-        {
-            running.not_lent = not.or(Some(NotLent {
-                at: Instant::now(),
-                by,
-                why: format!("{error:#}"),
-            }));
+        let lenders = self.each_has_one(id, wanted).await?;
+        let parted = self.parted(id, wanted, lenders).await;
+        if let Err(error) = &parted {
+            self.not_lent(id, wanted, error);
         }
         parted
+    }
+
+    /// A vmm of each lender that waits for the machine: why not, when one has
+    /// none, and for a moment after without asking any of them again.
+    pub(super) async fn each_has_one(
+        &mut self,
+        id: &MachineId,
+        wanted: &Machine,
+    ) -> anyhow::Result<Vec<orders::HalvesLender>> {
+        let by = Lenders::of(&wanted.lent);
+        if let Some(not) = super::lock(&self.shared.not_lent).get(id)
+            && not.by == by
+            && not.at.elapsed() < ASKED_AGAIN
+        {
+            bail!("{}", not.why);
+        }
+        let asked = self.asked_of_each(id, wanted).await;
+        if let Err(error) = &asked {
+            self.not_lent(id, wanted, error);
+        }
+        asked
+    }
+
+    fn not_lent(&self, id: &MachineId, wanted: &Machine, error: &anyhow::Error) {
+        let not = NotLent {
+            at: Instant::now(),
+            by: Lenders::of(&wanted.lent),
+            why: format!("{error:#}"),
+        };
+        let mut all = super::lock(&self.shared.not_lent);
+        all.retain(|_, not| not.at.elapsed() < ASKED_AGAIN);
+        all.insert(id.clone(), not);
     }
 
     async fn parted(
@@ -283,7 +374,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     ) -> anyhow::Result<Vec<orders::HalvesLender>> {
         let (built, _) = self.asked_built(true).await;
         // With what it may grow to: its memory is made for that.
-        let memory = built.as_ref().map_or(wanted.shape.memory, |built| {
+        let memory = built.as_ref().map_or(wanted.most().memory, |built| {
             built.memory.saturating_add(built.room_memory)
         });
         let from = self.shared.node();

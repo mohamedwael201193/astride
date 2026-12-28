@@ -157,10 +157,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     pub(super) async fn alter(&mut self, state: &State, id: &MachineId, wanted: &Machine) {
         use tracing::Instrument;
         let alters = self.needs_alter(state, wanted);
-        if alters
-            && let Some(running) = self.running.as_mut()
-            && let Err(error) = running.together(id).await
-        {
+        let whole = match (alters, self.may_be_whole(id), self.running.as_mut()) {
+            (false, ..) | (_, Ok(()), None) => Ok(()),
+            (true, Err(not), _) => Err(not),
+            (true, Ok(()), Some(running)) => running.together(id).await,
+        };
+        if let Err(error) = whole {
             tracing::warn!(%id, "the machine is not changed yet: {error:#}");
             waiting::says(id, Source::Devices, format!("{error:#}"));
             return;
