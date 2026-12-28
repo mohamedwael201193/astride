@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
 use virtax_vmm as vmm;
 use virtax_vmm::proto::halves_request::Order;
 use virtax_vmm::proto::{self as orders};
@@ -42,14 +42,21 @@ pub(super) enum Lender {
     NotKnown,
 }
 
-async fn halves(orders: &mut Orders, order: Order) -> anyhow::Result<orders::HalvesAnswer> {
+/// None from the vmm of a build that has no halves: a machine keeps the vmm it
+/// runs in when its worker is replaced by a newer one.
+async fn halves(
+    orders: &mut Orders,
+    order: Order,
+) -> anyhow::Result<Option<orders::HalvesAnswer>> {
     let asked = orders.halves(orders::HalvesRequest { order: Some(order) });
     let answer = tokio::time::timeout(PATIENCE, asked)
         .await
         .context("the vmm does not answer")?;
-    Ok(answer
-        .map_err(refused("have its processors run on two workers"))?
-        .into_inner())
+    match answer {
+        Ok(answer) => Ok(Some(answer.into_inner())),
+        Err(status) if status.code() == tonic::Code::Unimplemented => Ok(None),
+        Err(status) => Err(refused("have its processors run on two workers")(status)),
+    }
 }
 
 fn look() -> Order {
@@ -57,7 +64,7 @@ fn look() -> Order {
 }
 
 /// Brings a machine together on this worker, whoever runs its processors. One
-/// that is whole stays so.
+/// that is whole stays so, as is any whose vmm knows nothing of halves.
 pub async fn gather(orders: &mut Orders) -> anyhow::Result<()> {
     halves(orders, Order::Gather(orders::HalvesGather {}))
         .await
@@ -105,15 +112,19 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             return Ok(());
         }
         let now = halves(&mut running.orders, look()).await?;
-        if !now.parted {
+        let parted = now.as_ref().is_some_and(|now| now.parted);
+        if !parted {
             running.lender = Lender::Nobody;
         }
         let Some(lent) = &wanted.lent else {
             return running.together(id).await;
         };
+        if now.is_none() {
+            bail!("its vmm is of a build that lends none: it is once it has moved or started again");
+        }
         // After a restart of this worker it is not known who lends: the
         // machine is brought together, and lent its processors anew.
-        if now.parted && running.lender != Lender::By(lent.by.clone()) {
+        if parted && running.lender != Lender::By(lent.by.clone()) {
             running.together(id).await?;
         }
         if running.lender == Lender::Nobody {
@@ -186,7 +197,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         memory: u64,
     ) -> anyhow::Result<crate::proto::LendAnswer> {
         if let Some(why) = self.parts.cluster.held() {
-            anyhow::bail!("it cannot follow the cluster: {why}");
+            bail!("it cannot follow the cluster: {why}");
         }
         let at = self
             .parts
