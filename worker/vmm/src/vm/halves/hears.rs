@@ -2,7 +2,7 @@
 //! came together are taken in together, and what was asked for together is
 //! answered with one sending.
 
-use std::io::BufReader;
+use std::io::{self, Read};
 
 use super::memory::{Left, Room};
 use super::*;
@@ -10,19 +10,80 @@ use super::*;
 /// How much is read of the connection at once.
 const AT_ONCE: usize = 256 << 10;
 
+/// What was read of the connection and is not heard yet.
+struct Heard {
+    stream: TcpStream,
+    bytes: Box<[u8]>,
+    from: usize,
+    to: usize,
+}
+
+impl Heard {
+    fn new(stream: TcpStream) -> Self {
+        Self {
+            stream,
+            bytes: vec![0; AT_ONCE].into(),
+            from: 0,
+            to: 0,
+        }
+    }
+
+    fn buffer(&self) -> &[u8] {
+        &self.bytes[self.from..self.to]
+    }
+
+    /// Whether the next message is here whole, or as much of it as there can
+    /// be.
+    fn has_next(&self) -> io::Result<bool> {
+        let Some(head) = self.buffer().first_chunk() else {
+            return Ok(false);
+        };
+        let whole = wire::HEAD + Head::decode(head)?.bytes as usize;
+        Ok(self.buffer().len() >= whole || whole > self.bytes.len())
+    }
+
+    /// Reads what comes next, once something does.
+    fn fill(&mut self) -> io::Result<()> {
+        if self.bytes.len() - self.to < wire::HEAD + wire::PAGE {
+            self.bytes.copy_within(self.from..self.to, 0);
+            self.to -= self.from;
+            self.from = 0;
+        }
+        match self.stream.read(&mut self.bytes[self.to..])? {
+            0 => Err(io::ErrorKind::UnexpectedEof.into()),
+            more => {
+                self.to += more;
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Read for Heard {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if self.from == self.to {
+            return self.stream.read(into);
+        }
+        let many = self.buffer().read(into)?;
+        self.from += many;
+        Ok(many)
+    }
+}
+
 impl Half {
     pub(super) fn hear(self: &Arc<Self>, stream: TcpStream) -> anyhow::Result<()> {
         // A half that goes silent in the middle of a message is as gone as
         // one that does between two.
         stream.set_read_timeout(Some(GONE_AFTER))?;
         let quick = stream.try_clone()?;
-        let mut from = BufReader::with_capacity(AT_ONCE, stream);
+        let mut from = Heard::new(stream);
         let mut room = Room::new();
         let mut left = Left::default();
         let mut step = None;
         let mut held = None;
         loop {
-            if from.buffer().len() < wire::HEAD {
+            if !from.has_next()? {
+                // Nothing is held while the rest of a message is on its way.
                 if let Some(talk) = step.take() {
                     self.line.end(talk)?;
                 }
@@ -30,13 +91,16 @@ impl Half {
                 if from.buffer().is_empty() && !self.wait_to_hear(&quick, &mut left, &mut room)? {
                     return Ok(());
                 }
+                while !from.has_next()? {
+                    from.fill()?;
+                }
             }
             let head = wire::receive(&mut from)?;
             if head.kind.is_of_a_page() {
                 let talk = step.get_or_insert_with(|| {
                     let talk = self.line.lock();
                     // What came with it is taken in the same step.
-                    if gives_up(&head, from.buffer()) >= still::MANY && !flag("nostill") {
+                    if gives_up(&head, from.buffer()) >= still::MANY {
                         held = Some(self.hold_still());
                     }
                     talk
@@ -84,7 +148,7 @@ impl Half {
     }
 
     /// What is not of a page: false when the machine is whole again.
-    fn hear_of_the_rest(self: &Arc<Self>, head: &Head, from: &mut impl std::io::Read) -> anyhow::Result<bool> {
+    fn hear_of_the_rest(self: &Arc<Self>, head: &Head, from: &mut impl Read) -> anyhow::Result<bool> {
         match head.kind {
             Kind::Beat => {
                 let said = wire::body(from, head)?;
@@ -168,4 +232,47 @@ pub(super) fn readable(stream: &TcpStream, within: Duration) -> std::io::Result<
         };
     }
     Ok(ready > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    /// Messages of every size up to a page and a bit, cut at every place the
+    /// connection may cut them, are each heard whole and in their order.
+    #[test]
+    fn a_message_is_heard_once_all_of_it_is_here() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let mut says = TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
+        let mut from = Heard::new(listener.accept().expect("accepted").0);
+        let size = |at: u64| (at * 613 % 5000) as usize;
+        let speaks = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            for at in 0..400 {
+                let head = Head { at, ..Head::new(Kind::Give) };
+                wire::put(&mut all, head, &vec![at as u8; size(at)]);
+            }
+            for (at, piece) in all.chunks(4099).enumerate() {
+                says.write_all(piece).expect("said");
+                if at % 16 == 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        });
+        for at in 0..400 {
+            while !from.has_next().expect("a head") {
+                from.fill().expect("more");
+            }
+            let here = from.buffer().len();
+            let head = wire::receive(&mut from).expect("a message");
+            let body = wire::body(&mut from, &head).expect("its body");
+            assert_eq!((head.at, body.len()), (at, size(at)));
+            assert!(body.iter().all(|byte| *byte == at as u8));
+            assert_eq!(from.buffer().len(), here - wire::HEAD - body.len(), "none was waited for");
+        }
+        speaks.join().expect("all said");
+        assert_eq!(from.fill().expect_err("it is over").kind(), io::ErrorKind::UnexpectedEof);
+    }
 }
