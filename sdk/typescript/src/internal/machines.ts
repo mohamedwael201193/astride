@@ -268,7 +268,7 @@ export function machineOut(wire: W): Machine {
     ...(present(wire, "moving") && wire["moving"] ? { moving: wire["moving"] } : {}),
     ...(wire["arriving"]?.["from"] ? { arriving: { from: wire["arriving"]["from"] } } : {}),
     lent: ((wire["lent"] ?? []) as W[]).map((lent) => ({ by: lent["by"], cpus: lent["cpus"] ?? 0, asked: lent["asked"] ?? false, memory: Number(lent["memory"] ?? 0), room: Number(lent["room"] ?? 0) })),
-    ...(Number(wire["kept"] ?? 0) > 0 ? { kept: Number(wire["kept"]) } : {}),
+    ...(present(wire, "kept") ? { kept: Number(wire["kept"]) } : {}),
     ...(present(wire, "held_still_at_most") ? { heldStillAtMost: Number(wire["held_still_at_most"]) } : {}),
     phase: phaseOut(wire["phase"]),
     wanted: phaseOut(wire["wanted"]),

@@ -24,7 +24,7 @@ test("lend asks for the processors with the one call Machine.Lend, and the machi
     "Machine.Lend": ({ request }) => {
       const from: string[] = request["from"]?.length ? request["from"] : ["worker-3"];
       const lent = from.map((by) => ({ by, cpus: request["cpus"] / from.length, asked: true, memory: from.length > 1 ? 2 ** 30 : 0, room: 2 ** 31 }));
-      return request["cpus"] ? { ...machine, lent, kept: from.length > 1 ? 6 * 2 ** 30 : 0 } : machine;
+      return request["cpus"] ? { ...machine, lent, ...(from.length > 1 ? { kept: 6 * 2 ** 30 } : {}) } : machine;
     },
   });
   open.push(server);

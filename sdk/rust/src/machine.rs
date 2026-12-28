@@ -1190,9 +1190,9 @@ pub struct Machine {
     pub needs: Needs,
     /// The processors other workers run for it, those of each worker: its last ones, in this order.
     pub lent: Vec<Lent>,
-    /// The most of its memory that the worker it is on holds at a time: 0 for all of it. Only a machine some of whose
-    /// memory has its place at a lender has less than all.
-    pub kept: Bytes,
+    /// The most of its memory that the worker it is on holds at a time, when that is not all of it: some of it has its
+    /// place at a lender then.
+    pub kept: Option<Bytes>,
 }
 
 /// Processors that one worker lends a machine of another ([`MachineHandle::lend`](crate::MachineHandle::lend)).
@@ -1253,7 +1253,7 @@ impl Machine {
                     room: Bytes::new(lent.room),
                 })
                 .collect(),
-            kept: Bytes::new(placed.kept),
+            kept: placed.kept.map(Bytes::new),
         })
     }
 }

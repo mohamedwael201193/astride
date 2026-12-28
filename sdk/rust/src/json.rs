@@ -288,7 +288,7 @@ impl Serialize for Machine {
         out.maybe("calledOff", self.called_off.as_ref())?;
         out.field("needs", &self.needs)?;
         out.field("lent", &self.lent)?;
-        out.field("kept", &self.kept)?;
+        out.maybe("kept", self.kept.as_ref())?;
         out.end()
     }
 }

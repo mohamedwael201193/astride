@@ -386,9 +386,9 @@ class Placed:
     paused, there: until then it may still be brought back (back)."""
     lent: tuple[Lent, ...]
     """The processors other workers run for it, those of each worker: its last ones, in this order."""
-    kept: int
-    """The most of its memory that the worker it is on holds at a time, in bytes: 0 for all of it. Only a machine some
-    of whose memory has its place at a lender has less than all."""
+    kept: int | None
+    """The most of its memory that the worker it is on holds at a time, in bytes, when that is not all of it: some of it
+    has its place at a lender then."""
     called_off: LastCalledOff | None
     """The last move, hibernation or start of the machine that was called off, why, and when. It goes as soon as a
     later move, hibernation or start of the machine is asked for."""
@@ -648,7 +648,7 @@ def placed_of(message: cluster_pb2.Placed) -> Placed:
         else None,
         arriving=decode(Arriving, message.arriving) if message.HasField("arriving") else None,
         lent=tuple(decode(Lent, lent) for lent in message.lent),
-        kept=message.kept,
+        kept=message.kept if message.HasField("kept") else None,
         called_off=decode(LastCalledOff, message.called_off) if message.HasField("called_off") else None,
         from_=PointId(getattr(message, "from")) if message.HasField("from") else None,
         phase=word(_enum(message, "phase"), message.phase),

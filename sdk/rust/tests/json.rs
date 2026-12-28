@@ -168,7 +168,7 @@ fn machines() -> Vec<cluster::Placed> {
                 ..Default::default()
             },
         ],
-        kept: 3 << 28,
+        kept: Some(3 << 28),
     };
     let mut efi = everything.clone();
     efi.id = "mch_2".into();

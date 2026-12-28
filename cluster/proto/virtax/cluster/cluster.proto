@@ -279,9 +279,9 @@ message Placed {
   // after the worker it is on, the nodes its kernel is told of.
   repeated Lent lent = 22;
   // From rules 14: the most of the machine's memory that the worker it is on
-  // holds, in bytes, which is what it is given there; 0 for all of it. Only a
-  // machine some of whose memory has its place at a lender has less than all.
-  uint64 kept = 23;
+  // holds, in bytes, which is what it is given there. There only while that is
+  // not all of it, as some of it has its place at a lender.
+  optional uint64 kept = 23;
 }
 
 // A machine on one worker has some of its processors run by another, which

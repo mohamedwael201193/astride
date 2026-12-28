@@ -265,7 +265,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             &mut running.orders,
             Order::Part(orders::HalvesPart {
                 lenders,
-                room: wanted.kept,
+                room: wanted.kept.unwrap_or(0),
             }),
         )
         .await

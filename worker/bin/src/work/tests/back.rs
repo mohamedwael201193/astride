@@ -456,7 +456,7 @@ async fn a_report_of_a_machine_on_another_worker_is_refused_by_the_apply_and_by_
                     moving: None,
                     gently: None,
                     lent: Vec::new(),
-                    kept: 0,
+                    kept: None,
                     held_still_at_most: None,
                     ended: None,
                     arriving: Some("worker-0".into()),

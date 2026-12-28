@@ -41,7 +41,7 @@ fn placed() -> Placed {
         waiting: None,
         called_off: None,
         lent: Vec::new(),
-        kept: 0,
+        kept: None,
         from: None,
         moving: None,
         gently: None,

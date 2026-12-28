@@ -273,9 +273,10 @@ pub struct Machine {
     /// kernel is told of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lent: Vec<Lent>,
-    /// The most of the machine's memory that this worker holds: 0 for all.
-    #[serde(default)]
-    pub kept: u64,
+    /// The most of the machine's memory that the worker it is on holds, when
+    /// that is not all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<u64>,
 }
 
 /// Processors of a machine that the worker `by` runs, while the rest of it is
@@ -2475,7 +2476,7 @@ mod tests {
             moving: None,
             gently: None,
             lent: Vec::new(),
-            kept: 0,
+            kept: None,
             held_still_at_most: None,
             ended: None,
             arriving: None,

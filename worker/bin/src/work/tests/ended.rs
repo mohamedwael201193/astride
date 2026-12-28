@@ -326,7 +326,7 @@ fn an_end_and_the_machine_stopping_in_either_order_end_as_the_record_has_it() {
                         moving: None,
                         gently: None,
                         lent: Vec::new(),
-                        kept: 0,
+                        kept: None,
                         held_still_at_most: None,
                         ended: None,
                         arriving: None,

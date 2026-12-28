@@ -44,7 +44,7 @@ fn machine(volume: &str) -> crate::state::Machine {
         moving: None,
         gently: None,
         lent: Vec::new(),
-        kept: 0,
+        kept: None,
         held_still_at_most: None,
         ended: None,
         arriving: None,

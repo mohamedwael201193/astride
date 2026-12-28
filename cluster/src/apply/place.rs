@@ -258,7 +258,7 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
         .filter(|machine| machine.on.as_deref() != Some(worker));
     let whole = |machine: &proto::Placed| machine.shape.as_ref().map_or(0, |shape| shape.memory);
     on.map(|machine| match (machine.wanted(), machine.kept) {
-        (Phase::Running | Phase::Paused, kept @ 1..) => kept,
+        (Phase::Running | Phase::Paused, Some(kept)) => kept,
         _ => whole(machine),
     })
     .chain(moving.map(whole))

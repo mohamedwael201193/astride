@@ -33,10 +33,7 @@ impl Kind for Machines {
 /// paused; and the one it moves to, all of it.
 pub(crate) fn given(machine: &proto::Placed) -> impl Iterator<Item = (String, u64)> {
     let memory = machine.shape.as_ref().map_or(0, |shape| shape.memory);
-    let kept = match machine.kept {
-        0 => memory,
-        kept => kept,
-    };
+    let kept = machine.kept.unwrap_or(memory);
     let up = matches!(machine.wanted(), Phase::Running | Phase::Paused);
     let on = machine.on.clone().filter(|_| up);
     let moving = machine
