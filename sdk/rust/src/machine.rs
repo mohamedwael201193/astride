@@ -1188,8 +1188,11 @@ pub struct Machine {
     pub called_off: Option<CalledOff>,
     /// What it needs of the worker it runs on.
     pub needs: Needs,
-    /// The processors another worker runs for it.
-    pub lent: Option<Lent>,
+    /// The processors other workers run for it, those of each worker: its last ones, in this order.
+    pub lent: Vec<Lent>,
+    /// The most of its memory that the worker it is on holds at a time, when that is not all of it: some of it has its
+    /// place at a lender then.
+    pub kept: Option<Bytes>,
 }
 
 /// Processors that one worker lends a machine of another ([`MachineHandle::lend`](crate::MachineHandle::lend)).
@@ -1200,8 +1203,12 @@ pub struct Lent {
     pub by: NodeName,
     /// How many of the machine's processors it runs.
     pub cpus: u32,
-    /// Whether someone asked for it; else the machine has more processors than the worker it is on.
+    /// Whether someone asked for it; else the machine has more processors or memory than the worker it is on.
     pub asked: bool,
+    /// How much of the machine's memory has its place there: 0 when all of it fits the worker the machine is on.
+    pub memory: Bytes,
+    /// The most of the machine's memory that worker holds at a time, which is what it is given of it.
+    pub room: Bytes,
 }
 
 impl Machine {
@@ -1235,11 +1242,18 @@ impl Machine {
                 why: off.why,
             }),
             needs: Needs::from_wire(placed.needs),
-            lent: placed.lent.map(|lent| Lent {
-                by: NodeName::from(lent.by),
-                cpus: lent.cpus,
-                asked: lent.asked,
-            }),
+            lent: placed
+                .lent
+                .into_iter()
+                .map(|lent| Lent {
+                    by: NodeName::from(lent.by),
+                    cpus: lent.cpus,
+                    asked: lent.asked,
+                    memory: Bytes::new(lent.memory),
+                    room: Bytes::new(lent.room),
+                })
+                .collect(),
+            kept: placed.kept.map(Bytes::new),
         })
     }
 }

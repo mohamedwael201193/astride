@@ -22,6 +22,7 @@
 //!   processors that are away, and what is fetched before it is needed.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
 //! - [`rooms`]: a machine with more memory than any of its workers.
+//! - [`lost`]: a machine goes on without a worker that is lost.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
@@ -36,6 +37,7 @@ pub mod far;
 mod follows;
 mod hears;
 mod home;
+mod lost;
 mod memory;
 pub mod need;
 pub mod pages;
@@ -73,6 +75,7 @@ use crate::vm::bus::lock;
 pub use devices::Access;
 pub use home::{Home, Lender};
 pub(super) use processors::message;
+pub(super) use standin::NMI;
 use talk::{Line, Talk, Way};
 use wire::{Head, Kind};
 
@@ -228,6 +231,10 @@ struct Seat {
     out: AtomicBool,
     answer: Mutex<Option<Vec<u8>>>,
     answered: Condvar,
+    /// On the far side: what it said it is at, for an account.
+    said: Mutex<lost::Said>,
+    /// And what KVM writes for it at home, and not there.
+    written_for: Mutex<arch::WrittenFor>,
 }
 
 impl Seat {
@@ -248,6 +255,8 @@ impl Seat {
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
             answered: Condvar::new(),
+            said: Mutex::default(),
+            written_for: Mutex::default(),
         }
     }
 
@@ -283,6 +292,8 @@ pub struct Counts {
     /// they had to wait for after all.
     pub rounds: AtomicU64,
     pub missed: AtomicU64,
+    /// How often the far half told home what the machine needs without it.
+    pub accounts: AtomicU64,
 }
 
 pub struct Half {
@@ -313,6 +324,7 @@ pub struct Half {
     /// processors' next timers is due, by its count of time. 0 for none.
     timers: AtomicU64,
     still: still::Still,
+    accounts: lost::Accounts,
     follows: follows::Follows,
     /// How far ahead of this host's count of time the machine's is.
     time: clock::Time,
@@ -328,6 +340,9 @@ pub struct Half {
     /// The vmm judges which processors go, and when. Else they are moved by
     /// order alone.
     by_itself: AtomicBool,
+    /// The machine's init is up: its kernel has started, and what it does as it
+    /// starts, on all processors at once, was done at home.
+    up: AtomicBool,
     /// How many processors may be with each of the others.
     most: Vec<std::sync::atomic::AtomicUsize>,
     pub counts: Counts,
@@ -398,6 +413,7 @@ impl Half {
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
             still: still::Still::default(),
+            accounts: lost::Accounts::default(),
             follows: follows::Follows::default(),
             time: clock::Time::new(time_offset),
             usage: Mutex::default(),
@@ -406,6 +422,7 @@ impl Half {
             asks: Mutex::default(),
             asked: Condvar::new(),
             by_itself: AtomicBool::new(true),
+            up: AtomicBool::new(false),
             most: std::iter::repeat_with(Default::default)
                 .take(many)
                 .collect(),
@@ -602,6 +619,11 @@ impl Half {
                 self.by_itself.store(true, Ordering::Release);
             }
         }
+    }
+
+    /// The machine's init has answered.
+    pub fn is_up(&self) {
+        self.up.store(true, Ordering::Release);
     }
 
     /// From now on processors are moved by order alone.

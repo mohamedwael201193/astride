@@ -32,6 +32,9 @@ fn need_of(code: u32) -> anyhow::Result<Need> {
 /// Said with a page that is given: the other half has its bytes already, and
 /// gets the right to write them.
 const AS_IT_IS: u64 = 1;
+/// How long a processor that waited for a page is given for its first look at
+/// it, before the page is taken as old.
+const LOOKS_ONCE: Duration = Duration::from_micros(200);
 /// How the host module says that a page came for a fault that has not used it
 /// yet.
 const WAITED_FOR: u32 = 8 | 16;
@@ -55,6 +58,14 @@ pub(super) struct Left(Vec<(u64, usize, Instant)>);
 impl Left {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether the time of one is up.
+    pub fn is_due(&self) -> bool {
+        !self.0.is_empty() && {
+            let now = Instant::now();
+            self.0.iter().any(|(_, _, until)| *until <= now)
+        }
     }
 
     fn has(&self, page: u64, way: usize) -> bool {
@@ -326,8 +337,9 @@ impl Half {
             };
             if !talk.twins.is_named(at, &table) {
                 // The one that keeps it with this half is to say that it let
-                // go of it: what this one asked for is seen to then.
-                return Ok(Some(Answer::Held));
+                // go of it. Or this half did, a moment ago, and the next look
+                // finds it: nobody would say anything of it then.
+                return Ok(Some(Answer::Fresh));
             }
             tables.push(at);
             next = table.above;
@@ -374,8 +386,9 @@ impl Half {
         };
         talk.ways[way].made.says(page);
         talk.ways[way].say(head, &body);
-        // Whatever changes in it from here on is said after it.
-        talk.settle(way);
+        // What changed since its entries were taken down is said after it: with
+        // a look here it would be found, go ahead, and be lost.
+        talk.places(way);
         Ok(true)
     }
 
@@ -398,6 +411,9 @@ impl Half {
             Lent::Bytes if bytes => &room.0,
             _ => &[],
         };
+        if need == Need::Write && self.side == Side::Home {
+            talk.ways[way].known.gives(page);
+        }
         if need == Need::Write && lent == Lent::Bytes {
             talk.twins.seen(page, &room.0);
         }
@@ -588,6 +604,10 @@ impl Half {
                 if had == Has::Nothing {
                     self.lodges(talk, page);
                 }
+                if !home && need == Need::Write {
+                    talk.ways[way].heard_given += 1;
+                    self.accounts.news.fetch_add(1, Ordering::Release);
+                }
                 if head.kind == Kind::Give {
                     self.came(talk, page, need);
                 }
@@ -605,8 +625,9 @@ impl Half {
                 }
                 // What came for a processor that waits for it is left until
                 // it had one look: this half hears nothing meanwhile, so it
-                // is a look before the writing.
-                let until = Instant::now() + LEFT_FOR;
+                // is a look before the writing. That is as long as a thread
+                // takes to wake, or never: all others here wait for it too.
+                let until = Instant::now() + LOOKS_ONCE;
                 while !self.is_still()
                     && talk.pages.has(page)? == Has::Read
                     && self.memory.look(page, &mut room.goes)? & WAITED_FOR == WAITED_FOR
@@ -644,8 +665,11 @@ impl Half {
                 self.owes(talk, page, left, room)
             }
             Kind::Untwin => {
-                if home && !talk.twins.is_with(page, way) {
-                    // Both let go of it: it is home's.
+                if !talk.twins.is_with(page, way)
+                    && (home || talk.pages.with(page, way)?.has == Has::Nothing)
+                {
+                    // Both let go of it: it is home's. Or this half has said
+                    // that it did, and asks for it since as for any page.
                     return Ok(());
                 }
                 talk.twins.untwinned(page, way);
@@ -654,7 +678,15 @@ impl Half {
                 self.owes(talk, page, left, room)
             }
             Kind::Alone => {
-                talk.twins.untwinned(page, way);
+                // That one half keeps it no more: that it was let go of was
+                // said before, by the table above, and it may be a table again
+                // that others keep. And it answers the last word that made it
+                // one, or an older.
+                let made = &mut talk.ways[way].made;
+                made.heard(head.more);
+                if !made.crossed(page) {
+                    talk.twins.parts(page, way);
+                }
                 self.owes(talk, page, left, room)
             }
             Kind::Untouched => {
@@ -757,12 +789,14 @@ impl Half {
         talk.mine.remove(&page);
         self.arrived(talk, page);
         let table = twins::Table::of(head.how, head.more.checked_sub(1));
-        if !talk.twins.is_named(page, &table) {
-            // It was let go of here meanwhile: it is the other half's alone,
-            // and asked for as any page is.
+        if !talk.twins.was_named(page, &table) {
+            // It was let go of here meanwhile, or named again with nothing
+            // said of it: it is the other half's alone, and asked for as any
+            // page is.
             self.gone(talk, page, way, &mut room.goes)?;
             let head = Head {
                 at: page,
+                more: talk.ways[way].heard_made,
                 ..Head::new(Kind::Alone)
             };
             talk.ways[way].tell(head, &[]);

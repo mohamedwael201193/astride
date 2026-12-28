@@ -343,14 +343,7 @@ pub fn machine_item(machine: &Placed) -> View {
                 machine.moving.as_ref().map(ToString::to_string).into(),
             ),
             ("Processors", processors.into()),
-            (
-                "Lent",
-                machine
-                    .lent
-                    .as_ref()
-                    .map(|lent| format!("{} of them run on {}", lent.cpus, lent.by))
-                    .into(),
-            ),
+            ("Lent", lent(machine).into()),
             ("Memory", memory.into()),
             ("Devices", devices(machine).into()),
             ("Command", command),
@@ -989,23 +982,23 @@ pub struct Lend {
     pub cpus: u32,
     #[arg(
         long,
-        help = "the worker that runs them; the one the cluster picks, unless given",
+        help = "a worker that runs them; given more than once, the first as many as it has, then the next; those the cluster picks, unless given",
         add = completion::thing(Thing::Node)
     )]
-    pub from: Option<String>,
+    pub from: Vec<String>,
 }
 
 impl Lend {
     async fn run(self, cx: &mut Cx) -> Ran {
         let mut lend = cx.client().await?.machine(self.machine).lend(self.cpus);
-        if let Some(from) = self.from {
+        for from in self.from {
             lend = lend.from(from);
         }
         let machine = lend.await?;
-        let view = View::Text(match &machine.lent {
+        let view = View::Text(match lent(&machine) {
             Some(lent) => format!(
-                "{} runs {} of the processors of machine {}.",
-                lent.by, lent.cpus, machine.id
+                "Processors of machine {} now run elsewhere: {lent}.",
+                machine.id
             ),
             None => format!(
                 "The machine {} has all its processors to itself.",
@@ -1014,6 +1007,20 @@ impl Lend {
         });
         placed_answer(cx, &machine, view)
     }
+}
+
+/// The processors other workers run for a machine, and the memory that has its
+/// place there, as "2 on worker-1, 2 with 4 GiB on worker-2".
+fn lent(machine: &Placed) -> Option<String> {
+    let each: Vec<String> = machine
+        .lent
+        .iter()
+        .map(|lent| match lent.memory.get() {
+            0 => format!("{} on {}", lent.cpus, lent.by),
+            memory => format!("{} with {} on {}", lent.cpus, shown::bytes(memory), lent.by),
+        })
+        .collect();
+    (!each.is_empty()).then(|| each.join(", "))
 }
 
 #[derive(Args)]

@@ -3184,7 +3184,7 @@ fn seeded_beside(state: &mut proto::State) -> Beside {
 pub const NOT_MADE: &[(&str, &str)] = &[
     (
         "LendProcessors",
-        "of the fourteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; apply's lent tests apply it at 14",
+        "of the fourteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; made only in a log at the fourteenth (covered_lending), which fourteenth_replay.rs applies, and apply's lent tests",
     ),
     (
         "Reported::HoldsNothing",
@@ -3296,6 +3296,9 @@ impl Log {
             self.covered_disks(round);
             let (machine, on) = self.covered_machine(round);
             self.covered_machine_changes(round, &machine, &on);
+            if virtax_cluster::rules::fourteenth_number(self.rules) {
+                self.covered_lending();
+            }
             self.covered_secrets(round, &machine);
             self.covered_ports(round, &machine);
             self.covered_gateways(round, &machine);
@@ -4064,6 +4067,80 @@ impl Log {
         self.transition(&machine, model::Phase::Running, &on);
         self.running.push((machine.clone(), disk, on.clone()));
         (machine, on)
+    }
+
+    /// From the fourteenth rules: a machine larger than two workers together,
+    /// lent the rest by both others as it is made; lent more by those named,
+    /// one after the other, and asked back; with one of its lenders draining
+    /// and found dead, which nobody can replace; and made smaller again.
+    fn covered_lending(&mut self) {
+        let [on, other, third] = WORKERS;
+        for worker in WORKERS {
+            self.room_on(worker);
+            self.push(C::Capacity(proto::Capacity {
+                node: String::from(worker),
+                cpus: 4,
+                memory_total: 1 << 50,
+                memory_in_use: Some(0),
+                ..Default::default()
+            }));
+        }
+        let disk = format!("d{}", self.disks);
+        self.whole_disk(&disk, on);
+        let machine = format!("m{}", self.machines);
+        self.machines += 1;
+        let m = || machine.clone();
+        self.push(C::CreateMachine(proto::CreateMachine {
+            id: m(),
+            made: None,
+            start: Some(model::Start {
+                from: Some(model::start::From::Efi(model::FromEfi {
+                    architecture: None,
+                    disk: disk.clone(),
+                    size: Some(model::Size {
+                        cpus: 10,
+                        memory: 1 << 30,
+                        most: None,
+                    }),
+                })),
+            }),
+            described: None,
+            devices: Vec::new(),
+            on: String::from(on),
+        }));
+        self.transition(&machine, model::Phase::Running, on);
+        for (by, cpus) in [
+            (vec![third, other], 7),
+            (vec![other, on], 7),
+            (vec![other, other], 7),
+            (vec![other], 7),
+            (Vec::new(), 8),
+            (Vec::new(), 0),
+        ] {
+            self.push(C::LendProcessors(proto::LendProcessors {
+                machine: m(),
+                by: by.into_iter().map(String::from).collect(),
+                cpus,
+            }));
+        }
+        let node = || String::from(third);
+        self.push(C::Drain(proto::DrainNode { node: node() }));
+        self.push(C::Undrain(proto::UndrainNode { node: node() }));
+        for found in [proto::Found::Dead, proto::Found::Alive] {
+            self.push(C::Health(proto::FoundHealth {
+                node: node(),
+                found: found as i32,
+            }));
+        }
+        self.push(C::ResizeMachine(proto::ResizeMachine {
+            machine: m(),
+            cpus: Some(6),
+            memory: None,
+        }));
+        for worker in WORKERS {
+            self.room_on(worker);
+        }
+        self.running.push((machine, disk, String::from(on)));
     }
 
     fn covered_machine_changes(&mut self, round: u64, machine: &str, on: &str) {

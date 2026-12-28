@@ -333,14 +333,19 @@ class LastCalledOff:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Lent:
-    """Processors that another worker runs for a machine (lend)."""
+    """Processors that one other worker runs for a machine (lend)."""
 
     by: NodeName
     """The worker that lends them."""
     cpus: int
     """How many of the machine's processors it runs at most."""
     asked: bool
-    """Whether someone asked for it; else the machine has more processors than the worker it is on."""
+    """Whether someone asked for it; else the machine has more processors or memory than the worker it is on."""
+    memory: int
+    """How much of the machine's memory has its place there, in bytes: 0 when all of it fits the worker the machine is
+    on."""
+    room: int
+    """The most of the machine's memory that worker holds at a time, in bytes, which is what it is given of it."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -379,8 +384,11 @@ class Placed:
     arriving: Arriving | None
     """There from the change that moved the machine to the worker it is on until that worker says it runs, or is
     paused, there: until then it may still be brought back (back)."""
-    lent: Lent | None
-    """The processors another worker runs for it."""
+    lent: tuple[Lent, ...]
+    """The processors other workers run for it, those of each worker: its last ones, in this order."""
+    kept: int | None
+    """The most of its memory that the worker it is on holds at a time, in bytes, when that is not all of it: some of it
+    has its place at a lender then."""
     called_off: LastCalledOff | None
     """The last move, hibernation or start of the machine that was called off, why, and when. It goes as soon as a
     later move, hibernation or start of the machine is asked for."""
@@ -639,7 +647,8 @@ def placed_of(message: cluster_pb2.Placed) -> Placed:
         if message.HasField("held_still_at_most")
         else None,
         arriving=decode(Arriving, message.arriving) if message.HasField("arriving") else None,
-        lent=decode(Lent, message.lent) if message.HasField("lent") else None,
+        lent=tuple(decode(Lent, lent) for lent in message.lent),
+        kept=message.kept if message.HasField("kept") else None,
         called_off=decode(LastCalledOff, message.called_off) if message.HasField("called_off") else None,
         from_=PointId(getattr(message, "from")) if message.HasField("from") else None,
         phase=word(_enum(message, "phase"), message.phase),

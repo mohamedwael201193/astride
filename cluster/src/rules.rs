@@ -200,9 +200,9 @@ pub fn doubt_held_number(rules: u32) -> bool {
     rules >= DOUBT_HELD
 }
 
-/// The number of the fourteenth rules: one worker lends processors to a machine
-/// of another, so that a machine may have more than any worker has. The raise
-/// to them repairs nothing.
+/// The number of the fourteenth rules: workers lend processors to a machine of
+/// another, so that a machine may have more than any worker has
+/// (`apply::lent`). The raise to them repairs nothing.
 pub const FOURTEENTH: u32 = 14;
 
 /// Whether `state` applies changes by the fourteenth rules or newer.

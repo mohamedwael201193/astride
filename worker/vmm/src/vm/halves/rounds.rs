@@ -47,6 +47,10 @@ const WAKES: [u8; 2] = [0xfb, 0xfd];
 const EMPTY_FOR: Duration = Duration::from_millis(300);
 const LOOKED_AT: u64 = 16_384;
 const GIVEN: u32 = 64;
+/// How often a processor that sleeps ticks where it is there to stay: a kernel
+/// has one with nothing to do take over what waits for another, and it looks for
+/// that as it ticks.
+const LOOKS_ROUND: Duration = Duration::from_millis(250);
 /// How often it is looked whether a processor has slept since.
 const LOOK: Duration = Duration::from_millis(2);
 /// How long the pages of a tick are waited for before it is sent anyway.
@@ -140,7 +144,14 @@ impl Half {
         let mut room = Room::new();
         let (mut empty, mut next) = (None, 0);
         let mut told = vec![0; self.seats.len()];
+        let mut looked_round = Instant::now();
+        let mut tries = lost::Tries::new();
         while !self.is_done() {
+            self.tries_account(&mut tries, &mut room)?;
+            let looks_round = self.is_housed() && looked_round.elapsed() > LOOKS_ROUND;
+            if looks_round {
+                looked_round = Instant::now();
+            }
             self.keeps_time_together();
             let now = Instant::now();
             let mut wake = now + LOOK;
@@ -188,7 +199,11 @@ impl Half {
                 let count = seat.clock.halts.get().map_or(0, Halts::count);
                 let slept = std::mem::replace(halted, count) != count;
                 let next = *lock(&seat.clock.next);
-                if slept || changed || next.is_some_and(|next| next <= now) {
+                let looks_round = looks_round && seat.clock.is_asleep();
+                if looks_round {
+                    seat.clock.looks_round.store(true, Ordering::Release);
+                }
+                if slept || changed || looks_round || next.is_some_and(|next| next <= now) {
                     seat.clock.look.store(true, Ordering::Release);
                     seat.nudge();
                 } else if let Some(next) = next {
@@ -212,6 +227,8 @@ impl Half {
                     .collect();
                 let seats: Vec<&Seat> = ticks.iter().map(|(seat, _)| *seat).collect();
                 self.round(&seats, &mut room)?;
+                // What the ticks used is home again, and nothing else is new.
+                tries.at_once();
                 let now = Instant::now();
                 for (seat, pace) in ticks {
                     let changed = seat.clock.changed.swap(false, Ordering::AcqRel);

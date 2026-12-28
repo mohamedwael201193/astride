@@ -147,6 +147,8 @@ const SAYS_WITHIN: Duration = Duration::from_secs(1);
 pub struct Guest {
     pub key: String,
     pub memory: u64,
+    /// How much of it may be here at a time: 0 for all of it.
+    pub room: u64,
 }
 
 /// The connection for `what` of the one that has the key: whoever comes and has
@@ -215,6 +217,16 @@ fn introduced(line: &mut Sealed, guest: &Guest) -> anyhow::Result<proto::HalvesS
     anyhow::ensure!(head.kind == Kind::Machine, "{:?} for a machine", head.kind);
     let setup = proto::HalvesSetup::decode(wire::body(line, &head)?.as_slice())?;
     fits(&setup, guest.memory)?;
+    if guest.room > 0 {
+        let here = setup.house.as_ref().map_or(setup.memory, |house| {
+            house.bytes.saturating_add(house.others)
+        });
+        anyhow::ensure!(
+            here <= guest.room,
+            "{here} bytes of the machine are to be here, where {} were agreed on",
+            guest.room
+        );
+    }
     Ok(setup)
 }
 
@@ -521,7 +533,7 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
             half.stops(&format!("the time of processor {id}: {error:#}"));
         }
         let away = half.is_away(id);
-        half.goes_in(id);
+        half.goes_in(id, &vcpu);
         half.looks_again(id, &vcpu);
         let ran = vcpu.run();
         half.comes_out(id);
@@ -645,6 +657,7 @@ mod tests {
         let guest = Guest {
             key: "k".repeat(64),
             memory: MEMORY,
+            room: 0,
         };
         let waits = std::thread::spawn(move || lend(&listener, &guest));
         let connects = || TcpStream::connect(at).expect("a connection");

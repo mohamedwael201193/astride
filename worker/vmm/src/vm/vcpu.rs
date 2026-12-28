@@ -417,7 +417,7 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
                 continue;
             }
             half.before_run(id, &mut vcpu);
-            half.goes_in(id);
+            half.goes_in(id, &vcpu);
             #[cfg(target_arch = "x86_64")]
             half.looks_again(id, &vcpu);
         }

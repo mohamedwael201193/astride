@@ -452,6 +452,87 @@ pub fn quiet_processor(vcpu: &VcpuFd) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What KVM writes into the machine's memory for a processor, as the machine
+/// asked for it. It is for the worker that runs the processor for good: on
+/// another it would have a page of the kernel's cross each time the processor
+/// goes into the machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WrittenFor(Vec<(u32, u64)>);
+
+const STOLEN_TIME: u32 = 0x4b56_4d03;
+
+impl WrittenFor {
+    /// Takes it out of a state that is about to be set.
+    pub fn taken(saved: &mut saved::Processor) -> Self {
+        let msrs = saved.msrs.iter_mut();
+        let own = msrs.filter(|msr| WRITES_FOR_IT.contains(&msr.index));
+        Self(
+            own.map(|msr| (msr.index, std::mem::take(&mut msr.data)))
+                .collect(),
+        )
+    }
+
+    /// Puts it into a state that is to be set where KVM writes again.
+    pub fn given(&self, saved: &mut saved::Processor) {
+        for msr in &mut saved.msrs {
+            if let Some((_, data)) = self.0.iter().find(|(index, _)| *index == msr.index) {
+                msr.data = *data;
+            }
+        }
+    }
+
+    /// Where the machine's kernel reads whether the processor runs just now: one
+    /// that does not is not told to forget what it knew of the memory, but
+    /// marked, for KVM to do that. With nobody to see the mark it has to say
+    /// that the processor runs.
+    pub fn runs_at(&self) -> Option<u64> {
+        const ENABLED: u64 = 1;
+        const PREEMPTED: u64 = 16;
+        let (_, data) = self.0.iter().find(|(index, _)| *index == STOLEN_TIME)?;
+        (data & ENABLED != 0).then_some((data & !63) + PREEMPTED)
+    }
+}
+
+/// What another host would need of a processor to have it go on without this
+/// one: its state and the interrupts that wait for it, by their vectors, while
+/// it stays here. None unless it is between two instructions of a program, or
+/// asleep: a processor that is in the kernel has done something there that
+/// only this host knows of.
+pub fn account_processor(
+    vcpu: &VcpuFd,
+    host: &Host,
+) -> anyhow::Result<Option<(saved::Processor, Vec<u8>)>> {
+    let sleeps = vcpu.get_mp_state()?.mp_state == kvm_bindings::KVM_MP_STATE_HALTED;
+    if !sleeps && vcpu.get_sregs()?.cs.dpl != 3 {
+        return Ok(None);
+    }
+    let pending = vectors(&vcpu.get_lapic()?.regs[APIC_PENDING]);
+    let nmi = vcpu.get_vcpu_events()?.nmi.pending != 0;
+    Ok(leave_processor(vcpu, host)?.map(|state| {
+        let nmi = nmi.then_some(crate::vm::halves::NMI);
+        (state, pending.into_iter().chain(nmi).collect())
+    }))
+}
+
+/// The vectors whose bits are set in such registers of a local APIC: 32 in each,
+/// 16 bytes apart.
+fn vectors(registers: &[std::os::raw::c_char]) -> Vec<u8> {
+    (0..=u8::MAX)
+        .filter(|vector| {
+            let at = usize::from(vector / 32) * 16 + usize::from(vector % 32 / 8);
+            registers
+                .get(at)
+                .is_some_and(|bits| *bits as u8 >> (vector % 8) & 1 == 1)
+        })
+        .collect()
+}
+
+/// Whether the processor was asleep in such a state.
+pub fn slept(saved: &saved::Processor) -> anyhow::Result<bool> {
+    let state: kvm_bindings::kvm_mp_state = read(&saved.mp_state, "processor state")?;
+    Ok(state.mp_state == kvm_bindings::KVM_MP_STATE_HALTED)
+}
+
 /// Where KVM tells the machine's kernel that a page a program needs is late,
 /// so that it runs something else meanwhile, and with which interrupt it says
 /// that the page is there.
@@ -931,6 +1012,39 @@ pub fn restore_chips(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_kvm_writes_for_a_processor_is_taken_out_and_given_back_as_it_was() {
+        let msr = |index, data| saved::Msr { index, data };
+        let mut state = saved::Processor {
+            msrs: vec![
+                msr(0x10, 5),
+                msr(STOLEN_TIME, 0x12_3440 | 1),
+                msr(0x4b56_4d04, 9),
+            ],
+            ..Default::default()
+        };
+        let before = state.clone();
+        let taken = WrittenFor::taken(&mut state);
+        assert_eq!(
+            state.msrs,
+            [msr(0x10, 5), msr(STOLEN_TIME, 0), msr(0x4b56_4d04, 0)]
+        );
+        assert_eq!(taken.runs_at(), Some(0x12_3440 + 16));
+        taken.given(&mut state);
+        assert_eq!(state, before);
+        assert_eq!(WrittenFor::default().runs_at(), None);
+    }
+
+    #[test]
+    fn the_interrupts_that_wait_are_read_by_their_vectors() {
+        let mut registers = [0i8; 0x80];
+        // 32 in each register, 16 bytes apart.
+        registers[0x10] = 1 << 2;
+        registers[0x70 + 3] = 0x40u8 as i8 | i8::MIN;
+        assert_eq!(vectors(&registers), [34, 254, 255]);
+        assert!(vectors(&[0; 0x80]).is_empty());
+    }
 
     fn entry(function: u32, ecx: u32, edx: u32) -> kvm_cpuid_entry2 {
         kvm_cpuid_entry2 {

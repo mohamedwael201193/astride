@@ -279,8 +279,8 @@ export fn virtax_memory_untouched(memory: *Memory, page: u64, give: bool) callco
     return 1;
 }
 
-/// The next page from `from` on that is here (`State.shared` counts too) or,
-/// with `there`, that is not: for bringing the halves together.
+/// The next page from `from` on that is this side's alone or, with `there`,
+/// that is not: for bringing the halves together.
 export fn virtax_memory_next(memory: *Memory, from: u64, there: bool) callconv(.c) u64 {
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return ~@as(u64, 0);
     var page = from;

@@ -44,6 +44,10 @@ pub struct Way {
     /// before it heard so, and asks no more since.
     pub made: super::pages::Olds,
     pub heard_made: u64,
+    /// At home, what the machine would lose with it; on the far side, how many
+    /// pages it was given to write.
+    pub known: super::lost::Known,
+    pub heard_given: u64,
     /// Said in this step so far.
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
@@ -96,6 +100,8 @@ impl Way {
             heard_olds: 0,
             made: super::pages::Olds::default(),
             heard_made: 0,
+            known: super::lost::Known::default(),
+            heard_given: 0,
             said: Vec::new(),
             tells: false,
             queue: Vec::new(),
@@ -262,6 +268,13 @@ impl Talk {
         self.twins.look();
         let news = self.twins.news(way);
         self.ways[way].compose(news);
+    }
+
+    /// Puts what was said so far to the half at the other end of `way` in its
+    /// place, with no look for what changed: whatever is found from now on is
+    /// said after it.
+    pub fn places(&mut self, way: usize) {
+        self.ways[way].compose(Vec::new());
     }
 
     /// Ends the step. Whether any of it is left to a writer.

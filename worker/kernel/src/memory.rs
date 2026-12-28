@@ -171,6 +171,24 @@ impl Memory {
         Ok(argument.count as usize)
     }
 
+    /// How long each thread has waited for pages of the other half in all, in
+    /// nanoseconds, by the number the kernel knows it by.
+    pub fn waited(&self) -> io::Result<Vec<(i32, u64)>> {
+        let mut entries = vec![abi::Wait::default(); 512];
+        let mut argument = abi::Waits {
+            entries: entries.as_mut_ptr().addr() as u64,
+            capacity: entries.len() as u32,
+            count: 0,
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and `entries` has room for as many as it says.
+        unsafe { abi::waits(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(entries
+            .iter()
+            .take(argument.count as usize)
+            .filter_map(|entry| Some((i32::try_from(entry.thread).ok()?, entry.waited)))
+            .collect())
+    }
+
     /// Lets the other half have the page as `how`: `Sole` gives it up here.
     pub fn lend(
         &self,

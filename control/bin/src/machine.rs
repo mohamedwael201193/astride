@@ -396,7 +396,7 @@ pub(crate) async fn lent(agrees: &impl Agrees, request: LendRequest) -> Result<P
     agrees
         .propose(Change::LendProcessors(LendProcessors {
             machine: request.machine,
-            by: request.from.unwrap_or_default(),
+            by: request.from,
             cpus: request.cpus,
         }))
         .await

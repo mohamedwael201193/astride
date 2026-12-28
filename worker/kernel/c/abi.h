@@ -103,6 +103,19 @@ struct virtax_untouched {
 	u32 give;
 };
 
+/* How long a thread waited for pages of the other side in all, in nanoseconds; and room for so many of them. */
+struct virtax_wait {
+	u32 thread;
+	u32 reserved;
+	u64 waited;
+};
+
+struct virtax_waits {
+	u64 entries;
+	u32 capacity;
+	u32 count;
+};
+
 #define VIRTAX_MEMORY_PART _IOWR(VIRTAX_KIND, 4, struct virtax_part)
 #define VIRTAX_MEMORY_WANTS _IOWR(VIRTAX_KIND, 5, struct virtax_wants)
 #define VIRTAX_MEMORY_LEND _IOWR(VIRTAX_KIND, 6, struct virtax_passed)
@@ -113,6 +126,7 @@ struct virtax_untouched {
 #define VIRTAX_MEMORY_LOSE _IO(VIRTAX_KIND, 10)
 #define VIRTAX_MEMORY_LOST _IO(VIRTAX_KIND, 11)
 #define VIRTAX_MEMORY_UNTOUCHED _IOWR(VIRTAX_KIND, 12, struct virtax_untouched)
+#define VIRTAX_MEMORY_WAITS _IOWR(VIRTAX_KIND, 13, struct virtax_waits)
 
 #define VIRTAX_STORAGE_OUTGOING _IOWR(VIRTAX_KIND, 1, struct virtax_open)
 #define VIRTAX_STORAGE_INCOMING _IOWR(VIRTAX_KIND, 2, struct virtax_open)

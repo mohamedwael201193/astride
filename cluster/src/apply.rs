@@ -946,6 +946,7 @@ fn applied(state: &mut State, change: Change) -> Applied {
         }
         Change::PauseMachine(change) => {
             settled(state, &change.machine)?;
+            lent::is_whole(state, &change.machine)?;
             want(state, &change.machine, &[Phase::Running], Phase::Paused)
         }
         Change::ResumeMachine(change) => {
@@ -953,6 +954,7 @@ fn applied(state: &mut State, change: Change) -> Applied {
             want(state, &change.machine, &[Phase::Paused], Phase::Running)
         }
         Change::HibernateMachine(change) => settled(state, &change.machine).and_then(|()| {
+            lent::is_whole(state, &change.machine)?;
             let answer = want(
                 state,
                 &change.machine,
@@ -1351,6 +1353,9 @@ fn health(state: &mut State, change: proto::FoundHealth) -> Applied {
         proto::Found::Dead => proto::Health::Dead,
     };
     in_place(state, &change.node, |member| member.set_health(health));
+    if health == proto::Health::Dead {
+        lent::died(state, &change.node);
+    }
     Ok(Answer::of(member_at(state, &change.node)?))
 }
 
@@ -2610,6 +2615,9 @@ fn grow_disk(state: &mut State, change: proto::GrowDisk) -> Applied {
         return Err(model::DiskFrozen { disk: change.disk }.into());
     }
     lost::refused(state, [change.disk.as_str()])?;
+    if let Some(machine) = using(state, &change.disk) {
+        lent::is_whole(state, &machine)?;
+    }
     let answer = changed_disk(state, &change.disk, |disk| {
         disk.size = change.size;
         Answer::of(&*disk)
@@ -3504,12 +3512,15 @@ fn create_machine(state: &mut State, change: proto::CreateMachine) -> Applied {
         Some(theirs) if change.on.is_empty() => place::on(state, &theirs, &need, None, from),
         _ => place::near(state, &change.on, &need, open, from),
     };
-    let (on, lent) = match placed {
-        Ok(on) => (on, None),
-        Err(refusal) => match lent::across(state, &change.on, &need) {
-            Some((on, lent)) => (on, Some(lent)),
-            None => return Err(refusal),
+    let across = match placed {
+        Ok(on) => lent::Across {
+            on,
+            ..Default::default()
         },
+        Err(refusal) => {
+            let grows = lent::may_grow(start.cpus, start.memory, start.most);
+            lent::across(state, &change.on, &need, grows, refusal)?
+        }
     };
     let boot = model::device::Kind::Block(model::BlockDevice {
         name: String::from(BOOT_BLOCK),
@@ -3534,13 +3545,14 @@ fn create_machine(state: &mut State, change: proto::CreateMachine) -> Applied {
         id: change.id,
         shape: Some(shape),
         inside: start.inside,
-        on: Some(on),
+        on: Some(across.on),
         phase: Phase::Stopped as i32,
         wanted: Phase::Running as i32,
         made: change.made,
         from: start.from.as_ref().map(|point| carrier(state, &point.id)),
         needs,
-        lent,
+        lent: across.lent,
+        kept: across.kept,
         ..Default::default()
     };
     described(&mut machine, by);
@@ -3667,8 +3679,8 @@ fn settle_unplaced(state: &mut State) {
         };
         let from = machine.from.clone();
         let _ = match lent::to_start(state, &named, &need, &disks, from.as_deref(), id) {
-            Ok(place::Placing::Waits(why)) if says(state, &why) => Ok(()),
-            Ok(placing) => {
+            Ok((place::Placing::Waits(why), _)) if says(state, &why) => Ok(()),
+            Ok((placing, across)) => {
                 if matches!(placing, place::Placing::On(_)) {
                     state.delete::<AskedOn>(&String::from(id));
                     memo.placed();
@@ -3677,7 +3689,7 @@ fn settle_unplaced(state: &mut State) {
                     reckoned.clear();
                 }
                 let placed = change_machine(state, id, |machine| placed(machine, placing));
-                let _ = lent::settle(state, id);
+                lent::settle_start(state, id, across);
                 placed
             }
             Err(_) => {
@@ -3781,8 +3793,8 @@ fn start(state: &mut State, change: proto::StartMachine) -> Applied {
     }
     let machine = machine_at(state, &change.machine)?;
     let need = place::Need::of_machine(state, machine);
-    let placing = match (&machine.on, change.on.is_empty()) {
-        (Some(on), true) => place::Placing::On(on.clone()),
+    let (placing, across) = match (&machine.on, change.on.is_empty()) {
+        (Some(on), true) => (place::Placing::On(on.clone()), None),
         _ => lent::to_start(
             state,
             &change.on,
@@ -3804,7 +3816,7 @@ fn start(state: &mut State, change: proto::StartMachine) -> Applied {
         placed(machine, placing);
         wanted(machine)
     })?;
-    let _ = lent::settle(state, &change.machine);
+    lent::settle_start(state, &change.machine, across);
     Ok(wanted)
 }
 
@@ -3952,7 +3964,7 @@ fn wake(state: &mut State, change: proto::WakeMachine) -> Applied {
     }
     lost::refused(state, disks_of(machine).iter().map(String::as_str))?;
     let need = place::Need::of_machine(state, machine);
-    let placing = lent::to_start(
+    let (placing, across) = lent::to_start(
         state,
         &change.on,
         &need,
@@ -3967,7 +3979,7 @@ fn wake(state: &mut State, change: proto::WakeMachine) -> Applied {
         placed(machine, placing);
         wanted(machine)
     })?;
-    let _ = lent::settle(state, &change.machine);
+    lent::settle_start(state, &change.machine, across);
     Ok(wanted)
 }
 
@@ -4016,13 +4028,16 @@ fn move_machine(state: &mut State, change: proto::MoveMachine) -> Applied {
         return Ok(Answer::of(machine));
     }
     let need = place::Need::of_machine(state, machine);
-    let to = match place::on(
-        state,
-        &change.to,
-        &need,
-        from.as_deref(),
-        place::MadeFrom::NOTHING,
-    ) {
+    let whole = lent::is_whole(state, &change.machine);
+    let to = match whole.and_then(|()| {
+        place::on(
+            state,
+            &change.to,
+            &need,
+            from.as_deref(),
+            place::MadeFrom::NOTHING,
+        )
+    }) {
         Ok(to) => to,
         Err(refusal) if !change.draining.is_empty() && crate::rules::eighth(state) => {
             let why: Option<model::NoRoom> = (refusal.detail_type == "virtax.machine.NoRoom")
@@ -4115,7 +4130,7 @@ fn moved(state: &mut State, moved: proto::reported::Moved) -> Applied {
         taken.machine.clone_from(&moved.machine);
     });
     forget_regions(state, &moved.machine);
-    let _ = lent::settle(state, &moved.machine);
+    lent::settle_moved(state, &moved.machine);
     Ok(answer)
 }
 
@@ -4262,7 +4277,9 @@ fn resize(state: &mut State, change: proto::ResizeMachine) -> Applied {
     a_step(shape.memory, memory, most.memory)?;
     let more = memory.saturating_sub(shape.memory);
     let lends = crate::rules::fourteenth(state);
-    if let Some(on) = machine.on.clone() {
+    lent::is_whole(state, &change.machine)?;
+    let (on, lent) = (machine.on.clone(), machine.lent.clone());
+    if let Some(on) = on {
         // What it has more than its worker, from the fourteenth rules another
         // may lend it: that is settled once it has its new size.
         let of_its_own = match worker_at(state, &on)?.cpus.filter(|_| lends) {
@@ -4278,7 +4295,6 @@ fn resize(state: &mut State, change: proto::ResizeMachine) -> Applied {
             shape.memory = memory;
         })
     };
-    let lent = machine_at(state, &change.machine)?.lent.clone();
     sized(state, cpus, memory)?;
     if let Err(refusal) = lent::settle(state, &change.machine) {
         sized(state, shape.cpus, shape.memory)?;
@@ -4314,6 +4330,7 @@ fn pluggable(machine: &proto::Placed, ninth: bool) -> Result<(), Refusal> {
 fn plug(state: &mut State, change: proto::PlugDevice) -> Applied {
     let machine = machine_at(state, &change.machine)?;
     pluggable(machine, crate::rules::ninth(state))?;
+    lent::is_whole(state, &change.machine)?;
     let device = change.device.unwrap_or_default();
     let name = match &device.kind {
         Some(proto::new_device::Kind::Block(block)) => block.name.clone(),
@@ -4453,6 +4470,7 @@ fn unplug(state: &mut State, change: proto::UnplugDevice) -> Applied {
     let eleventh = crate::rules::eleventh(state);
     if let Ok(machine) = machine_at(state, &change.machine) {
         not_arriving(machine, ninth)?;
+        lent::is_whole(state, &change.machine)?;
         let after = nets(machine.shape.as_ref()).find(|net| net.name != change.name);
         let first = nets(machine.shape.as_ref()).next();
         if let Some(after) = after
@@ -4617,6 +4635,7 @@ fn capture(state: &mut State, change: proto::CaptureMachine) -> Applied {
                 .get(from)
                 .is_some_and(|taken| taken.kept)
         });
+    lent::is_whole(state, &change.machine)?;
     fresh_id(state, &change.point)?;
     let held = crate::rules::tenth(state) && kept_hibernation.is_none();
     let blocks: Vec<model::BlockDevice> = blocks(machine.shape.as_ref()).cloned().collect();

@@ -1,0 +1,195 @@
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+
+#include <linux/atomic.h>
+#include <linux/delay.h>
+#include <linux/irq_work.h>
+#include <linux/memory_hotplug.h>
+#include <linux/mm.h>
+#include <linux/module.h>
+#include <linux/sched/signal.h>
+#include <linux/sched/task.h>
+#include <linux/workqueue.h>
+#include <asm/io.h>
+
+#include "split.h"
+
+/*
+ * A worker that ran some of this machine's processors is lost, and with it the
+ * memory that it alone had. The vmm has seen to it that this is programs'
+ * memory and none of the kernel's, and that those processors did nothing in the
+ * kernel since it last heard of them. So it is as if some memory of a server
+ * had broken, and the kernel knows what to do about that:
+ *
+ * - The programs that ran there are killed. What their threads had done since
+ *   the vmm last heard of them is not known, so none may go on.
+ * - A page of theirs that others have too, of a file or of shared memory, is
+ *   given to the kernel as one that is lost (memory_failure): it reads it from
+ *   its file again, or tells whoever wrote it that it is gone.
+ *
+ * The vmm asks for each in turn, in words of the page that the two share, and
+ * holds those processors until it is done. An NMI says that it asked, as for
+ * all it has to say (main.c), and a thread of the kernel's sees to it.
+ */
+
+#if IS_ENABLED(CONFIG_MEMORY_FAILURE)
+
+/* Where in the page, and what (the vmm's halves/lost.rs has the same). */
+#define VIRTAX_LOST_AT 640
+#define VIRTAX_LOST_WORDS 40
+
+enum { VIRTAX_LOST_PROGRAMS = 1, VIRTAX_LOST_PAGES = 2 };
+
+struct virtax_lost {
+	/* Goes up with each question; and the last one that was seen to. */
+	u32 asked;
+	u32 answered;
+	u32 what;
+	u32 many;
+	/* The tops of address spaces; or pages, each the first shifted left by 12 and how many follow it. */
+	u64 words[VIRTAX_LOST_WORDS];
+	/* How many programs were killed, and how many pages given up, for all questions so far. */
+	u32 killed;
+	u32 given_up;
+};
+
+static struct virtax_lost *lost;
+
+/* Whether the program's memory begins at one of these tops. */
+static bool ran_there(struct task_struct *program, const u64 *tops, u32 many)
+{
+	bool there = false;
+	u64 top;
+	u32 at;
+
+	task_lock(program);
+	if (program->mm && !(program->flags & PF_KTHREAD)) {
+		top = __pa(program->mm->pgd);
+		for (at = 0; at < many; at++)
+			there |= (tops[at] & PHYSICAL_PAGE_MASK) == top;
+	}
+	task_unlock(program);
+	return there;
+}
+
+static void kill_programs(const u64 *tops, u32 many)
+{
+	struct task_struct *program, *thread;
+
+	rcu_read_lock();
+	for_each_process(program) {
+		bool there = false;
+
+		/* The first thread may have ended before the others. */
+		for_each_thread(program, thread)
+			there |= ran_there(thread, tops, many);
+		if (!there)
+			continue;
+		pr_warn("%s (%d) ran on a worker that is lost, and is killed\n", program->comm, task_pid_nr(program));
+		send_sig_info(SIGKILL, SEND_SIG_PRIV, program);
+		lost->killed++;
+	}
+	rcu_read_unlock();
+}
+
+/*
+ * Only a killed program has a page of its own that may be written: one that it
+ * shares with others since a fork may only be read, and is not lost. A free
+ * page has nothing to lose.
+ */
+static void give_up(u64 first, u64 many)
+{
+	u64 frame;
+
+	for (frame = first; frame < first + many; frame++) {
+		struct page *page = pfn_to_online_page(frame);
+		struct folio *folio;
+
+		if (!page)
+			continue;
+		folio = page_folio(page);
+		if (!folio_ref_count(folio) || folio_test_anon(folio))
+			continue;
+		memory_failure(frame, 0);
+		lost->given_up++;
+		cond_resched();
+	}
+}
+
+static void see_to(struct work_struct *work)
+{
+	int idle = 0;
+
+	/* One question comes right after the other. */
+	while (idle < 200) {
+		u32 asked = smp_load_acquire(&lost->asked);
+		u64 words[VIRTAX_LOST_WORDS];
+		u32 many, at;
+
+		if (asked == lost->answered) {
+			idle++;
+			usleep_range(10, 20);
+			continue;
+		}
+		idle = 0;
+		many = min_t(u32, READ_ONCE(lost->many), VIRTAX_LOST_WORDS);
+		memcpy(words, lost->words, sizeof(words));
+		switch (READ_ONCE(lost->what)) {
+		case VIRTAX_LOST_PROGRAMS:
+			kill_programs(words, many);
+			break;
+		case VIRTAX_LOST_PAGES:
+			for (at = 0; at < many; at++)
+				give_up(words[at] >> 12, (words[at] & 0xfff) + 1);
+			break;
+		}
+		smp_store_release(&lost->answered, asked);
+	}
+}
+
+static DECLARE_WORK(seeing, see_to);
+
+static void queue(struct irq_work *work)
+{
+	queue_work(system_highpri_wq, &seeing);
+}
+
+static DEFINE_IRQ_WORK(queueing, queue);
+
+/* In the handler of an NMI: whether the vmm asks for something that is not seen to yet. */
+bool virtax_lost_asked(void)
+{
+	if (!lost || READ_ONCE(lost->asked) == READ_ONCE(lost->answered))
+		return false;
+	irq_work_queue(&queueing);
+	return true;
+}
+
+void virtax_lost_init(struct virtax_page *page)
+{
+	lost = (void *)page + VIRTAX_LOST_AT;
+	virtax_guest_know_lost(page);
+}
+
+void virtax_lost_exit(void)
+{
+	irq_work_sync(&queueing);
+	cancel_work_sync(&seeing);
+	lost = NULL;
+}
+
+#else
+
+bool virtax_lost_asked(void)
+{
+	return false;
+}
+
+void virtax_lost_init(struct virtax_page *page)
+{
+}
+
+void virtax_lost_exit(void)
+{
+}
+
+#endif

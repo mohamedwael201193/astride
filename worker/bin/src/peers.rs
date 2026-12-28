@@ -80,6 +80,8 @@ pub enum Asked {
     Lend {
         machine: MachineId,
         memory: u64,
+        /// The most of that memory that is here at a time: 0 for all of it.
+        room: u64,
         lent: oneshot::Sender<Result<wire::LendAnswer, String>>,
     },
     Pushed {
@@ -441,6 +443,7 @@ impl Workers for Peers {
         self.ask(Asked::Lend {
             machine: request.machine.as_str().into(),
             memory: request.memory,
+            room: request.room,
             lent,
         })
         .await?;

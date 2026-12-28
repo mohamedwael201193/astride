@@ -124,12 +124,13 @@ message ResizeRequest {
   optional uint64 memory = 3;
 }
 
-// Has the worker `from` run this many of the machine's processors, while the
-// rest of the machine stays where it is; 0 brings them back.
+// Has the workers `from` run this many of the machine's processors between
+// them, while the rest of the machine stays where it is; 0 brings them back.
 message LendRequest {
   string machine = 1;
-  // The worker that lends them; the one the cluster picks, unless given.
-  optional string from = 2;
+  // The workers that lend them: the first as many as it has, then the second,
+  // and so on. Those the cluster picks, unless given.
+  repeated string from = 2;
   uint32 cpus = 3;
 }
 

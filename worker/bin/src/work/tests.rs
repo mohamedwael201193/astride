@@ -459,6 +459,7 @@ mod idle_disks;
 mod lacking;
 mod last;
 mod layers;
+mod lent;
 mod let_go;
 mod machines;
 mod overtaken;
@@ -1050,6 +1051,8 @@ struct Held {
     pauses: usize,
     /// Why its machine's last run ended by a fault, as it says.
     why_ended: Option<String>,
+    /// The other workers its machine is on.
+    halves: lent::Halves,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1340,6 +1343,16 @@ impl FakeVmm {
 
 #[tonic::async_trait]
 impl Vmm for FakeVmm {
+    async fn halves(
+        &self,
+        request: Request<vmm::HalvesRequest>,
+    ) -> Result<Response<vmm::HalvesAnswer>, Status> {
+        let order = request.into_inner().order;
+        let order = order.ok_or_else(|| Status::invalid_argument("no order"))?;
+        let begun = self.1.lock().unwrap().len();
+        self.0.lock().unwrap().halves.ordered(order, begun)
+    }
+
     async fn throttle(
         &self,
         request: Request<vmm::ThrottleRequest>,
@@ -4565,7 +4578,8 @@ async fn init_is_told_the_nets_after_each_start_and_again_only_when_what_it_is_t
                     regions: Vec::new(),
                     moving: None,
                     gently: None,
-                    lent: None,
+                    lent: Vec::new(),
+                    kept: None,
                     held_still_at_most: None,
                     ended: None,
                     arriving: None,
@@ -4825,7 +4839,8 @@ fn a_running_machine_the_state_places_elsewhere_by_mistake_is_kept() {
         regions: Vec::new(),
         moving: None,
         gently: None,
-        lent: None,
+        lent: Vec::new(),
+        kept: None,
         held_still_at_most: None,
         ended: None,
         arriving: None,
@@ -8142,7 +8157,8 @@ fn a_move_carries_each_net_with_its_own_scope_and_never_guesses_one() {
         regions: Vec::new(),
         moving: None,
         gently: None,
-        lent: None,
+        lent: Vec::new(),
+        kept: None,
         held_still_at_most: None,
         ended: None,
         arriving: None,
@@ -9091,7 +9107,8 @@ fn a_point_ready_before_it_is_taken_holds_up_no_freeze_and_no_move() {
             regions: Vec::new(),
             moving: None,
             gently: None,
-            lent: None,
+            lent: Vec::new(),
+            kept: None,
             held_still_at_most: None,
             ended: None,
             arriving: None,

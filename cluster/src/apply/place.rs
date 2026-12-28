@@ -139,10 +139,10 @@ impl Need {
 
     /// The need of `machine` as the state has it: its shape, from the eighth
     /// rules what it needs of a worker, and the memory under it. The
-    /// processors another worker lends it, it does not need of its own.
+    /// processors other workers lend it, it does not need of its own.
     pub fn of_machine(state: &State, machine: &proto::Placed) -> Self {
         let whole = Self::of(machine.shape.as_ref());
-        let lent = machine.lent.as_ref().map_or(0, |lent| lent.cpus);
+        let lent = super::lent::cpus_of(&machine.lent);
         Self {
             cpus: whole.cpus.saturating_sub(lent),
             needs: crate::rules::eighth(state).then(|| super::architecture::needs_of(machine)),
@@ -243,9 +243,12 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
         .on::<crate::state::MachineLentBy>(&named)
         .filter(|machine| {
             matches!(machine.wanted(), Phase::Running | Phase::Paused)
-                && machine.on.as_deref() != Some(worker)
+                && machine.on.as_deref().is_some_and(|on| on != worker)
                 && machine.moving.as_deref() != Some(worker)
-        });
+        })
+        .flat_map(|machine| &machine.lent)
+        .filter(|lent| lent.by == worker)
+        .map(|lent| lent.room);
     let on = machines.on::<MachineOn>(&named).filter(|machine| {
         matches!(machine.wanted(), Phase::Running | Phase::Paused)
             || machine.moving.as_deref() == Some(worker)
@@ -253,11 +256,14 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
     let moving = machines
         .on::<MachineMoving>(&named)
         .filter(|machine| machine.on.as_deref() != Some(worker));
-    on.chain(moving)
-        .chain(lent)
-        .filter_map(|machine| machine.shape.as_ref())
-        .map(|shape| shape.memory)
-        .fold(0, u64::saturating_add)
+    let whole = |machine: &proto::Placed| machine.shape.as_ref().map_or(0, |shape| shape.memory);
+    on.map(|machine| match (machine.wanted(), machine.kept) {
+        (Phase::Running | Phase::Paused, Some(kept)) => kept,
+        _ => whole(machine),
+    })
+    .chain(moving.map(whole))
+    .chain(lent)
+    .fold(0, u64::saturating_add)
 }
 
 fn ratio(member: &proto::Member) -> Option<f64> {
@@ -485,6 +491,48 @@ fn takes(
 pub fn holds_memory(state: &State, member: &proto::Member, more: u64) -> bool {
     member_name(member)
         .is_some_and(|name| memory_for(state, name, member, more, &Under::Nothing, None))
+}
+
+/// Whether any worker of the cluster that covers a machine of `need`, whatever
+/// is on it now and whether or not it takes machines, has as much memory.
+pub fn some_worker_has(state: &State, need: &Need) -> bool {
+    let covers = |member: &proto::Member| {
+        need.needs.is_none_or(|needs| {
+            super::architecture::covers(&super::architecture::has_of(member), needs).is_empty()
+        })
+    };
+    state
+        .table::<Members>()
+        .in_order()
+        .filter(|member| crate::state::is_worker(member) && covers(member))
+        .any(|member| member.memory_total.is_none_or(|total| need.memory <= total))
+}
+
+/// The most memory of a machine, with nothing under it, that `member` has room
+/// for: what [`holds_memory`] takes and not a byte more.
+pub fn room_left(state: &State, member: &proto::Member) -> u64 {
+    let (Some(worker), Some(total)) = (member_name(member), member.memory_total) else {
+        return u64::MAX;
+    };
+    let free = total.saturating_sub(member.memory_in_use.unwrap_or(0));
+    let Some(times) = ratio(member) else {
+        return free;
+    };
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "bytes of memory are far below 2^53, and the most is never negative"
+    )]
+    let may_give = (total as f64 * times) as u64;
+    let given = reckoned(state, worker, member, 0, &Under::Nothing, None).given;
+    free.min(may_give.saturating_sub(given))
+}
+
+/// Whether a machine starts over memory that is there already, of a point or
+/// of its own.
+pub fn starts_over_memory(state: &State, under: &Under) -> bool {
+    !under_of(state, under).is_empty()
 }
 
 fn memory_for(
@@ -751,7 +799,7 @@ pub fn short_of_whom(
 }
 
 /// Names as a list: "a", "a and b", "a, b and c".
-fn listed(names: &[&str]) -> String {
+pub(super) fn listed(names: &[&str]) -> String {
     match names.split_last() {
         None => String::new(),
         Some((last, [])) => (*last).to_owned(),

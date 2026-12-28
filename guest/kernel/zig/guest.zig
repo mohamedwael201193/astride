@@ -20,6 +20,9 @@ const knows_resumes: u32 = 1;
 // "virtax,slots"): the vmm plugs into or unplugs from a running machine only
 // while this is set (its comeback.rs, KNOWS_SLOTS).
 const knows_slots: u32 = 2;
+// The module sees to what is lost with a worker (c/lost.c): the vmm has a
+// machine go on without one only while this is set (its halves/lost.rs).
+const knows_lost: u32 = 4;
 
 const Taken = extern struct {
     sequence: u64,
@@ -53,6 +56,10 @@ export fn virtax_guest_resumes(page: *const volatile Page) callconv(.c) u64 {
 
 export fn virtax_guest_know_resumes(page: *volatile Page) callconv(.c) void {
     page.knows |= knows_resumes;
+}
+
+export fn virtax_guest_know_lost(page: *volatile Page) callconv(.c) void {
+    page.knows |= knows_lost;
 }
 
 export fn virtax_guest_take(page: *volatile Page, taken: *Taken) callconv(.c) void {

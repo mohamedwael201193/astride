@@ -81,6 +81,24 @@ impl Map {
             .map(|stretch| (at - stretch.at + stretch.offset) >> 12)
     }
 
+    /// Where the machine has the page of the memory.
+    pub fn at(&self, page: u64) -> Option<u64> {
+        let offset = page << 12;
+        self.0
+            .iter()
+            .find(|stretch| offset >= stretch.offset && offset - stretch.offset < stretch.size)
+            .map(|stretch| offset - stretch.offset + stretch.at)
+    }
+
+    /// The words of 32 bits of a page, which the machine's kernel reads and
+    /// writes too.
+    pub fn halves(&self, page: u64) -> Option<&[std::sync::atomic::AtomicU32; 2 * ENTRIES]> {
+        let words = std::ptr::from_ref(self.table(page)?);
+        // SAFETY: the same bytes of a live mapping, as twice as many words of half the size, and read and written
+        // atomically alone as well.
+        Some(unsafe { &*words.cast() })
+    }
+
     /// The byte at the machine's address `at`, as [`Map::word`].
     pub fn byte(&self, at: u64) -> Option<u8> {
         self.word(at)
@@ -92,6 +110,14 @@ impl Map {
     pub fn word(&self, at: u64) -> Option<u64> {
         let table = self.table(self.page(at)?)?;
         Some(table[usize::try_from(at >> 3).ok()? % ENTRIES].load(Ordering::Acquire))
+    }
+
+    /// Sets the byte at the machine's address `at` to 0: as [`Map::word`].
+    pub fn clears(&self, at: u64) {
+        if let Some(table) = self.page(at).and_then(|page| self.table(page)) {
+            let byte = 0xffu64 << (8 * (at % 8));
+            table[(at >> 3) as usize % ENTRIES].fetch_and(!byte, Ordering::SeqCst);
+        }
     }
 
     /// Some of the entries of the table in `page`, which is in this half.
@@ -529,6 +555,20 @@ impl Twins {
             })
     }
 
+    /// Whether the table above named it at the last look. What was put there
+    /// since is not known to anybody else, and were it taken out again before
+    /// the next look, none would find that it ever went.
+    pub fn was_named(&self, page: u64, table: &Table) -> bool {
+        let Some(above) = table.above else {
+            return true;
+        };
+        let names = |entry: &u64| {
+            below(table.level + 1, *entry).and_then(|at| self.map.page(at)) == Some(page)
+        };
+        self.at(above)
+            .is_some_and(|at| self.twins[at].agreed.iter().any(names))
+    }
+
     /// The page was let go of, and with it every table under it: none is known
     /// any more, nor a twin, but with those of `keep`: these say so themselves.
     fn end(&mut self, page: u64, keep: Ways) {
@@ -781,7 +821,9 @@ impl Twins {
         self.end(page, 1 << way);
     }
 
-    fn parts(&mut self, page: u64, way: usize) {
+    /// The half at the other end of `way` keeps the table no more: whoever else
+    /// does keeps it on.
+    pub fn parts(&mut self, page: u64, way: usize) {
         self.untold[way].changed.remove(&page);
         if let Some(at) = self.at(page) {
             self.twins[at].with &= !(1 << way);
