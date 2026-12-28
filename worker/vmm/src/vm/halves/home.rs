@@ -315,16 +315,17 @@ impl Half {
         };
         let many = self.memory.size().0 >> 12;
         let there = |seat: &Seat| !seat.here.load(Ordering::Acquire) && seat.way() == way;
-        if self.is_done() || self.seats.iter().flatten().any(there) && !self.contains(way)? {
+        let loses = |talk: &Talk| {
+            self.seats.iter().flatten().any(there) || !talk.pages.not_here(way).is_empty()
+        };
+        let talk = self.line.lock();
+        let some = loses(&talk);
+        drop(talk);
+        if self.is_done() || some && !self.contains(way)? {
             return Ok(false);
         }
         let mut talk = self.line.lock();
-        let lost = |page| {
-            talk.pages
-                .with(page, way)
-                .is_ok_and(|page| page.has == Has::Nothing)
-        };
-        if self.is_done() || self.seats.iter().flatten().any(there) || (0..many).any(lost) {
+        if self.is_done() || loses(&talk) {
             return Ok(false);
         }
         talk.twins.loses(way);

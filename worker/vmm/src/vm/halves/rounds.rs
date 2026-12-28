@@ -236,6 +236,7 @@ impl Half {
                         true => pace.waits(now),
                         false => pace.ticked(now, changed),
                     }
+                    tracing::trace!(changed, every = ?pace.every, "a processor ticked");
                 }
                 continue;
             }

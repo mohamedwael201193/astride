@@ -1449,6 +1449,7 @@ impl vmm_server::Vmm for Orders {
                 vm.half()
                     .ok_or_else(|| Status::failed_precondition("the machine is on one worker"))
             };
+            let looks = matches!(order, Order::Look(_));
             let mut took = None;
             match order {
                 Order::Part(part) => {
@@ -1501,8 +1502,17 @@ impl vmm_server::Vmm for Orders {
             let half = vm.half();
             // One that is on two has started them all.
             let starting = half.is_none() && !vm.is_started().map_err(refused)?;
+            let looked = half.as_ref().filter(|_| looks);
+            let if_lost = looked.map_or_else(Vec::new, |half| half.if_lost());
             Ok(Response::new(proto::HalvesAnswer {
                 starting,
+                if_lost: if_lost
+                    .into_iter()
+                    .map(|loses| proto::HalvesIfLost {
+                        programs: loses.as_ref().map_or(0, |programs| *programs as u32),
+                        ends: loses.err().unwrap_or_default(),
+                    })
+                    .collect(),
                 lenders: half.as_ref().map_or(0, |half| half.lenders() as u32),
                 parted: half.is_some(),
                 took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),

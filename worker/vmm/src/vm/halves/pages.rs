@@ -412,6 +412,16 @@ impl Pages {
         None
     }
 
+    /// The pages that one of the others may have alone: of which this half has
+    /// nothing by what it keeps with that one.
+    pub fn not_here(&self, way: usize) -> Vec<u64> {
+        let each = self.each.iter().skip(way).step_by(self.ways);
+        each.enumerate()
+            .filter(|(_, byte)| **byte & 3 == 0)
+            .map(|(page, _)| page as u64)
+            .collect()
+    }
+
     /// Whether any has been asked for the page and has not answered yet.
     pub fn is_asked(&self, page: u64) -> bool {
         self.place(page).is_ok_and(|place| {
@@ -744,6 +754,14 @@ mod tests {
         let found: Vec<u64> =
             std::iter::successors(pages.next_alone(0), |page| pages.next_alone(page + 1)).collect();
         assert_eq!(found, alone);
+        let mut pages = Pages::new(10, 3, Page::home());
+        for page in [2, 9] {
+            pages
+                .change(page, 1, |page| page.has = Has::Nothing)
+                .expect("a page");
+        }
+        assert_eq!(pages.not_here(1), [2, 9]);
+        assert!(pages.not_here(0).is_empty() && pages.not_here(2).is_empty());
     }
 
     #[test]

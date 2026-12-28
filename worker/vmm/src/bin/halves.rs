@@ -94,35 +94,6 @@ async fn find(vmms: &Path, machine: &str) -> anyhow::Result<VmmClient<tonic::tra
     anyhow::bail!("this worker has no machine {machine}")
 }
 
-/// What init is told: virtax.init.LentRequest.
-#[derive(Clone, PartialEq, prost::Message)]
-struct Lent {
-    #[prost(uint32, repeated, tag = "1")]
-    processors: Vec<u32>,
-}
-
-/// Tells the machine's init which of its processors are lent, so that what the
-/// kernel does for the machine stays off them. An init of a build before this
-/// one does not know the question, and the machine is slower for it.
-async fn tell(vmm: &mut VmmClient<tonic::transport::Channel>, processors: Vec<u32>) {
-    let said = tokio_stream::iter([proto::CallRequest {
-        method: "/virtax.init.Init/Lent".into(),
-        said: Some(proto::Characters {
-            bytes: prost::Message::encode_to_vec(&Lent { processors }),
-        }),
-    }]);
-    let told = async {
-        let mut answer = vmm.call(said).await?.into_inner();
-        while answer.message().await?.is_some() {}
-        Ok::<_, tonic::Status>(())
-    };
-    match tokio::time::timeout(std::time::Duration::from_secs(5), told).await {
-        Ok(Ok(())) => {}
-        Ok(Err(status)) => eprintln!("the machine's init keeps no house: {}", status.message()),
-        Err(_) => eprintln!("the machine's init did not answer in time"),
-    }
-}
-
 async fn asked(
     vmm: &mut VmmClient<tonic::transport::Channel>,
     order: Order,
@@ -136,29 +107,17 @@ async fn asked(
 
 async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
     let mut vmm = find(vmms, machine).await?;
-    let sends = match &order {
-        Order::Moves(moves) => moves.send.clone(),
-        _ => Vec::new(),
-    };
-    if !sends.is_empty() {
-        let look = Order::Look(proto::HalvesLook {});
-        let mut lent = asked(&mut vmm, look).await?.away;
-        lent.extend(
-            sends
-                .iter()
-                .filter(|cpu| !lent.contains(cpu))
-                .copied()
-                .collect::<Vec<_>>(),
-        );
-        tell(&mut vmm, lent).await;
-    }
-    let back = sends.is_empty() && matches!(order, Order::Moves(_) | Order::Gather(_));
     let answer = asked(&mut vmm, order).await?;
-    if back {
-        tell(&mut vmm, answer.away.clone()).await;
-    }
+    let if_lost: Vec<String> = answer
+        .if_lost
+        .iter()
+        .map(|one| match one.ends.as_str() {
+            "" => format!("{{\"programs\":{}}}", one.programs),
+            why => format!("{{\"ends\":{why:?}}}"),
+        })
+        .collect();
     println!(
-        "{{\"parted\":{},\"lenders\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{}}}",
+        "{{\"parted\":{},\"lenders\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{},\"if_lost\":[{}]}}",
         answer.parted,
         answer.lenders,
         answer.away,
@@ -167,7 +126,8 @@ async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
         answer.lent,
         answer.interrupts,
         answer.accesses,
-        answer.twins
+        answer.twins,
+        if_lost.join(",")
     );
     Ok(())
 }
