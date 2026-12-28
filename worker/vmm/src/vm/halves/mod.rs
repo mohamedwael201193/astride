@@ -13,7 +13,7 @@
 //!   heard; [`still`]: how a half's processors are held out of the machine
 //!   while many pages leave at once.
 //! - [`processors`]: how one goes over, and who gets its interrupts;
-//!   [`along`]: the pages it takes with it.
+//!   [`along`]: the pages it takes with it; [`follows`]: those that come after.
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
 //!   processors that are away, and what is fetched before it is needed.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
@@ -28,6 +28,7 @@ mod along;
 mod clock;
 mod devices;
 pub mod far;
+mod follows;
 mod hears;
 mod home;
 mod memory;
@@ -287,6 +288,7 @@ pub struct Half {
     /// processors' next timers is due, by its count of time. 0 for none.
     timers: AtomicU64,
     still: still::Still,
+    follows: follows::Follows,
     /// How far ahead of this host's count of time the machine's is.
     time: clock::Time,
     usage: Mutex<usage::Usage>,
@@ -363,6 +365,7 @@ impl Half {
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
             still: still::Still::default(),
+            follows: follows::Follows::default(),
             time: clock::Time::new(time_offset),
             usage: Mutex::default(),
             own: AtomicU64::new(0),
@@ -381,6 +384,7 @@ impl Half {
     fn start(self: &Arc<Self>, stream: TcpStream) -> std::io::Result<()> {
         self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
+        self.runs("virtax-follows", |half| half.follow())?;
         self.runs("virtax-writes", |half| {
             half.line.clone().write(|| half.is_done())
         })?;

@@ -160,6 +160,9 @@ impl Half {
                         &state.encode_to_vec(),
                     );
                     seat.changed.notify_all();
+                    if let Err(error) = self.is_followed(id, &state) {
+                        self.fall(&format!("what follows processor {id}: {error:#}"));
+                    }
                 }
                 Err(error) => self.fall(&format!("processor {id} cannot be read: {error:#}")),
             },

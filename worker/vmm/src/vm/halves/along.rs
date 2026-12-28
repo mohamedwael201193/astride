@@ -20,8 +20,6 @@
 //! what the kernel never writes is sent, its code above all: every processor
 //! runs it.
 
-use std::collections::HashSet;
-
 use super::memory::Room;
 use super::pages::{Has, Need};
 use super::twins::{Entry, Map};
@@ -38,8 +36,10 @@ const PAUSE_CODE: Duration = Duration::from_millis(1);
 const MOST_OWN: u64 = 512;
 /// How many go in one step: others speak in between.
 const STEP: usize = 128;
-/// The most tables that are looked at for one processor.
+/// The most tables that are looked at for one processor: this many, or one
+/// for every so many pages that are looked for.
 const TABLES: usize = 256;
+const PAGES_A_TABLE: usize = 32;
 /// How long the processors are given to say in which memory they run.
 const SAID_WITHIN: Duration = Duration::from_millis(2);
 
@@ -47,7 +47,7 @@ const SAID_WITHIN: Duration = Duration::from_millis(2);
 /// where its stack is, to the beginning, `most` of them: each with what it is
 /// needed for. `here` says whether a page is in this half: a table that is not
 /// is passed over.
-fn used(
+pub(super) fn used(
     map: &Map,
     top: u64,
     levels: u8,
@@ -58,8 +58,8 @@ fn used(
         map,
         here,
         most,
-        tables: TABLES,
-        seen: HashSet::new(),
+        tables: TABLES.max(most / PAGES_A_TABLE),
+        seen: Seen::of(map),
         found: Vec::new(),
     };
     walk.table(top, levels, 0..256, &|entry| {
@@ -78,7 +78,7 @@ fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64
         here,
         most: MOST_CODE,
         tables: TABLES,
-        seen: HashSet::new(),
+        seen: Seen::of(map),
         found: Vec::new(),
     };
     walk.table(top, levels, 256..512, &|entry| {
@@ -109,8 +109,28 @@ struct Walk<'a> {
     here: &'a dyn Fn(u64) -> bool,
     most: usize,
     tables: usize,
-    seen: HashSet<u64>,
+    seen: Seen,
     found: Vec<(u64, Need)>,
+}
+
+/// Which pages of the memory were found, a bit for each.
+struct Seen(Vec<u64>);
+
+impl Seen {
+    fn of(map: &Map) -> Self {
+        let end = map.0.iter().map(|stretch| stretch.offset + stretch.size).max();
+        Self(vec![0; (end.unwrap_or(0) >> 12).div_ceil(64) as usize])
+    }
+
+    /// Whether it is new.
+    fn insert(&mut self, page: u64) -> bool {
+        let Some(word) = self.0.get_mut((page / 64) as usize) else {
+            return false;
+        };
+        let was = *word;
+        *word |= 1 << (page % 64);
+        was != *word
+    }
 }
 
 impl Walk<'_> {
@@ -200,7 +220,7 @@ impl Half {
 
     /// Whether another processor of this half runs in the memory whose tables
     /// begin at `top`, by what was last seen of it.
-    fn runs_elsewhere(&self, id: usize, top: u64) -> bool {
+    pub(super) fn runs_elsewhere(&self, id: usize, top: u64) -> bool {
         self.seats.iter().enumerate().any(|(other, seat)| {
             other != id
                 && seat.as_ref().is_some_and(|seat| {
@@ -270,7 +290,7 @@ impl Half {
         self.send_all(&pages)
     }
 
-    fn send_all(&self, pages: &[(u64, Need)]) -> anyhow::Result<()> {
+    pub(super) fn send_all(&self, pages: &[(u64, Need)]) -> anyhow::Result<()> {
         let mut room = Room::new();
         for some in pages.chunks(STEP) {
             self.line.step(|talk| {
@@ -333,7 +353,7 @@ impl Half {
 }
 
 /// Whether the page, a table's perhaps, can be read here.
-fn is_here(talk: &Talk, page: u64) -> bool {
+pub(super) fn is_here(talk: &Talk, page: u64) -> bool {
     talk.twins.is_twin(page)
         || talk
             .pages
