@@ -136,7 +136,8 @@ export class Stage {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // A tall, narrow frame needs a step back, or the object loses its sides.
-    this.camera.position.set(from[0], from[1], innerWidth < 760 ? phoneDistance : from[2]);
+    const back = innerWidth < 760 ? 1 : Math.max(1, 1.08 / this.camera.aspect);
+    this.camera.position.set(from[0], from[1] * back, innerWidth < 760 ? phoneDistance : from[2] * back);
     this.camera.lookAt(...to);
     this.camera.updateProjectionMatrix();
     if (this.still) this.draw();

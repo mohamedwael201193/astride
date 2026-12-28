@@ -163,6 +163,17 @@
   font-size: 16px;
   max-width: 720px;
 }
+@media (max-width: 1320px) {
+  .chart__event {
+    padding: 6px 7px;
+  }
+  .chart__event code {
+    display: none;
+  }
+  .chart__event i {
+    display: block;
+  }
+}
 @media (max-width: 900px) {
   .run__now {
     grid-template-columns: minmax(0, 1fr);
@@ -184,14 +195,5 @@
   .run__tabs button {
     flex: 1;
     padding: 12px 10px;
-  }
-  .chart__event {
-    padding: 6px 7px;
-  }
-  .chart__event code {
-    display: none;
-  }
-  .chart__event i {
-    display: block;
   }
 }

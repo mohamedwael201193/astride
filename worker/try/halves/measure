@@ -456,7 +456,8 @@ def flight(given):
     seconds = int(max(float(step[0]) for step in steps)) + 12
     with Machine(given.processors, name="web") as machine:
         machine.put(*programs)
-        machine.sent(given.processors // 2)
+        # Until the first order the vmm itself judges who goes, as ever.
+        until(30, lambda: machine.look().get("parted"), "the machine is on one worker alone")
         samples, phases, events, over = [], [], [], threading.Event()
 
         def looks():

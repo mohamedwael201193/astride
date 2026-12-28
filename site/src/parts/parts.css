@@ -194,9 +194,6 @@
   }
 }
 @media (max-width: 760px) {
-  .nav nav {
-    display: none;
-  }
   .bars li {
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 2px 14px;

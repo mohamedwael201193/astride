@@ -132,6 +132,12 @@
 }
 
 /* Hero */
+@media (max-width: 860px) {
+  .nav nav {
+    display: none;
+  }
+}
+
 /* The hero: the engine stands on the page itself. */
 .hero {
   position: relative;
@@ -151,7 +157,9 @@
   pointer-events: auto;
 }
 .hero h1 {
-  font-size: clamp(60px, 7.4vw, 118px);
+  max-width: none;
+  white-space: nowrap;
+  font-size: clamp(60px, 7.2vw, 112px);
   letter-spacing: -0.03em;
   line-height: 0.88;
 }
@@ -191,6 +199,25 @@
 }
 .hero__scene canvas.is-live {
   opacity: 1;
+}
+@media (min-width: 1001px) and (max-width: 1260px) {
+  .hero h1 {
+    font-size: 6.6vw;
+  }
+  .hero__copy p {
+    max-width: 30vw;
+  }
+  .hero__copy .hero__doors {
+    max-width: 30vw;
+  }
+  .hero__scene {
+    inset-inline-start: 38%;
+  }
+}
+@media (min-width: 1600px) {
+  .hero__scene {
+    inset-inline-start: 38%;
+  }
 }
 @media (max-width: 1000px) {
   .hero {

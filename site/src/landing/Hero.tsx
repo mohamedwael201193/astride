@@ -22,7 +22,7 @@ export function Hero() {
         const { openEngine } = await import('../hero/engine');
         const made = await openEngine(host.current!, canvas.current!, {
           ground: token('--key'),
-          glow: '#c3e6f8',
+          glow: '#dceff9',
           shadow: '#0b3a5c',
           still: !!still,
           home: token('--key-deep'),

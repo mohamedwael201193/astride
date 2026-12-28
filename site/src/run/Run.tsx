@@ -18,7 +18,7 @@ type Record = {
   tenths: number[];
   events: { at: number; took: number; what: string }[];
   looks: number[][];
-  after?: { phase: string; why?: string; at: number };
+  after?: { phase: string; why: string | null; at: number };
 };
 
 const RUNS = [
@@ -26,7 +26,7 @@ const RUNS = [
   { name: 'The other server dies', record: dies as Record, about: 'The vmm on worker-1 is killed while four processors are there. Part of the memory went with it, so the machine ends and says why.' },
 ];
 
-const said = (what: string) => (what === 'die' ? 'the vmm on worker-1 is killed' : `halves ${what} web 4 5 6 7`);
+const said = (what: string) => (what === 'die' ? 'worker-1 is killed' : `halves ${what}`);
 
 /** The look that was true at this moment. */
 function at(record: Record, t: number) {
