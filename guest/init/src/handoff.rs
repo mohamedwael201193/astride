@@ -46,6 +46,9 @@ pub struct Handoff {
     /// Which processors another worker lends the machine.
     #[prost(uint32, repeated, tag = "100")]
     pub lent: Vec<u32>,
+    /// Whether the machine is on two workers, with any of them lent or none.
+    #[prost(bool, tag = "101")]
+    pub split: bool,
     /// What the library knew of the machine's nets: none from a library
     /// before it was handed.
     #[prost(message, optional, tag = "17")]
@@ -172,6 +175,7 @@ mod tests {
             heard: 2,
             last_end_goes_off: true,
             lent: vec![2, 3],
+            split: true,
             nets: Some(Nets {
                 interfaces: vec![NetIndex {
                     net: "eth0".into(),

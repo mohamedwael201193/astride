@@ -16,7 +16,8 @@ service Init {
   rpc Told(ToldRequest) returns (ToldAnswer);
   rpc Stop(StopRequest) returns (StopAnswer);
   rpc Ended(EndedRequest) returns (EndedAnswer);
-  // Which of the machine's processors are lent by another worker from now on.
+  // Whether another worker lends the machine processors from now on, and
+  // which of them it runs now.
   rpc Lent(LentRequest) returns (LentAnswer);
 }
 
@@ -332,6 +333,9 @@ message DiskBusy {
 
 message LentRequest {
   repeated uint32 processors = 1;
+  // The machine is on two workers: some of its processors may go to the other
+  // one at any time.
+  bool split = 2;
 }
 
 // What the kernel does for the machine is off them.

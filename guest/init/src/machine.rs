@@ -1020,7 +1020,10 @@ impl Machine {
         );
         let machine = Arc::new(Self {
             told: Told::new(last, handoff.heard, handoff.asked),
-            lent: crate::lent::Lent::start(handoff.lent.clone()),
+            lent: crate::lent::Lent::start(crate::lent::Said {
+                split: handoff.split,
+                lent: handoff.lent.clone(),
+            }),
             state: Mutex::new(State {
                 begun: handoff.begun,
                 known,
@@ -1134,7 +1137,8 @@ impl Machine {
             errors: running.errors.into_raw_fd(),
         });
         Handoff {
-            lent: self.lent.now(),
+            lent: self.lent.now().lent,
+            split: self.lent.now().split,
             begun: state.begun.clone(),
             dropped: state.dropped,
             command,
@@ -1911,7 +1915,12 @@ impl Init for Service {
         &self,
         request: Request<virtax_init_proto::init::LentRequest>,
     ) -> Result<Response<virtax_init_proto::init::LentAnswer>, Status> {
-        self.0.lent.are(request.into_inner().processors).await;
+        let said = request.into_inner();
+        let said = crate::lent::Said {
+            split: said.split,
+            lent: said.processors,
+        };
+        self.0.lent.are(said).await;
         Ok(Response::new(virtax_init_proto::init::LentAnswer {}))
     }
 
