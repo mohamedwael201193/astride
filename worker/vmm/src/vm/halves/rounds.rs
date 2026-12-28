@@ -145,7 +145,9 @@ impl Half {
         let (mut empty, mut next) = (None, 0);
         let mut told = vec![0; self.seats.len()];
         let mut looked_round = Instant::now();
+        let mut tries = lost::Tries::new();
         while !self.is_done() {
+            self.tries_account(&mut tries, &mut room)?;
             let looks_round = self.is_housed() && looked_round.elapsed() > LOOKS_ROUND;
             if looks_round {
                 looked_round = Instant::now();
@@ -225,6 +227,8 @@ impl Half {
                     .collect();
                 let seats: Vec<&Seat> = ticks.iter().map(|(seat, _)| *seat).collect();
                 self.round(&seats, &mut room)?;
+                // What the ticks used is home again, and nothing else is new.
+                tries.at_once();
                 let now = Instant::now();
                 for (seat, pace) in ticks {
                     let changed = seat.clock.changed.swap(false, Ordering::AcqRel);

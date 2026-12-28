@@ -275,6 +275,8 @@ impl Half {
 
     /// The half at the other end of `way` is gone, for `why`: the machine goes on
     /// without if it lost nothing by that, and ends if it did.
+    /// Between the two lies a machine whose processors there did nothing but
+    /// compute: it goes on without the programs that ran there ([`lost`]).
     pub(super) fn loses(self: &Arc<Self>, way: usize, why: &anyhow::Error) {
         let found = self.line.lock().ways[way].why.take();
         let why = match found {
@@ -313,6 +315,9 @@ impl Half {
         };
         let many = self.memory.size().0 >> 12;
         let there = |seat: &Seat| !seat.here.load(Ordering::Acquire) && seat.way() == way;
+        if self.is_done() || self.seats.iter().flatten().any(there) && !self.contains(way)? {
+            return Ok(false);
+        }
         let mut talk = self.line.lock();
         let lost = |page| {
             talk.pages

@@ -113,8 +113,45 @@ struct Walk<'a> {
     found: Vec<(u64, Need)>,
 }
 
+/// The pages that the programs whose tables begin at these tops may write,
+/// wherever each is: tables that are not in this half are passed over.
+pub(super) fn programs(map: &Map, tops: &[u64], levels: u8, here: &dyn Fn(u64) -> bool) -> Seen {
+    let mut seen = Seen::of(map);
+    for top in tops {
+        writable(map, *top, levels, 0..256, here, &mut seen);
+    }
+    seen
+}
+
+fn writable(
+    map: &Map,
+    at: u64,
+    level: u8,
+    entries: std::ops::Range<usize>,
+    here: &dyn Fn(u64) -> bool,
+    seen: &mut Seen,
+) {
+    let Some(page) = map.page(at & twins::FRAME).filter(|page| here(*page)) else {
+        return;
+    };
+    for entry in map.entries(page, entries) {
+        if !entry.may_be_written() || !entry.is_programs() {
+            continue;
+        }
+        if let Some(below) = entry.below(level) {
+            writable(map, below, level - 1, 0..512, here, seen);
+        } else if let Some((from, many)) = entry.maps(level).filter(|(_, many)| *many <= 512)
+            && let Some(first) = map.page(from)
+        {
+            for page in first..first + many {
+                seen.insert(page);
+            }
+        }
+    }
+}
+
 /// Which pages of the memory were found, a bit for each.
-struct Seen(Vec<u64>);
+pub(super) struct Seen(Vec<u64>);
 
 impl Seen {
     fn of(map: &Map) -> Self {
@@ -124,6 +161,12 @@ impl Seen {
             .map(|stretch| stretch.offset + stretch.size)
             .max();
         Self(vec![0; (end.unwrap_or(0) >> 12).div_ceil(64) as usize])
+    }
+
+    pub(super) fn has(&self, page: u64) -> bool {
+        self.0
+            .get((page / 64) as usize)
+            .is_some_and(|word| word >> (page % 64) & 1 == 1)
     }
 
     /// Whether it is new.
@@ -348,6 +391,9 @@ impl Half {
                 "page {page:#x} is here by the rules and not in the host module ({other:?})"
             ),
         };
+        if need == Need::Write {
+            talk.ways[way].known.gives(page);
+        }
         if need == Need::Write && lent == Lent::Bytes {
             talk.twins.seen(page, &room.0);
         }
@@ -435,6 +481,16 @@ mod tests {
         );
         let two = used(&machine(), 1 << 12, 4, 2, &|_| true);
         assert_eq!(two, found[..2], "and no more than may");
+    }
+
+    #[test]
+    fn what_a_program_may_write_is_its_own_and_not_what_it_only_reads() {
+        let map = machine();
+        let found = programs(&map, &[1 << 12 | 5], 4, &|_| true);
+        let pages: Vec<u64> = (0..4608).filter(|page| found.has(*page)).collect();
+        // 102 it may write and has not: it may at any moment.
+        assert_eq!(pages, [100, 101, 102, 104]);
+        assert!((0..4608).all(|page| !programs(&map, &[], 4, &|_| true).has(page)));
     }
 
     #[test]

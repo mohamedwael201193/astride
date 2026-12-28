@@ -533,7 +533,7 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
             half.stops(&format!("the time of processor {id}: {error:#}"));
         }
         let away = half.is_away(id);
-        half.goes_in(id);
+        half.goes_in(id, &vcpu);
         half.looks_again(id, &vcpu);
         let ran = vcpu.run();
         half.comes_out(id);

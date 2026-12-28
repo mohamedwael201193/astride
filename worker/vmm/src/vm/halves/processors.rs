@@ -70,7 +70,13 @@ impl Half {
             how: u32::from(vector),
             ..Head::new(Kind::Interrupt)
         };
-        self.say(seat.way(), head, &[]);
+        let mut talk = self.line.lock();
+        let to = &mut talk.ways[seat.way()];
+        if self.side == Side::Home {
+            to.known.sends(cpu as u32, vector);
+        }
+        to.tell(head, &[]);
+        self.line.end(talk);
     }
 
     /// The thread of processor `id` runs here: what interrupts it.
@@ -153,6 +159,7 @@ impl Half {
                 Ok(Some(mut state)) => {
                     if self.side == Side::Far {
                         self.gives_timer_back(seat, &mut state);
+                        lock(&seat.written_for).given(&mut state);
                     }
                     // It meets it once more, where it goes on.
                     seat.breakpoint.store(0, Ordering::Release);
@@ -162,6 +169,7 @@ impl Half {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
                     seat.here.store(false, Ordering::Release);
+                    self.accounts.news.fetch_add(1, Ordering::Release);
                     // Its interrupts are what this thread is woken for from now on.
                     goes_first();
                     if let Err(error) = self.sends_along(id, &state) {
@@ -195,7 +203,15 @@ impl Half {
                 takes_turns();
                 self.is_here(id, seat);
             }
-            Some(Ask::Arrive(state)) => {
+            Some(Ask::Arrive(mut state)) => {
+                if self.side == Side::Far {
+                    let written_for = arch::WrittenFor::taken(&mut state);
+                    // What it knew of the memory stayed where it was.
+                    if let Some(at) = written_for.runs_at() {
+                        self.map.clears(at);
+                    }
+                    *lock(&seat.written_for) = written_for;
+                }
                 if let Err(error) = arch::arrive_processor(vcpu, &state) {
                     return self.fall(&format!("processor {id} cannot be set: {error:#}"));
                 }
@@ -209,6 +225,7 @@ impl Half {
     /// is sent to it now.
     fn is_here(self: &Arc<Self>, id: usize, seat: &Seat) {
         seat.here.store(true, Ordering::Release);
+        self.accounts.news.fetch_add(1, Ordering::Release);
         let mut turn = lock(&seat.turn);
         turn.arriving = false;
         let mut held = std::mem::take(&mut turn.held);
@@ -284,7 +301,7 @@ impl Half {
         Ok(true)
     }
 
-    fn asked(&self) {
+    pub(super) fn asked(&self) {
         *lock(&self.asks) = true;
         self.asked.notify_one();
     }

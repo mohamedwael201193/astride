@@ -81,6 +81,24 @@ impl Map {
             .map(|stretch| (at - stretch.at + stretch.offset) >> 12)
     }
 
+    /// Where the machine has the page of the memory.
+    pub fn at(&self, page: u64) -> Option<u64> {
+        let offset = page << 12;
+        self.0
+            .iter()
+            .find(|stretch| offset >= stretch.offset && offset - stretch.offset < stretch.size)
+            .map(|stretch| offset - stretch.offset + stretch.at)
+    }
+
+    /// The words of 32 bits of a page, which the machine's kernel reads and
+    /// writes too.
+    pub fn halves(&self, page: u64) -> Option<&[std::sync::atomic::AtomicU32; 2 * ENTRIES]> {
+        let words = std::ptr::from_ref(self.table(page)?);
+        // SAFETY: the same bytes of a live mapping, as twice as many words of half the size, and read and written
+        // atomically alone as well.
+        Some(unsafe { &*words.cast() })
+    }
+
     /// The byte at the machine's address `at`, as [`Map::word`].
     pub fn byte(&self, at: u64) -> Option<u8> {
         self.word(at)
@@ -92,6 +110,14 @@ impl Map {
     pub fn word(&self, at: u64) -> Option<u64> {
         let table = self.table(self.page(at)?)?;
         Some(table[usize::try_from(at >> 3).ok()? % ENTRIES].load(Ordering::Acquire))
+    }
+
+    /// Sets the byte at the machine's address `at` to 0: as [`Map::word`].
+    pub fn clears(&self, at: u64) {
+        if let Some(table) = self.page(at).and_then(|page| self.table(page)) {
+            let byte = 0xffu64 << (8 * (at % 8));
+            table[(at >> 3) as usize % ENTRIES].fetch_and(!byte, Ordering::SeqCst);
+        }
     }
 
     /// Some of the entries of the table in `page`, which is in this half.

@@ -124,7 +124,17 @@ impl Half {
                 self.hear_did(way, &said);
             }
             Kind::Timers => self.timers.store(head.at, Ordering::Release),
-            Kind::Interrupt => self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?,
+            Kind::Account => {
+                let said = wire::body(from, head)?;
+                self.hear_of_account(way, &said)?;
+            }
+            Kind::Interrupt => {
+                // Passed on and counted, with no account in between.
+                let mut heard = lock(&self.accounts.interrupts);
+                self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?;
+                *heard += 1;
+                self.accounts.news.fetch_add(1, Ordering::Release);
+            }
             Kind::Io => self.hear_of_access(way, head, from)?,
             Kind::IoDone => {
                 let read = wire::body(from, head)?;

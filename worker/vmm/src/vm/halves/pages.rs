@@ -388,6 +388,30 @@ impl Pages {
             .unwrap_or(Has::Write))
     }
 
+    /// The next page from `from` on that this half has alone: for one that
+    /// speaks to one other.
+    pub fn next_alone(&self, from: u64) -> Option<u64> {
+        const EACH: u64 = 0x0101_0101_0101_0101;
+        debug_assert_eq!(self.ways, 1);
+        let mut at = usize::try_from(from).ok()?;
+        while at < self.each.len() {
+            // Eight at a time, while none of them is.
+            if let Some(eight) = self.each[at..].first_chunk::<8>() {
+                let differ = u64::from_le_bytes(*eight) & (3 * EACH) ^ (2 * EACH);
+                let none = differ.wrapping_sub(EACH) & !differ & (0x80 * EACH) == 0;
+                if none {
+                    at += 8;
+                    continue;
+                }
+            }
+            if self.each[at] & 3 == 2 {
+                return Some(at as u64);
+            }
+            at += 1;
+        }
+        None
+    }
+
     /// Whether any has been asked for the page and has not answered yet.
     pub fn is_asked(&self, page: u64) -> bool {
         self.place(page).is_ok_and(|place| {
@@ -698,6 +722,28 @@ mod tests {
             }
         }
         println!("{} states, every one gone through", worlds.len());
+    }
+
+    #[test]
+    fn the_pages_that_a_half_has_alone_are_found_among_the_others() {
+        let mut pages = Pages::new(100, 1, Page::far());
+        let alone = [0, 7, 8, 31, 40, 41, 99];
+        for page in alone {
+            pages
+                .change(page, 0, |page| page.has = Has::Write)
+                .expect("a page");
+        }
+        for page in [1, 9, 98] {
+            pages
+                .change(page, 0, |page| page.has = Has::Read)
+                .expect("a page");
+            pages
+                .change(page, 0, |page| page.asked = Some(Need::Write))
+                .expect("a page");
+        }
+        let found: Vec<u64> =
+            std::iter::successors(pages.next_alone(0), |page| pages.next_alone(page + 1)).collect();
+        assert_eq!(found, alone);
     }
 
     #[test]

@@ -409,6 +409,9 @@ impl Half {
             Lent::Bytes if bytes => &room.0,
             _ => &[],
         };
+        if need == Need::Write && self.side == Side::Home {
+            talk.ways[way].known.gives(page);
+        }
         if need == Need::Write && lent == Lent::Bytes {
             talk.twins.seen(page, &room.0);
         }
@@ -598,6 +601,10 @@ impl Half {
                 }
                 if had == Has::Nothing {
                     self.lodges(talk, page);
+                }
+                if !home && need == Need::Write {
+                    talk.ways[way].heard_given += 1;
+                    self.accounts.news.fetch_add(1, Ordering::Release);
                 }
                 if head.kind == Kind::Give {
                     self.came(talk, page, need);
