@@ -60,7 +60,9 @@ fn shared(total: u64, weights: &[u64], most: &[u64]) -> Option<Vec<u64>> {
             (*most > 0).then(|| u64::try_from(share).unwrap_or(u64::MAX).clamp(1, *most))
         })
         .collect::<Option<_>>()?;
-    let mut given: u64 = shares.iter().fold(0, |sum, share| sum.saturating_add(*share));
+    let mut given: u64 = shares
+        .iter()
+        .fold(0, |sum, share| sum.saturating_add(*share));
     while given > total {
         let largest = shares.iter_mut().rev().max_by_key(|share| **share)?;
         if *largest == 1 {
@@ -215,13 +217,24 @@ mod tests {
             };
             laid += 1;
             let of = format!("{cpus} and {memory} on {each:?}: {parts:?}");
-            assert_eq!(parts.iter().map(|part| part.cpus).sum::<u32>(), cpus, "{of}");
-            assert_eq!(parts.iter().map(|part| part.memory).sum::<u64>(), memory, "{of}");
+            assert_eq!(
+                parts.iter().map(|part| part.cpus).sum::<u32>(),
+                cpus,
+                "{of}"
+            );
+            assert_eq!(
+                parts.iter().map(|part| part.memory).sum::<u64>(),
+                memory,
+                "{of}"
+            );
             for (at, (part, one)) in parts.iter().zip(&each).enumerate() {
                 assert!((1..=one.cpus).contains(&part.cpus), "{of}");
                 assert!(part.memory > 0 && part.memory <= part.room, "{of}");
                 assert!(part.room <= one.memory.min(memory), "{of}");
-                assert!(part.room == memory || part.room >= part.memory / 4 * 5, "{of}");
+                assert!(
+                    part.room == memory || part.room >= part.memory / 4 * 5,
+                    "{of}"
+                );
                 assert!(part.memory % STEP == 0 || at + 1 == parts.len(), "{of}");
             }
         }

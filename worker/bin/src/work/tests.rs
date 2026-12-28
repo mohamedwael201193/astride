@@ -1349,7 +1349,8 @@ impl Vmm for FakeVmm {
     ) -> Result<Response<vmm::HalvesAnswer>, Status> {
         let order = request.into_inner().order;
         let order = order.ok_or_else(|| Status::invalid_argument("no order"))?;
-        self.0.lock().unwrap().halves.ordered(order)
+        let begun = self.1.lock().unwrap().len();
+        self.0.lock().unwrap().halves.ordered(order, begun)
     }
 
     async fn throttle(

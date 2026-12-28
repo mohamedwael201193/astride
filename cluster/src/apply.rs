@@ -946,17 +946,15 @@ fn applied(state: &mut State, change: Change) -> Applied {
         }
         Change::PauseMachine(change) => {
             settled(state, &change.machine)?;
-            lent::can_be_whole(state, &change.machine)?;
-            let answer = want(state, &change.machine, &[Phase::Running], Phase::Paused)?;
-            lent::made_whole(state, &change.machine)?;
-            Ok(answer)
+            lent::is_whole(state, &change.machine)?;
+            want(state, &change.machine, &[Phase::Running], Phase::Paused)
         }
         Change::ResumeMachine(change) => {
             settled(state, &change.machine)?;
             want(state, &change.machine, &[Phase::Paused], Phase::Running)
         }
         Change::HibernateMachine(change) => settled(state, &change.machine).and_then(|()| {
-            lent::can_be_whole(state, &change.machine)?;
+            lent::is_whole(state, &change.machine)?;
             let answer = want(
                 state,
                 &change.machine,
@@ -964,7 +962,6 @@ fn applied(state: &mut State, change: Change) -> Applied {
                 Phase::Hibernated,
             )?;
             change_machine(state, &change.machine, |machine| machine.called_off = None)?;
-            lent::made_whole(state, &change.machine)?;
             Ok(answer)
         }),
         Change::WakeMachine(change) => wake(state, change),
@@ -2618,9 +2615,8 @@ fn grow_disk(state: &mut State, change: proto::GrowDisk) -> Applied {
         return Err(model::DiskFrozen { disk: change.disk }.into());
     }
     lost::refused(state, [change.disk.as_str()])?;
-    let using = using(state, &change.disk);
-    if let Some(machine) = &using {
-        lent::can_be_whole(state, machine)?;
+    if let Some(machine) = using(state, &change.disk) {
+        lent::is_whole(state, &machine)?;
     }
     let answer = changed_disk(state, &change.disk, |disk| {
         disk.size = change.size;
@@ -2629,9 +2625,6 @@ fn grow_disk(state: &mut State, change: proto::GrowDisk) -> Applied {
     state.update::<Volumes, _>(&String::from(&change.disk), |volume| {
         volume.size = change.size
     });
-    if let Some(machine) = &using {
-        lent::made_whole(state, machine)?;
-    }
     Ok(answer)
 }
 
@@ -3524,7 +3517,10 @@ fn create_machine(state: &mut State, change: proto::CreateMachine) -> Applied {
             on,
             ..Default::default()
         },
-        Err(refusal) => lent::across(state, &change.on, &need).ok_or(refusal)?,
+        Err(refusal) => {
+            let grows = lent::may_grow(start.cpus, start.memory, start.most);
+            lent::across(state, &change.on, &need, grows, refusal)?
+        }
     };
     let boot = model::device::Kind::Block(model::BlockDevice {
         name: String::from(BOOT_BLOCK),
@@ -4032,7 +4028,7 @@ fn move_machine(state: &mut State, change: proto::MoveMachine) -> Applied {
         return Ok(Answer::of(machine));
     }
     let need = place::Need::of_machine(state, machine);
-    let whole = lent::can_be_whole(state, &change.machine);
+    let whole = lent::is_whole(state, &change.machine);
     let to = match whole.and_then(|()| {
         place::on(
             state,
@@ -4078,7 +4074,6 @@ fn move_machine(state: &mut State, change: proto::MoveMachine) -> Applied {
     };
     change_machine(state, &change.machine, |machine| {
         machine.moving = Some(to);
-        machine.kept = None;
         machine.arriving = None;
         machine.held_still_at_most = change.held_still_at_most;
         machine.called_off = None;
@@ -4282,8 +4277,8 @@ fn resize(state: &mut State, change: proto::ResizeMachine) -> Applied {
     a_step(shape.memory, memory, most.memory)?;
     let more = memory.saturating_sub(shape.memory);
     let lends = crate::rules::fourteenth(state);
-    lent::can_be_whole(state, &change.machine)?;
-    let (on, lent, kept) = (machine.on.clone(), machine.lent.clone(), machine.kept);
+    lent::is_whole(state, &change.machine)?;
+    let (on, lent) = (machine.on.clone(), machine.lent.clone());
     if let Some(on) = on {
         // What it has more than its worker, from the fourteenth rules another
         // may lend it: that is settled once it has its new size.
@@ -4291,8 +4286,7 @@ fn resize(state: &mut State, change: proto::ResizeMachine) -> Applied {
             Some(has) => cpus.min(has),
             None => cpus,
         };
-        let not_there = shape.memory.saturating_sub(kept.unwrap_or(shape.memory));
-        place::grows(state, &on, of_its_own, more.saturating_add(not_there))?;
+        place::grows(state, &on, of_its_own, more)?;
     }
     let sized = |state: &mut State, cpus: u32, memory: u64| {
         change_machine(state, &change.machine, |machine| {
@@ -4302,13 +4296,9 @@ fn resize(state: &mut State, change: proto::ResizeMachine) -> Applied {
         })
     };
     sized(state, cpus, memory)?;
-    lent::made_whole(state, &change.machine)?;
     if let Err(refusal) = lent::settle(state, &change.machine) {
         sized(state, shape.cpus, shape.memory)?;
-        change_machine(state, &change.machine, |machine| {
-            machine.lent = lent;
-            machine.kept = kept;
-        })?;
+        change_machine(state, &change.machine, |machine| machine.lent = lent)?;
         return Err(refusal);
     }
     Ok(Answer::of(machine_at(state, &change.machine)?))
@@ -4340,7 +4330,7 @@ fn pluggable(machine: &proto::Placed, ninth: bool) -> Result<(), Refusal> {
 fn plug(state: &mut State, change: proto::PlugDevice) -> Applied {
     let machine = machine_at(state, &change.machine)?;
     pluggable(machine, crate::rules::ninth(state))?;
-    lent::can_be_whole(state, &change.machine)?;
+    lent::is_whole(state, &change.machine)?;
     let device = change.device.unwrap_or_default();
     let name = match &device.kind {
         Some(proto::new_device::Kind::Block(block)) => block.name.clone(),
@@ -4410,7 +4400,6 @@ fn plug(state: &mut State, change: proto::PlugDevice) -> Applied {
             volume.held = Some(on);
         });
     }
-    lent::made_whole(state, &change.machine)?;
     Ok(answer)
 }
 
@@ -4481,7 +4470,7 @@ fn unplug(state: &mut State, change: proto::UnplugDevice) -> Applied {
     let eleventh = crate::rules::eleventh(state);
     if let Ok(machine) = machine_at(state, &change.machine) {
         not_arriving(machine, ninth)?;
-        lent::can_be_whole(state, &change.machine)?;
+        lent::is_whole(state, &change.machine)?;
         let after = nets(machine.shape.as_ref()).find(|net| net.name != change.name);
         let first = nets(machine.shape.as_ref()).next();
         if let Some(after) = after
@@ -4531,7 +4520,6 @@ fn unplug(state: &mut State, change: proto::UnplugDevice) -> Applied {
     {
         state.update::<Volumes, _>(&String::from(&block.disk), |volume| volume.open = None);
     }
-    lent::made_whole(state, &change.machine)?;
     Ok(answer)
 }
 
@@ -4647,7 +4635,7 @@ fn capture(state: &mut State, change: proto::CaptureMachine) -> Applied {
                 .get(from)
                 .is_some_and(|taken| taken.kept)
         });
-    lent::can_be_whole(state, &change.machine)?;
+    lent::is_whole(state, &change.machine)?;
     fresh_id(state, &change.point)?;
     let held = crate::rules::tenth(state) && kept_hibernation.is_none();
     let blocks: Vec<model::BlockDevice> = blocks(machine.shape.as_ref()).cloned().collect();
@@ -4717,7 +4705,6 @@ fn capture(state: &mut State, change: proto::CaptureMachine) -> Applied {
         let Ok(_) = state.put::<PointsOn>(PointOn::new(point.id.clone(), on));
     }
     let Ok(_) = state.put::<Points>(point.clone());
-    lent::made_whole(state, &change.machine)?;
     Ok(Answer::of(&point))
 }
 

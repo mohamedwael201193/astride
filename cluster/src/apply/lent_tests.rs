@@ -144,6 +144,10 @@ fn create_large(state: &mut State, id: &str, cpus: u32, memory: u64, on: &str) -
             ..Default::default()
         })),
     ));
+    large_on_its_disk(state, id, cpus, memory, on)
+}
+
+fn large_on_its_disk(state: &mut State, id: &str, cpus: u32, memory: u64, on: &str) -> Outcome {
     apply_to(
         state,
         change(Change::CreateMachine(proto::CreateMachine {
@@ -728,26 +732,35 @@ fn a_machine_with_more_memory_than_any_worker_is_laid_on_as_few_as_have_it() {
 }
 
 #[test]
-fn a_worker_with_room_for_all_of_a_machine_holds_all_and_it_can_be_whole_there() {
-    let mut state = cluster(&[8, 8, 8]);
-    done::<proto::Placed>(create_large(&mut state, "a", 1, 60 * GIB, "w2"));
-    done::<proto::Placed>(create_large(&mut state, "b", 1, 30 * GIB, "w2"));
-    done::<proto::Placed>(create_large(&mut state, "c", 1, 60 * GIB, "w3"));
-    done::<proto::Placed>(create_large(&mut state, "d", 1, 30 * GIB, "w3"));
-    // w1 has 64 GiB free, w2 and w3 may give 38 more: no two have room for all.
-    done::<proto::Placed>(create_large(&mut state, "big", 16, 56 * GIB, "w1"));
-    assert_eq!(laid(&state, "big"), "w1 8/28/56, w2 8/28/35");
-    // One that is lent processors alone goes by those with room for all of it.
-    done::<proto::Placed>(create_large(&mut state, "low", 12, 4 * GIB, "w1"));
-    assert_eq!(laid(&state, "low"), "w1 8/4/4, w3 4/0/4", "and w2 has 3 left");
-    runs(&mut state, "big", "w1");
-    let paused = apply_to(
+fn a_machine_that_may_grow_is_not_laid_on_several_by_its_memory_and_says_why() {
+    let mut state = cluster(&[8, 8]);
+    let grows = change(Change::CreateMachine(proto::CreateMachine {
+        id: String::from("grows"),
+        start: Some(model::Start {
+            from: Some(model::start::From::Efi(model::FromEfi {
+                architecture: None,
+                disk: String::from("d-wide"),
+                size: Some(model::Size {
+                    cpus: 16,
+                    memory: 96 * GIB,
+                    most: Some(model::MostGiven {
+                        cpus: None,
+                        memory: Some(100 * GIB),
+                    }),
+                }),
+            })),
+        }),
+        ..Default::default()
+    }));
+    done::<proto::Placed>(create_large(&mut state, "wide", 16, 96 * GIB, ""));
+    stops(&mut state, "wide");
+    done::<proto::Removed>(apply_to(
         &mut state,
-        change(Change::PauseMachine(proto::PauseMachine {
-            machine: String::from("big"),
+        change(Change::RemoveMachine(proto::RemoveMachine {
+            machine: String::from("wide"),
         })),
-    );
-    done::<proto::Wanted>(paused);
+    ));
+    assert!(why(apply_to(&mut state, grows)).contains("cannot be one that may grow"));
 }
 
 #[test]
@@ -773,10 +786,7 @@ fn asked_whole(id: &str) -> Vec<(&'static str, Change)> {
         ),
         (
             "hibernate",
-            Change::HibernateMachine(proto::HibernateMachine {
-                machine: machine(),
-                ..Default::default()
-            }),
+            Change::HibernateMachine(proto::HibernateMachine { machine: machine() }),
         ),
         (
             "capture",
@@ -851,7 +861,7 @@ fn what_a_machine_has_to_be_whole_for_is_refused_and_changes_nothing_while_it_ca
         let said = why(apply_to(&mut state, change(asked)));
         assert_eq!(
             said,
-            "some of the machine's memory has its place on w2, and w1 has no room for all of it: until it stops, nothing can be done to it for which it has to be on one worker",
+            "some of the machine's memory has its place on w2, as no worker has as much as it: while it runs, nothing can be done to it for which all of it has to be on w1",
             "{what}"
         );
         assert!(state == before, "{what} changed something");
@@ -859,28 +869,24 @@ fn what_a_machine_has_to_be_whole_for_is_refused_and_changes_nothing_while_it_ca
 }
 
 #[test]
-fn a_machine_whose_worker_has_room_for_all_of_it_by_now_is_whole_for_what_is_asked() {
+fn a_machine_that_some_worker_has_as_much_memory_as_waits_for_room_there() {
+    let mut state = cluster(&[8, 8]);
+    for (id, on) in [("a", "w1"), ("b", "w1"), ("c", "w2"), ("d", "w2")] {
+        done::<proto::Placed>(create_large(&mut state, id, 1, 40 * GIB, on));
+    }
+    // Each has 48 GiB left to give: between them they have room for its parts.
+    refused(create_large(&mut state, "big", 16, 60 * GIB, ""));
+    stops(&mut state, "a");
+    refused(large_on_its_disk(&mut state, "big", 16, 60 * GIB, ""));
+    stops(&mut state, "c");
+    done::<proto::Placed>(large_on_its_disk(&mut state, "big", 16, 60 * GIB, ""));
+    assert_eq!(laid(&state, "big"), "w1 8/60/60, w2 8/0/60");
+    runs(&mut state, "big", "w1");
     for (what, asked) in asked_whole("big") {
-        if ["move", "resize", "plug", "unplug", "lend"].contains(&what) {
-            continue;
+        if ["pause", "hibernate", "capture", "grow"].contains(&what) {
+            let did = apply_to(&mut state.clone(), change(asked));
+            assert!(matches!(did, Outcome::Done(_)), "{what}: {did:?}");
         }
-        let mut state = cluster(&[8, 8]);
-        done::<proto::Placed>(create_large(&mut state, "other", 1, 40 * GIB, "w1"));
-        done::<proto::Placed>(create_large(&mut state, "more", 1, 40 * GIB, "w1"));
-        done::<proto::Placed>(create_large(&mut state, "third", 1, 60 * GIB, "w2"));
-        done::<proto::Placed>(create_large(&mut state, "fourth", 1, 20 * GIB, "w2"));
-        done::<proto::Placed>(create_large(&mut state, "big", 16, 60 * GIB, "w1"));
-        assert_eq!(laid(&state, "big"), "w1 8/30/37, w2 8/30/37");
-        runs(&mut state, "big", "w1");
-        assert!(why(apply_to(&mut state, change(asked.clone()))).contains("no room for all"));
-        stops(&mut state, "other");
-        assert!(
-            matches!(apply_to(&mut state, change(asked)), Outcome::Done(_)),
-            "{what}"
-        );
-        assert_eq!(laid(&state, "big"), "w1 8/30/60, w2 8/30/37", "{what}");
-        let given = if what == "hibernate" { 40 } else { 100 };
-        assert_eq!(given_to(&state, "w1"), given, "{what}");
     }
 }
 
@@ -1007,7 +1013,11 @@ fn a_machine_too_large_waits_and_is_laid_on_several_once_they_have_room() {
     ));
     assert_eq!(on(&state), None, "no worker has room for its share");
     for worker in ["w1", "w2"] {
-        assert_eq!(given_to(&state, worker), 120, "one that waits takes nothing");
+        assert_eq!(
+            given_to(&state, worker),
+            120,
+            "one that waits takes nothing"
+        );
     }
     stopped(&mut state, "a");
     assert_eq!(on(&state), None);
@@ -1031,12 +1041,16 @@ fn is_laid_well(state: &State, workers: usize, after: &str) {
         let kept = machine.kept.unwrap_or(shape.memory);
         let own = shape.memory - away;
         assert!(own > 0 && own <= kept && kept <= shape.memory, "{said}");
-        assert!(machine.kept.is_none() || away > 0, "{said}");
+        assert_eq!(machine.kept.is_some(), away > 0, "{said}");
+        assert_eq!(machine.kept.is_some(), shape.memory > 64 * GIB, "{said}");
         assert!(kept == shape.memory || kept >= own / 4 * 5, "{said}");
         assert!(lent::cpus_of(&machine.lent) < shape.cpus, "{said}");
         for lent in &machine.lent {
             assert!(lent.by != *on && (1..=8).contains(&lent.cpus), "{said}");
-            assert!(lent.memory <= lent.room && lent.room <= shape.memory, "{said}");
+            assert!(
+                lent.memory <= lent.room && lent.room <= shape.memory,
+                "{said}"
+            );
             let quarter = lent.memory / 4 * 5;
             assert!(lent.room == shape.memory || lent.room >= quarter, "{said}");
         }
@@ -1066,7 +1080,7 @@ fn whatever_is_done_with_large_machines_no_worker_is_given_more_than_it_may_give
                     let memory = (1 + roll(180)) * GIB;
                     match state.table::<crate::state::Disks>().get(&format!("d-{id}")) {
                         None => create_large(&mut state, &id, cpus, memory, ""),
-                        Some(_) => create_on_its_disk(&mut state, &id, cpus, 20 * GIB, ""),
+                        Some(_) => large_on_its_disk(&mut state, &id, cpus, memory, ""),
                     }
                 }
                 (0..=2, Some(_), Some(on)) => {
@@ -1083,7 +1097,10 @@ fn whatever_is_done_with_large_machines_no_worker_is_given_more_than_it_may_give
                 }
                 (5, _, _) => {
                     let node = worker(roll(5));
-                    apply_to(&mut state, change(Change::Undrain(proto::UndrainNode { node })))
+                    apply_to(
+                        &mut state,
+                        change(Change::Undrain(proto::UndrainNode { node })),
+                    )
                 }
                 (_, Some(machine), Some(_)) => {
                     let whole = asked_whole(&id);
@@ -1099,7 +1116,11 @@ fn whatever_is_done_with_large_machines_no_worker_is_given_more_than_it_may_give
                 (_, Some(_), None) => starts(&mut state, &id, ""),
             };
             let done = matches!(did, Outcome::Done(_));
-            is_laid_well(&state, 5, &format!("seed {seed}, step {step}, {id}, done {done}"));
+            is_laid_well(
+                &state,
+                5,
+                &format!("seed {seed}, step {step}, {id}, done {done}"),
+            );
             in_parts += state
                 .table::<Machines>()
                 .in_order()
@@ -1107,7 +1128,10 @@ fn whatever_is_done_with_large_machines_no_worker_is_given_more_than_it_may_give
                 .count();
         }
     }
-    assert!(in_parts > 500 && asked_in_vain > 50, "{in_parts}, {asked_in_vain}");
+    assert!(
+        in_parts > 500 && asked_in_vain > 50,
+        "{in_parts}, {asked_in_vain}"
+    );
 }
 
 #[test]
@@ -1136,4 +1160,28 @@ fn what_someone_asked_for_is_lent_again_as_the_machine_starts_again() {
     done::<proto::Wanted>(starts(&mut state, "m", "w1"));
     assert_eq!(lent(&state, "m"), by("w3", 4, true));
     assert_eq!(given_to(&state, "w3"), 1);
+}
+
+#[test]
+fn a_machine_that_is_nowhere_whole_says_so_while_its_own_worker_drains() {
+    let mut state = cluster(&[8, 8, 8]);
+    done::<proto::Placed>(create_large(&mut state, "wide", 16, 96 * GIB, "w1"));
+    runs(&mut state, "wide", "w1");
+    assert_eq!(drain(&mut state, "w1"), proto::Membership::Draining);
+    let machine: proto::Placed = done(apply_to(
+        &mut state,
+        change(Change::MoveMachine(proto::MoveMachine {
+            machine: String::from("wide"),
+            to: String::from("w3"),
+            draining: String::from("w1"),
+            ..Default::default()
+        })),
+    ));
+    assert_eq!(machine.moving, None);
+    let waits = machine.waiting.unwrap();
+    assert!(waits.starts_with(super::DRAIN_STAYS), "{waits}");
+    assert!(waits.contains("has its place on w2"), "{waits}");
+    stopped(&mut state, "wide");
+    let w1 = worker_at(&state, "w1").unwrap();
+    assert_eq!(w1.membership(), proto::Membership::Drained);
 }

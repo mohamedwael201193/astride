@@ -689,8 +689,6 @@ struct Running {
     replaced: Arc<std::sync::atomic::AtomicU64>,
     /// The workers that run some of the machine's processors.
     lenders: lent::Lenders,
-    /// Those that were to and do not, for a moment.
-    not_lent: Option<lent::NotLent>,
 }
 
 /// The asks of how an oci machine's command ended, made of its init while
@@ -1106,6 +1104,9 @@ struct Shared<C, P> {
     /// The work of the loop's pass that runs on a blocking thread now, each
     /// at most once at a time.
     in_background: Mutex<BTreeSet<Background>>,
+    /// The machines whose lenders were asked for a vmm in vain, for a moment
+    /// after.
+    not_lent: Mutex<BTreeMap<MachineId, lent::NotLent>>,
     /// When the host's outside table was last looked at.
     outside_looked: Mutex<Option<Instant>>,
     /// Whether the last look could not read the table back: said once,
@@ -2456,7 +2457,6 @@ fn found_running(
         told_begin: Arc::default(),
         replaced: Arc::default(),
         lenders: lent::Lenders::NotKnown,
-        not_lent: None,
     }
 }
 
@@ -3774,6 +3774,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 redirected: Mutex::default(),
                 using: Mutex::default(),
                 in_background: Mutex::default(),
+                not_lent: Mutex::default(),
                 outside_looked: Mutex::default(),
                 outside_unread: AtomicBool::new(false),
                 routed: Mutex::default(),
@@ -9647,6 +9648,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 let res = async {
                     unless_stopped(&stopping, self.start(state, id, wanted)).await?;
                     if wanted.wanted == Phase::Running {
+                        if wanted.kept.is_some() {
+                            self.lend(id, wanted).await;
+                        }
                         self.tell(id, wanted);
                         self.ask_ends(id, wanted);
                     }
@@ -9859,9 +9863,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                         .context("its disks are not ready to be resumed on")?;
                     self.order(id, Steer::Resume).await?;
                     self.alter(state, id, wanted).await;
-                    self.tell(id, wanted);
-                    self.ask_ends(id, wanted);
-                    self.lend(id, wanted).await;
+                    self.tell_and_lend(id, wanted).await;
                     if self.reached(wanted) {
                         self.report(id, Phase::Running);
                     }
@@ -9911,9 +9913,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             (Some(phase @ (Phase::Running | Phase::Paused)), _) => {
                 if phase == Phase::Running {
                     self.alter(state, id, wanted).await;
-                    self.tell(id, wanted);
-                    self.ask_ends(id, wanted);
-                    self.lend(id, wanted).await;
+                    self.tell_and_lend(id, wanted).await;
                 }
                 if wanted.phase != phase && (phase == Phase::Paused || self.reached(wanted)) {
                     self.report(id, phase);
@@ -10131,7 +10131,26 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         });
     }
 
+    /// Tells the machine's init what it runs, and has its lenders run what they
+    /// are to of it: these first, when only a part of the machine is here.
+    async fn tell_and_lend(&mut self, id: &MachineId, wanted: &Machine) {
+        if wanted.kept.is_some() {
+            self.lend(id, wanted).await;
+        }
+        self.tell(id, wanted);
+        self.ask_ends(id, wanted);
+        if wanted.kept.is_none() {
+            self.lend(id, wanted).await;
+        }
+    }
+
     fn tell(&mut self, id: &MachineId, wanted: &Machine) {
+        // What its command writes has to have where to go.
+        if let Some(running) = &self.running
+            && !lent::is_laid_out(running, wanted)
+        {
+            return;
+        }
         let told = match self.told(id, wanted) {
             Some(Ok(told)) => told,
             Some(Err(error)) => {
@@ -10143,8 +10162,22 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let (Some(begin), Some(running)) = (&wanted.begin, self.running.as_mut()) else {
             return;
         };
-        let missing =
+        let mut missing =
             crate::services::guest::missing(id, &self.shared.guests, begin, &running.given);
+        // Its assets change only while it is whole, which it is not while only
+        // a part of it is here.
+        let whole = wanted.kept.is_none();
+        if !whole && !missing.is_empty() {
+            let names: Vec<&str> = missing.iter().map(|(name, _)| name.as_str()).collect();
+            crate::services::said::machine_waits(
+                id,
+                &format!(
+                    "the files of {} are added to its assets once it starts again: only a part of its memory is on this worker",
+                    names.join(", ")
+                ),
+            );
+            missing.clear();
+        }
         if missing.is_empty()
             && running
                 .telling
@@ -10177,7 +10210,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .shared
             .library
             .clone()
-            .filter(|_| !running.library_checked.load(Ordering::Acquire));
+            .filter(|_| whole && !running.library_checked.load(Ordering::Acquire));
         let library_checked = Arc::clone(&running.library_checked);
         let replaced = Arc::clone(&running.replaced);
         let begun = Arc::clone(&running.begun);
@@ -10326,6 +10359,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     }
 
     async fn order_now(&mut self, id: &MachineId, order: Steer) -> anyhow::Result<()> {
+        if matches!(order, Steer::Pause) {
+            self.may_be_whole(id)?;
+        }
         let running = self
             .running
             .as_mut()
@@ -10892,7 +10928,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                         // host has too little memory for brings nothing.
                         if let Some(why) = self.shared.too_little_for(
                             id,
-                            wanted.shape.memory,
+                            wanted.held_here(),
                             taken.memory.iter().flat_map(|region| &region.layers),
                             wanted.phase == Phase::Stopped,
                         ) {
@@ -10945,7 +10981,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if adopted.is_none()
             && let Some(why) = self.shared.too_little_for(
                 id,
-                wanted.shape.memory,
+                wanted.held_here(),
                 from.iter()
                     .flat_map(|taken| &taken.memory)
                     .flat_map(|region| &region.layers),
@@ -10953,6 +10989,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             )
         {
             waiting::says(id, waiting::Source::Worker, why);
+            return Ok(());
+        }
+        // Nor, when only a part of it is to be here, while one of those that are
+        // to have the others does not answer: it never runs here alone.
+        if wanted.kept.is_some()
+            && let Err(error) = self.each_has_one(id, wanted).await
+        {
+            waiting::says(id, waiting::Source::Worker, format!("{error:#}"));
             return Ok(());
         }
         // Nor while the module said it has no room for a layer of it and the
@@ -11416,7 +11460,6 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             told_begin: Arc::default(),
             replaced: Arc::default(),
             lenders: lent::Lenders::default(),
-            not_lent: None,
         })
     }
 
@@ -11553,7 +11596,6 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 told_begin: Arc::default(),
                 replaced: Arc::default(),
                 lenders: lent::Lenders::default(),
-                not_lent: None,
             }),
             Err(error) => {
                 socket.end().await?;
@@ -11750,6 +11792,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 return Err(anyhow::Error::new(HeldFirst));
             }
         }
+        self.may_be_whole(id)?;
         if self.still.is_none() {
             self.still = Some(self.shared.gate.hold(id)?);
         }
@@ -12496,6 +12539,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             return Ok(());
         }
         // Its rounds read the memory of a whole machine, here.
+        self.may_be_whole(id)?;
         if let Some(running) = self.running.as_mut() {
             running.together(id).await?;
         }

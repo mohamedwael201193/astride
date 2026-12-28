@@ -493,6 +493,21 @@ pub fn holds_memory(state: &State, member: &proto::Member, more: u64) -> bool {
         .is_some_and(|name| memory_for(state, name, member, more, &Under::Nothing, None))
 }
 
+/// Whether any worker of the cluster that covers a machine of `need`, whatever
+/// is on it now and whether or not it takes machines, has as much memory.
+pub fn some_worker_has(state: &State, need: &Need) -> bool {
+    let covers = |member: &proto::Member| {
+        need.needs.is_none_or(|needs| {
+            super::architecture::covers(&super::architecture::has_of(member), needs).is_empty()
+        })
+    };
+    state
+        .table::<Members>()
+        .in_order()
+        .filter(|member| crate::state::is_worker(member) && covers(member))
+        .any(|member| member.memory_total.is_none_or(|total| need.memory <= total))
+}
+
 /// The most memory of a machine, with nothing under it, that `member` has room
 /// for: what [`holds_memory`] takes and not a byte more.
 pub fn room_left(state: &State, member: &proto::Member) -> u64 {
@@ -512,24 +527,6 @@ pub fn room_left(state: &State, member: &proto::Member) -> u64 {
     let may_give = (total as f64 * times) as u64;
     let given = reckoned(state, worker, member, 0, &Under::Nothing, None).given;
     free.min(may_give.saturating_sub(given))
-}
-
-/// Whether `member` has room for all `memory` of a machine that is given only
-/// `counted` of it there and is there already. Of what is in use there nobody
-/// says how much is that machine's: so either all of it fits in what is free, or
-/// what is missing does, and with all that the worker gave to others it is no
-/// more than the worker has.
-pub fn holds_all(state: &State, member: &proto::Member, memory: u64, counted: u64) -> bool {
-    let missing = memory.saturating_sub(counted);
-    if !holds_memory(state, member, missing) {
-        return false;
-    }
-    let (Some(worker), Some(total)) = (member_name(member), member.memory_total) else {
-        return true;
-    };
-    let free = total.saturating_sub(member.memory_in_use.unwrap_or(0));
-    let given = reckoned(state, worker, member, missing, &Under::Nothing, None);
-    free >= memory || given.given.saturating_add(given.more_given) <= total
 }
 
 /// Whether a machine starts over memory that is there already, of a point or
