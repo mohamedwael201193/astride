@@ -6,6 +6,7 @@
 #include <linux/jiffies.h>
 #include <linux/kallsyms.h>
 #include <linux/kobject.h>
+#include <linux/kprobes.h>
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -43,6 +44,9 @@
  *   another. A program that computes gains by running on the other worker; one
  *   that keeps the kernel busy, whose memory all processors share, or that
  *   sleeps and wakes all along, loses. The vmm judges by that whom to send.
+ * - One processor's ticks move the time on for all, and which one it is changes
+ *   as they fall idle. When it is a lent one, whose ticks are seldom, the next
+ *   to tick at home takes that over.
  *
  * All of it hangs on tracepoints: what the scheduler says of a thread's load
  * (pelt_se), which it does on each tick before it looks whether a scan is due,
@@ -104,6 +108,34 @@ static bool may_wait(const struct hrtimer *timer)
 {
 	return is_called(timer, "dl_task_timer", &deadline) &&
 	       container_of(timer, struct sched_dl_entity, dl_timer)->dl_server;
+}
+
+/* Which processor's ticks move the time on for all: NULL if it is not known. */
+static int *timekeeper;
+
+/*
+ * Kprobes look a name up before they see that this one is no place in the code
+ * to stop at, and leave where it is.
+ */
+static int *find_timekeeper(void)
+{
+	struct kprobe probe = { .symbol_name = "tick_do_timer_cpu", .flags = KPROBE_FLAG_DISABLED };
+
+	if (register_kprobe(&probe) != -EINVAL)
+		return NULL;
+	return (int *)probe.addr;
+}
+
+/* On a tick at home. */
+static void keep_time(unsigned int cpu)
+{
+	unsigned int keeper;
+
+	if (!timekeeper)
+		return;
+	keeper = READ_ONCE(*timekeeper);
+	if (keeper < nr_cpu_ids && cpumask_test_cpu(keeper, &lent))
+		WRITE_ONCE(*timekeeper, cpu);
 }
 
 /* The count of time `ns` from now: a minute from now for any later. */
@@ -173,6 +205,7 @@ static void on_load(void *data, struct sched_entity *entity)
 #endif
 	if (!in_hardirq() || cpumask_test_cpu(cpu, &lent))
 		return;
+	keep_time(cpu);
 	regs = get_irq_regs();
 	if (regs)
 		virtax_guest_ticked(page, cpu, user_mode(regs));
@@ -334,6 +367,7 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 	for_each_possible_cpu(cpu)
 		raw_spin_lock_init(per_cpu_ptr(&wheel_locks, cpu));
 	for_each_kernel_tracepoint(find, NULL);
+	timekeeper = find_timekeeper();
 	error = sysfs_create_file(directory, &split_attribute.attr);
 	if (!error)
 		error = sysfs_create_file(directory, &lent_attribute.attr);
