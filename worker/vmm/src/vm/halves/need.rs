@@ -18,6 +18,10 @@
 //!   if nothing were lent to it, but for a short try now and then. While most
 //!   of those that are away gain, others go soon in the place of the few that
 //!   lost.
+//! - All of them come back when the machine as a whole gets no more done than
+//!   it did before they went: what those that are away gain, those at home may
+//!   lose by it. How much it gets done is how long its programs run, all
+//!   processors together and without the time in the kernel.
 
 use std::time::Duration;
 
@@ -42,6 +46,15 @@ impl Did {
     /// How much it had to do.
     fn wants(self) -> f64 {
         self.ran + self.waited + self.paged
+    }
+
+    /// How long it ran its program.
+    fn gets_done(self) -> f64 {
+        self.ran * (1.0 - self.kernel)
+    }
+
+    fn is_busy(self) -> bool {
+        self.wants() > 0.7
     }
 }
 
@@ -87,6 +100,35 @@ const WORTH: Duration = Duration::from_secs(1);
 /// machine gains by it: the next rest is a short one again.
 const GAINS_AFTER: Duration = Duration::from_secs(20);
 
+/// The machine has to get this much more done with some away than whole.
+const GAIN: f64 = 1.05;
+/// Over how many looks that is measured.
+const LOOKS: u32 = 10;
+
+/// What is measured at some looks one after the other.
+#[derive(Debug, Clone, Copy, Default)]
+struct Mean {
+    sum: f64,
+    looks: u32,
+}
+
+impl Mean {
+    /// The mean of about the last [`LOOKS`], once there are as many.
+    fn with(&mut self, value: f64) -> Option<f64> {
+        if self.looks == LOOKS {
+            self.sum -= self.sum / f64::from(LOOKS);
+            self.looks -= 1;
+        }
+        self.sum += value;
+        self.looks += 1;
+        (self.looks == LOOKS).then(|| self.sum / f64::from(LOOKS))
+    }
+
+    fn mean(self) -> f64 {
+        self.sum / f64::from(self.looks.max(1))
+    }
+}
+
 /// Since when something is so, at every look.
 #[derive(Debug, Clone, Copy, Default)]
 struct So(Option<Duration>);
@@ -123,6 +165,11 @@ pub struct Judge {
     /// processors.
     roomy: So,
     short: So,
+    /// How much the machine got done while it was whole and short of
+    /// processors, and by how many busy ones; and how much it does now.
+    whole: Mean,
+    busy: usize,
+    split: Mean,
     rest: Duration,
     /// None is sent before then.
     until: Duration,
@@ -135,6 +182,9 @@ impl Default for Judge {
             avoided: Vec::new(),
             roomy: So::default(),
             short: So::default(),
+            whole: Mean::default(),
+            busy: 0,
+            split: Mean::default(),
             rest: REST,
             until: Duration::ZERO,
         }
@@ -194,6 +244,10 @@ impl Judge {
                 self.rest = REST;
             }
         }
+        if back.is_empty() && self.gains_nothing(now, home, away) {
+            back = away.iter().map(|(cpu, _)| *cpu).collect();
+            lose = back.len();
+        }
         if lose > 0 {
             // Once for all that came back at this look.
             let most_lose = lose * 2 > warm;
@@ -219,6 +273,36 @@ impl Judge {
             return Vec::new();
         }
         sent.into_iter().map(Move::Send).collect()
+    }
+
+    /// Whether the machine gets no more done than it did while it was whole,
+    /// with as many processors busy.
+    fn gains_nothing(
+        &mut self,
+        now: Duration,
+        home: &[(usize, Did)],
+        away: &[(usize, Did)],
+    ) -> bool {
+        let all = || home.iter().chain(away).map(|(_, did)| *did);
+        let done: f64 = all().map(Did::gets_done).sum();
+        let busy = all().filter(|did| did.is_busy()).count();
+        if away.is_empty() {
+            self.split = Mean::default();
+            if self.short.0.is_none() {
+                self.whole = Mean::default();
+            }
+            self.whole.with(done);
+            self.busy = busy;
+            return false;
+        }
+        let warm = |kept: &Away| now.saturating_sub(kept.since) >= WARMS;
+        if busy < self.busy || !self.away.iter().all(warm) {
+            self.split = Mean::default();
+            return false;
+        }
+        self.split
+            .with(done)
+            .is_some_and(|split| split < self.whole.mean() * GAIN)
     }
 
     /// Those of the ones away that the worker has room for: the ones that wait
@@ -544,6 +628,42 @@ mod tests {
             a_minute * 2 <= first_minute,
             "{a_minute} after {first_minute}"
         );
+    }
+
+    /// None of those that are away waits for many pages, but those at home
+    /// are held up by it: the machine gets less done than whole.
+    #[test]
+    fn a_machine_that_gains_nothing_is_whole_again() {
+        let mut judge = Judge::default();
+        let (mut away, mut whole) = (Vec::new(), 0);
+        for look in 0..6000 {
+            let share = if away.is_empty() { 0.5 } else { 0.35 };
+            let does = |cpu: &usize| {
+                let ran = if away.contains(cpu) { 0.7 } else { share };
+                let did = Did {
+                    ran,
+                    waited: if away.contains(cpu) { 0.0 } else { 1.0 - ran },
+                    paged: if away.contains(cpu) { 0.3 } else { 0.0 },
+                    kernel: if away.is_empty() { 0.05 } else { 0.4 },
+                    switches: 4.0,
+                };
+                (*cpu, did)
+            };
+            let home: Vec<_> = (0..8)
+                .filter(|cpu| !away.contains(cpu))
+                .map(|cpu| does(&cpu))
+                .collect();
+            let gone: Vec<_> = away.iter().map(does).collect();
+            let moves = judge.look(TICK * look, 4, &[1, 2, 3, 4, 5, 6, 7], &home, &gone, 0.0);
+            whole += usize::from(away.is_empty());
+            for step in moves {
+                match step {
+                    Move::Send(cpu) => away.push(cpu),
+                    Move::Fetch(cpu) => away.retain(|gone| *gone != cpu),
+                }
+            }
+        }
+        assert!((5300..5990).contains(&whole), "{whole}");
     }
 
     /// Each stretch of computing ends in the kernel: files are closed, memory
