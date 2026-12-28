@@ -12,6 +12,7 @@
 #include <linux/mutex.h>
 #include <linux/percpu.h>
 #include <linux/sched.h>
+#include <linux/sched/stat.h>
 #include <linux/sysfs.h>
 #include <linux/timekeeping.h>
 #include <linux/timer.h>
@@ -37,8 +38,10 @@
  *   worker that is nothing; on two a program that does nothing but compute
  *   waits for these pages for most of its time. The scan only packs the
  *   numbers closer together, so it is put off while the machine is split.
- * - A processor that ticks seldom finds its other timers due late. So this
- *   says when the next one is, and the vmm has the processor tick then.
+ * - A processor that ticks seldom finds its other timers due late, and gives a
+ *   program that waits for its turn there none. So this says when the next
+ *   timer is, and when such a program is to have had its turn, and the vmm has
+ *   the processor tick then.
  * - Each tick of a processor at home is counted, by whether it found it in a
  *   program or in the kernel, and each time it goes from one thread to
  *   another. A program that computes gains by running on the other worker; one
@@ -50,7 +53,8 @@
  *
  * All of it hangs on tracepoints: what the scheduler says of a thread's load
  * (pelt_se), which it does on each tick before it looks whether a scan is due,
- * the setting of timers, and the switches. On none while the machine is whole.
+ * the setting of timers, the waking of threads, and the switches. On none while
+ * the machine is whole.
  */
 
 struct virtax_wheel {
@@ -138,6 +142,14 @@ static void keep_time(unsigned int cpu)
 		WRITE_ONCE(*timekeeper, cpu);
 }
 
+/*
+ * How long a thread has a lent processor while others wait for it. What ends
+ * its turn is a tick, so one is said to be due for as long as somebody waits:
+ * as a thread wakes there, as another is switched to, and with each tick. One
+ * that computes alone is left alone.
+ */
+#define VIRTAX_TURN (3 * (s64)NSEC_PER_MSEC)
+
 /* The count of time `ns` from now: a minute from now for any later. */
 static u64 count_in(s64 ns)
 {
@@ -185,6 +197,8 @@ static void say_next(struct hrtimer_cpu_base *base)
 	raw_spin_unlock_irqrestore(per_cpu_ptr(&wheel_locks, cpu), flags);
 	if (wheel)
 		next = min(next, now + (s64)(wheel - jiffies) * TICK_NSEC);
+	if (cpu == smp_processor_id() && !is_idle_task(current) && !single_task_running())
+		next = min(next, now + VIRTAX_TURN);
 	WRITE_ONCE(due[cpu], next == S64_MAX ? 0 : count_in(next - now));
 }
 
@@ -241,6 +255,14 @@ static void on_timer(void *data, struct timer_list *timer, unsigned long expiry)
 	is_due(cpu, count_in((s64)(expiry - jiffies) * TICK_NSEC));
 }
 
+static void on_wakeup(void *data, struct task_struct *woken)
+{
+	unsigned int cpu = task_cpu(woken);
+
+	if (cpumask_test_cpu(cpu, &lent))
+		is_due(cpu, count_in(VIRTAX_TURN));
+}
+
 static void on_switch(void *data, bool preempt, struct task_struct *before,
 		      struct task_struct *after, unsigned int state)
 {
@@ -248,6 +270,8 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 
 	if (!cpumask_test_cpu(cpu, &lent))
 		virtax_guest_switched(page, cpu);
+	else if (!is_idle_task(after) && !single_task_running())
+		is_due(cpu, count_in(VIRTAX_TURN));
 }
 
 /* The kernel has these and gives modules no name for them. */
@@ -259,6 +283,8 @@ static struct {
 	{ "pelt_se_tp", on_load },
 	{ "hrtimer_start", on_hrtimer },
 	{ "timer_start", on_timer },
+	{ "sched_wakeup", on_wakeup },
+	{ "sched_wakeup_new", on_wakeup },
 	{ "sched_switch", on_switch },
 };
 

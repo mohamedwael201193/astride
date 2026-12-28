@@ -24,6 +24,9 @@ pub(super) struct Clock {
     never: AtomicU64,
     /// What it ran as it ticked last: its address space and its thread.
     runs: AtomicU64,
+    /// It was to tick, and the machine's kernel had not said yet when it is to
+    /// next: it is still at the tick before.
+    pub(super) early: AtomicBool,
     /// It ran something else than at the tick before.
     pub(super) changed: AtomicBool,
     /// It slept when it was looked at last: what comes to it wakes it.
@@ -171,6 +174,7 @@ impl Timer {
             Due::WithTheRest => None,
         };
         if round == TICK {
+            clock.early.store(at == 0 && !asleep, Ordering::Release);
             let at = if due == Due::Now { AT_IT } else { DONE };
             clock.round.store(at, Ordering::Release);
         }

@@ -89,6 +89,11 @@ impl Pace {
         self.next <= now + self.every / 4
     }
 
+    /// It was too early for a tick that was due.
+    fn waits(&mut self, now: Instant) {
+        self.next = now + GIVES_WAY;
+    }
+
     fn ticked(&mut self, now: Instant, changed: bool) {
         self.every = match changed {
             true => OFTEN,
@@ -192,7 +197,11 @@ impl Half {
                 self.round(&seats, &mut room)?;
                 let now = Instant::now();
                 for (seat, pace) in ticks {
-                    pace.ticked(now, seat.clock.changed.swap(false, Ordering::AcqRel));
+                    let changed = seat.clock.changed.swap(false, Ordering::AcqRel);
+                    match seat.clock.early.swap(false, Ordering::AcqRel) {
+                        true => pace.waits(now),
+                        false => pace.ticked(now, changed),
+                    }
                 }
                 continue;
             }
