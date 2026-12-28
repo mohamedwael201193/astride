@@ -1,0 +1,360 @@
+//! A machine with more memory than any of its workers has room for.
+//!
+//! Its memory is laid out whole in every half, and takes room there only where
+//! there are pages. Each part of it has its house in one half, the one that
+//! runs the processors of the same node: a kernel that is told of nodes gives
+//! a program memory of the node it runs on. A half has room for all of its own
+//! part and for so many pages of the others'. What it borrows beyond that, it
+//! gives back.
+//!
+//! - Before the machine uses them, all pages go to their houses: those that
+//!   nothing has written with no more than a bit for each.
+//! - A page of another's that comes is listed. Once there are nearly too many,
+//!   they are gone through, the one that came first at the beginning: its
+//!   mapping is taken away and the page stays. If the machine uses it again,
+//!   that is one fault, and it goes to the end of the list. If it is reached
+//!   again and was not used, it goes.
+//! - A far half gives it to home, and home sends it on to its house. That is
+//!   the only place a page is ever sent to unasked for good, and there is
+//!   always room for it there. So no two halves wait for each other's room.
+//!
+//! None of it is needed for the memory to be right: what goes, goes by the
+//! rules by which any page does ([`super::pages`], [`super::star`]).
+//!
+//! The processors of the other nodes run at their houses from the beginning on
+//! and stay there, whatever they do: their memory is there.
+
+use std::collections::VecDeque;
+use std::ops::Range;
+
+use virtax_host_module::Untouched;
+
+use super::memory::{HOME, Room};
+use super::pages::{Has, Need, Page, Says};
+use super::talk::Talk;
+use super::*;
+
+/// How many pages of the others are looked at in one step.
+const STEP: usize = 64;
+/// How full the room for them may be before some are given back.
+const FULL: (usize, usize) = (7, 8);
+/// How long one that has more than its room lets the other halves wait.
+const WAITS: Duration = Duration::from_millis(20);
+/// How long it waits when nothing could go.
+const LOOKS_AGAIN: Duration = Duration::from_micros(300);
+
+/// Where each part of the memory has its house, in pages.
+pub struct Rooms {
+    /// This half's own part.
+    pub own: Range<u64>,
+    /// At home, the parts of the others, by the way to each.
+    pub theirs: Vec<Range<u64>>,
+    /// How many pages of the others may be here.
+    pub others: usize,
+}
+
+impl Rooms {
+    /// The other half that is the page's house.
+    fn house(&self, page: u64) -> Option<usize> {
+        self.theirs.iter().position(|part| part.contains(&page))
+    }
+
+    /// From how many on some are given back.
+    fn full(&self) -> usize {
+        self.others * FULL.0 / FULL.1
+    }
+}
+
+/// The pages here that have their house elsewhere.
+#[derive(Default)]
+pub struct Others {
+    listed: VecDeque<u64>,
+    /// Whether each page is listed, and whether its mapping was taken away
+    /// since it was used last.
+    is_listed: Bits,
+    is_idle: Bits,
+}
+
+#[derive(Default)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn has(&self, page: u64) -> bool {
+        self.0
+            .get((page / 64) as usize)
+            .is_some_and(|word| word >> (page % 64) & 1 == 1)
+    }
+
+    fn set(&mut self, page: u64, to: bool) {
+        let at = (page / 64) as usize;
+        if at >= self.0.len() {
+            self.0.resize(at + 1, 0);
+        }
+        self.0[at] = self.0[at] & !(1 << (page % 64)) | u64::from(to) << (page % 64);
+    }
+}
+
+impl Others {
+    pub fn many(&self) -> usize {
+        self.listed.len()
+    }
+
+    fn lists(&mut self, page: u64) {
+        self.is_idle.set(page, false);
+        if !self.is_listed.has(page) {
+            self.is_listed.set(page, true);
+            self.listed.push_back(page);
+        }
+    }
+}
+
+impl Half {
+    /// A page is here from now on: whether it is one of the others'.
+    pub(super) fn lodges(&self, talk: &mut Talk, page: u64) {
+        let Some(rooms) = &self.rooms else { return };
+        if rooms.own.contains(&page) {
+            return;
+        }
+        talk.others.lists(page);
+        if talk.others.many() > rooms.full() {
+            self.crowded.notify_one();
+        }
+    }
+
+    /// Whether the memory has its houses, and is on no worker whole.
+    pub fn is_housed(&self) -> bool {
+        self.rooms.is_some()
+    }
+
+    /// Waits for a moment while there are more pages of the others here than
+    /// there is room for, so that no more come than go: what can, goes
+    /// meanwhile. With no lock held.
+    pub(super) fn waits_for_room(&self) {
+        let Some(rooms) = &self.rooms else { return };
+        let until = Instant::now() + WAITS;
+        while self.line.lock().others.many() > rooms.others
+            && Instant::now() < until
+            && !self.is_done()
+        {
+            std::thread::sleep(LOOKS_AGAIN);
+        }
+    }
+
+    /// A thread of its own: sees that no more pages of the others are here than
+    /// there is room for.
+    pub(super) fn keeps_room(&self) -> anyhow::Result<()> {
+        let Some(rooms) = &self.rooms else {
+            return Ok(());
+        };
+        if self.side == Side::Home {
+            self.moves_in(rooms)?;
+        }
+        let mut room = Room::new();
+        while !self.is_done() {
+            let talk = self.line.lock();
+            let (talk, waited) = self
+                .crowded
+                .wait_timeout_while(talk, BEATS, |talk| talk.others.many() <= rooms.full())
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            drop(talk);
+            if waited.timed_out() {
+                continue;
+            }
+            if self.makes_room(rooms, &mut room)? == 0 {
+                std::thread::sleep(LOOKS_AGAIN);
+            }
+        }
+        Ok(())
+    }
+
+    /// Goes through some of the others' pages: how many went.
+    fn makes_room(&self, rooms: &Rooms, room: &mut Room) -> anyhow::Result<usize> {
+        self.line.step(|talk| {
+            let _held = self.hold_still();
+            let mut went = 0;
+            for _ in 0..STEP {
+                let Some(page) = talk.others.listed.pop_front() else {
+                    break;
+                };
+                if self.goes_home_or_stays(talk, rooms, page, room)? {
+                    talk.others.is_listed.set(page, false);
+                    went += 1;
+                } else {
+                    talk.others.listed.push_back(page);
+                }
+            }
+            Ok(went)
+        })
+    }
+
+    /// Whether the page of another's is here no more: as it went already, or as
+    /// it goes now.
+    fn goes_home_or_stays(
+        &self,
+        talk: &mut Talk,
+        rooms: &Rooms,
+        page: u64,
+        room: &mut Room,
+    ) -> anyhow::Result<bool> {
+        let has = talk.pages.has(page)?;
+        // A table that others keep too is looked at all the time.
+        if talk.twins.is_twin(page) {
+            return Ok(false);
+        }
+        if has == Has::Nothing {
+            return Ok(true);
+        }
+        const FRESH: u32 = 8;
+        let is_used = self.memory.look(page, &mut room.goes)? & FRESH == 0;
+        if is_used || !talk.others.is_idle.has(page) {
+            // Its mapping goes and the page stays: whether it is used is seen
+            // by the fault.
+            self.memory
+                .lend(page, Holds::Shared, false, &mut room.goes)?;
+            let holds = match has {
+                Has::Write => Holds::Sole,
+                _ => Holds::Shared,
+            };
+            self.memory.come(page, holds, &Came::AsItIs)?;
+            talk.others.is_idle.set(page, true);
+            return Ok(false);
+        }
+        match (self.side, rooms.house(page)) {
+            (Side::Far, _) => {
+                self.put_back(talk, page, &mut room.goes)?;
+            }
+            (Side::Home, Some(house)) => {
+                if has == Has::Read {
+                    // It is home's alone before it goes, whoever read it.
+                    self.need(talk, page, Need::Write)?;
+                }
+                if talk.ways[house].has_room(follows::ON_ITS_WAY) {
+                    self.sends(talk, house, page, Need::Write, &mut room.goes)?;
+                }
+            }
+            (Side::Home, None) => {}
+        }
+        Ok(talk.pages.has(page)? == Has::Nothing)
+    }
+
+    /// At home, as the machine begins to be on several workers: every page goes
+    /// to its house. What was written until now goes with its bytes.
+    fn moves_in(&self, rooms: &Rooms) -> anyhow::Result<()> {
+        let began = Instant::now();
+        let (mut untouched, mut written) = (0u64, Vec::new());
+        for (way, part) in rooms.theirs.iter().enumerate() {
+            let mut from = part.start;
+            while from < part.end && !self.is_done() {
+                let many = Untouched::MANY.min(part.end - from);
+                self.line.step(|talk| {
+                    let mut some = Untouched::none();
+                    for at in 0..many {
+                        let page = from + at;
+                        let may = !talk.twins.is_twin(page)
+                            && !talk.ways[way].olds.crossed(page)
+                            && talk.pages.all(page, |each| {
+                                star::may_go_along(each, way, Need::Write)
+                                    && each[way] == Page::home()
+                            })?;
+                        if may {
+                            some.put(at);
+                        }
+                    }
+                    self.memory.pass_untouched(from, &mut some, true)?;
+                    for at in (0..many).filter(|at| some.has(*at)) {
+                        let gone = talk
+                            .pages
+                            .change(from + at, way, |page| page.goes_along(Need::Write, false))?;
+                        anyhow::ensure!(gone.is_some(), "a page went that could not go");
+                    }
+                    untouched += u64::from(some.many());
+                    written.extend((0..many).filter(|at| !some.has(*at)).map(|at| from + at));
+                    let head = Head {
+                        at: from,
+                        ..Head::new(Kind::Untouched)
+                    };
+                    let body: Vec<u8> = some.0.iter().flat_map(|word| word.to_le_bytes()).collect();
+                    talk.ways[way].tell(head, &body);
+                    Ok(())
+                })?;
+                from += many;
+            }
+        }
+        // The rest is listed as any page of another's, and goes when there is
+        // no room for it: what the kernel wrote as it began is little.
+        self.line.step(|talk| {
+            for page in &written {
+                if talk.pages.has(*page)? != Has::Nothing {
+                    self.lodges(talk, *page);
+                }
+            }
+            Ok(())
+        })?;
+        tracing::info!(
+            untouched,
+            written = written.len(),
+            took = ?began.elapsed(),
+            "the machine's memory is at its houses"
+        );
+        Ok(())
+    }
+
+    /// On the far side: home gave these pages, which nothing has written.
+    pub(super) fn hear_of_untouched(
+        &self,
+        talk: &mut Talk,
+        from: u64,
+        body: &[u8],
+    ) -> anyhow::Result<()> {
+        let mut some = Untouched::none();
+        anyhow::ensure!(
+            self.side == Side::Far && body.len() == size_of_val(&some.0),
+            "pages that nothing wrote, said in {} bytes",
+            body.len()
+        );
+        for (word, bytes) in some.0.iter_mut().zip(body.as_chunks::<8>().0) {
+            *word = u64::from_le_bytes(*bytes);
+        }
+        for page in (0..Untouched::MANY)
+            .filter(|at| some.has(*at))
+            .map(|at| from.saturating_add(at))
+        {
+            talk.pages.change(page, HOME, |page| {
+                page.hears(Says::Along(Need::Write), false)
+            })??;
+        }
+        self.memory
+            .pass_untouched(from, &mut some, false)
+            .context("pages that nothing wrote are not taken in")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_of_anothers_is_listed_once_and_its_house_is_known() {
+        let rooms = Rooms {
+            own: 0..100,
+            theirs: vec![100..180, 180..200],
+            others: 40,
+        };
+        assert_eq!(rooms.full(), 35);
+        let houses: Vec<_> = [0, 99, 100, 179, 180, 199, 200]
+            .map(|page| rooms.house(page))
+            .into();
+        assert_eq!(
+            houses,
+            [None, None, Some(0), Some(0), Some(1), Some(1), None]
+        );
+        let mut others = Others::default();
+        others.lists(130);
+        others.is_idle.set(130, true);
+        others.lists(130);
+        others.lists(64);
+        assert_eq!(others.many(), 2);
+        assert!(!others.is_idle.has(130), "it came again: it is used");
+        assert!(others.is_listed.has(64) && !others.is_listed.has(65));
+    }
+}

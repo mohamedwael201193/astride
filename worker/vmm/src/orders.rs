@@ -1459,9 +1459,10 @@ impl vmm_server::Vmm for Orders {
                         .map(|lender| crate::vm::halves::Lender {
                             with: lender.with,
                             key: lender.key,
+                            room: lender.room,
                         })
                         .collect();
-                    vm.part(&lenders).map_err(refused)?;
+                    vm.part(&lenders, part.room).map_err(refused)?;
                     if let Some(half) = vm.half() {
                         half.may_lend(&most);
                         tokio::runtime::Handle::current().spawn(lent::keeps(

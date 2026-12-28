@@ -36,6 +36,9 @@ pub enum Kind {
     Timers,
     /// A page that goes along with a processor, unasked.
     Along,
+    /// Pages that nothing has written yet and that are the far half's from now
+    /// on: a bit for each.
+    Untouched,
 }
 
 impl Kind {
@@ -53,6 +56,7 @@ impl Kind {
                 | Self::Changed
                 | Self::Alone
                 | Self::Along
+                | Self::Untouched
         )
     }
 
@@ -81,6 +85,7 @@ impl Kind {
             21 => Self::Old,
             22 => Self::Timers,
             23 => Self::Along,
+            24 => Self::Untouched,
             _ => return None,
         })
     }
@@ -180,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=23 {
+        for code in 1..=24 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,

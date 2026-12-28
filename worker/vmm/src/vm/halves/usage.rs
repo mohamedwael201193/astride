@@ -325,7 +325,14 @@ impl Half {
         if !self.by_itself.load(Ordering::Acquire) {
             return Vec::new();
         }
-        let mut moves = judge.look(since.elapsed(), most, &self.may_go(), &home, &away, room);
+        let mut moves = if self.is_housed() {
+            // Each is where its memory is, and stays there.
+            let is_home = |cpu: &usize| home.iter().any(|(here, _)| here == cpu);
+            let may_go = self.may_go().into_iter().map(|cpu| cpu as usize);
+            may_go.filter(is_home).map(Move::Send).collect()
+        } else {
+            judge.look(since.elapsed(), most, &self.may_go(), &home, &away, room)
+        };
         // None goes to a half that has fallen silent: it may be gone, and what
         // is there then is lost with it.
         moves.retain(|step| match step {

@@ -21,6 +21,7 @@
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
 //!   processors that are away, and what is fetched before it is needed.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
+//! - [`rooms`]: a machine with more memory than any of its workers.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
@@ -39,6 +40,7 @@ mod memory;
 pub mod need;
 pub mod pages;
 mod processors;
+mod rooms;
 mod rounds;
 mod sealed;
 mod standin;
@@ -295,6 +297,10 @@ pub struct Half {
     map: twins::Map,
     /// The last page that a tick was waiting for came.
     all_came: Condvar,
+    /// Where each part of the memory has its house, when no half has room for
+    /// all of it; and there are nearly too many pages of the others here.
+    rooms: Option<rooms::Rooms>,
+    crowded: Condvar,
     ended: Mutex<Option<String>>,
     over: AtomicBool,
     falling: AtomicBool,
@@ -344,6 +350,7 @@ struct Begun<'a> {
     map: twins::Map,
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
+    rooms: Option<rooms::Rooms>,
 }
 
 impl Half {
@@ -358,6 +365,7 @@ impl Half {
             twins,
             map,
             time_offset,
+            rooms,
         } = begun;
         let slot = standin::Slot::new(&vm)?;
         let each = match side {
@@ -380,6 +388,8 @@ impl Half {
             ways: many,
             map,
             all_came: Condvar::new(),
+            rooms,
+            crowded: Condvar::new(),
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
             falling: AtomicBool::new(false),
@@ -409,6 +419,9 @@ impl Half {
         self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-follows", |half| half.follow())?;
+        if self.is_housed() {
+            self.runs("virtax-rooms", |half| half.keeps_room())?;
+        }
         for (way, heard) in heard.into_iter().enumerate() {
             self.runs("virtax-writes", move |half| {
                 half.line.clone().write(way, || half.is_done());

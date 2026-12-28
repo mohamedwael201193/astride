@@ -145,6 +145,16 @@ message HalvesSetup {
   // levels of tables there are.
   repeated uint64 kernel = 9;
   uint32 levels = 10;
+  // The part of the memory that has its place on that worker, and how much of
+  // the rest may be there: unset when all of it has room there.
+  HalvesHouse house = 11;
+}
+
+// In bytes, by the place in the memory.
+message HalvesHouse {
+  uint64 from = 1;
+  uint64 bytes = 2;
+  uint64 others = 3;
 }
 
 message HalvesTable {

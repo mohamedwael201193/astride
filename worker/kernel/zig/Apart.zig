@@ -245,6 +245,40 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
     return failed;
 }
 
+/// A page that nothing has written yet goes to the other side with no more than
+/// a word (`give`), or comes from there so: a machine may have more memory
+/// than either side has room for, and each part of it has its place on one of
+/// them before the machine uses it. Answers whether it went, or came.
+export fn virtax_memory_untouched(memory: *Memory, page: u64, give: bool) callconv(.c) c_int {
+    const apart = @atomicLoad(?*Apart, &memory.apart, .acquire) orelse return -E.INVAL;
+    if (page >= apart.pages) return -E.INVAL;
+    var index: u64 = 0;
+    const region = found(memory, page, &index) orelse return -E.INVAL;
+    const bucket = Region.bucketOf(index);
+    kernel.lock.holdBucket(region.table, bucket);
+    defer kernel.lock.releaseBucket(region.table, bucket);
+    if (!give) {
+        if (has(apart.here, page)) return -E.INVAL;
+        put(apart.here, page, true);
+        put(apart.sole, page, true);
+        put(apart.asked, page, false);
+        kernel.apart.came(apart.waits, page);
+        return 1;
+    }
+    if (!has(apart.sole, page)) return 0;
+    const chain = @atomicLoad(*Chain, &region.chain, .acquire);
+    const held = chain.below(index, chain.depth) catch return 0;
+    if (held) |which| {
+        if (which != kernel.page.zero()) return 0;
+    }
+    put(apart.here, page, false);
+    put(apart.sole, page, false);
+    put(apart.fresh, page, false);
+    region.zap(index, 1);
+    if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);
+    return 1;
+}
+
 /// The next page from `from` on that is here (`State.shared` counts too) or,
 /// with `there`, that is not: for bringing the halves together.
 export fn virtax_memory_next(memory: *Memory, from: u64, there: bool) callconv(.c) u64 {

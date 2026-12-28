@@ -179,6 +179,9 @@ pub struct Vm {
     shown: arch::Shown,
     size: u64,
     room: Room,
+    /// Where the memory of each of its nodes begins, when it was made with some.
+    #[cfg(target_arch = "x86_64")]
+    nodes: Vec<u64>,
     connector: virtio::vsock::Connector,
     maker: Arc<Maker>,
     hotplug: Arc<Hotplug>,
@@ -1414,6 +1417,13 @@ impl Built {
     fn finish(self, wanted: Wanted, how: How) -> anyhow::Result<Vm> {
         let paused = tokio::sync::watch::Sender::new(wanted == Wanted::Pause);
         let running = Arc::new(Running::new(wanted != Wanted::Pause));
+        #[cfg(target_arch = "x86_64")]
+        let nodes = arch::nodes(
+            self.shape.size,
+            self.shape.cpus()?,
+            self.room,
+            &self.fittings.nodes,
+        );
         let mut replugs = Vec::new();
         let Built {
             shape,
@@ -1545,6 +1555,8 @@ impl Built {
         Ok(Vm {
             #[cfg(target_arch = "x86_64")]
             _ends: Ends(buses.clone()),
+            #[cfg(target_arch = "x86_64")]
+            nodes,
             paused_us: std::sync::atomic::AtomicU64::new(0),
             still: Mutex::new(still),
             paused,
@@ -2062,10 +2074,11 @@ impl Vm {
         started.map(|started| started || paused != vcpu::Paused::Whole)
     }
 
-    /// Has the machine be on several workers from now on: this one, and those
-    /// that lend.
+    /// Has the machine be on several workers from now on: this one, which holds
+    /// at most `room` bytes of its memory when that is not 0, and those that
+    /// lend.
     #[cfg(target_arch = "x86_64")]
-    pub fn part(&self, lenders: &[halves::Lender]) -> anyhow::Result<()> {
+    pub fn part(&self, lenders: &[halves::Lender], room: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.buses.halves().is_none(),
             "the machine is on several workers already"
@@ -2115,6 +2128,8 @@ impl Vm {
                 processors,
                 assets,
                 time_offset,
+                room,
+                nodes: self.nodes.clone(),
             },
             lenders,
             move |access| {

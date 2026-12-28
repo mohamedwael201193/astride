@@ -117,6 +117,39 @@ static long virtax_memory_come_in(void *memory, void __user *argument)
 	return answer;
 }
 
+static long virtax_memory_pass_untouched(void *memory, void __user *argument)
+{
+	struct virtax_untouched some;
+	u64 *bits;
+	long answer = 0;
+	size_t size;
+	u32 at;
+
+	if (copy_from_user(&some, argument, sizeof(some)))
+		return -EFAULT;
+	if (!some.count || some.count > VIRTAX_UNTOUCHED || some.from + some.count < some.from)
+		return -EINVAL;
+	size = DIV_ROUND_UP(some.count, 64) * sizeof(u64);
+	bits = memdup_user((void __user *)some.bits, size);
+	if (IS_ERR(bits))
+		return PTR_ERR(bits);
+	for (at = 0; at < some.count; at++) {
+		if (!(bits[at / 64] >> (at % 64) & 1))
+			continue;
+		answer = virtax_memory_untouched(memory, some.from + at, some.give);
+		if (answer < 0)
+			break;
+		if (!answer)
+			bits[at / 64] &= ~(1ULL << (at % 64));
+		if (at % 512 == 511)
+			cond_resched();
+	}
+	if (answer >= 0)
+		answer = copy_to_user((void __user *)some.bits, bits, size) ? -EFAULT : 0;
+	kfree(bits);
+	return answer;
+}
+
 /* The calls of a memory in two halves, on the file that took it. */
 static long virtax_memory_halves(struct file *file, unsigned int command, void __user *argument)
 {
@@ -155,6 +188,8 @@ static long virtax_memory_halves(struct file *file, unsigned int command, void _
 		return virtax_memory_come_in(memory, argument);
 	case VIRTAX_MEMORY_JOIN:
 		return virtax_memory_join(memory);
+	case VIRTAX_MEMORY_UNTOUCHED:
+		return virtax_memory_pass_untouched(memory, argument);
 	case VIRTAX_MEMORY_NEXT:
 		if (copy_from_user(&next, argument, sizeof(next)))
 			return -EFAULT;

@@ -47,6 +47,7 @@ int virtax_memory_lose(void *memory);
 u32 virtax_memory_losses(void *memory);
 int virtax_memory_lend(void *memory, u64 page, u32 how, bool patient, struct page **page_out);
 int virtax_memory_come(void *memory, u64 page, u32 how, struct page *came, bool zero);
+int virtax_memory_untouched(void *memory, u64 page, bool give);
 u64 virtax_memory_next(void *memory, u64 from, bool there);
 int virtax_storage_open(const char *name, bool incoming, void **layer, u64 *size);
 void virtax_storage_close(void *layer, bool incoming);

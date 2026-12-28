@@ -104,6 +104,7 @@ impl Half {
             if count == 0 {
                 continue;
             }
+            self.waits_for_room();
             self.line.step(|talk| {
                 for want in &wants[..count] {
                     let (page, need) = (
@@ -584,6 +585,9 @@ impl Half {
                         .come(page, holds, &what)
                         .with_context(|| format!("page {page:#x} cannot be laid"))?;
                 }
+                if had == Has::Nothing {
+                    self.lodges(talk, page);
+                }
                 if head.kind == Kind::Give {
                     self.came(talk, page, need);
                 }
@@ -634,6 +638,9 @@ impl Half {
             }
             Kind::Twin => {
                 self.hear_of_twin(talk, way, head, from, room)?;
+                if talk.twins.is_twin(page) {
+                    self.lodges(talk, page);
+                }
                 self.owes(talk, page, left, room)
             }
             Kind::Untwin => {
@@ -649,6 +656,10 @@ impl Half {
             Kind::Alone => {
                 talk.twins.untwinned(page, way);
                 self.owes(talk, page, left, room)
+            }
+            Kind::Untouched => {
+                let body = wire::body(from, head)?;
+                self.hear_of_untouched(talk, page, &body)
             }
             Kind::Changed => {
                 let body = wire::body(from, head)?;

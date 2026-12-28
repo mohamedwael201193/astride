@@ -17,6 +17,7 @@ use virtax_machine::Bytes;
 use vm_memory::FileOffset;
 use vm_memory::mmap::MmapRegion;
 
+use super::rooms::Rooms;
 use super::sealed::Sealed;
 use super::wire::{self, Head, Kind};
 use super::{Begun, Half, PATIENCE, Side, Way, clock, memory, standin, twins};
@@ -24,6 +25,7 @@ use crate::proto;
 use crate::vm::arch;
 
 const PINS: u64 = 24;
+const PAGE: u64 = wire::PAGE as u64;
 /// What each of the two connections of a half is for: with one the machine's
 /// pages and all that has to come in one order with them, with the other what
 /// time it is at home, which is to wait for nothing.
@@ -64,6 +66,16 @@ impl Held {
         let memory = Memory::take(&held)?.map_err(|error| anyhow::anyhow!("{error:?}"))?;
         made.memory = Some(Arc::new(memory));
         Ok(made)
+    }
+}
+
+#[cfg(test)]
+impl Held {
+    /// How many pages the host module has of it.
+    pub(super) fn pages(&self) -> anyhow::Result<u64> {
+        let listed = self.control.regions()?.unwrap_or_default();
+        let own = listed.iter().find(|listed| listed.region == self.region);
+        Ok(own.map_or(0, |own| own.held.0 / PAGE))
     }
 }
 
@@ -222,13 +234,22 @@ fn assets(line: &mut Sealed, setup: &proto::HalvesSetup) -> anyhow::Result<Optio
 /// made of it here: every stretch and table inside the memory agreed on, and
 /// every processor one that the machine can have.
 fn fits(setup: &proto::HalvesSetup, memory: u64) -> anyhow::Result<()> {
-    const PAGE: u64 = wire::PAGE as u64;
     anyhow::ensure!(
         setup.memory > 0 && setup.memory <= memory && setup.memory.is_multiple_of(PAGE),
         "a machine of {} bytes, where {memory} were agreed on",
         setup.memory
     );
     anyhow::ensure!(!setup.stretches.is_empty(), "a machine with no memory");
+    if let Some(house) = &setup.house {
+        let end = house.from.checked_add(house.bytes);
+        anyhow::ensure!(
+            house.bytes > 0
+                && house.from.is_multiple_of(PAGE)
+                && house.bytes.is_multiple_of(PAGE)
+                && end.is_some_and(|end| end <= setup.memory),
+            "a house outside of the machine's memory"
+        );
+    }
     let mut spans = Vec::new();
     for stretch in &setup.stretches {
         let ends = |from: u64| from.checked_add(stretch.size);
@@ -299,6 +320,7 @@ struct Made {
     vcpus: Vec<(usize, VcpuFd)>,
     time: clock::Asks,
     offset: u64,
+    rooms: Option<Rooms>,
 }
 
 fn make(
@@ -397,6 +419,11 @@ fn make(
         vcpus,
         time,
         offset,
+        rooms: setup.house.map(|house| Rooms {
+            own: house.from / PAGE..(house.from + house.bytes) / PAGE,
+            theirs: Vec::new(),
+            others: usize::try_from(house.others / PAGE).unwrap_or(usize::MAX),
+        }),
     })
 }
 
@@ -414,6 +441,7 @@ impl Made {
             vcpus,
             time,
             offset,
+            rooms,
         } = self;
         let (fell, falls) = mpsc::channel::<String>();
         let fell = Mutex::new(fell);
@@ -428,6 +456,7 @@ impl Made {
             twins,
             map,
             time_offset: offset,
+            rooms,
         };
         let fallen = Box::new(move |why: &str| {
             let _ = crate::vm::bus::lock(&fell).send(why.to_owned());

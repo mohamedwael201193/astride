@@ -316,7 +316,7 @@ impl Half {
     }
 
     /// Sends the page unasked, if no other half has to do with it.
-    fn sends(
+    pub(super) fn sends(
         &self,
         talk: &mut Talk,
         way: usize,

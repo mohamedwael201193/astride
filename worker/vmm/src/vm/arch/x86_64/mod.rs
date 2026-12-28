@@ -310,6 +310,15 @@ pub fn firmware_devices(ports: &mut Bus, how: &Boot, timer: &Arc<Mutex<Timer>>) 
     }
 }
 
+/// Where the memory of each of the machine's nodes begins, by its place in the
+/// memory: none for a machine that is one.
+pub fn nodes(size: u64, cpus: u8, room: Room, each: &[crate::fitting::Node]) -> Vec<u64> {
+    acpi::nodes(size, cpus, room, each)
+        .iter()
+        .map(|node| node.memory)
+        .collect()
+}
+
 pub fn boot(
     memory: &GuestMemoryMmap,
     size: u64,

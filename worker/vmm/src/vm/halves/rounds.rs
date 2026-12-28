@@ -261,7 +261,12 @@ impl Half {
         self.line.step(|talk| {
             let mut given = 0;
             for page in next..(next + LOOKED_AT).min(many) {
-                if talk.pages.has(page)? != Has::Write {
+                // What has its house here stays.
+                let is_own = self
+                    .rooms
+                    .as_ref()
+                    .is_some_and(|rooms| rooms.own.contains(&page));
+                if is_own || talk.pages.has(page)? != Has::Write {
                     continue;
                 }
                 if self.put_back(talk, page, &mut room.goes)?.is_some() {

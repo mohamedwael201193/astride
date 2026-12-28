@@ -40,14 +40,41 @@ impl Whose {
 /// A memory of `pages` pages at home, all of it at first, and in so many far
 /// halves.
 fn halves(pages: usize, far: usize) -> Vec<Whose> {
+    housed(pages, far, None)
+}
+
+/// As [`halves`]: with `others` each half has a part of the memory of its own,
+/// all as large, and room for so many pages of the rest.
+fn housed(pages: usize, far: usize, others: Option<usize>) -> Vec<Whose> {
+    let part = (pages / (far + 1)) as u64;
+    let own = |at: usize| match at == far {
+        true => part * at as u64..pages as u64,
+        false => part * at as u64..part * (at as u64 + 1),
+    };
     let (homes, fars): (Vec<_>, Vec<_>) = (0..far).map(|_| sealed::pair()).unzip();
     std::iter::once((Side::Home, homes))
         .chain(fars.into_iter().map(|line| (Side::Far, vec![line])))
-        .map(|(side, lines)| half(side, lines, pages))
+        .enumerate()
+        .map(|(at, (side, lines))| {
+            let rooms = others.map(|others| rooms::Rooms {
+                own: own(at),
+                theirs: match side {
+                    Side::Home => (1..=far).map(own).collect(),
+                    Side::Far => Vec::new(),
+                },
+                others,
+            });
+            half(side, lines, pages, rooms)
+        })
         .collect()
 }
 
-fn half(side: Side, lines: Vec<sealed::Sealed>, pages: usize) -> Whose {
+fn half(
+    side: Side,
+    lines: Vec<sealed::Sealed>,
+    pages: usize,
+    rooms: Option<rooms::Rooms>,
+) -> Whose {
     let size = pages * wire::PAGE;
     let held = Held::make(size as u64).expect("a memory in the host module");
     let memory = held.memory.clone().expect("a memory");
@@ -96,6 +123,7 @@ fn half(side: Side, lines: Vec<sealed::Sealed>, pages: usize) -> Whose {
         ),
         map,
         time_offset: 0,
+        rooms,
     };
     let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
     let half = Arc::new(Half::new(begun, fallen).expect("a half"));
@@ -247,6 +275,99 @@ fn all_is_there(far: usize) {
         count(&home.half.counts.lent)
     );
     assert!(twins > 0, "the table was no twin: nothing is shown of it");
+}
+
+/// A memory of which each half has room for its own part and a quarter more:
+/// every addition is there all the same, wherever it was made, and at no time
+/// has a half more than that.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_memory_larger_than_any_half_has_room_for_is_all_there() {
+    for far in [1, 3] {
+        is_there_with_little_room(far);
+    }
+}
+
+fn is_there_with_little_room(far: usize) {
+    const PART: usize = 1024;
+    /// More than is listed may be on its way at any time, and tables.
+    const BESIDE: u64 = 300;
+    let pages = PART * (far + 1);
+    let others = PART / 4;
+    let _in_time = InTime::new();
+    let sides = housed(pages, far, Some(others));
+    let added: Vec<AtomicU64> = std::iter::repeat_with(AtomicU64::default)
+        .take(pages)
+        .collect();
+    let (over, most) = (AtomicBool::new(false), AtomicU64::new(0));
+    std::thread::scope(|threads| {
+        let works: Vec<_> = (0..2)
+            .flat_map(|_| sides.iter().enumerate())
+            .enumerate()
+            .map(|(id, (at, side))| {
+                let added = &added;
+                threads.spawn(move || {
+                    let mut dice = Dice(id as u64 + 5);
+                    let until = Instant::now() + FOR;
+                    while Instant::now() < until {
+                        // Most of it in its own part, as a kernel has it.
+                        let page = match dice.roll(3) {
+                            0 => DATA + dice.roll(pages - DATA),
+                            _ => at * PART + DATA + dice.roll(PART - DATA),
+                        };
+                        for _ in 0..8 {
+                            side.words(page)[dice.roll(ENTRIES)].fetch_add(1, Ordering::SeqCst);
+                        }
+                        added[page].fetch_add(8, Ordering::Relaxed);
+                    }
+                })
+            })
+            .collect();
+        threads.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                for side in &sides {
+                    let held = side._held.pages().expect("counted");
+                    most.fetch_max(held, Ordering::Relaxed);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        works
+            .into_iter()
+            .for_each(|work| work.join().expect("no panic"));
+        // Home reads all of it, and has no room for it either.
+        let mut all = 0;
+        for (page, added) in added.iter().enumerate().skip(DATA) {
+            let added = added.load(Ordering::Relaxed);
+            let found: u64 = sides[0]
+                .words(page)
+                .iter()
+                .map(|word| word.load(Ordering::SeqCst))
+                .sum();
+            assert_eq!(found, added, "of page {page}");
+            all += added;
+        }
+        over.store(true, Ordering::Relaxed);
+        println!(
+            "{far} far: {all} additions in {pages} pages, and no half had more than {} of them at a time; home gave back {}",
+            most.load(Ordering::Relaxed),
+            sides[0].half.counts.along.load(Ordering::Relaxed),
+        );
+    });
+    let room = (PART + others) as u64;
+    let most = most.into_inner();
+    assert!(most <= room + BESIDE, "{most} pages where {room} have room");
+    assert!(sides.iter().all(|side| side.half.fallen().is_none()));
+    assert!(sides[0].half.gather().is_err(), "it has no room for all");
+    sides[0].half.stops("the test is over");
+    let since = Instant::now();
+    while sides
+        .iter()
+        .any(|side| Arc::strong_count(&side.half) > 1 && since.elapsed() < PATIENCE)
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    afresh();
 }
 
 /// How many entries of the table change.

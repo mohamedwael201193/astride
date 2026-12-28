@@ -85,6 +85,8 @@ pub struct Talk {
     pub held: Option<Instant>,
     /// The pages that ticks are known to use: on the far side.
     pub habit: super::ahead::Habit,
+    /// The pages here that have their house in another half.
+    pub others: super::rooms::Others,
 }
 
 impl Way {
@@ -250,6 +252,7 @@ impl Talk {
             during: None,
             held: None,
             habit: super::ahead::Habit::default(),
+            others: super::rooms::Others::default(),
         }
     }
 

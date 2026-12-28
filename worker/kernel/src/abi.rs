@@ -304,6 +304,18 @@ pub struct Next {
     pub reserved: u32,
 }
 
+/// The most pages that [`Untouched`] is about.
+pub const UNTOUCHED: usize = 8192;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Untouched {
+    pub from: u64,
+    pub bits: u64,
+    pub count: u32,
+    pub give: u32,
+}
+
 nix::ioctl_readwrite!(part, b'x', 4, Part);
 nix::ioctl_readwrite!(wants, b'x', 5, Wants);
 nix::ioctl_readwrite!(lend, b'x', 6, Passed);
@@ -312,6 +324,7 @@ nix::ioctl_none!(join, b'x', 8);
 nix::ioctl_readwrite!(next, b'x', 9, Next);
 nix::ioctl_none!(lose, b'x', 10);
 nix::ioctl_none!(lost, b'x', 11);
+nix::ioctl_readwrite!(untouched, b'x', 12, Untouched);
 nix::ioctl_readwrite!(outgoing, b'x', 1, Open);
 nix::ioctl_readwrite!(incoming, b'x', 2, Open);
 nix::ioctl_readwrite!(pages, b'x', 3, Runs);

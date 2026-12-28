@@ -2,6 +2,7 @@
 //! them, and how it is gathered on its own.
 
 use super::pages::Has;
+use super::rooms::Rooms;
 use super::sealed::Sealed;
 use super::*;
 
@@ -27,6 +28,55 @@ pub struct Home<'a> {
     /// Where the machine's assets are, and their bytes.
     pub assets: Option<(u64, &'a [u8])>,
     pub time_offset: u64,
+    /// The most of the memory that is to be at home, in bytes: 0 for all of it.
+    pub room: u64,
+    /// Where the memory of each of the machine's nodes begins, home's first:
+    /// empty for a machine that is one.
+    pub nodes: Vec<u64>,
+}
+
+/// Where each part of the memory has its house: none when all of it has room in
+/// every half. Home's, and what each of the others is told.
+fn houses(
+    home: &Home<'_>,
+    lenders: &[Lender],
+) -> anyhow::Result<Option<(Rooms, Vec<proto::HalvesHouse>)>> {
+    const PAGE: u64 = wire::PAGE as u64;
+    let all = home.memory.size().0;
+    if home.room == 0 && lenders.iter().all(|lender| lender.room == 0) {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        home.nodes.len() == lenders.len() + 1,
+        "a machine with {} nodes of its own has no place for its memory on {} workers",
+        home.nodes.len(),
+        lenders.len() + 1
+    );
+    let ends = home.nodes.iter().skip(1).copied().chain([all]);
+    let rooms = std::iter::once(home.room).chain(lenders.iter().map(|lender| lender.room));
+    let mut houses = Vec::new();
+    for ((from, end), room) in home.nodes.iter().zip(ends).zip(rooms) {
+        let bytes = end - from;
+        let room = if room == 0 { all } else { room.min(all) };
+        let others = room.saturating_sub(bytes);
+        anyhow::ensure!(
+            others >= (bytes / 8).min(all - bytes),
+            "{room} bytes are too few for the {bytes} that have their place there"
+        );
+        houses.push(proto::HalvesHouse {
+            from: *from,
+            bytes,
+            others,
+        });
+    }
+    let part = |house: &proto::HalvesHouse| house.from / PAGE..(house.from + house.bytes) / PAGE;
+    let own = houses.remove(0);
+    let rooms = Rooms {
+        own: part(&own),
+        theirs: houses.iter().map(part).collect(),
+        others: usize::try_from(own.others / PAGE).unwrap_or(usize::MAX),
+    };
+    Ok(Some((rooms, houses)))
 }
 
 /// A worker that lends processors: where its half waits, and the key that both
@@ -34,6 +84,9 @@ pub struct Home<'a> {
 pub struct Lender {
     pub with: String,
     pub key: String,
+    /// The most of the machine's memory that is to be there, in bytes: 0 for all
+    /// of it.
+    pub room: u64,
 }
 
 /// A connection to a lender, sealed with its key.
@@ -98,7 +151,9 @@ impl Half {
             .context("a machine without processors")?;
         let (top, levels) = arch::page_tables(first)?;
         let (tops, tables) = twins::kernel_tables(&map, top, levels);
+        let (rooms, houses) = houses(&home, lenders)?.unzip();
         let setup = proto::HalvesSetup {
+            house: None,
             levels: u32::from(levels),
             kernel: tops.map_or_else(Vec::new, |tops| tops.kernel.to_vec()),
             tables: tables
@@ -137,14 +192,18 @@ impl Half {
         };
         // All of them at once: each makes a machine for it, and finds out what
         // time it is here.
-        let setup = setup.encode_to_vec();
         let assets = home.assets.map_or(&[][..], |(_, bytes)| bytes);
         let lines: Vec<Sealed> = std::thread::scope(|threads| {
             let met: Vec<_> = lenders
                 .iter()
-                .map(|lender| {
-                    let setup = &setup;
-                    threads.spawn(move || meets(lender, setup, assets, home.time_offset))
+                .enumerate()
+                .map(|(at, lender)| {
+                    let setup = proto::HalvesSetup {
+                        house: houses.as_ref().and_then(|houses| houses.get(at)).copied(),
+                        ..setup.clone()
+                    };
+                    let setup = setup.encode_to_vec();
+                    threads.spawn(move || meets(lender, &setup, assets, home.time_offset))
                 })
                 .collect();
             met.into_iter()
@@ -172,6 +231,7 @@ impl Half {
             twins: twins::Twins::new(map.clone(), tops, tables, heard.len()),
             map,
             time_offset: home.time_offset,
+            rooms,
         };
         let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
@@ -306,6 +366,10 @@ impl Half {
     /// At home: one machine on one worker again. Every processor comes back,
     /// then every page that is not here alone.
     pub fn gather(self: &Arc<Self>) -> anyhow::Result<u64> {
+        anyhow::ensure!(
+            !self.is_housed(),
+            "the machine has more memory than this worker has room for"
+        );
         while self.is_alone() && !self.is_done() {
             std::thread::sleep(Duration::from_millis(1));
         }

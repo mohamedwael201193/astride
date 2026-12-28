@@ -8,7 +8,7 @@ use virtax_machine::Bytes;
 use crate::abi::{self, Plain};
 use crate::failures::{NoSuchMemory, unknown};
 use crate::names::MemoryName;
-use crate::{MEMORY, open_device};
+use crate::{MEMORY, PAGE, open_device};
 
 pub struct Memory {
     file: File,
@@ -229,6 +229,23 @@ impl Memory {
         Ok(())
     }
 
+    /// Has those of the pages from `from` on whose bits are set go to the other
+    /// half with no bytes, but for those that something wrote: `bits` says
+    /// which went. Or takes them in, when the other half gave them so.
+    pub fn pass_untouched(&self, from: u64, bits: &mut Untouched, give: bool) -> io::Result<()> {
+        let mut argument = abi::Untouched {
+            from,
+            bits: bits.0.as_mut_ptr().addr() as u64,
+            count: abi::UNTOUCHED as u32,
+            give: u32::from(give),
+        };
+        let left = self.size().0 / PAGE - from.min(self.size().0 / PAGE);
+        argument.count = argument.count.min(u32::try_from(left).unwrap_or(u32::MAX));
+        // SAFETY: the argument is the struct this ioctl takes, and `bits` has a bit for each of the pages.
+        unsafe { abi::untouched(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(())
+    }
+
     /// Whole again: every page is this half's from now on.
     pub fn join(&self) -> io::Result<()> {
         // SAFETY: the ioctl takes no argument, on a descriptor this owns.
@@ -253,6 +270,33 @@ impl Memory {
         // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
         unsafe { abi::next(self.file.as_raw_fd(), &mut argument) }?;
         Ok((argument.found != u64::MAX).then_some(argument.found))
+    }
+}
+
+/// Some of the pages of a memory, a bit for each of [`Untouched::MANY`].
+pub struct Untouched(pub [u64; abi::UNTOUCHED / 64]);
+
+impl Untouched {
+    pub const MANY: u64 = abi::UNTOUCHED as u64;
+
+    pub fn none() -> Box<Self> {
+        Box::new(Self([0; abi::UNTOUCHED / 64]))
+    }
+
+    pub fn has(&self, at: u64) -> bool {
+        self.0
+            .get((at / 64) as usize)
+            .is_some_and(|word| word >> (at % 64) & 1 == 1)
+    }
+
+    pub fn put(&mut self, at: u64) {
+        if let Some(word) = self.0.get_mut((at / 64) as usize) {
+            *word |= 1 << (at % 64);
+        }
+    }
+
+    pub fn many(&self) -> u32 {
+        self.0.iter().map(|word| word.count_ones()).sum()
     }
 }
 

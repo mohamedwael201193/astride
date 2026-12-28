@@ -30,11 +30,15 @@ impl Half {
         let mut held = None;
         loop {
             if !has_next(&from)? {
+                let more_came = step.is_some();
                 // Nothing is held while the rest of a message is on its way.
                 if let Some(talk) = step.take() {
                     self.line.end(talk);
                 }
                 held = None;
+                if more_came {
+                    self.waits_for_room();
+                }
                 if from.buffer().is_empty() && !self.wait_to_hear(&quick, &mut left, &mut room)? {
                     return Ok(());
                 }
