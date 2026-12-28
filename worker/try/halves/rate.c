@@ -1,6 +1,6 @@
 /*
- * rate PROGRAMS SECONDS: how much a machine gets done when as many programs
- * compute at once, each on 16 KiB of its own, by the clock on the wall.
+ * rate PROGRAMS SECONDS [live]: how much a machine gets done when as many
+ * programs compute at once, each on 16 KiB of its own, by the clock on the wall.
  *
  * Each counts the passes it made over its own memory in every tenth of a second.
  * The first line says how many all of them made in a second, in thousands, the
@@ -8,6 +8,10 @@
  * worth is for whoever runs it to say, by what another machine does: a program
  * that computes alone for a moment first is no measure, for how fast it is
  * depends on what else the server does then.
+ *
+ * With `live` each tenth is printed as it ends, for a machine that may end in
+ * the middle of it. Without, the programs keep their counts to themselves until
+ * they are done, so that nothing is shared between processors.
  *
  * They tell the time by the processor's own count. The kernel's clock is read
  * from a page that the kernel writes all along, which on a machine in two halves
@@ -55,6 +59,7 @@ int main(int count, char **words)
 	int tenths = seconds * 10;
 	uint32_t *own = aligned_alloc(4096, WORDS * sizeof(*own));
 	volatile uint32_t sink;
+	int live = count > 3;
 	double began, per_second, total = 0, wall;
 	uint64_t ticks;
 	float(*did)[TENTHS];
@@ -91,9 +96,23 @@ int main(int count, char **words)
 			for (int more = 0; more < 8; more++)
 				sink = work(own);
 			mine[(int)(at * 10)] += 8;
+			if (live && at >= 0.1)
+				__atomic_store(&did[which][(int)(at * 10) - 1], &mine[(int)(at * 10) - 1], __ATOMIC_RELAXED);
 		}
 		memcpy(did[which], mine, sizeof(mine));
 		_exit(0);
+	}
+	if (live)
+		printf("began %.3f\n", wall);
+	for (int at = 0; live && at < tenths; at++) {
+		double all = 0, left = began + (at + 1.3) / 10 - clock_of(CLOCK_MONOTONIC);
+
+		if (left > 0)
+			usleep(left * 1e6);
+		for (int which = 0; which < programs; which++)
+			all += did[which][at];
+		printf("%.1f\n", all / 100);
+		fflush(stdout);
 	}
 	while (wait(NULL) > 0)
 		;
@@ -103,6 +122,8 @@ int main(int count, char **words)
 			total += did[which][at];
 	printf("%d programs: %.1f thousand passes a second for %.1f s, and ended after %.2f s\n", programs,
 	       total / seconds / 1000, seconds, clock_of(CLOCK_MONOTONIC) - began);
+	if (live)
+		return 0;
 	printf("began %.3f\n", wall);
 	for (int at = 0; at < tenths; at++) {
 		double all = 0;

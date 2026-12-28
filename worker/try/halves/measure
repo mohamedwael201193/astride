@@ -429,17 +429,20 @@ def flight(given):
     with Machine(given.processors) as machine:
         machine.put(*programs)
         until(30, lambda: machine.look().get("parted"), "the machine is on one worker alone")
-        samples, events, over = [], [], threading.Event()
+        samples, phases, events, over = [], [], [], threading.Event()
 
         def looks():
             while not over.is_set():
                 at = time.time()
                 samples.append({"at": at, **machine.look()})
+                if over.is_set() or len(samples) % 3 == 0:
+                    state = machine.state()
+                    phases.append({"at": time.time(), "phase": state["phase"], "why": state.get("ended") or state.get("waiting")})
                 time.sleep(max(0, at + 0.1 - time.time()))
 
         looker = threading.Thread(target=looks)
         looker.start()
-        work = machine.start("/rate", given.processors, seconds)
+        work = machine.start("/rate", given.processors, seconds, "live")
         began = time.time()
         for at, what, *more in steps:
             time.sleep(max(0, began + float(at) - time.time()))
@@ -450,14 +453,17 @@ def flight(given):
                 there("sudo pkill -9 virtax-vmm", 10)
             events[-1]["done"] = time.time()
         out = work.communicate(timeout=seconds + 60)[0]
+        if any(step[1] == "die" for step in steps):
+            until(40, lambda: phases[-1]["phase"] != "running", "it goes on with half of its memory")
         time.sleep(1)
         over.set()
         looker.join()
-        wall = re.search(r"began (\S+)", out)
+        wall, tenths = re.search(r"began (\S+)", out), [float(line) for line in out.splitlines() if re.fullmatch(r"[\d.]+", line)]
+        done = next((line for line in out.splitlines() if "programs:" in line), f"the programs ended with the machine, {len(tenths) / 10} s after they began")
         given.out.write_text(json.dumps({
-            "processors": given.processors, "on_each_server": CPUS, "work": {"began": float(wall[1]) if wall else None, "said": out.splitlines()[0] if out else "",
-            "each_tenth": [float(one) for line in out.splitlines()[2:] for one in line.split()]}, "events": events, "looks": samples, "after": machine.state()}))
-        said(f"{given.out}: {len(samples)} looks, {out.splitlines()[0] if out else 'the machine ended'}")
+            "processors": given.processors, "on_each_server": CPUS, "work": {"began": float(wall[1]) if wall else None, "said": done, "each_tenth": tenths},
+            "events": events, "looks": samples, "phases": phases, "after": machine.state()}))
+        said(f"{given.out}: {len(samples)} looks, {done}")
 
 
 def main():
