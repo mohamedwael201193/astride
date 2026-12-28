@@ -5,7 +5,7 @@
  *
  * Each thread, again and again: adds to words that all of them add to; takes a
  * lock that all of them take, and finds 64 words as whoever had it before left
- * them; writes 74 pages of its own and reads them back; and passes a turn on.
+ * them; writes a part of its own pages (74 of 512) and reads them back; and passes a turn on.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -19,7 +19,10 @@
 
 #define MOST 256
 #define SHARED (64 * 512)
+/* Fewer pages of each thread's own for a try in which all of them are to be kept. */
+#ifndef OWN
 #define OWN 512
+#endif
 
 struct did {
 	uint64_t added, locked, read_back;

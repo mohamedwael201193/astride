@@ -1,5 +1,5 @@
 /*
- * one KIND PROCESSOR SECONDS [FILE]: a program with one thread, on one
+ * one KIND PROCESSOR SECONDS [FILE [REST]]: a program with one thread, on one
  * processor, that does one kind of thing all the time and checks what it has
  * done. For tries in which the worker that runs the processor is lost.
  *
@@ -7,7 +7,8 @@
  *   calls      the kernel again and again, which works far longer than it does
  *   writes     the next number to FILE, asks for it to be on the disk, and says
  *              the number only then
- *   shares     writes FILE, which others can read, as memory of its own
+ *   shares     writes FILE, which others can read, as memory of its own, all of
+ *              it at a time, and rests for REST milliseconds after each
  *
  * And, for whoever looks after them:
  *
@@ -34,7 +35,10 @@
 #include <x86intrin.h>
 
 #define WORDS 4096
+/* How much is shared: 1 MiB, and more for a try in which it is too much. */
+#ifndef PAGES
 #define PAGES 256
+#endif
 #define PAGE 4096
 #define EACH (PAGE / 8)
 
@@ -141,7 +145,7 @@ static int counts(const char *name)
 }
 
 /* Each word says its place, and in which round it was written. */
-static int shares(double seconds, const char *name)
+static int shares(double seconds, const char *name, int rest)
 {
 	int file = open(name, O_CREAT | O_TRUNC | O_RDWR, 0644);
 	double since = now();
@@ -161,6 +165,8 @@ static int shares(double seconds, const char *name)
 			printf("shared\n");
 			fflush(stdout);
 		}
+		if (rest)
+			usleep(rest * 1000);
 	}
 	return 0;
 }
@@ -228,13 +234,13 @@ int main(int count, char **given)
 	if (!strcmp(kind, "writes") && file)
 		return writes(seconds, file);
 	if (!strcmp(kind, "shares") && file)
-		return shares(seconds, file);
+		return shares(seconds, file, count > 5 ? atoi(given[5]) : 0);
 	if (!strcmp(kind, "counts") && file)
 		return counts(file);
 	if (!strcmp(kind, "reads") && file)
 		return reads(file);
 	if (!strcmp(kind, "forgets"))
 		return forgets();
-	fprintf(stderr, "usage: one computes|calls|writes|shares|counts|reads|forgets PROCESSOR SECONDS [FILE]\n");
+	fprintf(stderr, "usage: one computes|calls|writes|shares|counts|reads|forgets PROCESSOR SECONDS [FILE [REST]]\n");
 	return 2;
 }
