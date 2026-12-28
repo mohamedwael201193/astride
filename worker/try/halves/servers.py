@@ -115,19 +115,48 @@ def servers():
     return sorted(every, key=lambda one: (not one.is_here, one.name))
 
 
+# The most that a server may have to do before anything is measured on it, as
+# the kernel says it of the last minute.
+QUIET = 0.3
+
+
+def quiet(every, stops, seconds=420):
+    """Nothing else runs on the servers: the load of each, by its name. A
+    machine that does nothing costs its servers something too."""
+    running = [one for one in asked("machine", "list")["machines"] if one["phase"] not in ("stopped", "hibernated")]
+    if running and not stops:
+        raise Stops(f"other machines run here: {', '.join(one['name'] for one in running)}; stop them, or say --stop-others")
+    for one in running:
+        vx("machine", "stop", one["id"], "--force", "--wait")
+
+    def loads():
+        return {one.name: float((one.do("cut -d' ' -f1 /proc/loadavg")[0].strip() or "99")) for one in every}
+
+    now = loads()
+    end = time.time() + seconds
+    while max(now.values()) > QUIET:
+        if time.time() > end:
+            raise Stops(f"the servers have something else to do: their loads are {now}, and more than {QUIET} is no measurement")
+        # What was measured last is in the load for some minutes.
+        time.sleep(10)
+        now = loads()
+    return now
+
+
 ASKS = """grep -m1 'model name' /proc/cpuinfo | cut -d: -f2; uname -r; sha256sum "$(command -v virtax-vmm)" | cut -c1-16
 cat /sys/module/virtax_host/srcversion 2>/dev/null || echo ?; cat /sys/module/kvm_amd/parameters/avic 2>/dev/null || echo ?"""
 
 
-def where(say, every, took=""):
+def where(say, every, stops=False):
     """What it ran on, the head of every result."""
-    say(f"# {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} UTC, on {len(every)} servers{took}")
+    loads = quiet(every, stops)
+    say(f"# {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} UTC, on {len(every)} servers")
     found = []
     for one in every:
         out, _ = one.do(ASKS)
         model, kernel, vmm, module, avic = (out.splitlines() + ["?"] * 5)[:5]
         found.append((vmm, module))
-        say(f"# {one.name}{', the home' if one.is_here else ''}: {one.cpus} processors of an{model}, {one.memory / (1 << 30):.1f} GiB, Linux {kernel}, AVIC {avic}")
+        say(f"# {one.name}{', the home' if one.is_here else ''}: {one.cpus} processors of an{model}, {one.memory / (1 << 30):.1f} GiB, Linux {kernel}, AVIC {avic}, load before {loads[one.name]:.2f}")
     trips = []
     for at, one in enumerate(every):
         for other in every[at + 1:]:
@@ -139,8 +168,7 @@ def where(say, every, took=""):
     tree = os.environ.get("TREE") or run(["git", "-C", str(HERE), "rev-parse", "HEAD:worker/vmm"])[0].strip() or "NOT SAID"
     same = "on every server" if len(set(found)) == 1 else "NOT THE SAME ON EVERY SERVER: " + ", ".join(f"{vmm} {module}" for vmm, module in found)
     say(f"# worker/vmm is the git tree {tree}; virtax-vmm has the sha256 {found[0][0]}, the host module the srcversion {found[0][1]}, {same}")
-    beside = [f"{one['name']} on {one.get('on')}" for one in asked("machine", "list")["machines"] if one["phase"] == "running"]
-    say(f"# other machines that ran on these servers as this began: {', '.join(beside) or 'none'}")
+    say("# no other machine of the cluster runs")
     say(f"# made by: worker/try/halves/measure {shlex.join(sys.argv[1:])}")
     say()
 
