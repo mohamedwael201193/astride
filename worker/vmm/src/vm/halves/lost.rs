@@ -33,6 +33,8 @@ use super::*;
 const STEP: usize = 256;
 /// How long the machine's guest module is given for each question.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(3);
+/// How often it is looked whether the programs that are killed are gone.
+const GONE_YET: Duration = Duration::from_millis(5);
 /// How long the processors are given to be at home, and the devices to answer.
 const HERE_WITHIN: Duration = Duration::from_secs(2);
 /// The vectors by which Linux has another processor look for something new: a
@@ -67,6 +69,10 @@ enum Question {
     Look = 2,
     /// Give those up.
     Pages = 3,
+    /// How many threads of the programs that were killed are there still? Until
+    /// there is none, no other program can have its tables where one of theirs
+    /// began.
+    Over = 4,
 }
 
 impl Asks<'_> {
@@ -196,13 +202,8 @@ impl Half {
         for left in known.left() {
             let state = left.state.as_ref().ok_or("a processor without its state")?;
             let top = tops_of([left]).map_err(failed)?;
-            if top.iter().any(|top| end.contains(top))
-                && arch::was_in_kernel(state).map_err(failed)?
-            {
-                return Err(format!(
-                    "processor {} is in the kernel for a program whose memory is gone in part",
-                    left.cpu
-                ));
+            if top.iter().any(|top| end.contains(top)) {
+                arch::cut_from_memory(&mut state.clone()).map_err(failed)?;
             }
         }
         Ok(Loss {
@@ -285,18 +286,22 @@ impl Half {
                 .copied()
                 .collect();
         }
-        // One that ran a program which has to end was between two of its
-        // instructions, and stays there until that is done. Any other goes on
-        // at once: it may hold a lock that the kernel needs for the rest.
-        let runs_one = |id: &usize| {
+        // One that was between two instructions of a program which has to end
+        // stays there until that is done. Any other goes on at once: it may hold
+        // a lock that the kernel needs for the rest.
+        let waits = |id: &usize| {
             let talk = self.line.lock();
             let left = talk.ways[way].known.left();
-            let own = left.filter(|left| left.cpu as usize == *id);
-            tops_of(own).is_ok_and(|tops| tops.iter().any(|top| loss.tops.contains(top)))
+            let mut own = left.filter(|left| left.cpu as usize == *id);
+            own.any(|left| {
+                let in_program = |state| arch::was_in_kernel(state).is_ok_and(|kernel| !kernel);
+                left.state.as_ref().is_some_and(in_program)
+                    && tops_of([left])
+                        .is_ok_and(|tops| tops.iter().any(|top| loss.tops.contains(top)))
+            })
         };
-        let (last, first): (Vec<usize>, Vec<usize>) =
-            loss.there.iter().partition(|id| runs_one(id));
-        self.go_on(way, &first)?;
+        let (last, first): (Vec<usize>, Vec<usize>) = loss.there.iter().partition(|id| waits(id));
+        self.go_on(way, &first, &loss.tops)?;
         let (killed, given_up) = match loss.pages.is_empty() {
             true => (0, 0),
             false => self.ends_programs(way, &loss, &last)?,
@@ -338,6 +343,7 @@ impl Half {
         let before = asks.done();
         if !loss.tops.is_empty() {
             asks.asks(&self.vm, Question::Programs, &loss.tops)?;
+            self.all_look(way)?;
         }
         let looked = asks.asks(&self.vm, Question::Look, &runs(&self.frames(&loss.pages)))?;
         let others = marked(&looked);
@@ -348,7 +354,7 @@ impl Half {
         let (shared, own): (Vec<u64>, Vec<u64>) =
             loss.pages.iter().partition(|page| is_shared(page));
         self.are_home(way, &own, &Came::Zeros)?;
-        self.go_on(way, last)?;
+        self.go_on(way, last, &loss.tops)?;
         if !shared.is_empty() {
             let (runs, _) = looked.as_chunks::<2>();
             let broken = runs.iter().filter(|[_, bits]| *bits != 0);
@@ -356,6 +362,7 @@ impl Half {
             asks.asks(&self.vm, Question::Pages, &broken)?;
             self.are_home(way, &shared, &Came::Zeros)?;
         }
+        self.sees_them_gone()?;
         let after = asks.done();
         Ok((
             after.0.wrapping_sub(before.0),
@@ -363,12 +370,57 @@ impl Half {
         ))
     }
 
-    /// Has these processors of the half go on here, and waits until they do.
-    fn go_on(self: &Arc<Self>, way: usize, processors: &[usize]) -> anyhow::Result<()> {
+    /// A thread of its own sees when the programs that were killed are gone: it
+    /// waits for none of the rest, as they may need it to end.
+    fn sees_them_gone(self: &Arc<Self>) -> std::io::Result<()> {
+        let half = self.clone();
+        let sees = move || {
+            while !half.is_done() {
+                // One at a time asks the machine something.
+                let moving = lock(&half.moving);
+                let asks = half.asks().filter(Asks::is_known);
+                match asks.map(|asks| asks.asks(&half.vm, Question::Over, &[0])) {
+                    Some(Ok(there)) if there != [0] => {}
+                    Some(Err(error)) => return tracing::warn!("{error:#}"),
+                    _ => return,
+                }
+                drop(moving);
+                std::thread::sleep(GONE_YET);
+            }
+        };
+        let thread = std::thread::Builder::new().name("virtax-over".into());
+        thread.spawn(sees).map(drop)
+    }
+
+    /// Has every processor of the machine that runs look at what it runs, by an
+    /// NMI: one that runs a program which lost memory cuts it from it, in the
+    /// middle of whatever the kernel does for it. It takes the NMI before any of
+    /// that memory comes to it.
+    fn all_look(&self, way: usize) -> anyhow::Result<()> {
+        for (id, seat) in self.seats.iter().enumerate() {
+            let Some(seat) = seat else { continue };
+            if seat.here.load(Ordering::Acquire) || seat.way() != way {
+                self.interrupt(id, standin::NMI)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Has these processors of the half go on here, and waits until they do. Those
+    /// that run a program which has to end, by its top, are cut from its memory.
+    fn go_on(
+        self: &Arc<Self>,
+        way: usize,
+        processors: &[usize],
+        ends: &[u64],
+    ) -> anyhow::Result<()> {
         let mut asked = false;
         for id in processors {
             let on = self.line.lock().ways[way].known.goes_on(*id as u32);
             let mut on = on.context("a processor that nothing is known of")?;
+            if ends.contains(&arch::page_tables(&on.state)?.0) {
+                arch::cut_from_memory(&mut on.state)?;
+            }
             for proto::HalvesWrite { port, at, what } in std::mem::take(&mut on.writes) {
                 let access = Access {
                     cpu: *id as u32,
@@ -408,6 +460,9 @@ impl Half {
     /// These pages, which were with that half alone, are home's: as they lie
     /// here, or empty.
     fn are_home(&self, way: usize, pages: &[u64], holds: &Came<'_>) -> anyhow::Result<()> {
+        if matches!(holds, Came::AsItIs) {
+            return self.are_home_as_they_lie(way, pages);
+        }
         for some in pages.chunks(STEP) {
             self.step(|talk| {
                 for page in some {
@@ -417,6 +472,26 @@ impl Half {
                     }
                 }
                 Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// As [`Half::are_home`]: many at once, as a whole part of the memory may
+    /// have been there.
+    fn are_home_as_they_lie(&self, way: usize, pages: &[u64]) -> anyhow::Result<()> {
+        use virtax_host_module::Untouched;
+        for some in pages.chunk_by(|one, next| one / Untouched::MANY == next / Untouched::MANY) {
+            let from = some[0] - some[0] % Untouched::MANY;
+            self.step(|talk| {
+                let mut all = Untouched::none();
+                for page in some {
+                    talk.pages.change(*page, way, |page| *page = Page::home())?;
+                    if talk.pages.has(*page)? == Has::Write {
+                        all.put(page - from);
+                    }
+                }
+                Ok(self.memory.pass_untouched(from, &mut all, false)?)
             })?;
         }
         Ok(())

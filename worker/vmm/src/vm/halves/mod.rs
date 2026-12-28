@@ -21,9 +21,11 @@
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
 //!   processors that are away, and what is fetched before it is needed.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
-//! - [`rooms`]: a machine with more memory than any of its workers.
+//! - [`rooms`]: where each part of the memory has its place, and a machine with
+//!   more of it than any of its workers.
 //! - [`kept`]: nobody sees anything of a far half that home could not go on from
-//!   without it; [`lost`]: how it goes on once a worker is lost.
+//!   without it, and [`unkept`], [`frames`]: whose memory is left out; [`lost`]:
+//!   how it goes on once a worker is lost.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
@@ -38,6 +40,7 @@ mod clock;
 mod devices;
 pub mod far;
 mod follows;
+mod frames;
 mod hears;
 mod home;
 mod kept;
@@ -60,6 +63,7 @@ mod talk;
 pub mod twins;
 #[cfg(test)]
 mod two;
+mod unkept;
 mod usage;
 mod wire;
 
@@ -358,6 +362,8 @@ pub struct Half {
     /// On the far side: the page in which the machine says when each of its
     /// processors' next timers is due, by its count of time. 0 for none.
     timers: AtomicU64,
+    /// And where its kernel keeps what it knows of each page.
+    frames: Mutex<Option<frames::Shape>>,
     still: still::Still,
     accounts: kept::Accounts,
     /// On the far side of a machine whose memory all has room at home: what it
@@ -453,6 +459,7 @@ impl Half {
             falling: AtomicBool::new(false),
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
+            frames: Mutex::default(),
             still: still::Still::default(),
             accounts: kept::Accounts::default(),
             keeper: std::sync::OnceLock::new(),
@@ -480,7 +487,7 @@ impl Half {
         self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-follows", |half| half.follow())?;
-        if self.is_housed() {
+        if self.rooms.is_some() {
             self.runs("virtax-rooms", |half| half.keeps_room())?;
         }
         for (way, heard) in heard.into_iter().enumerate() {

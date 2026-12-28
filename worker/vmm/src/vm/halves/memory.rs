@@ -749,7 +749,17 @@ impl Half {
             }
             Kind::Untouched => {
                 let body = wire::body(from, head)?;
-                self.hear_of_untouched(talk, page, &body)
+                self.hear_of_untouched(talk, way, page, &body)?;
+                // Somebody may have asked for one of them meanwhile.
+                let end = page.saturating_add(virtax_host_module::Untouched::MANY);
+                let waits = talk
+                    .waits
+                    .keys()
+                    .filter(|waits| (page..end).contains(waits));
+                let waits: Vec<u64> = waits.copied().collect();
+                waits
+                    .into_iter()
+                    .try_for_each(|page| self.owes(talk, page, left, room))
             }
             Kind::Changed => {
                 let body = wire::body(from, head)?;

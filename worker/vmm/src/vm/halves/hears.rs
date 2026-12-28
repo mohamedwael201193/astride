@@ -177,11 +177,21 @@ impl Half {
                 drop(talk);
                 self.hear_did(way, &said);
             }
-            Kind::Timers => self.timers.store(head.at, Ordering::Release),
+            Kind::Timers => {
+                self.timers.store(head.at, Ordering::Release);
+                let how = wire::body(from, head)?;
+                let how = how.first_chunk().map_or(0, |how| u64::from_le_bytes(*how));
+                *lock(&self.frames) = frames::Shape::of(head.more, how);
+            }
             Kind::Account => {
                 let account = proto::HalvesAccount::decode(wire::body(from, head)?.as_slice())?;
                 self.line.lock().ways[way].known.hears(account);
             }
+            Kind::MoveOut => {
+                anyhow::ensure!(self.side == Side::Far, "home's memory has its place there");
+                self.moves_out()?;
+            }
+            Kind::MovedOut => self.line.lock().ways[way].moved_out = true,
             Kind::Unkept => {
                 let said = wire::body(from, head)?;
                 let pages = said.as_chunks().0.iter().map(|at| u64::from_le_bytes(*at));

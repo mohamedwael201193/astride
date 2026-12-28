@@ -133,6 +133,19 @@ export fn virtax_guest_timers_at(page: *volatile Page, frame: u64) callconv(.c) 
     at.* = frame;
 }
 
+// Where the vmm finds what the kernel keeps of each page of its memory: the
+// kernel's address of that of page 0, how large each is, where in it stand its
+// mapping, its head, its type and, for free ones that lie together, how many
+// they are, and the type of these: a byte each.
+const pages_at = 520;
+
+export fn virtax_guest_pages_at(page: *volatile Page, first: u64, how: u64) callconv(.c) void {
+    const at: *volatile u64 = @ptrFromInt(@intFromPtr(page) + pages_at);
+    const shape: *volatile u64 = @ptrFromInt(@intFromPtr(page) + pages_at + 8);
+    at.* = first;
+    shape.* = how;
+}
+
 // The timers of one processor that the kernel keeps in its wheel, by when they
 // are due: the next ones of those started since the processor was lent. One
 // that was taken back is still here, and costs a tick for nothing.
@@ -267,11 +280,14 @@ test "ticks are counted past the page's fields and within the page" {
     virtax_guest_switched(@ptrCast(&bytes), 255);
     virtax_guest_switched(@ptrCast(&bytes), 256);
     virtax_guest_timers_at(@ptrCast(&bytes), 7);
+    virtax_guest_pages_at(@ptrCast(&bytes), 9, 5);
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2048..2052], .little));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4092..4096], .little));
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[1024..1028], .little));
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2044..2048], .little));
     try std.testing.expectEqual(@as(u64, 7), std.mem.readInt(u64, bytes[512..520], .little));
+    try std.testing.expectEqual(@as(u64, 9), std.mem.readInt(u64, bytes[520..528], .little));
+    try std.testing.expectEqual(@as(u64, 5), std.mem.readInt(u64, bytes[528..536], .little));
     for (bytes[0..512]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
 }
 

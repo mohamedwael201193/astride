@@ -63,6 +63,7 @@ fn housed(pages: usize, far: usize, others: Option<usize>) -> Vec<Whose> {
                     Side::Far => Vec::new(),
                 },
                 others,
+                whole: false,
             });
             half(side, lines, pages, rooms)
         })

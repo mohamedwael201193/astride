@@ -55,6 +55,9 @@ pub struct Way {
     seals: Seals,
     /// Sealed and not yet taken by the connection.
     sealed: Vec<u8>,
+    /// At home: as the machine is brought together, what nothing had written is
+    /// home from there.
+    pub moved_out: bool,
     /// Some of what was said since the last flush shows what the processors of
     /// this half did.
     pub shows: bool,
@@ -99,7 +102,7 @@ pub struct Talk {
     pub others: super::rooms::Others,
     /// On the far side: the pages of programs that are here alone and whose
     /// bytes home has not.
-    pub unkept: super::kept::Unkept,
+    pub unkept: super::unkept::Unkept,
     /// And those that were tables until a moment ago: what they hold goes with
     /// the next lot, whether or not something writes them.
     pub untold: std::collections::HashSet<u64>,
@@ -122,6 +125,7 @@ impl Way {
             queue: Vec::new(),
             seals,
             sealed: Vec::new(),
+            moved_out: false,
             shows: false,
             lot: None,
             behind: false,
@@ -316,7 +320,7 @@ impl Talk {
             held: None,
             habit: super::ahead::Habit::default(),
             others: super::rooms::Others::default(),
-            unkept: super::kept::Unkept::default(),
+            unkept: super::unkept::Unkept::default(),
             untold: std::collections::HashSet::new(),
             told: super::kept::Told::default(),
             is_kept: false,
