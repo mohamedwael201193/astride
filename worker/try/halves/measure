@@ -740,7 +740,7 @@ def flight(given, say, every):
         over.set()
         looker.join()
         wall, tenths = re.search(r"began (\S+)", out), [float(line) for line in out.splitlines() if re.fullmatch(r"[\d.]+", line)]
-        done = next((line for line in out.splitlines() if "programs:" in line), f"the programs ended with the machine, {len(tenths) / 10} s after they began")
+        done = next((line for line in out.splitlines() if "programs:" in line), f"the programs ended with the machine, and what they did in their first {len(tenths) / 10} s had come out")
         given.flight.write_text(json.dumps({
             "processors": most, "on_each_server": every[0].cpus, "servers": [one.name for one in every], "lent": lent,
             "work": {"began": float(wall[1]) if wall else None, "said": done, "each_tenth": tenths},
