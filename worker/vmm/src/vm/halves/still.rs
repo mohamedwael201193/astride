@@ -31,6 +31,32 @@ const SLEEPS_FOR: Duration = Duration::from_millis(2);
 pub(super) struct Still(AtomicU32);
 
 impl Still {
+    /// Says that a processor is `inside` the machine, or as good as, once none
+    /// is held out. Whoever holds them out counts first and looks who is
+    /// inside after, and here it is the other way round: so one of the two
+    /// sees the other.
+    fn enter(&self, inside: &AtomicBool) {
+        let mut since = None;
+        loop {
+            inside.store(true, Ordering::SeqCst);
+            let held = self.0.load(Ordering::SeqCst);
+            if held == 0 {
+                return;
+            }
+            inside.store(false, Ordering::SeqCst);
+            if since.get_or_insert_with(Instant::now).elapsed() < LOOKS_FOR {
+                std::hint::spin_loop();
+            } else {
+                self.wait(held);
+            }
+        }
+    }
+
+    fn hold(&self) -> Held<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Held(self)
+    }
+
     /// Waits while they are held out, which `now` says how many do.
     fn wait(&self, now: u32) {
         let time = libc::timespec {
@@ -76,20 +102,8 @@ impl Drop for Held<'_> {
 impl Half {
     /// On the thread of a processor, right before it goes into the machine.
     pub fn goes_in(&self, id: usize) {
-        let Ok(seat) = self.seat(id) else { return };
-        let mut since = None;
-        loop {
-            seat.inside.store(true, Ordering::SeqCst);
-            let held = self.still.0.load(Ordering::SeqCst);
-            if held == 0 {
-                return;
-            }
-            seat.inside.store(false, Ordering::SeqCst);
-            if since.get_or_insert_with(Instant::now).elapsed() < LOOKS_FOR {
-                std::hint::spin_loop();
-            } else {
-                self.still.wait(held);
-            }
+        if let Ok(seat) = self.seat(id) {
+            self.still.enter(&seat.inside);
         }
     }
 
@@ -107,8 +121,7 @@ impl Half {
     /// Calls the processors of this half out of the machine and keeps them
     /// out.
     pub(super) fn hold_still(&self) -> Held<'_> {
-        self.still.0.fetch_add(1, Ordering::SeqCst);
-        let held = Held(&self.still);
+        let held = self.still.hold();
         let called: Vec<&Seat> = self
             .seats
             .iter()
@@ -130,32 +143,52 @@ impl Half {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-
     use super::*;
 
     #[test]
     fn one_that_waits_goes_on_once_the_last_that_held_it_lets_go() {
-        let still = Arc::new(Still::default());
-        still.0.fetch_add(2, Ordering::SeqCst);
-        let (one, other) = (Held(&still), Held(&still));
-        let through = Arc::new(AtomicBool::new(false));
-        let waits = {
-            let (still, through) = (still.clone(), through.clone());
-            std::thread::spawn(move || {
-                loop {
-                    match still.0.load(Ordering::SeqCst) {
-                        0 => break,
-                        held => still.wait(held),
+        let (still, inside) = (Still::default(), AtomicBool::new(false));
+        let (one, other) = (still.hold(), still.hold());
+        std::thread::scope(|threads| {
+            let waits = threads.spawn(|| still.enter(&inside));
+            drop(one);
+            std::thread::sleep(Duration::from_millis(10));
+            assert!(!waits.is_finished(), "it is held still");
+            drop(other);
+            waits.join().expect("it goes on");
+        });
+        assert!(inside.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn none_is_inside_while_they_are_held_out() {
+        const HELD: usize = 20_000;
+        let (still, over) = (Still::default(), AtomicBool::new(false));
+        let inside: [AtomicBool; 3] = Default::default();
+        // Whether pages are on the move, and whether one inside saw it.
+        let (moves, seen) = (AtomicBool::new(false), AtomicBool::new(false));
+        std::thread::scope(|threads| {
+            for inside in &inside {
+                threads.spawn(|| {
+                    while !over.load(Ordering::Relaxed) {
+                        still.enter(inside);
+                        seen.fetch_or(moves.load(Ordering::SeqCst), Ordering::Relaxed);
+                        inside.store(false, Ordering::SeqCst);
                     }
+                });
+            }
+            for _ in 0..HELD {
+                let held = still.hold();
+                while inside.iter().any(|inside| inside.load(Ordering::SeqCst)) {
+                    std::hint::spin_loop();
                 }
-                through.store(true, Ordering::SeqCst);
-            })
-        };
-        drop(one);
-        std::thread::sleep(Duration::from_millis(10));
-        assert!(!through.load(Ordering::SeqCst), "it is held still");
-        drop(other);
-        waits.join().expect("it goes on");
+                moves.store(true, Ordering::SeqCst);
+                std::hint::spin_loop();
+                moves.store(false, Ordering::SeqCst);
+                drop(held);
+            }
+            over.store(true, Ordering::Relaxed);
+        });
+        assert!(!seen.into_inner(), "one went in meanwhile");
     }
 }

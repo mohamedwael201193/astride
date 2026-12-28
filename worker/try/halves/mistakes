@@ -54,7 +54,7 @@ MISTAKES = [
     ("twin-untold", "what one half changed in a page table is never said to the other",
      HALVES + "talk.rs", "if std::mem::take(&mut self.tells) {", "if std::mem::take(&mut self.tells) && self.queue.capacity() == usize::MAX {", TWO),
     ("twin-said-late", "it is said, but after what the other half may learn of it by",
-     HALVES + "talk.rs", "                        wire::put(&mut self.queue, Head { at: page, ..Head::new(Kind::Changed) }, &body);",
+     HALVES + "talk.rs", "                        wire::put(\n                            &mut self.queue,\n                            Head {\n                                at: page,\n                                ..Head::new(Kind::Changed)\n                            },\n                            &body,\n                        );",
      "                        self.late.push((page, body));", TWO),
     ("twin-forgets-marks", "a change from the other half takes away that a page was written here",
      HALVES + "twins.rs", "(true, true) => MARKS,", "(true, true) => 0,", UNITS),

@@ -992,7 +992,9 @@ mod tests {
         // 10 is known on both sides and no twin. The other half frees it, and
         // its page is data from now on.
         set(&b, 9, 0, 0);
+        assert!(ta.tables.contains_key(&10));
         pass(&mut tb, &mut ta);
+        assert!(!ta.tables.contains_key(&10));
         assert!((0..HOT * 2).all(|_| !ta.is_hot(10)));
         // Known from before and never told of: what the table above names now decides.
         ta.tables.insert(
