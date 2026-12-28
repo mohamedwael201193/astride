@@ -50,10 +50,14 @@ fn program(memory: &mut [u8]) {
         memory[at..at + bytes.len()].copy_from_slice(bytes);
     };
     // Lets every interrupt in and stops the timer, by the machine's own means,
-    // so that nothing that arrives meanwhile is overwritten; then waits.
+    // so that nothing that arrives meanwhile is overwritten; then waits. The
+    // local APIC is turned on, whether or not the processor's own is: that one
+    // says what the processor takes.
     #[rustfmt::skip]
     let main = [
         0x31, 0xd2,                               // xor edx, edx
+        0xb8, 0xff, 0x01, 0x00, 0x00,
+        0xb9, 0x0f, 0x08, 0x00, 0x00, 0x0f, 0x30, // spurious vector = 0xff, and on
         0x31, 0xc0,                               // xor eax, eax
         0xb9, 0x08, 0x08, 0x00, 0x00, 0x0f, 0x30, // TPR = 0
         0xb8, 0x00, 0x00, 0x01, 0x00,
@@ -181,6 +185,21 @@ pub fn stand_in(vcpu: &VcpuFd, id: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Has KVM run the stand-in that has just taken the place of processor `id`,
+/// however the processor left.
+///
+/// While a processor waits for a page KVM lets it sleep, until the page is
+/// there (an artificial halt, of its asynchronous page faults). One that left
+/// so has no page to wait for any more, and nothing would end the sleep: only
+/// an interrupt could, and the stand-in lets none in before its first
+/// instructions ran. All that was sent to the processor from then on would lie
+/// there. A kick ends every halt.
+pub fn wake(vm: &VmFd, id: usize) -> anyhow::Result<()> {
+    vm.signal_msi(super::processors::message(KICK, id))
+        .context("KVM takes no kick")?;
+    Ok(())
+}
+
 /// Whether what runs is a stand-in still. The machine may have started the
 /// processor anew, with an INIT that reached its local APIC here: it then has
 /// the state of a processor that was just turned on.
@@ -207,6 +226,165 @@ mod tests {
             let jump = i32::from_le_bytes([stub[3], stub[4], stub[5], stub[6]]);
             assert_eq!(handler as i32 + 7 + jump, COMMON as i32);
         }
+    }
+
+    /// Runs what the processor runs until it says something or a second went by.
+    fn says(vcpu: &mut VcpuFd) -> Option<(u16, u8)> {
+        crate::vm::vcpu::sit(vcpu);
+        let (thread, (done, waits)) = (crate::vm::vcpu::task(), std::sync::mpsc::channel::<()>());
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                if waits.recv_timeout(std::time::Duration::from_secs(1)).is_err() {
+                    crate::vm::vcpu::kick_task(thread);
+                }
+            });
+            let said = match vcpu.run() {
+                Ok(kvm_ioctls::VcpuExit::IoOut(port, data)) => Some((port, data[0])),
+                Ok(other) => panic!("{other:?}"),
+                Err(error) => {
+                    assert_eq!(error.errno(), libc::EINTR);
+                    None
+                }
+            };
+            vcpu.set_kvm_immediate_exit(0);
+            let _ = done.send(());
+            said
+        })
+    }
+
+    /// A machine of one processor, its local APIC on or off still, and the
+    /// stand-ins' slot.
+    fn machine(on: bool) -> (VmFd, VcpuFd, Slot) {
+        let kvm = kvm_ioctls::Kvm::new().expect("/dev/kvm");
+        let vm = kvm.create_vm().expect("a machine");
+        vm.create_irq_chip().expect("its interrupt controllers");
+        let slot = Slot::new(&vm).expect("the slot");
+        let vcpu = vm.create_vcpu(0).expect("a processor");
+        let cpuid = kvm.get_supported_cpuid(kvm_bindings::KVM_MAX_CPUID_ENTRIES).expect("a CPUID");
+        vcpu.set_cpuid2(&cpuid).expect("the CPUID");
+        let mut sregs = vcpu.get_sregs().expect("registers");
+        for bit in [1 << 11, 1 << 10] {
+            sregs.apic_base |= bit;
+            vcpu.set_sregs(&sregs).expect("the local APIC as an x2APIC");
+        }
+        let mut lapic = vcpu.get_lapic().expect("the local APIC");
+        (lapic.regs[0xf0], lapic.regs[0xf1]) = (-1, i8::from(on));
+        vcpu.set_lapic(&lapic).expect("the local APIC");
+        (vm, vcpu, slot)
+    }
+
+    /// Whether the processor's local APIC took the vector.
+    fn takes(vm: &VmFd, vector: u8) -> bool {
+        vm.signal_msi(super::super::processors::message(vector, 0)).expect("sent") == 1
+    }
+
+    /// The machine was parted before it had started this processor.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn a_stand_in_hears_whether_or_not_the_processors_own_local_apic_is_on() {
+        let (vm, mut vcpu, _slot) = machine(false);
+        assert!(!takes(&vm, 0x31), "it is off");
+        stand_in(&vcpu, 0).expect("it takes the place");
+        assert_eq!(says(&mut vcpu), None, "it sleeps");
+        assert!(takes(&vm, 0x31));
+        assert_eq!(says(&mut vcpu), Some((VECTOR, 0x31)));
+    }
+
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn a_processor_takes_interrupts_where_it_was_not_started_when_the_machine_was_parted() {
+        let host = arch::Host::new(&kvm_ioctls::Kvm::new().expect("/dev/kvm")).expect("the host");
+        let (_home, there, _slot) = machine(true);
+        let state = arch::leave_processor(&there, &host).expect("its state").expect("it may leave");
+        let (vm, here, _other) = machine(false);
+        assert!(!takes(&vm, 0x31), "it is off");
+        arch::arrive_processor(&here, &state).expect("it arrives");
+        assert!(takes(&vm, 0x31), "it came with its local APIC on");
+    }
+
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn a_stand_in_says_what_was_sent_before_it_came_and_what_is_sent_after() {
+        let (vm, mut vcpu, _slot) = machine(true);
+        let send = |vector| vm.signal_msi(super::super::processors::message(vector, 0)).expect("sent");
+        send(0x31);
+        stand_in(&vcpu, 0).expect("it takes the place");
+        assert_eq!(says(&mut vcpu), Some((VECTOR, 0x31)));
+        assert_eq!(says(&mut vcpu), None, "it sleeps");
+        send(0xec);
+        send(0x41);
+        assert_eq!(says(&mut vcpu), Some((VECTOR, 0xec)), "the more urgent one first");
+        assert_eq!(says(&mut vcpu), Some((VECTOR, 0x41)));
+        send(KICK);
+        assert_eq!(says(&mut vcpu).map(|(port, _)| port), Some(KICKED));
+        send(NMI);
+        assert_eq!(says(&mut vcpu), Some((VECTOR, NMI)));
+        assert_eq!(says(&mut vcpu), None, "each is said once");
+    }
+
+    /// The processor waits for a page of the machine's as it leaves, and KVM
+    /// had it sleep meanwhile. That is not its stand-in's sleep.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn a_stand_in_wakes_where_a_processor_left_that_waited_for_a_page() {
+        let (vm, mut vcpu, _slot) = machine(true);
+        let memory = MmapRegion::<()>::new(0x10000).expect("memory");
+        // sti; nop; mov al, [0x5000]; hlt. KVM has only one that takes interrupts sleep so.
+        let program = [0xfb, 0x90, 0xa0, 0x00, 0x50, 0x00, 0x00, 0xf4];
+        // SAFETY: the region is this test's own, and nothing else has it yet.
+        unsafe { std::ptr::copy_nonoverlapping(program.as_ptr(), memory.as_ptr().add(0x1000), program.len()) };
+        let page = memory.as_ptr().addr() as u64 + 0x5000;
+        let faults = missing(page);
+        let slot = kvm_userspace_memory_region {
+            slot: 0,
+            flags: 0,
+            guest_phys_addr: 0,
+            memory_size: 0x10000,
+            userspace_addr: memory.as_ptr().addr() as u64,
+        };
+        // SAFETY: the memory outlives the machine's last run.
+        unsafe { vm.set_user_memory_region(slot) }.expect("the machine's memory");
+        stand_in(&vcpu, 0).expect("the registers of a flat machine");
+        vcpu.set_regs(&kvm_regs { rip: 0x1000, rflags: 2, ..Default::default() }).expect("the program");
+        assert_eq!(says(&mut vcpu), None, "it waits for the page");
+        assert!(takes(&vm, 0x31), "sent as it leaves");
+        std::thread::scope(|scope| {
+            // KVM lets go of what the processor waited for once that is there.
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                brought(&faults, page);
+            });
+            stand_in(&vcpu, 0).expect("it takes the place");
+        });
+        wake(&vm, 0).expect("and is woken");
+        assert_eq!(says(&mut vcpu), Some((VECTOR, 0x31)), "what was sent is said");
+    }
+
+    /// Brings the page at `at`, all zeros.
+    fn brought(faults: &std::fs::File, at: u64) {
+        let mut zeros = [at, 0x1000, 0, 0];
+        // SAFETY: UFFDIO_ZEROPAGE reads and writes the whole of the array.
+        let done = unsafe { libc::ioctl(std::os::fd::AsRawFd::as_raw_fd(faults), 0xc020_aa04, zeros.as_mut_ptr()) };
+        assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    /// The page at `at` is not there until it is brought.
+    fn missing(at: u64) -> std::fs::File {
+        // SAFETY: a plain call that makes a descriptor, which the file owns from then on.
+        let faults = unsafe {
+            let fd = libc::syscall(libc::SYS_userfaultfd, libc::O_CLOEXEC);
+            assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+            <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd as i32)
+        };
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&faults);
+        // UFFDIO_API, then UFFDIO_REGISTER for the pages that are missing.
+        let (mut api, mut register) = ([0xaau64, 0, 0], [at, 0x1000, 1, 0]);
+        // SAFETY: each call reads and writes the whole of the array it is given.
+        unsafe {
+            assert_eq!(libc::ioctl(fd, 0xc018_aa3f, api.as_mut_ptr()), 0);
+            assert_eq!(libc::ioctl(fd, 0xc020_aa00, register.as_mut_ptr()), 0);
+        }
+        faults
     }
 
     #[test]
