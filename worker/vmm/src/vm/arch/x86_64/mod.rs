@@ -321,6 +321,10 @@ pub fn nodes(size: u64, cpus: u8, room: Room, each: &[crate::fitting::Node]) -> 
         .collect()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a machine boots with, as each architecture takes it"
+)]
 pub fn boot(
     memory: &GuestMemoryMmap,
     size: u64,

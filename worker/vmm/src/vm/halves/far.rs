@@ -32,9 +32,12 @@ const PAGE: u64 = wire::PAGE as u64;
 pub(super) const PAGES: &str = "pages";
 pub(super) const TIME: &str = "time";
 
-/// What a region of the host module with such a half in it is named by, before
-/// the vmm that made it.
+/// What the layer of a region of the host module with such a half in it is named
+/// by, before the vmm that made it.
 const NAMED: &str = "half-";
+
+/// How long the threads of a half are given to let go of its memory.
+const LET_GO_WITHIN: Duration = Duration::from_secs(2);
 
 /// The memory of this half, made in the host module and taken out again.
 pub(super) struct Held {
@@ -91,10 +94,18 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         self.memory = None;
-        match self.control.remove(&self.region) {
-            Ok(Ok(_)) => {}
-            other => {
-                tracing::warn!(?other, region = %self.region, "this half's memory stays in the host module")
+        // The half's threads let go of it as they end, one after another.
+        let since = Instant::now();
+        loop {
+            match self.control.remove(&self.region) {
+                Ok(Ok(_)) => return,
+                Ok(Err(_)) if since.elapsed() < LET_GO_WITHIN => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                other => {
+                    tracing::warn!(?other, region = %self.region, "this half's memory stays in the host module");
+                    return;
+                }
             }
         }
     }
@@ -115,15 +126,16 @@ fn clear_left(control: &Control) {
             return;
         }
     };
-    for region in listed.iter().map(|listed| &listed.region) {
-        let Some(vmm) = made_by(&region.to_string()) else {
+    for listed in &listed {
+        // The module names each region itself: what the vmm named is its layer.
+        let Some(vmm) = made_by(&listed.own.to_string()) else {
             continue;
         };
         if std::path::Path::new(&format!("/proc/{vmm}")).exists() {
             continue;
         }
-        let taken = control.remove(region);
-        tracing::info!(%region, ?taken, "the half of a machine that a vmm left as it was killed");
+        let taken = control.remove(&listed.region);
+        tracing::info!(region = %listed.region, ?taken, "the half of a machine that a vmm left as it was killed");
     }
 }
 
@@ -477,6 +489,7 @@ impl Made {
             ways: vec![Way::new(stream, seals)],
             twins,
             map,
+            mapped: Box::new(kept),
             time_offset: offset,
             rooms,
             is_larger: false,
@@ -533,7 +546,7 @@ impl Made {
         }
         tracing::info!(counts = ?half.counts, "the machine left");
         let why = half.fallen();
-        drop((kept, half, memory, held));
+        drop((half, memory, held));
         match why {
             Some(why) => anyhow::bail!("{why}"),
             None => Ok(()),
