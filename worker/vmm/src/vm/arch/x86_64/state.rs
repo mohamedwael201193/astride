@@ -339,12 +339,17 @@ pub fn restore_processor(
     Ok(())
 }
 
-const TSC_ADJUST: u32 = 0x3b;
 const X2APIC: std::ops::Range<u32> = 0x800..0x900;
 /// KVM's own MSRs through which it writes into the machine's memory for a
-/// processor: its clock (old and new), asynchronous page faults, stolen time
-/// and the end-of-interrupt shortcut.
-const WRITES_FOR_IT: [u32; 5] = [0x12, 0x4b56_4d01, 0x4b56_4d02, 0x4b56_4d03, 0x4b56_4d04];
+/// processor: asynchronous page faults, stolen time and the end-of-interrupt
+/// shortcut.
+const WRITES_FOR_IT: [u32; 3] = [0x4b56_4d02, 0x4b56_4d03, 0x4b56_4d04];
+/// Those of its clock, the machine's and each processor's, old and new. What
+/// KVM writes there is a function of the count of time, which both sides have
+/// in common: home's goes on writing it for every processor, wherever that is,
+/// and the other side's never does. Two that write it would each go by a clock
+/// of their own, and these drift apart.
+const CLOCKS: [u32; 4] = [0x11, 0x12, 0x4b56_4d00, 0x4b56_4d01];
 /// The registers of a local APIC that a stand-in changes, and those a
 /// machine may have changed where the processor was, by their offset. The first
 /// turns the local APIC on (its spurious vector): one that is off takes no
@@ -488,8 +493,9 @@ pub fn tell_late_pages(vcpu: &VcpuFd, late: LatePages) -> anyhow::Result<()> {
 /// What a processor that meets a breakpoint (INT3) runs next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Breakpoint {
-    /// The machine's kernel is told of it, as ever.
-    Told,
+    /// The machine's kernel is told of it, as ever: of the one there, by the
+    /// machine's address, 0 if it has none.
+    Told(u64),
     /// What is at its place now, which is no breakpoint any more.
     Gone,
 }
@@ -528,11 +534,25 @@ pub fn meets_breakpoint(
     byte: impl Fn(u64) -> Option<u8>,
 ) -> anyhow::Result<Breakpoint> {
     let there = vcpu.translate_gva(at)?;
-    if there.valid != 0 && byte(there.physical_address).is_some_and(|byte| byte != INT3) {
+    let at = (there.valid != 0).then_some(there.physical_address);
+    if at.and_then(byte).is_some_and(|byte| byte != INT3) {
         return Ok(Breakpoint::Gone);
     }
     debugs(vcpu, SEES | kvm_bindings::KVM_GUESTDBG_INJECT_BP)?;
-    Ok(Breakpoint::Told)
+    Ok(Breakpoint::Told(at.unwrap_or(0)))
+}
+
+/// The machine's kernel is not told of the breakpoint after all: the processor
+/// runs what is there now.
+pub fn forgets_breakpoint(vcpu: &VcpuFd) -> anyhow::Result<()> {
+    let mut events = vcpu.get_vcpu_events()?;
+    events.exception = Default::default();
+    Ok(vcpu.set_vcpu_events(&events)?)
+}
+
+/// Whether what stands in this byte of a machine's code is a breakpoint.
+pub fn is_breakpoint(byte: u8) -> bool {
+    byte == INT3
 }
 
 /// Readies a processor of the other half's machine: what it shows and its
@@ -590,12 +610,16 @@ pub fn hush_timer(vcpu: &VcpuFd) -> anyhow::Result<u8> {
 
 /// Lets a processor's timer interrupt it again, by KVM: always when it is set
 /// by a count of time. A machine that stops such a timer sets it to never as
-/// well, so nothing goes off that it did not ask for.
-pub fn let_timer(state: &mut saved::Processor) {
+/// well, so nothing goes off that it did not ask for. `goes_off`: when it is
+/// to, for what it is found set to.
+pub fn let_timer(state: &mut saved::Processor, goes_off: impl Fn(u64) -> u64) {
     if let Some(byte) = state.lapic.get_mut(0x322)
         && (*byte >> 1) & 3 == 2
     {
         *byte &= !1;
+    }
+    for msr in state.msrs.iter_mut().filter(|msr| msr.index == TSC_DEADLINE) {
+        msr.data = goes_off(msr.data);
     }
 }
 
@@ -662,7 +686,7 @@ pub fn arrive_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Resu
     let mut msrs: Vec<_> = saved
         .msrs
         .iter()
-        .filter(|msr| !matches!(msr.index, TSC | TSC_ADJUST) && !X2APIC.contains(&msr.index))
+        .filter(|msr| msr.index != TSC && !X2APIC.contains(&msr.index) && !CLOCKS.contains(&msr.index))
         .map(|msr| kvm_msr_entry {
             index: msr.index,
             data: msr.data,
