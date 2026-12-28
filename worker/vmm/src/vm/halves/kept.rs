@@ -350,7 +350,10 @@ impl Half {
     fn are_at(&self, keeper: &Keeper) -> anyhow::Result<Option<Vec<proto::HalvesLeft>>> {
         let since = Instant::now();
         if !self.are_out(since) {
-            return Ok(None);
+            return {
+                tracing::info!("TRY none by 1");
+                Ok(None)
+            };
         }
         let mut all = Vec::new();
         for (id, seat) in self.seats.iter().enumerate() {
@@ -358,7 +361,12 @@ impl Half {
             let own = loop {
                 match seat.own_state.try_lock() {
                     Ok(own) => break own,
-                    Err(_) if since.elapsed() > OUT_WITHIN => return Ok(None),
+                    Err(_) if since.elapsed() > OUT_WITHIN => {
+                        return {
+                            tracing::info!("TRY none by 2");
+                            Ok(None)
+                        };
+                    }
                     Err(_) => std::thread::sleep(Duration::from_micros(2)),
                 }
             };
@@ -369,7 +377,10 @@ impl Half {
                     let vcpu = keeper.vcpus.get(id).and_then(Option::as_ref);
                     let vcpu = vcpu.context("a processor that cannot be read")?;
                     let Some(mut state) = arch::watch_processor(vcpu, &self.host)? else {
-                        return Ok(None);
+                        return {
+                            tracing::info!("TRY none by 3");
+                            Ok(None)
+                        };
                     };
                     self.gives_timer_back(seat, &mut state);
                     lock(&seat.written_for).given(&mut state);
@@ -387,19 +398,18 @@ impl Half {
         Ok(Some(all))
     }
 
-    /// Calls the processors here out of the machine, where they are held.
+    /// Calls the processors here out of the machine, where they are held. Each
+    /// has to be seen outside once: from then on it only looks whether it may go
+    /// in again, and says for that moment that it is inside.
     fn are_out(&self, since: Instant) -> bool {
-        let inside = || {
-            let seats = self.seats.iter().flatten();
-            seats.filter(|seat| {
-                seat.inside.load(Ordering::SeqCst) && seat.here.load(Ordering::Acquire)
-            })
-        };
+        let is_inside =
+            |seat: &&Seat| seat.inside.load(Ordering::SeqCst) && seat.here.load(Ordering::Acquire);
+        let mut inside: Vec<&Seat> = self.seats.iter().flatten().filter(is_inside).collect();
         let mut called = None;
         let mut hurries = false;
-        while inside().next().is_some() && since.elapsed() < OUT_WITHIN {
+        while !inside.is_empty() && since.elapsed() < OUT_WITHIN {
             if called.is_none_or(|called: Instant| called.elapsed() > CALLS_EVERY) {
-                inside().for_each(Seat::nudge);
+                inside.iter().for_each(|seat| seat.nudge());
                 called = Some(Instant::now());
                 if hurries {
                     let _ = self.memory.hurry(true);
@@ -415,11 +425,12 @@ impl Half {
                 // worker's processors to come out on.
                 false => std::thread::sleep(Duration::from_micros(3)),
             }
+            inside.retain(is_inside);
         }
         if hurries {
             let _ = self.memory.hurry(false);
         }
-        inside().next().is_none()
+        inside.is_empty()
     }
 
     /// Puts into the lot what the pages hold that were written since the last
