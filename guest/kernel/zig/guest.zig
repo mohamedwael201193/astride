@@ -95,6 +95,18 @@ export fn virtax_guest_puts_off(now: u64, next: *u64, second: u64) callconv(.c) 
     return true;
 }
 
+// How often a tick found each processor in a program, and how often in the
+// kernel, while the machine is on two workers: in the second half of the page,
+// two words for each processor. The vmm reads them (its halves/usage.rs).
+const ticks_at = 2048;
+const ticks_most = 256;
+
+export fn virtax_guest_ticked(page: *volatile Page, cpu: u32, user: bool) callconv(.c) void {
+    if (cpu >= ticks_most) return;
+    const ticks: *volatile [ticks_most][2]u32 = @ptrFromInt(@intFromPtr(page) + ticks_at);
+    ticks[cpu][@intFromBool(!user)] +%= 1;
+}
+
 // The processors the machine is to run, one bit each (the device tree's cpu n
 // is bit n), as the vmm keeps them right after the page (its arm64 psci.rs,
 // PROCESSORS_AT): read on arm64 alone, where no ACPI tells the guest of them.
@@ -157,6 +169,18 @@ test "slots are known and forgotten beside resumes, which stay known" {
     try std.testing.expectEqual(@as(u32, 2), knows_slots);
     virtax_guest_forget_slots(&page);
     try std.testing.expectEqual(knows_resumes, page.knows);
+}
+
+test "ticks are counted past the page's fields and within the page" {
+    const std = @import("std");
+    var bytes: [4096]u8 align(8) = @splat(0);
+    virtax_guest_ticked(@ptrCast(&bytes), 0, true);
+    virtax_guest_ticked(@ptrCast(&bytes), 255, false);
+    virtax_guest_ticked(@ptrCast(&bytes), 255, false);
+    virtax_guest_ticked(@ptrCast(&bytes), 256, false);
+    try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2048..2052], .little));
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4092..4096], .little));
+    for (bytes[0..2048]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
 }
 
 test "a scan is put off once in some seconds, whatever the time is" {
