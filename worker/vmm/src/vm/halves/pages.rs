@@ -406,11 +406,12 @@ mod tests {
         /// The host module has said what is needed, and says no more of the page
         /// until something of it comes: whoever waits is not heard again.
         told: [bool; 2],
-        /// Which writing each half's bytes are of, and the last there was.
-        bytes: [u8; 2],
-        last: u8,
-        /// A word with no `Says` is far's: how many times it heard that its
-        /// copy was old, since it said so last.
+        /// Whether the page was written since each half's bytes were what it
+        /// is. That is all there is to know of them, however often it was.
+        old: [bool; 2],
+        /// With each word that carries the page, 1 if its bytes are old by now.
+        /// One with no `Says` is far's: how many times it heard that its copy
+        /// was old, since it said so last.
         wires: [VecDeque<(Option<Says>, u8)>; 2],
         /// How often home said that far's copy is old and does not know yet
         /// that far heard it, and how many far heard and has not said.
@@ -418,11 +419,20 @@ mod tests {
         heard: u8,
     }
 
-    const WRITINGS: u8 = 4;
+    /// What a half sends by itself, asked by nobody, it sends while less than
+    /// this is on its way, either way: it could be sent again and again. All
+    /// that is an answer is always sent.
     const SENDS: usize = 3;
 
     /// Far says how often it heard so at the latest after this many.
     const OLDS: u8 = 2;
+
+    fn carries(says: Option<Says>) -> bool {
+        matches!(
+            says,
+            Some(Says::Give { bytes: true, .. } | Says::Back { bytes: true } | Says::Along(_))
+        )
+    }
 
     impl World {
         fn new() -> Self {
@@ -430,8 +440,7 @@ mod tests {
                 pages: [Page::home(), Page::far()],
                 needs: [None; 2],
                 told: [false; 2],
-                bytes: [0; 2],
-                last: 0,
+                old: [false; 2],
                 wires: [VecDeque::new(), VecDeque::new()],
                 olds: 0,
                 heard: 0,
@@ -440,7 +449,8 @@ mod tests {
 
         fn say(&mut self, side: usize, says: Says) {
             self.olds += u8::from(says == Says::Old);
-            self.wires[side].push_back((Some(says), self.bytes[side]));
+            let old = carries(Some(says)) && self.old[side];
+            self.wires[side].push_back((Some(says), u8::from(old)));
         }
 
         /// A fault of this side finds the page not here as it needs it.
@@ -469,7 +479,7 @@ mod tests {
             );
             for side in 0..2 {
                 if has[side] != Has::Nothing && !(side == 1 && unheard) {
-                    assert_eq!(self.bytes[side], self.last, "an old page is read: {self:?}");
+                    assert!(!self.old[side], "an old page is read: {self:?}");
                 }
             }
             let coming = self.wires.iter().flatten().any(|(says, _)| {
@@ -511,8 +521,11 @@ mod tests {
                     let mut world = self.clone();
                     world.needs[side] = None;
                     if need == Need::Write {
-                        world.last = (world.last + 1) % WRITINGS;
-                        world.bytes[side] = world.last;
+                        // Every other copy is old from now on, for ever.
+                        world.old = [side != 0, side != 1];
+                        for (says, old) in world.wires.iter_mut().flatten() {
+                            *old |= u8::from(carries(*says));
+                        }
                     }
                     all.push((format!("{side} uses it"), world));
                 }
@@ -552,13 +565,8 @@ mod tests {
                     let does = world.pages[side]
                         .hears(says, side == 0, crossed)
                         .expect("by the rules");
-                    if matches!(
-                        says,
-                        Says::Give { bytes: true, .. }
-                            | Says::Back { bytes: true }
-                            | Says::Along(_)
-                    ) {
-                        world.bytes[side] = bytes;
+                    if carries(Some(says)) {
+                        world.old[side] = bytes == 1;
                     }
                     world.told[side] &= !does.came;
                     if world.heard >= OLDS {
@@ -571,20 +579,21 @@ mod tests {
                 }
             }
             let mut world = self.clone();
-            if let Some(says) = world.pages[1].put_back() {
+            let sends = self.wires.iter().all(|wire| wire.len() < SENDS);
+            if sends
+                && let Some(says) = world.pages[1].put_back()
+            {
                 if world.heard > 0 {
                     world.wires[1].push_back((None, std::mem::take(&mut world.heard)));
                 }
                 world.say(1, says);
                 all.push(("far puts it back".into(), world));
             }
-            if self.heard > 0 {
+            if sends && self.heard > 0 {
                 let mut world = self.clone();
                 world.wires[1].push_back((None, std::mem::take(&mut world.heard)));
                 all.push(("far says what it heard".into(), world));
             }
-            // Home sends no more by itself while this much is on its way.
-            let sends = self.wires[0].len() < SENDS;
             for need in [Need::Read, Need::Write].into_iter().filter(|_| sends) {
                 let mut world = self.clone();
                 if let Some(says) = world.pages[0].goes_along(need) {
