@@ -336,7 +336,7 @@ pub fn boot(
             initramfs,
         } => {
             let ticks = if far.is_some() { TICKS_ON } else { "" };
-            let command_line = format!("{command_line}{ticks}");
+            let command_line = format!("{ticks}{command_line}");
             let entry = boot::load(
                 memory,
                 size,
@@ -363,7 +363,7 @@ pub fn boot(
 /// all that sleep, thirty times a second and for seconds after each work, and
 /// that crosses between the workers each time. Those that are away are woken
 /// for no such tick ([`crate::vm::halves`]).
-const TICKS_ON: &str = " nohz=off";
+const TICKS_ON: &str = "nohz=off ";
 
 /// How many processors this worker has.
 fn processors_here() -> usize {
