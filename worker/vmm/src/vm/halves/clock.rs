@@ -109,10 +109,16 @@ enum Due {
 }
 
 /// `sleeps`: the processor does, or did since the last look.
-fn due(at: u64, now: u64, sleeps: bool, round: bool, per_ms: u64) -> Due {
+///
+/// In a round one that computes ticks before its time too. Linux puts its next
+/// tick off by as long as the last took (hrtimer_interrupt, by up to 100 ms),
+/// and one here may take long; meanwhile whoever waits for the processor would
+/// go on waiting. A tick too early finds the kernel's timers that are due.
+fn due(at: u64, now: u64, asleep: bool, sleeps: bool, round: bool, per_ms: u64) -> Due {
     match at.checked_sub(now) {
         _ if at == 0 => Due::WithTheRest,
         None | Some(0) if sleeps || round => Due::Now,
+        Some(_) if round && !asleep => Due::Now,
         Some(ahead) if sleeps => Due::In(Duration::from_micros(ahead.saturating_mul(1000) / per_ms.max(1))),
         _ => Due::WithTheRest,
     }
@@ -148,7 +154,8 @@ impl Timer {
         let vector = arch::hush_timer(vcpu)?;
         let now = arch::time_here().wrapping_add(clock.offset.load(Ordering::Acquire));
         let at = goes_off(arch::deadline(vcpu)?, clock.never.load(Ordering::Acquire), now, self.drops);
-        let due = due(at, now, sleeps, round == TICK, self.per_ms);
+        let due = due(at, now, asleep, sleeps, round == TICK, self.per_ms);
+        if id == 3 { eprintln!("L3 {:.3} {due:?} round {round} raw {} at {at} now {now} ahead {} us asleep {asleep} mp", now as f64 / self.per_ms as f64, arch::deadline(vcpu)?, at.wrapping_sub(now).cast_signed() * 1000 / self.per_ms as i64); } // DEBUG
         *lock(&clock.next) = match due {
             Due::Now => {
                 if round == TICK {
@@ -420,12 +427,14 @@ mod tests {
     #[test]
     fn one_that_sleeps_is_woken_in_time_and_one_that_computes_ticks_with_the_rest() {
         let (now, ms) = (5_000_000_000, 1_000_000);
-        let due = |at, sleeps, round| due(at, now, sleeps, round, ms);
+        let due = |at, sleeps, round| due(at, now, sleeps, sleeps, round, ms);
         assert_eq!(due(now - 1, true, false), Due::Now);
         assert_eq!(due(now - 1, false, true), Due::Now);
         assert_eq!(due(now - 1, false, false), Due::WithTheRest);
         assert_eq!(due(now + 2 * ms, true, false), Due::In(Duration::from_millis(2)));
-        assert_eq!(due(now + 2 * ms, false, true), Due::WithTheRest);
+        assert_eq!(due(now + 2 * ms, true, true), Due::In(Duration::from_millis(2)));
+        assert_eq!(due(now + 2 * ms, false, true), Due::Now, "the kernel put it off");
+        assert_eq!(due(now + 2 * ms, false, false), Due::WithTheRest);
         assert_eq!(due(0, true, true), Due::WithTheRest, "the timer is stopped");
     }
 

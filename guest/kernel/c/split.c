@@ -145,10 +145,12 @@ static void keep_time(unsigned int cpu)
 /*
  * How long a thread has a lent processor while others wait for it. What ends
  * its turn is a tick, so one is said to be due for as long as somebody waits:
- * as a thread wakes there, as another is switched to, and with each tick. One
- * that computes alone is left alone.
+ * soon, when one that slept may be among them, and later among those that all
+ * compute, as each tick there costs several of the kernel's pages. One that
+ * computes alone is left alone.
  */
-#define VIRTAX_TURN (3 * (s64)NSEC_PER_MSEC)
+#define VIRTAX_SHORT_TURN (3 * (s64)NSEC_PER_MSEC)
+#define VIRTAX_TURN (15 * (s64)NSEC_PER_MSEC)
 
 /* The count of time `ns` from now: a minute from now for any later. */
 static u64 count_in(s64 ns)
@@ -260,7 +262,7 @@ static void on_wakeup(void *data, struct task_struct *woken)
 	unsigned int cpu = task_cpu(woken);
 
 	if (cpumask_test_cpu(cpu, &lent))
-		is_due(cpu, count_in(VIRTAX_TURN));
+		is_due(cpu, count_in(VIRTAX_SHORT_TURN));
 }
 
 static void on_switch(void *data, bool preempt, struct task_struct *before,
@@ -271,7 +273,7 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 	if (!cpumask_test_cpu(cpu, &lent))
 		virtax_guest_switched(page, cpu);
 	else if (!is_idle_task(after) && !single_task_running())
-		is_due(cpu, count_in(VIRTAX_TURN));
+		is_due(cpu, count_in(preempt ? VIRTAX_TURN : VIRTAX_SHORT_TURN));
 }
 
 /* The kernel has these and gives modules no name for them. */

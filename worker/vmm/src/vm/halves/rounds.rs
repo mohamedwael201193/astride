@@ -105,10 +105,10 @@ impl Pace {
         }
     }
 
-    /// It has a timer that is due then.
-    fn timer(&mut self, at: Instant, now: Instant) {
+    /// The machine says that a tick is due then, for a timer or for one that
+    /// waits for its turn. If that wakes another, it says so again.
+    fn said(&mut self, at: Instant) {
         self.next = self.next.min(at);
-        self.wakes |= at <= now;
     }
 
     /// Something was woken on it.
@@ -161,7 +161,7 @@ impl Half {
                 // waited for again.
                 if let Some(at) = timers.get(id).copied().filter(|at| *at != 0 && *at != told[id]) {
                     let ahead = at.saturating_sub(count) / per_us.max(1);
-                    pace.timer(now + Duration::from_micros(ahead), now);
+                    pace.said(now + Duration::from_micros(ahead));
                     if ahead == 0 {
                         told[id] = at;
                     }
@@ -185,6 +185,13 @@ impl Half {
                 }
                 false => {}
             }
+            { // DEBUG
+                static LAST: Mutex<Vec<(Instant, u64, u64, String)>> = Mutex::new(Vec::new()); let mut last = lock(&LAST);
+                if last.is_empty() { last.extend((0..64).map(|_| (Instant::now(), 0, 0, String::new()))); }
+                for (id, pace) in paces.iter().enumerate() { if id < 64 && let Some(pace) = pace {
+                    let at = timers.get(id).copied().unwrap_or(1);
+                    if last[id].1 != at || (last[id].0.elapsed() > Duration::from_millis(40)) { let e = last[id].0.elapsed(); let n = pace.next.saturating_duration_since(now); if e > Duration::from_millis(20) { eprintln!("D{id} {:?} said {} told {} ahead {} us, next tick in {n:?} every {:?} asleep {} round {}", e, at, told[id], at.saturating_sub(count) / per_us, pace.every, self.seats[id].as_ref().unwrap().clock.is_asleep(), self.seats[id].as_ref().unwrap().clock.round.load(Ordering::Acquire)); } last[id] = (Instant::now(), at, 0, String::new()); }
+                } } }
             if due {
                 let ticks: Vec<(&Seat, &mut Pace)> = self
                     .seats
@@ -411,10 +418,9 @@ mod tests {
         assert_eq!(pace.next, after(315), "what was woken has its turn");
         pace.ticked(after(315), false);
         assert_eq!(pace.next, after(315 + 2560));
-        pace.timer(after(400), after(350));
+        pace.said(after(400));
         assert_eq!(pace.next, after(400));
-        pace.timer(after(400), after(400));
         pace.ticked(after(400), false);
-        assert_eq!(pace.next, after(405));
+        assert_eq!(pace.next, after(4400), "the machine says when another is due");
     }
 }
