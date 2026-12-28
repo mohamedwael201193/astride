@@ -1,0 +1,318 @@
+//! Both halves in one process, over one connection, on the host module's real
+//! pages: what [`super::pages`] shows of the rules for a page or two, seen of
+//! the program that runs them. Threads are the processors here, as many on
+//! each side, and what they write is counted outside of the memory.
+
+use std::net::TcpListener;
+use std::sync::Barrier;
+use std::sync::atomic::fence;
+
+use super::far::Held;
+use super::twins::{ENTRIES, Map, Stretch};
+use super::*;
+use vm_memory::mmap::MmapRegion;
+
+/// The one table of the machine's kernel, which the last entry of every top of
+/// an address space names.
+const TABLE: usize = 1;
+/// A page with the lock of the table, and one that says what the table has.
+const LOCK: usize = 2;
+const SHADOW: usize = 3;
+/// The pages all of them write.
+const DATA: usize = 4;
+const ON_EACH_SIDE: usize = 3;
+const FOR: Duration = Duration::from_secs(4);
+
+struct Whose {
+    half: Arc<Half>,
+    held: Held,
+    region: MmapRegion,
+}
+
+impl Whose {
+    fn words(&self, page: usize) -> &[AtomicU64; ENTRIES] {
+        assert!((page + 1) * wire::PAGE <= self.region.size());
+        // SAFETY: the page is inside the mapping, which lives as long as this, and its words are only ever read and written atomically.
+        unsafe { &*self.region.as_ptr().add(page * wire::PAGE).cast() }
+    }
+}
+
+/// A memory of `pages` pages in two halves, all of it at home at first.
+fn halves(pages: usize) -> [Whose; 2] {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let home = TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
+    let far = listener.accept().expect("a connection").0;
+    [(Side::Home, home), (Side::Far, far)].map(|(side, stream)| {
+        watch(&stream).expect("watched");
+        let size = pages * wire::PAGE;
+        let held = Held::make(size as u64).expect("a memory in the host module");
+        let memory = held.memory.clone().expect("a memory");
+        if side == Side::Far {
+            memory.part(false).expect("parted");
+        }
+        let file = Arc::new(memory.file().try_clone().expect("its file"));
+        let region = MmapRegion::from_file(vm_memory::FileOffset::from_arc(file, 0), size).expect("mapped");
+        let map = Map(vec![Stretch {
+            at: 0,
+            size: size as u64,
+            offset: 0,
+            here: region.as_ptr().expose_provenance(),
+        }]);
+        let vm = kvm_ioctls::Kvm::new().and_then(|kvm| kvm.create_vm()).expect("a VM");
+        let mut kernel = [0; ENTRIES / 2];
+        kernel[ENTRIES / 2 - 1] = (TABLE as u64) << 12 | 7;
+        let table = twins::Table {
+            level: 3,
+            above: None,
+            program: false,
+        };
+        let begun = Begun {
+            side,
+            vm: Arc::new(vm),
+            memory: memory.clone(),
+            present: &[],
+            stream: stream.try_clone().expect("its other end"),
+            twins: twins::Twins::new(map, Some(twins::Tops { levels: 4, kernel }), [(TABLE as u64, table)]),
+            time_offset: 0,
+        };
+        let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
+        let half = Arc::new(Half::new(begun, fallen).expect("a half"));
+        let made = Whose { half, held, region };
+        if side == Side::Home {
+            memory.part(true).expect("parted");
+        }
+        made.half.start(stream).expect("begun");
+        made
+    })
+}
+
+/// Has all of the memory be at home again, and both halves end.
+fn ends(sides: &[Whose; 2]) {
+    let [home, far] = sides;
+    home.half.gather().expect("whole again");
+    let since = Instant::now();
+    while !far.half.is_over() || sides.iter().any(|side| Arc::strong_count(&side.half) > 1) {
+        assert!(since.elapsed() < PATIENCE, "the halves do not end");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(sides.iter().all(|side| side.half.fallen().is_none()));
+    for side in sides {
+        assert_eq!(side.half.line.lock().twins.crossed, 0, "both changed one entry");
+    }
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % sides
+    }
+}
+
+/// Of a machine's processors, wherever each is, every addition to a word all
+/// have in common counts, none reads an older value than it did before, and a
+/// table changed under a lock is found as whoever had the lock before left it.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn what_threads_of_both_halves_do_to_one_memory_is_all_there() {
+    const PAGES: usize = 40;
+    const WORDS: usize = 4;
+    let sides = halves(DATA + PAGES);
+    let added: Vec<[AtomicU64; WORDS]> = std::iter::repeat_with(Default::default).take(PAGES).collect();
+    let (changes, until) = (AtomicU64::new(0), Instant::now() + FOR);
+    std::thread::scope(|threads| {
+        for (id, side) in (0..ON_EACH_SIDE).flat_map(|_| &sides).enumerate() {
+            let (added, changes) = (&added, &changes);
+            threads.spawn(move || {
+                let mut dice = Dice(id as u64 + 1);
+                let mut seen = [[0; WORDS]; PAGES];
+                while Instant::now() < until {
+                    let (page, word) = (dice.roll(PAGES), dice.roll(WORDS));
+                    let at = &side.words(DATA + page)[word * 100];
+                    let found = match dice.roll(10) {
+                        0 => {
+                            changes_the_table(side, &mut dice);
+                            changes.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        1..4 => at.load(Ordering::SeqCst),
+                        _ => {
+                            added[page][word].fetch_add(1, Ordering::Relaxed);
+                            at.fetch_add(1, Ordering::SeqCst) + 1
+                        }
+                    };
+                    assert!(found >= seen[page][word], "{found} after {}", seen[page][word]);
+                    seen[page][word] = found;
+                }
+            });
+        }
+    });
+    let twins = sides[0].half.counts.twins.load(Ordering::Relaxed);
+    ends(&sides);
+    let home = &sides[0];
+    let mut all = 0;
+    for (page, added) in added.iter().enumerate() {
+        for (word, added) in added.iter().enumerate() {
+            let added = added.load(Ordering::Relaxed);
+            assert_eq!(home.words(DATA + page)[word * 100].load(Ordering::SeqCst), added, "of page {page}");
+            all += added;
+        }
+    }
+    for at in 0..TURNS {
+        assert_eq!(home.words(TABLE)[at].load(Ordering::SeqCst), home.words(SHADOW)[at].load(Ordering::SeqCst));
+    }
+    let count = |of: &AtomicU64| of.load(Ordering::Relaxed);
+    println!(
+        "{all} additions, {} changes of a table, twin {twins} times; home asked for {} pages and gave {}",
+        count(&changes),
+        count(&home.half.counts.asked),
+        count(&home.half.counts.lent)
+    );
+    assert!(twins > 0, "the table was no twin: nothing is shown of it");
+}
+
+/// How many entries of the table change.
+const TURNS: usize = 8;
+
+/// One entry of the table is changed as the machine's kernel does it: with a
+/// lock that is on another page.
+fn changes_the_table(side: &Whose, dice: &mut Dice) {
+    let lock = &side.words(LOCK)[0];
+    while lock.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        std::thread::yield_now();
+    }
+    let at = dice.roll(TURNS);
+    let (entry, shadow) = (&side.words(TABLE)[at], &side.words(SHADOW)[at]);
+    let was = shadow.load(Ordering::SeqCst);
+    assert_eq!(entry.load(Ordering::SeqCst), was, "a table is not as it was left");
+    let next = (dice.roll(1 << 20) as u64) << 12 | MAPS;
+    entry.store(next, Ordering::SeqCst);
+    shadow.store(next, Ordering::SeqCst);
+    lock.store(0, Ordering::SeqCst);
+}
+
+/// An entry that maps memory itself, and no table below.
+const MAPS: u64 = 1 << 7 | 3;
+
+/// What four processors may do to words on different pages, and what none of
+/// x86's processors may ever find after it. Each word goes up by one a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// One writes a, then b. Who finds b new finds a new.
+    Message,
+    /// The same, with a in a page table that both halves write.
+    MessageOfATable,
+    /// Two write one each, and then read the other's: one of them finds it new.
+    Stores,
+    /// Two read one each, and then write the other's: not both find it new.
+    Loads,
+    /// Two write one each, two read both, the one this way and the other that:
+    /// they do not see the writes in two orders.
+    Independent,
+}
+
+const SHAPES: [Shape; 5] =
+    [Shape::Message, Shape::MessageOfATable, Shape::Stores, Shape::Loads, Shape::Independent];
+
+/// Four threads, two on each side, take the parts of a shape in turn, all at
+/// once each time.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
+    const PAGES: usize = 6;
+    let sides = halves(DATA + PAGES);
+    let begins = Barrier::new(4);
+    let found: [[AtomicU64; 2]; 4] = Default::default();
+    let turns: [AtomicU64; SHAPES.len()] = Default::default();
+    let over = AtomicBool::new(false);
+    let until = Instant::now() + 2 * FOR;
+    std::thread::scope(|threads| {
+        for id in 0..4 {
+            let (begins, found, turns, over) = (&begins, &found, &turns, &over);
+            let side = &sides[id % 2];
+            threads.spawn(move || {
+                let (mut dice, mut same) = (Dice(id as u64 + 77), Dice(5));
+                for turn in 1.. {
+                    // All of them roll the same here.
+                    let shape = SHAPES[same.roll(SHAPES.len())];
+                    let (one, shifted) = (same.roll(PAGES), same.roll(4));
+                    let other = (one + 1 + same.roll(PAGES - 1)) % PAGES;
+                    let part = (id + shifted) % 4;
+                    // Each side has entries of its own: two that change the
+                    // same take turns by a lock, as in a machine's kernel.
+                    let writers = (4 - shifted) % 2;
+                    let a = match shape {
+                        Shape::MessageOfATable => &side.words(TABLE)[one * 2 + writers],
+                        _ => &side.words(DATA + one)[7],
+                    };
+                    let b = &side.words(DATA + other)[7];
+                    let new = |word: &AtomicU64| u64::from(word.load(Ordering::SeqCst) >> 12 == turn);
+                    let write = |word: &AtomicU64| word.store(turn << 12, Ordering::Release);
+                    begins.wait();
+                    for _ in 0..dice.roll(4000) {
+                        std::hint::spin_loop();
+                    }
+                    let saw = match (shape, part) {
+                        (Shape::Message | Shape::MessageOfATable, 0) => {
+                            write(a);
+                            write(b);
+                            [0, 0]
+                        }
+                        (Shape::Message | Shape::MessageOfATable, _) => [new(b), new(a)],
+                        (Shape::Stores, 0 | 1) => {
+                            let (mine, others) = if part == 0 { (a, b) } else { (b, a) };
+                            write(mine);
+                            fence(Ordering::SeqCst);
+                            [new(others), 0]
+                        }
+                        (Shape::Loads, 0 | 1) => {
+                            let (mine, others) = if part == 0 { (a, b) } else { (b, a) };
+                            let saw = new(others);
+                            write(mine);
+                            [saw, 0]
+                        }
+                        (Shape::Independent, 0) => {
+                            write(a);
+                            [0, 0]
+                        }
+                        (Shape::Independent, 1) => {
+                            write(b);
+                            [0, 0]
+                        }
+                        (Shape::Independent, 2) => [new(a), new(b)],
+                        (Shape::Independent, _) => [new(b), new(a)],
+                        (Shape::Stores | Shape::Loads, _) => [0, 0],
+                    };
+                    for (found, saw) in found[part].iter().zip(saw) {
+                        found.store(saw, Ordering::SeqCst);
+                    }
+                    if begins.wait().is_leader() {
+                        let saw = |part: usize, at: usize| found[part][at].load(Ordering::SeqCst) == 1;
+                        let forbidden = match shape {
+                            Shape::Message | Shape::MessageOfATable => (1..4).any(|part| saw(part, 0) && !saw(part, 1)),
+                            Shape::Stores => !saw(0, 0) && !saw(1, 0),
+                            Shape::Loads => saw(0, 0) && saw(1, 0),
+                            Shape::Independent => saw(2, 0) && !saw(2, 1) && saw(3, 0) && !saw(3, 1),
+                        };
+                        if forbidden {
+                            over.store(true, Ordering::SeqCst);
+                            panic!("turn {turn}: {shape:?} in an order x86 does not allow: {found:?}");
+                        }
+                        turns[SHAPES.iter().position(|known| *known == shape).expect("a shape")]
+                            .fetch_add(1, Ordering::Relaxed);
+                        over.store(Instant::now() > until, Ordering::SeqCst);
+                    }
+                    begins.wait();
+                    if over.load(Ordering::SeqCst) {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let twins = sides[0].half.counts.twins.load(Ordering::Relaxed);
+    println!("{SHAPES:?}: {turns:?} turns, the table a twin {twins} times");
+    assert!(twins > 0, "the table was no twin: nothing is shown of it");
+    ends(&sides);
+}
