@@ -2,10 +2,12 @@
  * rate PROGRAMS SECONDS: how much a machine gets done when as many programs
  * compute at once, each on 16 KiB of its own, by the clock on the wall.
  *
- * First one computes alone, for a fifth of a second: that is what one processor
- * does. Then all of them, and each counts what it did in every tenth of a
- * second. The first line says how many processors' worth all of them did, the
- * second when they began, and the rest is the same tenth by tenth.
+ * Each counts the passes it made over its own memory in every tenth of a second.
+ * The first line says how many all of them made in a second, in thousands, the
+ * second when they began, and the rest is the same tenth by tenth. What that is
+ * worth is for whoever runs it to say, by what another machine does: a program
+ * that computes alone for a moment first is no measure, for how fast it is
+ * depends on what else the server does then.
  *
  * They tell the time by the processor's own count. The kernel's clock is read
  * from a page that the kernel writes all along, which on a machine in two halves
@@ -53,9 +55,8 @@ int main(int count, char **words)
 	int tenths = seconds * 10;
 	uint32_t *own = aligned_alloc(4096, WORDS * sizeof(*own));
 	volatile uint32_t sink;
-	double began, per_second, alone, total = 0, wall;
+	double began, per_second, total = 0, wall;
 	uint64_t ticks;
-	long done = 0;
 	float(*did)[TENTHS];
 
 	if (programs < 1 || tenths < 1 || tenths > TENTHS || !own) {
@@ -74,12 +75,6 @@ int main(int count, char **words)
 	while (clock_of(CLOCK_MONOTONIC) - began < 0.05)
 		;
 	per_second = (__rdtsc() - ticks) / (clock_of(CLOCK_MONOTONIC) - began);
-
-	began = clock_of(CLOCK_MONOTONIC);
-	while (clock_of(CLOCK_MONOTONIC) - began < 0.2)
-		for (int at = 0; at < 20; at++, done++)
-			sink = work(own);
-	alone = done / (clock_of(CLOCK_MONOTONIC) - began);
 
 	wall = clock_of(CLOCK_REALTIME);
 	began = clock_of(CLOCK_MONOTONIC);
@@ -106,16 +101,15 @@ int main(int count, char **words)
 	for (int which = 0; which < programs; which++)
 		for (int at = 0; at < tenths; at++)
 			total += did[which][at];
-	printf("%d programs did what %.2f processors would in %.1f s: %.0f%%, and ended after %.2f s\n", programs,
-	       total / (alone * seconds), seconds, 100 * total / (alone * programs * seconds),
-	       clock_of(CLOCK_MONOTONIC) - began);
+	printf("%d programs: %.1f thousand passes a second for %.1f s, and ended after %.2f s\n", programs,
+	       total / seconds / 1000, seconds, clock_of(CLOCK_MONOTONIC) - began);
 	printf("began %.3f\n", wall);
 	for (int at = 0; at < tenths; at++) {
 		double all = 0;
 
 		for (int which = 0; which < programs; which++)
 			all += did[which][at];
-		printf("%.2f%s", all * 10 / alone, at % 10 == 9 || at == tenths - 1 ? "\n" : " ");
+		printf("%.1f%s", all / 100, at % 10 == 9 || at == tenths - 1 ? "\n" : " ");
 	}
 	(void)sink;
 	return 0;

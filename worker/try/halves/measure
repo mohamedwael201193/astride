@@ -6,7 +6,9 @@ from here, and results/ has what was printed.
     worker/try/halves/measure WHAT [OPTION ...]
 
     refused    a machine larger than any worker is asked for
-    speed      what one is worth: programs that compute, for some seconds each
+    speed      programs that compute, one for each processor, for some seconds:
+               on the largest machine one worker has, on one of twice as many
+               processors, and on the first again
     turns      how two programs share a processor that is on the other worker
     soak       new machines, one after another, each with some jobs
     moves      half of the processors sent over and fetched back all the time,
@@ -202,20 +204,27 @@ def refused(given):
 
 
 def speed(given):
-    programs = built("rate")
+    programs, made = built("rate"), {}
     for round_ in range(1, given.rounds + 1):
-        with Machine(given.processors) as machine:
-            machine.put(*programs)
-            time.sleep(3)
-            for seconds in given.seconds:
-                out, _ = machine.do("/rate", given.processors, seconds, seconds=seconds + 40)
-                said(f"machine {round_}: {out.splitlines()[0]}")
-                time.sleep(4)
-            if round_ == given.rounds:
-                vx("machine", "lend", machine.id, 0)
-                until(20, lambda: not machine.look().get("parted"), "it is not whole again")
-                out, _ = machine.do("/rate", given.processors, 10, seconds=50)
-                said(f"the same machine on one server alone: {out.splitlines()[0]}")
+        for processors in (CPUS, given.processors, CPUS):
+            with Machine(processors) as machine:
+                machine.put(*programs)
+                time.sleep(3)
+                for seconds in given.seconds:
+                    out, _ = machine.do("/rate", processors, seconds, seconds=seconds + 40)
+                    made.setdefault((processors, seconds), []).append(passes(out))
+                    said(f"round {round_}, {processors} processors: {out.splitlines()[0]}")
+                    time.sleep(4)
+    for seconds in given.seconds:
+        one, two = made[CPUS, seconds], made[given.processors, seconds]
+        middle = statistics.median(two) / statistics.median(one)
+        said(f"{seconds} s: one server {statistics.median(one):.1f} ({min(one):.1f} to {max(one):.1f}), two {statistics.median(two):.1f} "
+             f"({min(two):.1f} to {max(two):.1f}) thousand passes a second: {middle:.2f} times as much")
+
+
+def passes(out):
+    """Thousands in a second, as `rate` says first."""
+    return float(re.search(r"([\d.]+) thousand", out)[1])
 
 
 def turns(given):
@@ -242,9 +251,9 @@ def soak(given):
                 out, code = machine.do("/rate", given.processors, 6, seconds=60)
                 jobs += 1
                 stood += code != 0
-                shares.append(re.search(r"(\d+)%", out)[1] if code == 0 else "STANDS")
+                shares.append(f"{passes(out):.0f}" if code == 0 else "STANDS")
                 time.sleep(2.5)
-        said(f"{time.strftime('%H:%M:%S', time.gmtime())} machine {round_}: {' '.join(shares)}")
+        said(f"{time.strftime('%H:%M:%S', time.gmtime())} machine {round_}: {' '.join(shares)} thousand passes a second")
     said(f"{round_} machines, {jobs} jobs, {stood} stood still")
 
 
