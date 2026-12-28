@@ -720,7 +720,7 @@ def rules(given, say):
         tests += int(ended[-1][1])
         say()
     ran = subprocess.run([sys.executable, str(HERE / "mistakes"), "old-ignored"], cwd=root, capture_output=True, text=True)
-    control = ran.stdout.startswith("found")
+    control = bool(re.search(r"^found ", ran.stdout, re.M))
     say(f"control: {ran.stdout.strip() or ran.stderr.strip()[-300:]}")
     say.ends(tests=tests, states=states, failed="none" if good else "SOME", control="found" if control else "NOT FOUND")
     return good and control
@@ -729,14 +729,15 @@ def rules(given, say):
 def mistakes(given, say):
     say("One mistake at a time is planted in the code, and the tests that go with it are run: each has to be found by one of them. The control is the")
     say("code as it is, with which the same tests have to pass.\n")
-    process = subprocess.Popen([sys.executable, "-u", str(HERE / "mistakes"), "none", *(given.only or [])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    process = subprocess.Popen([sys.executable, "-u", str(HERE / "mistakes"), *(given.only or [])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = []
     for line in process.stdout:
         say(line.rstrip())
         lines.append(line)
     process.wait()
     found, missed = (sum(line.startswith(word) for line in lines) for word in ("found ", "NOT FOUND"))
-    control = any(line.startswith("control ") and "every test passes" in line for line in lines)
+    before = [line for line in lines if line.startswith("control ")]
+    control = bool(before) and all("every test passes" in line for line in before)
     if found + missed == 0:
         raise Stops("no mistake was planted")
     say.ends(planted=found + missed, found=found, not_found=missed, control="passes" if control else "DOES NOT PASS")
