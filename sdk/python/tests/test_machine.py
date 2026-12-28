@@ -125,13 +125,13 @@ def test_move_moving_resize(control: str) -> None:
         else:
             raise AssertionError("not refused")
         assert client.machine.resize(machine, cpus=2).shape.cpus == 2
+        lent = client.machine.lend(machine, 1, from_="worker-1").lent
+        assert lent == virtax.Lent(by=virtax.NodeName("worker-1"), cpus=1, asked=True)
+        assert client.machine.lend(machine, 0).lent is None
         assert client.machine.add_cpu(machine).shape.cpus == 3
         assert client.machine.remove_cpu(machine, 2).shape.cpus == 1
         assert client.machine.add_memory(machine, virtax.GiB).shape.memory == 2 * virtax.GiB
         assert client.machine.remove_memory(machine, virtax.GiB).shape.memory == virtax.GiB
-        lent = client.machine.lend(machine, 1, from_="worker-1").lent
-        assert lent == virtax.Lent(by=virtax.NodeName("worker-1"), cpus=1, asked=True) if lent else False
-        assert client.machine.lend(machine, 0).lent is None
         with pytest.raises(ValueError, match="cpus"):
             client.machine.remove_cpu(machine, 5)
         try:
