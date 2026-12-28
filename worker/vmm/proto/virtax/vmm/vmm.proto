@@ -128,6 +128,15 @@ message HalvesAnswer {
   bool starting = 9;
   // How many other workers it is on.
   uint32 lenders = 10;
+  // What would come of it if one of them were lost now, for each.
+  repeated HalvesIfLost if_lost = 11;
+}
+
+message HalvesIfLost {
+  // The machine would go on, and lose this many programs: those that run there.
+  uint32 programs = 1;
+  // Why it would end instead: empty when it would not.
+  string ends = 2;
 }
 
 // What a home says to the worker that is to have the other half.

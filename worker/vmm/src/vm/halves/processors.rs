@@ -45,6 +45,7 @@ impl Half {
     /// stand-in on the other side took.
     pub(super) fn interrupt(&self, cpu: usize, vector: u8) -> anyhow::Result<()> {
         let seat = self.seat(cpu)?;
+        tracing::trace!(cpu, vector, "an interrupt for a processor");
         self.hears_vector(seat, vector);
         let mut turn = lock(&seat.turn);
         if turn.arriving {

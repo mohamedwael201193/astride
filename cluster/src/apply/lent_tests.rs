@@ -1185,3 +1185,21 @@ fn a_machine_that_is_nowhere_whole_says_so_while_its_own_worker_drains() {
     let w1 = worker_at(&state, "w1").unwrap();
     assert_eq!(w1.membership(), proto::Membership::Drained);
 }
+
+#[test]
+fn a_worker_that_takes_no_machines_just_now_is_as_large_as_it_is() {
+    let mut state = cluster(&[8, 8, 8]);
+    let grown = proto::Capacity {
+        node: String::from("w3"),
+        cpus: 32,
+        memory_total: 256 * GIB,
+        memory_in_use: Some(0),
+        ..Default::default()
+    };
+    done::<proto::Member>(apply_to(&mut state, change(Change::Capacity(grown))));
+    found(&mut state, "w3", proto::Found::Dead);
+    refused(create_large(&mut state, "wide", 16, 96 * GIB, ""));
+    found(&mut state, "w3", proto::Found::Alive);
+    done::<proto::Placed>(large_on_its_disk(&mut state, "wide", 16, 96 * GIB, ""));
+    assert_eq!(laid(&state, "wide"), "w3 16/96/96");
+}

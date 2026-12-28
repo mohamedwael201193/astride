@@ -156,6 +156,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
 
     pub(super) async fn alter(&mut self, state: &State, id: &MachineId, wanted: &Machine) {
         use tracing::Instrument;
+        // The sizes of its volumes are given to the storage server alone, for
+        // which a machine that is here only in part need not be whole.
+        if wanted.kept.is_some() {
+            self.grow(state, id);
+        }
         let alters = self.needs_alter(state, wanted);
         let whole = match (alters, self.may_be_whole(id), self.running.as_mut()) {
             (false, ..) | (_, Ok(()), None) => Ok(()),
