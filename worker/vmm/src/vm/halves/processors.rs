@@ -111,7 +111,7 @@ impl Half {
                     if self.side == Side::Far {
                         arch::let_timer(&mut state);
                     }
-                    if let Err(error) = standin::stand_in(vcpu, id).and_then(|()| self.wakes(id)) {
+                    if let Err(error) = standin::stand_in(vcpu, id).and_then(|()| standin::wake(&self.vm, id)) {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
                     seat.here.store(false, Ordering::Release);
@@ -164,22 +164,6 @@ impl Half {
             &[],
         );
         seat.changed.notify_all();
-    }
-
-    /// Has KVM run the stand-in that has just taken the place of processor
-    /// `id`, however the processor left.
-    ///
-    /// While a processor waits for a page KVM lets it sleep, until the page is
-    /// there (an artificial halt, of its asynchronous page faults). One that
-    /// left so has no page to wait for any more, and nothing would end the
-    /// sleep: only an interrupt could, and the stand-in lets none in before
-    /// its first instructions ran. All that was sent to the processor from
-    /// then on would lie there. A kick ends every halt.
-    fn wakes(&self, id: usize) -> anyhow::Result<()> {
-        self.vm
-            .signal_msi(message(standin::KICK, id))
-            .context("KVM takes no kick")?;
-        Ok(())
     }
 
     /// The stand-in of processor `id` said this.

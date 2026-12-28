@@ -346,8 +346,11 @@ const X2APIC: std::ops::Range<u32> = 0x800..0x900;
 /// and the end-of-interrupt shortcut.
 const WRITES_FOR_IT: [u32; 5] = [0x12, 0x4b56_4d01, 0x4b56_4d02, 0x4b56_4d03, 0x4b56_4d04];
 /// The registers of a local APIC that a stand-in changes, and those a
-/// machine may have changed where the processor was, by their offset.
-const APIC_KEPT: [usize; 8] = [0x80, 0x320, 0x330, 0x340, 0x350, 0x360, 0x370, 0x3e0];
+/// machine may have changed where the processor was, by their offset. The first
+/// turns the local APIC on (its spurious vector): one that is off takes no
+/// interrupt, and masks each entry that is set after. The other side has it off
+/// still for a processor that the machine had not started when it was parted.
+const APIC_KEPT: [usize; 9] = [0xf0, 0x80, 0x320, 0x330, 0x340, 0x350, 0x360, 0x370, 0x3e0];
 const APIC_PENDING: std::ops::Range<usize> = 0x200..0x280;
 const APIC_SERVICE: std::ops::Range<usize> = 0x100..0x180;
 const X2APIC_ON: u64 = 1 << 10;
