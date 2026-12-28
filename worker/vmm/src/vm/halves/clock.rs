@@ -2,7 +2,7 @@
 //! worker's own, and the timer of each processor that is here.
 
 use std::fs::File;
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicU8, AtomicU32};
 use std::sync::{LazyLock, OnceLock};
 
 use super::*;
@@ -27,6 +27,8 @@ pub(super) struct Clock {
     pub(super) said: Mutex<Option<u64>>,
     /// What it ran as it ticked last: its address space and its thread.
     runs: AtomicU64,
+    /// How often a tick found it in a program, and in the kernel.
+    pub(super) found: [AtomicU32; 2],
     /// It was to tick, and the machine's kernel had not said yet when it is to
     /// next: it is still at the tick before.
     pub(super) early: AtomicBool,
@@ -179,6 +181,7 @@ impl Timer {
                 if round == TICK {
                     let sregs = vcpu.get_sregs()?;
                     seat.top.store(sregs.cr3, Ordering::Release);
+                    clock.found[usize::from(sregs.cs.dpl == 0)].fetch_add(1, Ordering::Relaxed);
                     // A thread of the kernel's own, which has no memory of
                     // its own to find by fs, does its little and is gone: no
                     // other program.

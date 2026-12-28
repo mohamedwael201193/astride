@@ -11,8 +11,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Usage {
     /// By processor: its thread's time running and waiting, in nanoseconds, and
-    /// how often it halted.
-    before: HashMap<usize, (u64, u64, u64)>,
+    /// how often it halted and what its ticks found.
+    before: HashMap<usize, (u64, u64, u64, Counted)>,
     looked: Option<Instant>,
     /// The worker's idle time, in clock ticks.
     idle: u64,
@@ -113,27 +113,31 @@ impl Half {
                 .as_deref()
                 .and_then(times);
             if let Some((ran, waited)) = counted {
-                after.insert(id, (ran, waited, seat.clock.halts()));
+                let [program, kernel] = &seat.clock.found;
+                let found = Counted {
+                    program: program.load(Ordering::Relaxed),
+                    kernel: kernel.load(Ordering::Relaxed),
+                    switches: 0,
+                };
+                after.insert(id, (ran, waited, seat.clock.halts(), found));
             }
         }
         let mut all: Vec<(usize, Did)> = Vec::new();
         if let Some(time) = time {
             let time = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
-            for (id, (ran, waited, halts)) in &after {
+            for (id, (ran, waited, halts, found)) in &after {
                 if let Some(before) = usage.before.get(id) {
                     // One that slept all along halted no more often than before.
                     let sleeps = |seat: &Seat| seat.clock.is_asleep() || seat.clock.is_halted();
                     let halts =
                         halts.wrapping_sub(before.2) + u64::from(self.seat(*id).is_ok_and(sleeps));
-                    all.push((
-                        *id,
-                        did(
-                            ran.wrapping_sub(before.0),
-                            waited.wrapping_sub(before.1),
-                            halts,
-                            time,
-                        ),
-                    ));
+                    let ran = ran.wrapping_sub(before.0);
+                    let waited = waited.wrapping_sub(before.1);
+                    let did = Did {
+                        kernel: found.kernel(before.3),
+                        ..did(ran, waited, halts, time)
+                    };
+                    all.push((*id, did));
                 }
             }
         }
@@ -154,6 +158,7 @@ impl Half {
                     thousandths(did.ran),
                     thousandths(did.waited),
                     thousandths(did.paged),
+                    thousandths(did.kernel),
                 ]
             })
             .flatten()
@@ -170,7 +175,7 @@ impl Half {
 
     pub(super) fn hear_did(&self, body: &[u8]) {
         let said = body
-            .as_chunks::<8>()
+            .as_chunks::<10>()
             .0
             .iter()
             .map(|bytes| {
@@ -182,6 +187,7 @@ impl Half {
                         ran: share(2),
                         waited: share(4),
                         paged: share(6),
+                        kernel: share(8),
                         ..Did::default()
                     },
                 )
