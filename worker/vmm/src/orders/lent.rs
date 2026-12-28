@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tokio::sync::watch;
 use tokio_stream::StreamExt as _;
 
 use super::{Holding, Shared, lock};
@@ -13,7 +14,7 @@ use crate::vm::halves::Half;
 use crate::vm::halves::need::{Judge, Move};
 
 /// How often what the processors do is looked at.
-const LOOK: Duration = Duration::from_millis(250);
+const LOOK: Duration = Duration::from_millis(100);
 /// How long init is given to take the kernel's work off lent processors: one
 /// that does not know of them, or does not answer, holds nothing up.
 const TOLD_WITHIN: Duration = Duration::from_secs(2);
@@ -23,12 +24,27 @@ const TOLD_WITHIN: Duration = Duration::from_secs(2);
 struct Lent {
     #[prost(uint32, repeated, tag = "1")]
     processors: Vec<u32>,
+    #[prost(bool, tag = "2")]
+    split: bool,
 }
 
 /// Until the machine of `run` is whole again, or gone.
 pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
     let since = Instant::now();
     let mut judge = Judge::default();
+    // Init is told beside the judging: it takes its time over it when the
+    // machine is busy, and the last word is the one that counts.
+    let (said, mut says) = watch::channel(half.away());
+    let teller = tokio::spawn(async move {
+        loop {
+            let away = says.borrow_and_update().clone();
+            tell(&shared, run, away, true).await;
+            if says.changed().await.is_err() {
+                break;
+            }
+        }
+        tell(&shared, run, Vec::new(), false).await;
+    });
     while half.is_split() {
         tokio::time::sleep(LOOK).await;
         let judged = half.clone();
@@ -37,49 +53,47 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
             (judge, moves)
         });
         let Ok((back, moves)) = looked.await else {
-            return;
+            break;
         };
         judge = back;
         if moves.is_empty() {
             continue;
         }
-        // The kernel's own work leaves a processor before it goes, and comes
-        // back to one after it did.
+        // The kernel's own work is to leave a processor that goes, and may come
+        // back to one that does.
         let mut away = half.away();
-        let sends: Vec<u32> = moves
-            .iter()
-            .filter_map(|step| match step {
-                Move::Send(cpu) => u32::try_from(*cpu).ok(),
-                Move::Fetch(_) => None,
-            })
-            .collect();
-        if !sends.is_empty() {
-            away.extend(sends);
-            tell(&shared, run, away).await;
-        }
-        let moved = half.clone();
-        let done = tokio::task::spawn_blocking(move || {
-            for step in moves {
-                let (what, cpu, took) = match step {
-                    Move::Send(cpu) => ("goes to the other worker", cpu, moved.send(cpu)),
-                    Move::Fetch(cpu) => ("comes back", cpu, moved.fetch(cpu)),
-                };
-                match took {
-                    Ok(took) => tracing::info!(cpu, ?took, "a processor {what}"),
-                    // Gathered meanwhile, or ending: said where it matters.
-                    Err(error) => tracing::debug!(cpu, "no processor {what}: {error:#}"),
-                }
+        for step in &moves {
+            match step {
+                Move::Send(cpu) => away.extend(u32::try_from(*cpu).ok()),
+                Move::Fetch(cpu) => away.retain(|gone| usize::try_from(*gone).ok() != Some(*cpu)),
             }
-        });
-        if done.await.is_err() || !half.is_split() {
-            break;
         }
-        tell(&shared, run, half.away()).await;
+        said.send_replace(away);
+        let moved = half.clone();
+        let made = tokio::task::spawn_blocking(move || moved.moves(&moves)).await;
+        for (step, took) in made.unwrap_or_default() {
+            let (what, cpu) = match step {
+                Move::Send(cpu) => ("goes to the other worker", cpu),
+                Move::Fetch(cpu) => ("comes back", cpu),
+            };
+            match took {
+                Ok(took) => tracing::info!(cpu, ?took, "a processor {what}"),
+                // Gathered meanwhile, or ending: said where it matters.
+                Err(error) => tracing::debug!(cpu, "no processor {what}: {error:#}"),
+            }
+        }
+        said.send_if_modified(|away| {
+            let now = half.away();
+            let changed = *away != now;
+            *away = now;
+            changed
+        });
     }
-    tell(&shared, run, Vec::new()).await;
+    drop(said);
+    let _ = teller.await;
 }
 
-async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>) {
+async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool) {
     // What holds it may wait for this very runtime: a machine that starts
     // again does, for its disks.
     let (asked, runtime) = (Arc::clone(shared), tokio::runtime::Handle::current());
@@ -100,7 +114,7 @@ async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>) {
     let said = tokio_stream::once(Ok(proto::CallRequest {
         method: "/virtax.init.Init/Lent".into(),
         said: Some(proto::Characters {
-            bytes: prost::Message::encode_to_vec(&Lent { processors }),
+            bytes: prost::Message::encode_to_vec(&Lent { processors, split }),
         }),
     }));
     let told = async {

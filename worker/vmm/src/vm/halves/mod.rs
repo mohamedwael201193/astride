@@ -77,6 +77,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const OUT_WITHIN: Duration = Duration::from_millis(500);
 /// How often a half that has nothing to say says that it is there.
 const BEATS: Duration = Duration::from_millis(250);
+/// How often the far half says what its processors do.
+const SAYS: Duration = Duration::from_millis(100);
 
 /// The machine of this vmm lost a half: nothing read from its memory since is
 /// passed on. A vmm has one machine at a time.

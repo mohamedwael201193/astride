@@ -16,15 +16,18 @@
 //! processor was taken away for a while.
 //!
 //! The two workers' own counts of time drift apart, by some microseconds in a
-//! second. The far half goes on asking what time it is at home, and moves its
-//! own by as little at once as no program can tell from the time a call takes.
+//! second. The far half goes on asking what time it is at home. While the two
+//! differ by less than any word needs from one half to the other, no program
+//! can tell. Before they differ by more, the far one is set right: forward at
+//! once, and back by as little at a time as is lost in the time it takes, so
+//! that no processor ever sees its own go back.
 
 use std::fs::File;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicU8;
 
 use super::memory::Room;
-use super::pages::Need;
+use super::pages::{Has, Need};
 use super::*;
 
 /// How often the processors away that compute tick: while one of them has more
@@ -36,6 +39,11 @@ const SELDOM: Duration = Duration::from_millis(500);
 const WOKEN: Duration = Duration::from_millis(10);
 /// The vectors by which Linux has another processor run something new.
 const WAKES: [u8; 2] = [0xfb, 0xfd];
+/// How long no processor is here before the pages go home as well; and how
+/// many are looked at, and given back at the most, in one step.
+const EMPTY_FOR: Duration = Duration::from_millis(300);
+const LOOKED_AT: u64 = 16_384;
+const GIVEN: u32 = 64;
 /// How often it is looked whether a processor has slept since.
 const LOOK: Duration = Duration::from_millis(2);
 /// How long the pages of a tick are waited for before it is sent anyway.
@@ -72,6 +80,8 @@ pub(super) struct Clock {
     sleeps: AtomicBool,
     /// Another processor woke something on it.
     woken: AtomicBool,
+    /// It is to say how far its count of time is ahead once more.
+    again: AtomicBool,
 }
 
 /// When a processor ticks next. A tick has the kernel see whether another
@@ -125,6 +135,17 @@ impl Clock {
 }
 
 pub(super) static WHY: AtomicU64 = AtomicU64::new(0); // DEBUG
+/// How far KVM is with keeping one clock for all the processors here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Clocks {
+    /// They are not all right, or were not all set since.
+    Apart,
+    /// Each is set once more to the same.
+    Same,
+    /// And one that runs was the last.
+    One,
+}
+
 /// It has no part in a round, or is through with its own.
 const DONE: u8 = 0;
 /// A tick that is due is to be sent.
@@ -233,10 +254,20 @@ impl Half {
         let seat = self.seat(id)?;
         let page = seat.asked_where.swap(0, Ordering::AcqRel); // DEBUG
         if page != 0 && seat.here.load(Ordering::Acquire) { let r = vcpu.get_regs()?; let cpl = vcpu.get_sregs()?.cs.dpl; let lapic = vcpu.get_lapic()?; let isr: Vec<usize> = (0..256).filter(|v| lapic.regs[0x100 + v / 32 * 16 + v % 32 / 8] as u8 >> (v % 8) & 1 == 1).collect(); eprintln!("WHERE {id} page {page:x} rip {:x} cpl {cpl} isr {isr:x?}", r.rip); } // DEBUG
-        let offset = self.time.offset.load(Ordering::Acquire);
-        if seat.clock.offset.swap(offset, Ordering::AcqRel) != offset {
-            arch::set_time_offset(vcpu, offset)?;
+        let to = self.time.offset.load(Ordering::Acquire);
+        let mine = seat.clock.offset.load(Ordering::Acquire);
+        if mine != to {
+            // A stand-in runs no program that could tell.
+            let next = match seat.here.load(Ordering::Acquire) {
+                true => moved(mine, to),
+                false => to,
+            };
+            seat.clock.offset.store(next, Ordering::Release);
+            arch::set_time_offset(vcpu, next)?;
+        } else if seat.clock.again.swap(false, Ordering::AcqRel) {
+            arch::set_time_offset(vcpu, mine)?;
         }
+        { static LAST: Mutex<Option<(Instant, std::collections::HashMap<usize, u64>)>> = Mutex::new(None); let mut last = lock(&LAST); let (at, all) = last.get_or_insert_with(|| (Instant::now(), std::collections::HashMap::new())); all.insert(id, arch::time_offset(vcpu).unwrap_or(1)); if at.elapsed() > Duration::from_secs(2) { let mut by: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new(); for (id, o) in all.iter() { by.entry(*o).or_default().push(*id); } eprintln!("OFFSETS to {to} khz {:?}: {by:?}", vcpu.get_tsc_khz()); *at = Instant::now(); } } // DEBUG
         if !seat.here.load(Ordering::Acquire) || !seat.clock.look.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
@@ -263,6 +294,50 @@ impl Half {
         }
     }
 
+    /// Has KVM keep one clock for all the processors, and see to it that it
+    /// does whenever their counts were moved.
+    ///
+    /// KVM does so once it has set all counts to the same, one after another
+    /// with none set to anything else in between; and it does it as the last
+    /// that was set runs next. While it does not, it writes each processor's
+    /// time anew ten times a second, on a page that all of them read. So once
+    /// all are right each is set once more, and then those that run: a
+    /// stand-in sleeps, and must not be the last.
+    fn to_one_clock(&self, clocks: Clocks) -> Clocks {
+        let to = self.time.offset.load(Ordering::Acquire);
+        let seats = || self.seats.iter().flatten();
+        let (mut moves, mut waits) = (false, false);
+        for seat in seats() {
+            let (off, again) = (
+                seat.clock.offset.load(Ordering::Acquire) != to,
+                seat.clock.again.load(Ordering::Acquire),
+            );
+            if off || again {
+                seat.nudge();
+            }
+            moves |= off;
+            waits |= again;
+        }
+        let again = |all: bool| {
+            for seat in seats().filter(|seat| all || seat.here.load(Ordering::Acquire)) {
+                seat.clock.again.store(true, Ordering::Release);
+            }
+        };
+        match clocks {
+            _ if moves => Clocks::Apart,
+            _ if waits => clocks,
+            Clocks::Apart => {
+                again(true);
+                Clocks::Same
+            }
+            Clocks::Same if seats().any(|seat| seat.here.load(Ordering::Acquire)) => {
+                again(false);
+                Clocks::One
+            }
+            other => other,
+        }
+    }
+
     pub(super) fn has_halts(&self, id: usize, vcpu: &VcpuFd) -> anyhow::Result<()> {
         let clock = &self.seat(id)?.clock;
         if clock.halts.get().is_none() {
@@ -278,7 +353,10 @@ impl Half {
         let mut paces: Vec<Option<Pace>> = vec![None; self.seats.len()];
         let mut halted = vec![0; self.seats.len()];
         let mut room = Room::new();
+        let mut clocks = Clocks::Apart;
+        let (mut empty, mut next) = (None, 0);
         while !self.is_done() {
+            clocks = self.to_one_clock(clocks);
             let now = Instant::now();
             let mut wake = now + LOOK;
             let mut due = false;
@@ -303,6 +381,13 @@ impl Half {
                     wake = wake.min(next);
                 }
             }
+            match paces.iter().any(Option::is_some) {
+                true => (empty, next) = (None, 0),
+                false if empty.get_or_insert(now).elapsed() > EMPTY_FOR => {
+                    next = self.give_all_back(next, &mut room)?;
+                }
+                false => {}
+            }
             if due {
                 let ticks: Vec<(&Seat, &mut Pace)> = self
                     .seats
@@ -322,6 +407,32 @@ impl Half {
             std::thread::sleep(wake.saturating_duration_since(Instant::now()));
         }
         Ok(())
+    }
+
+    /// No processor is here: what this half alone has of the memory goes home
+    /// before it is asked for, some of it at a time. What both have to read
+    /// stays, for the next processor that comes. From page `next` on; returns
+    /// where to go on, and stays at the end.
+    fn give_all_back(&self, next: u64, room: &mut Room) -> anyhow::Result<u64> {
+        let many = self.memory.size().0 >> 12;
+        if next >= many {
+            return Ok(next);
+        }
+        self.line.step(|talk| {
+            let mut given = 0;
+            for page in next..(next + LOOKED_AT).min(many) {
+                if talk.pages.get(page)?.has != Has::Write {
+                    continue;
+                }
+                if self.put_back(talk, page, &mut room.goes)?.is_some() {
+                    given += 1;
+                }
+                if given == GIVEN {
+                    return Ok(page + 1);
+                }
+            }
+            Ok((next + LOOKED_AT).min(many))
+        })
     }
 
     /// These processors tick once, those that compute, with what the ticks use
@@ -470,13 +581,24 @@ struct Asks {
 
 /// How often it is asked at a time.
 const ASKS: u32 = 24;
-/// The most the count is moved at once, in counts: about a microsecond.
+/// The most a processor's count is moved back at once: about a microsecond,
+/// and it was out of the machine for longer.
 const STEP: i64 = 2500;
 
-/// The next offset, from the one there is towards what was found.
-fn moved(offset: u64, found: u64) -> u64 {
+/// What the count is to be ahead by, once home's was `found` by a question
+/// that was `way` there and back: as it is, while nothing can tell.
+fn followed(offset: u64, found: u64, way: u64) -> u64 {
     let off = found.wrapping_sub(offset).cast_signed();
-    offset.wrapping_add_signed(off.clamp(-STEP, STEP))
+    match off.unsigned_abs() > way / 4 {
+        true => found,
+        false => offset,
+    }
+}
+
+/// A processor's next offset, from its own towards what it is to be.
+fn moved(offset: u64, to: u64) -> u64 {
+    let off = to.wrapping_sub(offset).cast_signed();
+    offset.wrapping_add_signed(off.max(-STEP))
 }
 
 impl Time {
@@ -489,8 +611,7 @@ impl Time {
 }
 
 impl Half {
-    /// Says that this half is there. The far one begins to ask for the time
-    /// with it.
+    /// Says that this half is there. The far one asks for the time.
     pub(super) fn beat(&self) -> anyhow::Result<()> {
         if self.side == Side::Home {
             return self.line.step(|talk| {
@@ -498,7 +619,6 @@ impl Half {
                 Ok(())
             });
         }
-        self.say_did()?;
         *lock(&self.time.asks) = Asks {
             left: ASKS,
             best: None,
@@ -541,9 +661,10 @@ impl Half {
             drop(asks);
             return self.ask_time();
         }
-        if let Some((_, found)) = asks.best.take() {
+        if let Some((way, found)) = asks.best.take() {
             let offset = self.time.offset.load(Ordering::Acquire);
-            self.time.offset.store(moved(offset, found), Ordering::Release);
+            eprintln!("TIME way {way} off {}", found.wrapping_sub(offset).cast_signed()); // DEBUG
+            self.time.offset.store(followed(offset, found, way), Ordering::Release);
         }
         Ok(())
     }
@@ -652,18 +773,31 @@ mod tests {
         assert_eq!(pace.next, after(310), "the first time it is woken counts");
     }
 
+    /// Fifty parts in a million either way, at 2.5 GHz and with a way of
+    /// 160 microseconds, looked at four times a second.
     #[test]
-    fn a_count_that_drifts_is_followed_a_little_at_a_time_and_never_past() {
-        let mut offset = 1_000_000u64;
-        // 40 parts in a million, at 2.5 GHz, looked at four times a second.
-        for look in 1..400u64 {
-            let found = 1_000_000 + look * 25_000 * 40 / 400;
-            let next = moved(offset, found);
-            assert!(next >= offset && next - offset <= STEP.unsigned_abs());
-            assert!(found - next <= 2500, "left behind by {}", found - next);
-            offset = next;
+    fn a_count_that_drifts_is_followed_and_never_seen_to_go_back() {
+        const WAY: u64 = 400_000;
+        for drift in [31_250i64, -31_250] {
+            let (mut to, mut mine) = (1 << 40, 1 << 40);
+            let mut changes = 0;
+            for look in 1..4000 {
+                let found = (1u64 << 40).wrapping_add_signed(look * drift);
+                let next = followed(to, found, WAY);
+                changes += u32::from(next != to);
+                to = next;
+                // It is moved every two milliseconds until it is right.
+                for _ in 0..125 {
+                    let next = moved(mine, to);
+                    assert!(next.wrapping_sub(mine).cast_signed() >= -STEP);
+                    mine = next;
+                }
+                let off = found.wrapping_sub(mine).cast_signed().unsigned_abs();
+                assert!(off < WAY / 2, "{off} apart");
+            }
+            assert!(changes < 2200, "{changes}");
         }
-        assert_eq!(moved(100, 90), 90, "back as well");
+        assert_eq!(followed(100, 90, WAY), 100, "two that do not drift are left alone");
         assert_eq!(moved(5, u64::MAX - 4), 5u64.wrapping_sub(10), "past nothing");
     }
 }
