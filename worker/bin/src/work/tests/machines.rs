@@ -764,7 +764,7 @@ async fn a_machine_that_starts_paused_is_told_to_begin_only_once_it_is_resumed()
     bench.end().await;
 }
 
-fn lone_machine(state: &mut State, id: &str, point: Option<&str>) {
+pub(super) fn lone_machine(state: &mut State, id: &str, point: Option<&str>) {
     let machine = MachineId::from(id);
     if let Some(point) = point {
         state.points.insert(
@@ -820,7 +820,8 @@ fn lone_machine(state: &mut State, id: &str, point: Option<&str>) {
             begin: None,
             moving: None,
             gently: None,
-            lent: None,
+            lent: Vec::new(),
+            kept: None,
             held_still_at_most: None,
             ended: None,
             arriving: None,
@@ -891,7 +892,8 @@ fn the_same_begin_encoded_in_another_order_is_the_same_thing_asked() {
         begin: Some(begin),
         moving: None,
         gently: None,
-        lent: None,
+        lent: Vec::new(),
+        kept: None,
         held_still_at_most: None,
         ended: None,
         arriving: None,

@@ -687,8 +687,10 @@ struct Running {
     /// How many times the machine's init library was replaced: an init that
     /// did not know how the command ended is asked again once it is.
     replaced: Arc<std::sync::atomic::AtomicU64>,
-    /// The worker that runs some of the machine's processors.
-    lender: lent::Lender,
+    /// The workers that run some of the machine's processors.
+    lenders: lent::Lenders,
+    /// Those that were to and do not, for a moment.
+    not_lent: Option<lent::NotLent>,
 }
 
 /// The asks of how an oci machine's command ended, made of its init while
@@ -2453,7 +2455,8 @@ fn found_running(
         ends: None,
         told_begin: Arc::default(),
         replaced: Arc::default(),
-        lender: lent::Lender::NotKnown,
+        lenders: lent::Lenders::NotKnown,
+        not_lent: None,
     }
 }
 
@@ -4216,9 +4219,10 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
             Asked::Lend {
                 machine,
                 memory,
+                room,
                 lent,
             } => Box::pin(async move {
-                let done = shared.lends(&machine, memory).await;
+                let done = shared.lends(&machine, memory, room).await;
                 let _ = lent.send(done.map_err(|error| format!("{error:#}")));
             }),
             Asked::Carry { request, carried } => Box::pin(async move {
@@ -11411,7 +11415,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             ends: None,
             told_begin: Arc::default(),
             replaced: Arc::default(),
-            lender: lent::Lender::default(),
+            lenders: lent::Lenders::default(),
+            not_lent: None,
         })
     }
 
@@ -11547,7 +11552,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 ends: None,
                 told_begin: Arc::default(),
                 replaced: Arc::default(),
-                lender: lent::Lender::default(),
+                lenders: lent::Lenders::default(),
+                not_lent: None,
             }),
             Err(error) => {
                 socket.end().await?;

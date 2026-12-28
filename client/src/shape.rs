@@ -1197,7 +1197,8 @@ mod tests {
             called_off: None,
             from: None,
             moving: None,
-            lent: None,
+            lent: Vec::new(),
+            kept: None,
             gently: None,
             shape: Some(machine::Shape {
                 cpus: 2,
@@ -1260,6 +1261,7 @@ mod tests {
             "tags": [],
             "made": "2026-11-30T01:03:12Z",
             "needs": {"architecture": "x86-64"},
+            "lent": [],
         })
     }
 

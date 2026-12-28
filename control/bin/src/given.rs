@@ -321,7 +321,7 @@ impl Given for machine::ResizeRequest {
 impl Given for machine::LendRequest {
     fn given(&self) -> Result<(), Status> {
         filled(&self.machine, &of("machine"))?;
-        some_filled(self.from.as_ref(), &of("from"))
+        each_filled(&self.from, &of("from"))
     }
 }
 
