@@ -37,9 +37,9 @@ pub mod pages;
 mod processors;
 mod rounds;
 mod standin;
+pub mod star;
 mod still;
 mod talk;
-pub mod star;
 pub mod twins;
 #[cfg(test)]
 mod two;

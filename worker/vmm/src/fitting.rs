@@ -84,11 +84,19 @@ pub struct Fittings {
     pub assets: Option<Assets>,
     /// arm64: the machine's interrupt controller, gic-v3 unless said.
     pub interrupt_controller: InterruptController,
-    /// The machine's processors by the worker that is to run them.
-    pub nodes: Vec<u32>,
+    /// What each worker is to have of a machine larger than its own.
+    pub nodes: Vec<Node>,
 }
 
 pub use crate::proto::saved::InterruptController;
+
+/// The processors one worker is to run, and the memory that has its place
+/// there: 0 for as large a share as theirs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Node {
+    pub cpus: u32,
+    pub memory: u64,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenFile {
@@ -178,7 +186,14 @@ impl TryFrom<proto::Fittings> for Fittings {
                 })
                 .transpose()?,
             interrupt_controller,
-            nodes: fittings.nodes,
+            nodes: fittings
+                .nodes
+                .into_iter()
+                .map(|node| Node {
+                    cpus: node.cpus,
+                    memory: node.memory,
+                })
+                .collect(),
         })
     }
 }

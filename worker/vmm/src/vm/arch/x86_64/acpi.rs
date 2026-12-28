@@ -18,6 +18,7 @@ use vm_memory::{Bytes, GuestAddress, GuestMemoryMmap};
 
 use super::layout;
 use super::legacy::{RESET, RESET_VALUE, SLEEP_CONTROL, SLEEP_STATUS, SLEEP_TYPE_OFF};
+use crate::fitting::Node as Share;
 use crate::vm::Room;
 use crate::vm::processors::{EJECT, INSERTING, PRESENT, REMOVING};
 
@@ -485,23 +486,28 @@ const SECTION: u64 = 128 << 20;
 /// for a program that may be over in a moment.
 const APART: u8 = 40;
 
-/// The nodes of a machine whose processors `each` of the workers is to run so
-/// many of: none when one runs them all, and none when it may grow, as what is
-/// plugged in later is of no node.
-pub fn nodes(size: u64, cpus: u8, room: Room, each: &[u32]) -> Nodes {
+/// The nodes of a machine that `each` of the workers is to have so much of:
+/// none when one has it all, when what they have is not all of it, and when it
+/// may grow, as what is plugged in later is of no node.
+pub fn nodes(size: u64, cpus: u8, room: Room, each: &[Share]) -> Nodes {
+    let all = u64::from(cpus);
+    let by_processors = each.iter().all(|share| share.memory == 0);
     let mut nodes = Vec::new();
-    let mut first = 0u32;
-    for some in each.iter().filter(|some| **some > 0) {
-        let share = size * u64::from(first) / u64::from(cpus) / SECTION * SECTION;
-        nodes.extend(u8::try_from(first).ok().map(|first| Node {
-            first,
-            memory: share,
-        }));
-        first += some;
+    let (mut first, mut memory) = (0u64, 0u64);
+    for share in each.iter().filter(|share| share.cpus > 0) {
+        if by_processors {
+            memory = size * first / all.max(1) / SECTION * SECTION;
+        }
+        nodes.extend(u8::try_from(first).ok().map(|first| Node { first, memory }));
+        first += u64::from(share.cpus);
+        memory += share.memory;
     }
-    let apart = nodes.windows(2).all(|two| two[0].memory < two[1].memory);
-    let whole = first == u32::from(cpus) && room.cpus <= cpus && room.memory == 0;
-    match nodes.len() > 1 && apart && whole {
+    let apart = nodes
+        .windows(2)
+        .all(|two| two[0].memory < two[1].memory && two[1].memory.is_multiple_of(SECTION));
+    let ends = nodes.last().is_some_and(|last| last.memory < size);
+    let whole = first == all && (by_processors || memory == size);
+    match nodes.len() > 1 && apart && ends && whole && room.cpus <= cpus && room.memory == 0 {
         true => nodes,
         false => Vec::new(),
     }
@@ -672,18 +678,31 @@ mod tests {
         assert_eq!(flags, [1, 1, 2, 2]);
     }
 
+    fn by_processors(each: &[u32]) -> Vec<Share> {
+        each.iter()
+            .map(|cpus| Share {
+                cpus: *cpus,
+                memory: 0,
+            })
+            .collect()
+    }
+
     #[test]
     fn a_machine_that_several_workers_run_has_a_node_for_each_and_no_other_has() {
         const GIB: u64 = 1 << 30;
-        let of = |size, cpus, most, each: &[u32]| nodes(size, cpus, Room::none(most), each);
+        let of = |size, cpus, most, each: &[u32]| {
+            nodes(size, cpus, Room::none(most), &by_processors(each))
+        };
         let node = |first, memory| Node { first, memory };
-        assert_eq!(
-            of(2 * GIB, 32, 32, &[16, 16]),
-            [node(0, 0), node(16, GIB)]
-        );
+        assert_eq!(of(2 * GIB, 32, 32, &[16, 16]), [node(0, 0), node(16, GIB)]);
         assert_eq!(
             of(8 * GIB, 8, 8, &[2, 2, 3, 1]),
-            [node(0, 0), node(2, 2 * GIB), node(4, 4 * GIB), node(7, 7 * GIB)]
+            [
+                node(0, 0),
+                node(2, 2 * GIB),
+                node(4, 4 * GIB),
+                node(7, 7 * GIB)
+            ]
         );
         assert_eq!(of(2 * GIB, 16, 16, &[]), [], "it fits");
         assert_eq!(of(2 * GIB, 16, 16, &[16]), [], "it fits");
@@ -694,7 +713,19 @@ mod tests {
             cpus: 32,
             memory: GIB,
         };
-        assert_eq!(nodes(2 * GIB, 32, grows, &[16, 16]), []);
+        assert_eq!(nodes(2 * GIB, 32, grows, &by_processors(&[16, 16])), []);
+        // One that has little to compute with and much memory.
+        let share = |cpus, memory| Share { cpus, memory };
+        let shares = [share(6, 4 * GIB), share(2, 12 * GIB)];
+        assert_eq!(
+            nodes(16 * GIB, 8, Room::none(8), &shares),
+            [node(0, 0), node(6, 4 * GIB)]
+        );
+        assert_eq!(
+            nodes(20 * GIB, 8, Room::none(8), &shares),
+            [],
+            "not all of it"
+        );
     }
 
     #[test]
@@ -703,7 +734,7 @@ mod tests {
         let table = srat(
             8 * GIB,
             6,
-            &nodes(8 * GIB, 6, Room::none(6), &[3, 2, 1]),
+            &nodes(8 * GIB, 6, Room::none(6), &by_processors(&[3, 2, 1])),
         );
         let sum = table.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
         assert_eq!(sum, 0);
@@ -741,7 +772,12 @@ mod tests {
     fn the_tables_of_the_most_processors_fit_below_the_smbios_tables() {
         let memory = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 1 << 20)]).unwrap();
         let size = 64 * SECTION;
-        let nodes = nodes(size, 255, Room::none(255), &[64, 64, 64, 63]);
+        let nodes = nodes(
+            size,
+            255,
+            Room::none(255),
+            &by_processors(&[64, 64, 64, 63]),
+        );
         assert_eq!(nodes.len(), 4);
         write(&memory, size, 255, Room::none(255), None, &nodes).unwrap();
     }

@@ -64,11 +64,14 @@ async fn halves(orders: &mut Orders, order: Order) -> anyhow::Result<Option<orde
 /// How many of a machine's processors each worker is to run, for a machine that
 /// has more than this one: none for any other, whose processors may all run
 /// here.
-pub(super) fn nodes(wanted: &Machine) -> Vec<u32> {
+pub(super) fn nodes(wanted: &Machine) -> Vec<orders::Node> {
     let here = std::thread::available_parallelism().map_or(usize::MAX, usize::from);
     match &wanted.lent {
         Some(lent) if wanted.shape.cpus as usize > here => {
-            vec![wanted.shape.cpus.saturating_sub(lent.cpus), lent.cpus]
+            let own = wanted.shape.cpus.saturating_sub(lent.cpus);
+            [own, lent.cpus]
+                .map(|cpus| orders::Node { cpus, memory: 0 })
+                .into()
         }
         _ => Vec::new(),
     }
@@ -157,9 +160,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
-        halves(&mut running.orders, Order::Most(orders::HalvesMost {
+        halves(
+            &mut running.orders,
+            Order::Most(orders::HalvesMost {
                 each: vec![lent.cpus],
-            })).await?;
+            }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -202,7 +209,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     with: format!("{}:{}", answer.at, answer.port),
                     key: answer.key,
                     most: lent.cpus,
+                    room: 0,
                 }],
+                room: 0,
             }),
         )
         .await
@@ -237,6 +246,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 machine: machine.0.clone(),
                 at: at.to_string(),
                 memory,
+                room: 0,
             })
             .await;
         let shared = Arc::clone(self);

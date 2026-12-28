@@ -41,6 +41,8 @@ message LendRequest {
   string at = 2;
   // The machine's memory: what comes with more is refused.
   uint64 memory = 3;
+  // The most of it that is to be here at a time, in bytes: 0 for all of it.
+  uint64 room = 4;
 }
 
 message LendAnswer {
@@ -69,6 +71,9 @@ message HalvesRequest {
 // before those of the second, and so on to the last processor there is.
 message HalvesPart {
   repeated HalvesLender lenders = 1;
+  // The most of the machine's memory that its own worker is to hold, in bytes:
+  // 0 for as much as there is.
+  uint64 room = 2;
 }
 
 message HalvesLender {
@@ -77,6 +82,9 @@ message HalvesLender {
   string key = 2;
   // How many processors may be there.
   uint32 most = 3;
+  // The most of the machine's memory that worker is to hold, in bytes: 0 for as
+  // much as there is.
+  uint64 room = 4;
 }
 
 message HalvesMost {
@@ -306,10 +314,18 @@ message Fittings {
   // arm64: the machine's interrupt controller; unset is gic-v3, as every
   // arm64 machine had before. A vmm refuses one its host's KVM does not give.
   virtax.vmm.saved.InterruptController interrupt_controller = 9;
-  // How many of the machine's processors each worker is to run, its own worker
+  // What each worker is to have of a machine larger than its own, that one
   // first and then those that lend, in their order: the machine's kernel is
   // told of as many nodes. Empty for a machine that fits its worker.
-  repeated uint32 nodes = 10;
+  repeated Node nodes = 10;
+}
+
+// The processors that one worker is to run, and the memory that has its place
+// there: a multiple of 128 MiB but for the last, or 0 in every node for as
+// large a share as that of the processors.
+message Node {
+  uint32 cpus = 1;
+  uint64 memory = 2;
 }
 
 message TakeRequest {

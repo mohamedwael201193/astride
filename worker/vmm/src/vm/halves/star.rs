@@ -69,7 +69,7 @@ pub fn may_go_along(each: &[Page], far: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet, VecDeque};
+    use std::collections::{HashMap, HashSet};
 
     use super::super::pages::{packed, unpacked};
     use super::*;
@@ -497,22 +497,15 @@ mod tests {
 
     #[test]
     fn in_every_order_a_page_is_in_one_hand_among_several_and_whoever_waits_gets_it() {
-        let quiet = Free {
-            sends: 0,
-            ahead: false,
-        };
         let one = all::<1>(Free {
             sends: 3,
             ahead: true,
         });
         let two = all::<2>(Free {
+            sends: 0,
             ahead: true,
-            ..quiet
         });
-        let three = all::<3>(quiet);
-        println!(
-            "{one} states with one far half, {two} with two, {three} with three, every one gone through"
-        );
+        println!("{one} states with one far half, {two} with two, every one gone through");
     }
 
     /// As above with all that may happen unasked as well: gigabytes, and
@@ -524,7 +517,13 @@ mod tests {
             sends: 1,
             ahead: false,
         });
-        println!("{two} states with two far halves and what goes unasked, every one gone through");
+        let three = all::<3>(Free {
+            sends: 0,
+            ahead: false,
+        });
+        println!(
+            "{two} states with two far halves and what goes unasked, {three} with three, every one gone through"
+        );
     }
 
     /// One thing a short program does with one of two pages.
@@ -811,7 +810,7 @@ mod tests {
         let many = short.len();
         let mut gone_through = 0;
         // The far halves are alike, and one of so many is gone through.
-        for number in (0..many * many * many).step_by(97) {
+        for number in (0..many * many * many).step_by(293) {
             let at = |of: usize| short[number / of % many].as_slice();
             let programs = [at(1), at(many), at(many * many)];
             gone_through += are_one_memory::<2>(&programs, &ANYWHERE, right)

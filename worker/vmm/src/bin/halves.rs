@@ -184,7 +184,9 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                     with,
                     key: key()?,
                     most,
+                    room: 0,
                 }],
+                room: 0,
             }),
         ),
         What::Send { machine, cpus } => (

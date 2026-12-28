@@ -436,7 +436,7 @@ mod machine {
         room: Room,
         how: &Boot,
         _machine: &str,
-        _each: &[u32],
+        _each: &[crate::fitting::Node],
         irqchip: &Irqchip,
     ) -> anyhow::Result<Entry> {
         match how {
