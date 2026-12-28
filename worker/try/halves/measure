@@ -7,8 +7,8 @@ from here, and results/ has what was printed.
 
     refused    a machine larger than any worker is asked for
     speed      programs that compute, one for each processor, for some seconds:
-               on the largest machine one worker has, on one of twice as many
-               processors, and on the first again
+               on the largest machine one worker has, on the same on the other
+               worker, and on one of twice as many processors
     turns      how two programs share a processor that is on the other worker
     soak       new machines, one after another, each with some jobs
     moves      half of the processors sent over and fetched back all the time,
@@ -205,21 +205,26 @@ def refused(given):
 
 def speed(given):
     programs, made = built("rate"), {}
+    at = OTHER.split("@")[-1]
+    lender = next(one["name"] for one in json.loads(vx("node", "list", "--json"))["members"] if one["kind"] == "worker" and one["at"] == at)
     for round_ in range(1, given.rounds + 1):
-        for processors in (CPUS, given.processors, CPUS):
+        for where_, processors in (("home", CPUS), ("the other server", CPUS), ("both", given.processors)):
             with Machine(processors) as machine:
                 machine.put(*programs)
+                if where_ == "the other server":
+                    vx("machine", "move", machine.id, "--to", lender)
                 time.sleep(3)
                 for seconds in given.seconds:
                     out, _ = machine.do("/rate", processors, seconds, seconds=seconds + 40)
-                    made.setdefault((processors, seconds), []).append(passes(out))
-                    said(f"round {round_}, {processors} processors: {out.splitlines()[0]}")
+                    made.setdefault((where_, seconds), []).append(passes(out))
+                    said(f"round {round_}, {where_}, {processors} processors: {out.splitlines()[0]}")
                     time.sleep(4)
     for seconds in given.seconds:
-        one, two = made[CPUS, seconds], made[given.processors, seconds]
-        middle = statistics.median(two) / statistics.median(one)
-        said(f"{seconds} s: one server {statistics.median(one):.1f} ({min(one):.1f} to {max(one):.1f}), two {statistics.median(two):.1f} "
-             f"({min(two):.1f} to {max(two):.1f}) thousand passes a second: {middle:.2f} times as much")
+        home, other, both = (made[where_, seconds] for where_ in ("home", "the other server", "both"))
+        middle = [statistics.median(one) for one in (home, other, both)]
+        said(f"{seconds} s, thousand passes a second: home {middle[0]:.1f} ({min(home):.1f} to {max(home):.1f}), the other server {middle[1]:.1f} "
+             f"({min(other):.1f} to {max(other):.1f}), one machine on both {middle[2]:.1f} ({min(both):.1f} to {max(both):.1f}): "
+             f"{middle[2] / middle[0]:.2f} times home alone, {100 * middle[2] / (middle[0] + middle[1]):.0f}% of what both have")
 
 
 def passes(out):
