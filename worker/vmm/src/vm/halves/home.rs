@@ -267,8 +267,11 @@ impl Half {
         }
         let talk = self.line.lock();
         let waits = talk.pages.asked() > 0;
+        // One that was lost before, and that the machine goes on without, has
+        // nothing of it.
+        let answers = |way: &Way| way.is_there() || way.is_seen_to;
         anyhow::ensure!(
-            !waits || talk.ways.iter().all(Way::is_there),
+            !waits || talk.ways.iter().all(answers),
             "a half was lost while the machine was brought together"
         );
         Ok(())
