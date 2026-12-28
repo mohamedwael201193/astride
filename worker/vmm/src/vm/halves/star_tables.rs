@@ -17,6 +17,11 @@
 //! - no two sides think that the page is theirs alone;
 //! - whoever waits for the page gets it by what is on its way already.
 //!
+//! Any far half may be lost at any moment, and both may, one while home sees to
+//! the other. Then the machine ends, or home and the other one go on by the same
+//! rules, step by step as in `home.rs` (`goes_on_without`), and where home takes
+//! itself for the whole machine it has all of it.
+//!
 //! What the machine's kernel does and what it does not: it changes a table and
 //! the entry that names it with a lock, which is one word that goes from side
 //! to side as any page would. A page that was let go of is something else only
@@ -30,8 +35,11 @@
 //! - More than one table. The one above is always kept by all, and of one below
 //!   there is only that a far half may ask for it, which has home make this one
 //!   a twin with it first. No address space ends, and no table moves.
-//! - A half that is lost, and what a memory of parts does: it asks for pages
-//!   and sends them along as here.
+//! - What a memory of parts does: it asks for pages and sends them along as
+//!   here.
+//! - Of a half that is lost, how home knows whether what it had alone was more
+//!   than programs' memory (`lost.rs`), and what the kernel does for that. Here
+//!   data that was there alone may have been either.
 //! - Time. What is left for a moment is seen to at any time later, and whether
 //!   a table was asked for often enough goes both ways.
 //! - Processors that do more than one thing in the middle of a step, or
@@ -335,6 +343,22 @@ enum Stage {
     Data,
 }
 
+/// How far home is with a far half that is lost (`home.rs`, `goes_on_without`).
+/// One half is seen to at a time ([`super::Half::moving`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+enum Loss {
+    #[default]
+    There,
+    /// The connection ended. Nothing that is said goes there any more; what had
+    /// come from there is heard still, up to any word of it.
+    Cut,
+    /// The machine goes on without: what was asked of it and by it is dropped,
+    /// and no table is kept with it. Whether it is the last one.
+    Dropped { last: bool },
+    /// What it had to read as well is home's.
+    Gone,
+}
+
 /// The lock of the machine's kernel is on its way.
 const NOBODY: u8 = SIDES as u8;
 
@@ -366,6 +390,10 @@ struct World<const FAR: usize> {
     /// Which side has a processor that waits for the page, for what, and
     /// whether its host module has said so.
     waits: Option<(u8, Need, bool)>,
+    loss: [Loss; FAR],
+    /// Home dropped a lost half, and is yet to see to what the other one asked
+    /// for: that may have been held for it.
+    owed: bool,
 }
 
 /// What may be wrong with what a half does, one thing at a time.
@@ -396,6 +424,18 @@ enum Mistake {
     /// An ask for a table that the entry above does not name any more is held
     /// until something is heard of the page.
     HoldsWhatNobodySpeaksOf,
+    /// Home goes on without a half that had the page alone.
+    LooksNotForWhatIsLost,
+    /// What was asked of a lost half and by it stands.
+    KeepsItsAsks,
+    /// Tables are kept with a lost half on.
+    KeepsItsTwins,
+    /// Of what was held for a lost half, or left for a moment by the thread that
+    /// heard it, nothing is seen to again.
+    ForgetsWhatOthersAsked,
+    /// The lost half is the last one once no connection is there any more,
+    /// though another lost one is yet to be seen to.
+    TakesACutForSeenTo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -424,8 +464,11 @@ struct Free {
     sends: usize,
     /// The processors may do something in the middle of a step.
     meanwhile: bool,
-    /// So many words may be heard in one step.
+    /// So many words may be heard in one step, and what was left for a moment
+    /// answered in between.
     at_once: usize,
+    /// So many of the far halves may be lost.
+    lost: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -513,6 +556,8 @@ impl<const FAR: usize> World<FAR> {
             left: 0,
             first: 0,
             waits: None,
+            loss: [Loss::There; FAR],
+            owed: false,
         }
     }
 
@@ -536,6 +581,30 @@ impl<const FAR: usize> World<FAR> {
         }
     }
 
+    fn is_there(&self, far: usize) -> bool {
+        self.loss[far] == Loss::There
+    }
+
+    /// Once all have heard that the table was let go of, the page may be
+    /// anything.
+    fn goes_to_data(&mut self) {
+        if self.stage == Stage::Going && self.uses == 0 {
+            self.stage = Stage::Data;
+        }
+    }
+
+    /// Whether some processor of the machine's was at this far half, which is
+    /// lost, and in its kernel: the machine ends.
+    fn is_lost_with(&self, far: usize) -> bool {
+        usize::from(self.lock) == far + 1 || self.wires[far][1].has(Word::Lock)
+    }
+
+    /// Home may see to a lost half now: it has not begun with the other one.
+    fn may_see_to(&self, far: usize) -> bool {
+        let is_at_it = |loss: &Loss| matches!(loss, Loss::Dropped { .. });
+        self.loss[far] == Loss::Cut && !self.owed && !self.loss.iter().any(is_at_it)
+    }
+
     fn check(&self) -> Result<(), Broken> {
         let bit = |bits: u8, side: usize| bits >> side & 1 == 1;
         let has: [Has; SIDES] = std::array::from_fn(|side| match side < Self::ALL {
@@ -543,6 +612,9 @@ impl<const FAR: usize> World<FAR> {
             false => Has::Nothing,
         });
         for side in 0..Self::ALL {
+            if side > 0 && !self.is_there(side - 1) {
+                continue;
+            }
             let locks = usize::from(self.lock) == side;
             if locks && self.keeps[side].named != (self.stage == Stage::Table) {
                 return Err(Broken("the entry above is not as it was left"));
@@ -574,7 +646,13 @@ impl<const FAR: usize> World<FAR> {
             (0..Self::ALL).any(|side| self.has(side) != Has::Nothing && !bit(self.old, side));
         let comes = |word: &u8| word & 1 == 0 && WITH_BYTES.contains(&(word >> 1));
         let mut wires = self.wires.iter().flatten();
-        if !is_there && !wires.any(|wire| wire.all().iter().any(comes)) {
+        // What a lost half had alone may be lost: the machine is to end, or to
+        // go on without the programs that it was theirs.
+        let may_be_lost = (0..FAR).any(|far| {
+            self.loss[far] == Loss::Cut
+                && (self.is_lost_with(far) || unpacked(self.home[far]).has == Has::Nothing)
+        });
+        if !is_there && !may_be_lost && !wires.any(|wire| wire.all().iter().any(comes)) {
             return Err(Broken("what was written last is lost"));
         }
         Ok(())
@@ -596,6 +674,7 @@ impl<const FAR: usize> World<FAR> {
         other.home.reverse();
         other.far.reverse();
         other.wires.reverse();
+        other.loss.reverse();
         other.keeps.swap(1, 2);
         let home = &mut other.keeps[0];
         for bits in [
@@ -663,8 +742,18 @@ impl<'a, const FAR: usize> Step<'a, FAR> {
         if self.is_home() { FAR } else { 1 }
     }
 
+    /// Of the ways of home those to a half that was dropped are none.
     fn all(&self) -> u8 {
-        (1 << self.ways()) - 1
+        let is_way = |way: &usize| {
+            !self.is_home() || matches!(self.world.loss[*way], Loss::There | Loss::Cut)
+        };
+        let ways = (0..self.ways()).filter(is_way);
+        ways.fold(0, |all, way| all | 1 << way)
+    }
+
+    /// `Way::is_there`. A far half that is lost does nothing any more.
+    fn is_there(&self, way: usize) -> bool {
+        !self.is_home() || self.world.is_there(way)
     }
 
     /// This side among all sides.
@@ -730,6 +819,9 @@ impl<'a, const FAR: usize> Step<'a, FAR> {
 
     /// `Way::say`.
     fn say(&mut self, way: usize, word: Word) -> Result<(), Broken> {
+        if !self.is_there(way) {
+            return Ok(());
+        }
         let word = self.as_said(way, word);
         self.said[way].push(word)
     }
@@ -773,7 +865,8 @@ impl<'a, const FAR: usize> Step<'a, FAR> {
             news.above.map(Word::Above),
             news.inside.then_some(Word::Inside),
         ];
-        for word in news.into_iter().flatten() {
+        let is_there = self.is_there(way);
+        for word in news.into_iter().flatten().filter(|_| is_there) {
             let word = self.as_said(way, word);
             self.wires(way).0.push(word)?;
         }
@@ -851,13 +944,15 @@ impl<'a, const FAR: usize> Step<'a, FAR> {
     fn may(&self, act: Act) -> bool {
         let locks = usize::from(self.world.lock) == self.at;
         let mine = self.mine();
+        // A half that was dropped has no processors.
+        let has_processors = |far: &usize| matches!(self.world.loss[*far], Loss::There | Loss::Cut);
+        let others = (0..FAR).filter(has_processors);
+        let others = others.fold(1, |all, far| all | 2 << far) & !mine;
         let uses = self.world.uses & mine != 0;
         match (act, self.world.stage) {
             (Act::Writes, Stage::Table) => locks && self.maps == Has::Write,
             (Act::Writes, Stage::Data) => uses && self.maps == Has::Write,
-            (Act::LetsGo(walked), Stage::Table) => {
-                locks && walked & (mine | !World::<FAR>::SIDES) == 0
-            }
+            (Act::LetsGo(walked), Stage::Table) => locks && walked & !others == 0,
             (Act::MakesTable, Stage::Data) => locks && self.world.uses & !mine == 0,
             (Act::Uses, Stage::Data) => locks && !uses,
             (Act::Leaves, _) => locks && uses,
@@ -887,9 +982,7 @@ impl<'a, const FAR: usize> Step<'a, FAR> {
             Act::Uses => self.world.uses |= self.mine(),
             Act::Leaves => self.world.uses &= !self.mine(),
         }
-        if self.world.stage == Stage::Going && self.world.uses == 0 {
-            self.world.stage = Stage::Data;
-        }
+        self.world.goes_to_data();
     }
 }
 
@@ -969,6 +1062,10 @@ impl<const FAR: usize> Step<'_, FAR> {
         let Some(need) = kept.owes else {
             return Ok(Answer::Given);
         };
+        if !self.is_there(way) {
+            self.change(way, |page| page.owes = None);
+            return Ok(Answer::Given);
+        }
         if kept.has != Has::Nothing
             && let Some(answer) = self.answers_with_table(way)?
         {
@@ -1091,6 +1188,21 @@ impl<const FAR: usize> Step<'_, FAR> {
             self.owes()?;
         }
         Ok(())
+    }
+
+    /// While more words come in one step, what is due of what was left is seen
+    /// to: any of it may be.
+    fn answers_what_is_due(&mut self) -> Result<(), Broken> {
+        if self.how.free.at_once < 2 {
+            return Ok(());
+        }
+        (0..self.ways()).try_for_each(|way| {
+            let is_left = self.world.left & self.left(way) != 0;
+            match is_left && self.luck.pick(2) == 1 {
+                true => self.answer_left(way),
+                false => Ok(()),
+            }
+        })
     }
 
     fn owes(&mut self) -> Result<(), Broken> {
@@ -1241,6 +1353,129 @@ impl<const FAR: usize> Step<'_, FAR> {
     }
 }
 
+/// What `home.rs` does when a far half is lost, and `lost.rs`.
+impl<const FAR: usize> Step<'_, FAR> {
+    /// The far half ends, or its connection does, at this moment. Of what it did
+    /// there is no more than what is on its way from it.
+    fn is_cut(&mut self, far: usize) {
+        let world = &mut self.world;
+        world.loss[far] = Loss::Cut;
+        if world.wires[far][0].has(Word::Lock) {
+            world.lock = far as u8 + 1;
+        }
+        world.wires[far][0] = Wire::default();
+        world.far[far] = packed(Page::far());
+        world.keeps[far + 1] = Keeps::default();
+        world.old |= 2 << far;
+        world.olds &= !(1 << far);
+        world.left &= !(0b11 << (2 * (far + 1)));
+        world.waits = world
+            .waits
+            .filter(|(side, ..)| usize::from(*side) != far + 1);
+    }
+
+    /// `Half::contains`: programs alone could write the page, and all that ran
+    /// at the lost half are killed. It is an empty one from now on.
+    fn takes_empty(&mut self, far: usize) -> Result<(), Broken> {
+        if !self.world.may_see_to(far)
+            || self.world.is_lost_with(far)
+            || self.world.stage != Stage::Data
+            || self.page(far).has != Has::Nothing
+        {
+            return Ok(());
+        }
+        self.world.wires[far][1] = Wire::default();
+        self.change(far, |page| *page = Page::home());
+        if self.has() != Has::Write {
+            return Err(Broken("a page that one half had alone is not home's"));
+        }
+        self.come(Has::Write, Some(false));
+        // Whatever was in it, this is what is in it now.
+        self.world.old = World::<FAR>::SIDES & !1;
+        let wires = self.world.wires.iter_mut().flatten();
+        wires.for_each(Wire::ages);
+        Ok(())
+    }
+
+    /// And its last: the processors that were there go on at home, where the
+    /// programs end that they ran, and hear what they had not heard.
+    fn comes_home(&mut self, far: usize) {
+        let has_nothing = self.page(far).has == Has::Nothing;
+        if self.world.may_see_to(far) && !self.world.is_lost_with(far) && !has_nothing {
+            self.world.wires[far][1] = Wire::default();
+            self.world.uses &= !(2 << far);
+            self.world.goes_to_data();
+        }
+    }
+
+    /// The first step of `Half::goes_on_without`, if the machine does.
+    fn drops(&mut self, far: usize) {
+        let has_nothing = self.page(far).has == Has::Nothing;
+        if !self.world.may_see_to(far)
+            || self.world.is_lost_with(far)
+            || has_nothing && !self.is(Mistake::LooksNotForWhatIsLost)
+        {
+            return;
+        }
+        self.comes_home(far);
+        self.world.wires[far][1] = Wire::default();
+        if !self.is(Mistake::KeepsItsTwins) {
+            // `Twins::loses`.
+            self.keeps().parts(far);
+            let keeps = self.keeps();
+            for untold in [&mut keeps.ended, &mut keeps.above, &mut keeps.inside] {
+                *untold &= !(1 << far);
+            }
+        }
+        if !self.is(Mistake::KeepsItsAsks) {
+            self.change(far, |page| {
+                (page.asked, page.again, page.owes) = (None, None, None);
+            });
+        }
+        let others = |at: &usize| *at != far;
+        let forgets = self.is(Mistake::ForgetsWhatOthersAsked);
+        for other in (0..FAR).filter(others) {
+            // What the thread that heard the lost half had left goes with it.
+            let left = self.left(other);
+            if self.world.left & left != 0 && self.luck.pick(2) == 1 {
+                self.world.left &= !left;
+            }
+            self.world.owed |= self.page(other).owes.is_some() && !forgets;
+        }
+        let cut_is_enough = self.is(Mistake::TakesACutForSeenTo);
+        let last = (0..FAR).filter(others).all(|other| match cut_is_enough {
+            true => self.world.loss[other] != Loss::There,
+            false => self.world.loss[other] == Loss::Gone,
+        });
+        self.world.loss[far] = Loss::Dropped { last };
+    }
+
+    /// What it had to read as well is home's: the pages that are looked at are
+    /// those that home's host module does not have alone.
+    fn takes_back(&mut self, far: usize) -> Result<(), Broken> {
+        let Loss::Dropped { last } = self.world.loss[far] else {
+            return Ok(());
+        };
+        let had = self.maps;
+        if had != Has::Write {
+            self.change(far, |page| *page = Page::home());
+            if self.has() == Has::Write {
+                self.come(Has::Write, None);
+            }
+        }
+        if self.page(far) != Page::home() {
+            return Err(Broken("a page is kept with a half that is gone"));
+        }
+        self.world.loss[far] = Loss::Gone;
+        // `Half::joined`: from here on nobody asks who has a page.
+        let is_whole = self.has() == Has::Write && self.world.lock == 0 && self.world.uses < 2;
+        if last && !is_whole {
+            return Err(Broken("home takes a part of the machine for all of it"));
+        }
+        Ok(())
+    }
+}
+
 /// One thing that may happen next, and on which side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Event {
@@ -1261,6 +1496,14 @@ enum Event {
     SendsAlong(usize, Need),
     SendsTheTable(usize),
     SaysMore(usize, usize),
+    /// The connection to that far half ends.
+    IsCut(usize),
+    /// At home, of that lost half, in this order: see [`Loss`].
+    TakesEmpty(usize),
+    ComesHome(usize),
+    Drops(usize),
+    TakesBack(usize),
+    SeesToOthers,
 }
 
 impl Event {
@@ -1277,7 +1520,14 @@ impl Event {
             | Self::AsksAhead(side, _)
             | Self::PutsBack(side)
             | Self::SaysMore(side, _) => side,
-            Self::SendsAlong(..) | Self::SendsTheTable(_) => 0,
+            Self::SendsAlong(..)
+            | Self::SendsTheTable(_)
+            | Self::IsCut(_)
+            | Self::TakesEmpty(_)
+            | Self::ComesHome(_)
+            | Self::Drops(_)
+            | Self::TakesBack(_)
+            | Self::SeesToOthers => 0,
         }
     }
 }
@@ -1302,6 +1552,15 @@ impl<const FAR: usize> World<FAR> {
                 unheard.then_some(Event::SaysItHeard(far + 1)),
             ]
         };
+        let of_a_loss = move |far: usize| match world.loss[far] {
+            Loss::Cut => {
+                [Event::TakesEmpty, Event::ComesHome, Event::Drops].map(|of| Some(of(far)))
+            }
+            Loss::Dropped { .. } => [Some(Event::TakesBack(far)), None, None],
+            _ => [None; 3],
+        };
+        let is_dropped = |loss: &Loss| matches!(loss, Loss::Dropped { .. });
+        let others = self.owed && !self.loss.iter().any(is_dropped);
         let waits = self.waits.map(|(side, need, said)| {
             let side = usize::from(side);
             match self.has(side).allows(need) {
@@ -1310,7 +1569,10 @@ impl<const FAR: usize> World<FAR> {
             }
         });
         let ways = (0..FAR).flat_map(of_a_way);
-        ways.chain([waits.flatten()]).flatten()
+        ways.chain([waits.flatten()])
+            .chain((0..FAR).flat_map(of_a_loss))
+            .chain([others.then_some(Event::SeesToOthers)])
+            .flatten()
     }
 
     fn events(&self, free: &Free, may: &mut Vec<Event>) {
@@ -1320,6 +1582,12 @@ impl<const FAR: usize> World<FAR> {
         for far in 0..FAR {
             let [to, from] = self.wires[far].map(|wire| wire.many());
             let sides = [(0, far, from), (far + 1, HOME, to)];
+            if !self.is_there(far) {
+                may.extend((2..=free.at_once.min(from)).map(|many| Event::Hears(0, far, many)));
+                continue;
+            }
+            let lost = self.loss.iter().filter(|loss| **loss != Loss::There);
+            may.extend((lost.count() < free.lost).then_some(Event::IsCut(far)));
             for (side, way, comes) in sides {
                 may.extend((2..=free.at_once.min(comes)).map(|many| Event::Hears(side, way, many)));
                 may.extend((locks == side).then_some(Event::PassesTheLock(side, way)));
@@ -1335,7 +1603,8 @@ impl<const FAR: usize> World<FAR> {
                 }
             }
         }
-        for side in 0..Self::ALL {
+        let is_there = |side: &usize| *side == 0 || self.is_there(side - 1);
+        for side in (0..Self::ALL).filter(is_there) {
             if locks == side || self.uses >> side & 1 == 1 {
                 may.extend(Act::ALL.map(|act| Event::Acts(side, act)));
             }
@@ -1401,6 +1670,10 @@ impl<const FAR: usize> World<FAR> {
             let Some(world) = next else { break };
             self = world;
         }
+        // Or the machine ends, with a half that had a part of it alone.
+        if self.loss.contains(&Loss::Cut) {
+            return Ok(());
+        }
         Err((Broken("one waits for ever"), None))
     }
 }
@@ -1409,11 +1682,14 @@ impl<const FAR: usize> Step<'_, FAR> {
     fn takes(&mut self, event: Event) -> Result<(), Broken> {
         match event {
             Event::Hears(_, way, many) => {
-                self.hears(way)?;
-                (1..many).try_for_each(|_| {
-                    self.meanwhile();
-                    self.hears(way)
-                })
+                for at in 0..many {
+                    if at > 0 {
+                        self.meanwhile();
+                    }
+                    self.hears(way)?;
+                    self.answers_what_is_due()?;
+                }
+                Ok(())
             }
             Event::Answers(_, way) => self.answer_left(way),
             Event::SaysItHeard(_) => self.say(HOME, Word::Heard),
@@ -1448,6 +1724,24 @@ impl<const FAR: usize> Step<'_, FAR> {
             Event::SaysMore(_, way) => {
                 self.tells |= 1 << way;
                 Ok(())
+            }
+            Event::IsCut(far) => {
+                self.is_cut(far);
+                Ok(())
+            }
+            Event::TakesEmpty(far) => self.takes_empty(far),
+            Event::ComesHome(far) => {
+                self.comes_home(far);
+                Ok(())
+            }
+            Event::Drops(far) => {
+                self.drops(far);
+                Ok(())
+            }
+            Event::TakesBack(far) => self.takes_back(far),
+            Event::SeesToOthers => {
+                self.world.owed = false;
+                self.owes()
             }
         }
     }
@@ -1617,6 +1911,7 @@ const QUIET: Free = Free {
     sends: 1,
     meanwhile: true,
     at_once: 1,
+    lost: 0,
 };
 
 fn all<const FAR: usize>(what: &str, free: Free, bits: u32) {
@@ -1626,7 +1921,8 @@ fn all<const FAR: usize>(what: &str, free: Free, bits: u32) {
     }
 }
 
-/// One that waits while all of them ask, and all that goes unasked.
+/// One that waits while all of them ask, and all that goes unasked; and the far
+/// half may be lost.
 #[test]
 fn in_every_order_a_table_of_two_halves_is_one_until_it_is_data() {
     let free = Free {
@@ -1634,6 +1930,7 @@ fn in_every_order_a_table_of_two_halves_is_one_until_it_is_data() {
         ahead: WRITE,
         unasked: ANYTHING,
         at_once: 2,
+        lost: 1,
         ..QUIET
     };
     all::<1>("one that waits and all that goes unasked", free, 20);
@@ -1646,6 +1943,8 @@ fn in_every_order_a_table_of_three_halves_is_one_until_it_is_data() {
         ..QUIET
     };
     all::<2>("one that waits", waits, 17);
+    let lost = Free { lost: 2, ..waits };
+    all::<2>("one that waits, and both may be lost", lost, 18);
     let ahead = Free {
         ahead: WRITE,
         unasked: &[Unasked::Table],
@@ -1679,6 +1978,14 @@ fn in_every_order_of_three_halves_with_more_at_once() {
         ..QUIET
     };
     all::<2>("asks to read as well", reads, 26);
+    let lost = Free {
+        waits: WRITE,
+        ahead: WRITE,
+        unasked: &[Unasked::Table],
+        lost: 2,
+        ..QUIET
+    };
+    all::<2>("one that waits among asks, and both may be lost", lost, 26);
 }
 
 /// The walk sees each mistake, and this is what it leads to.
@@ -1690,6 +1997,9 @@ fn whatever_is_left_out_goes_wrong_in_some_order() {
     const ALONE: Broken = Broken("two think that it is theirs alone");
     const EVER: Broken = Broken("one waits for ever");
     const MADE: Broken = Broken("made a twin and is this half's alone");
+    const LOST: Broken = Broken("what was written last is lost");
+    const KEPT: Broken = Broken("a page is kept with a half that is gone");
+    const PART: Broken = Broken("home takes a part of the machine for all of it");
     let waits = Free {
         waits: WRITE,
         unasked: &[Unasked::Table],
@@ -1700,6 +2010,11 @@ fn whatever_is_left_out_goes_wrong_in_some_order() {
         unasked: &[Unasked::Table],
         sends: 2,
         meanwhile: false,
+        ..QUIET
+    };
+    let lost = Free {
+        waits: WRITE,
+        lost: 2,
         ..QUIET
     };
     let mistakes = [
@@ -1714,6 +2029,11 @@ fn whatever_is_left_out_goes_wrong_in_some_order() {
         (Mistake::EndsItForAll, ahead, ALONE),
         (Mistake::TakesAnyAloneForTheLast, ahead, MADE),
         (Mistake::HoldsWhatNobodySpeaksOf, waits, EVER),
+        (Mistake::LooksNotForWhatIsLost, lost, LOST),
+        (Mistake::KeepsItsAsks, lost, KEPT),
+        (Mistake::KeepsItsTwins, lost, EVER),
+        (Mistake::ForgetsWhatOthersAsked, lost, EVER),
+        (Mistake::TakesACutForSeenTo, lost, PART),
     ];
     for (mistake, free, leads_to) in mistakes {
         let how = How {
