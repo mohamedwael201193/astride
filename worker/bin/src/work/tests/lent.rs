@@ -13,6 +13,7 @@ use crate::waiting::Source;
 /// The machines: names of their own, as why a machine waits is one table for
 /// all tests.
 const M: &str = "m-lent";
+const LOSES: &str = "m-loses-one";
 const IN_PART: &str = "m-in-part";
 
 /// What a stand-in vmm has of its machine on other workers.
@@ -23,6 +24,8 @@ pub(super) struct Halves {
     parted: Vec<HalvesLender>,
     /// How many of them are lost since.
     lost: usize,
+    /// Where this vmm reaches nobody.
+    unreached: Option<&'static str>,
     most: Vec<u32>,
     /// The most of the machine's memory this vmm is to hold: 0 for all.
     room: u64,
@@ -45,6 +48,11 @@ impl Halves {
             Order::Part(part) => {
                 if !self.parted.is_empty() {
                     return Err(Status::failed_precondition("it is on others already"));
+                }
+                if let Some(at) = self.unreached
+                    && part.lenders.iter().any(|one| one.with == at)
+                {
+                    return Err(Status::failed_precondition(format!("no half at {at}")));
                 }
                 self.most = part.lenders.iter().map(|one| one.most).collect();
                 let each: Vec<String> = part
@@ -129,8 +137,12 @@ impl Lender {
     }
 }
 
-/// The record says that these workers run so many of the machine's processors.
 fn lends(bench: &Bench, each: &[(&str, u32)]) {
+    lends_to(bench, M, each);
+}
+
+/// The record says that these workers run so many of the machine's processors.
+fn lends_to(bench: &Bench, id: &str, each: &[(&str, u32)]) {
     let lent = each
         .iter()
         .map(|(by, cpus)| Lent {
@@ -143,7 +155,7 @@ fn lends(bench: &Bench, each: &[(&str, u32)]) {
     bench
         .local
         .change(|state| {
-            let machine = state.machines.get_mut(&MachineId::from(M)).unwrap();
+            let machine = state.machines.get_mut(&MachineId::from(id)).unwrap();
             machine.lent = lent;
         })
         .unwrap();
@@ -163,24 +175,31 @@ fn halves<T>(bench: &Bench, read: impl FnOnce(&mut Halves) -> T) -> T {
     halves_of(bench, M, read).expect("a vmm has the machine")
 }
 
-/// Waits until the machine's vmm was told exactly this since it was last asked.
 async fn said(bench: &Bench, wanted: &[&str]) {
+    said_of(bench, M, wanted).await;
+}
+
+/// Waits until the machine's vmm was told exactly this since it was last asked.
+async fn said_of(bench: &Bench, id: &str, wanted: &[&str]) {
+    let read = |bench: &Bench| halves_of(bench, id, |halves| halves.said.len()).unwrap();
     let told = tokio::time::timeout(Duration::from_secs(20), async {
-        while halves(bench, |halves| halves.said.len()) < wanted.len() {
+        while read(bench) < wanted.len() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     });
     let in_time = told.await.is_ok();
-    let said = halves(bench, |halves| std::mem::take(&mut halves.said));
-    assert_eq!(said, wanted, "in time: {in_time}");
-}
-
-/// Why the machine says that its processors are not lent.
-fn why() -> Option<String> {
-    crate::waiting::reason(&MachineId::from(M), Source::Lent)
+    let said = halves_of(bench, id, |halves| std::mem::take(&mut halves.said));
+    let why = crate::waiting::reason(&MachineId::from(id), Source::Lent);
+    assert_eq!(said.unwrap(), wanted, "in time: {in_time}, as {why:?}");
 }
 
 async fn until_why(wanted: Option<&str>) {
+    until_why_of(M, wanted).await;
+}
+
+/// Waits until this is why the machine says that its processors are not lent.
+async fn until_why_of(id: &str, wanted: Option<&str>) {
+    let why = || crate::waiting::reason(&MachineId::from(id), Source::Lent);
     let says = async {
         while why().as_deref() != wanted {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -192,23 +211,27 @@ async fn until_why(wanted: Option<&str>) {
 }
 
 fn wanted(phase: Phase) -> Want {
+    wanted_of(M, phase)
+}
+
+fn wanted_of(id: &str, phase: Phase) -> Want {
     Want::Want {
-        machine: M.into(),
+        machine: id.into(),
         phase,
     }
 }
 
-async fn running() -> (Bench, Lender, Lender) {
+async fn running(id: &str) -> (Bench, Lender, Lender) {
     let bench = Bench::new().await;
-    bench.create(M, "10.64.0.3").await;
-    want(&bench.local, phase_of(M, Phase::Running)).await;
+    bench.create(id, "10.64.0.3").await;
+    want(&bench.local, phase_of(id, Phase::Running)).await;
     let (one, two) = (Lender::of(&bench, "w1"), Lender::of(&bench, "w2"));
     (bench, one, two)
 }
 
 #[tokio::test]
 async fn a_machine_is_on_all_the_workers_its_record_names_and_on_no_other() {
-    let (bench, one, two) = running().await;
+    let (bench, one, two) = running(M).await;
 
     // Both are asked, and their vmms reached in one order, as the record has them.
     lends(&bench, &[("w2", 3), ("w1", 2)]);
@@ -232,36 +255,17 @@ async fn a_machine_is_on_all_the_workers_its_record_names_and_on_no_other() {
     halves(&bench, |halves| halves.lost = 1);
     said(&bench, &["gather", "part w2:7/key2 1, w1:7/key2 4"]).await;
 
-    // While the lost one does not answer, the machine keeps the other.
-    *one.refuses.lock().unwrap() = Some("it starts");
-    halves(&bench, |halves| halves.lost = 1);
-    until_why(Some("w1 does not lend it processors: it starts")).await;
-    let before = two.times_asked();
-    for cpus in [2, 3, 2, 3, 2, 3] {
-        lends(&bench, &[("w2", 1), ("w1", cpus)]);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(two.times_asked() <= before + 1, "not asked at every look");
-    assert_eq!(halves(&bench, |halves| halves.parted.len()), 2);
-    *one.refuses.lock().unwrap() = None;
-    let gathered = tokio::time::timeout(Duration::from_secs(20), async {
-        while halves(&bench, |halves| halves.lost) == 1 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    });
-    gathered.await.expect("it is parted anew once both answer");
-    until_why(None).await;
-    halves(&bench, |halves| halves.said.clear());
-
-    // Whoever is to lend no more is let go though its successor does not answer.
+    // Whoever is to lend no more is let go though its successor does not
+    // answer, and the other lends on.
     lends(&bench, &[("w2", 1), ("w3", 3)]);
-    said(&bench, &["gather"]).await;
+    let part = format!("part w2:7/key{} 1", two.times_asked() + 1);
+    said(&bench, &["gather", &part]).await;
     until_why(Some("it is not known where w3 is reached")).await;
 
     // A paused machine is whole, and is lent its processors as it runs again.
     lends(&bench, &[("w1", 3)]);
     let part = format!("part w1:7/key{} 3", one.times_asked() + 1);
-    said(&bench, &[&part]).await;
+    said(&bench, &["gather", &part]).await;
     want(&bench.local, wanted(Phase::Paused)).await;
     said(&bench, &["gather"]).await;
     let part = format!("part w1:7/key{} 3", one.times_asked() + 1);
@@ -282,6 +286,87 @@ async fn a_machine_is_on_all_the_workers_its_record_names_and_on_no_other() {
     .await;
     lends(&bench, &[]);
     until_why(None).await;
+    bench.end().await;
+}
+
+/// A machine that lost a lender goes on, with those that are there, and is on
+/// all of them again once the lost one is back or another has its place.
+#[tokio::test]
+async fn a_machine_that_lost_a_lender_keeps_the_others_until_all_have_a_vmm_again() {
+    let (bench, one, two) = running(LOSES).await;
+    let lost = || halves_of(&bench, LOSES, |halves| halves.lost = 1).unwrap();
+    let ready = |lender: &Lender| *lender.refuses.lock().unwrap() = None;
+    lends_to(&bench, LOSES, &[("w1", 2), ("w2", 3)]);
+    said_of(&bench, LOSES, &["part w1:7/key1 2, w2:7/key1 3"]).await;
+
+    // It is lost, and nobody has found it dead yet. The other lends on, as many
+    // as the record says, and is not asked for a vmm at every look.
+    *two.refuses.lock().unwrap() = Some("it is cut off");
+    lost();
+    let cut_off = "w2 does not lend it processors: it is cut off";
+    until_why_of(LOSES, Some(cut_off)).await;
+    let asked = one.times_asked();
+    for cpus in [1, 2, 4] {
+        lends_to(&bench, LOSES, &[("w1", cpus), ("w2", 3)]);
+        let most = format!("most [{cpus}, 3]");
+        said_of(&bench, LOSES, &[&most]).await;
+    }
+    assert_eq!(one.times_asked(), asked);
+
+    // It is found dead: nobody is asked anything for as long as it is.
+    bench.local.finds("w2", true);
+    until_why_of(LOSES, Some("w2 is down")).await;
+    ready(&two);
+    let asked = (one.times_asked(), two.times_asked());
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!((one.times_asked(), two.times_asked()), asked);
+    said_of(&bench, LOSES, &[]).await;
+
+    // What it has to be whole for costs it only the one that is down.
+    want(&bench.local, wanted_of(LOSES, Phase::Paused)).await;
+    said_of(&bench, LOSES, &["gather"]).await;
+    want(&bench.local, wanted_of(LOSES, Phase::Running)).await;
+    let part = format!("part w1:7/key{} 4", asked.0 + 1);
+    said_of(&bench, LOSES, &[&part]).await;
+    until_why_of(LOSES, Some("w2 is down")).await;
+
+    // It is back, and the machine is on both again.
+    bench.local.finds("w2", false);
+    let part = format!("part w1:7/key{} 4, w2:7/key{} 3", asked.0 + 2, asked.1 + 1);
+    said_of(&bench, LOSES, &["gather", &part]).await;
+    until_why_of(LOSES, None).await;
+
+    // It dies again, and another has its place in the record: the machine keeps
+    // the one that is there until the new one answers.
+    lost();
+    bench.local.finds("w2", true);
+    until_why_of(LOSES, Some("w2 is down")).await;
+    lends_to(&bench, LOSES, &[("w1", 4), ("w3", 3)]);
+    until_why_of(LOSES, Some("it is not known where w3 is reached")).await;
+    said_of(&bench, LOSES, &["most [4, 0]"]).await;
+    // The machine's vmm does not reach the new one: the others lend all the
+    // same, asked once more at once, and it is not brought together for that one
+    // at every look.
+    let asked = one.times_asked();
+    halves_of(&bench, LOSES, |halves| halves.unreached = Some("w3:7"));
+    let three = Lender::of(&bench, "w3");
+    let part = format!("part w1:7/key{} 4", asked + 2);
+    said_of(&bench, LOSES, &["gather", &part]).await;
+    assert_eq!(three.times_asked(), 1);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    said_of(&bench, LOSES, &[]).await;
+    halves_of(&bench, LOSES, |halves| halves.unreached = None);
+    let part = format!("part w1:7/key{} 4, w3:7/key2 3", asked + 3);
+    said_of(&bench, LOSES, &["gather", &part]).await;
+    until_why_of(LOSES, None).await;
+
+    // Both are lost at once: it has all its processors at home, and runs on.
+    halves_of(&bench, LOSES, |halves| halves.parted.clear());
+    bench.local.finds("w1", true);
+    bench.local.finds("w3", true);
+    until_why_of(LOSES, Some("w1 is down; w3 is down")).await;
+    assert_eq!(bench.phase(LOSES), Phase::Running);
+    said_of(&bench, LOSES, &[]).await;
     bench.end().await;
 }
 

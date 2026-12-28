@@ -1104,9 +1104,9 @@ struct Shared<C, P> {
     /// The work of the loop's pass that runs on a blocking thread now, each
     /// at most once at a time.
     in_background: Mutex<BTreeSet<Background>>,
-    /// The machines whose lenders were asked for a vmm in vain, for a moment
-    /// after.
-    not_lent: Mutex<BTreeMap<MachineId, lent::NotLent>>,
+    /// The lenders of the machines here that had no vmm for them when they were
+    /// asked last, for a while after.
+    not_lent: Mutex<lent::NotLentBy>,
     /// When the host's outside table was last looked at.
     outside_looked: Mutex<Option<Instant>>,
     /// Whether the last look could not read the table back: said once,

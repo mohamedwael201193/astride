@@ -434,6 +434,12 @@ pub trait Cluster: Send + Sync + 'static {
         None
     }
 
+    /// Whether the cluster has found `worker` dead, or has no such worker: none
+    /// is asked anything until it is back.
+    fn is_down(&self, _worker: &NodeName) -> bool {
+        false
+    }
+
     /// Whether `worker` runs `machine`, as it answers (Reach.Runs): none
     /// when it cannot tell or does not answer.
     fn runs_there(
@@ -519,6 +525,9 @@ pub struct Local {
     /// The sockets a test serves other workers at, by their names.
     #[cfg(test)]
     others: Mutex<std::collections::BTreeMap<NodeName, PathBuf>>,
+    /// Those of them that a test has the cluster find dead.
+    #[cfg(test)]
+    down: Mutex<std::collections::BTreeSet<NodeName>>,
 }
 
 impl Local {
@@ -555,6 +564,8 @@ impl Local {
             pool_room: Mutex::default(),
             #[cfg(test)]
             others: Mutex::default(),
+            #[cfg(test)]
+            down: Mutex::default(),
         })
     }
 
@@ -678,6 +689,8 @@ impl Local {
             pool_room: Mutex::default(),
             #[cfg(test)]
             others: Mutex::default(),
+            #[cfg(test)]
+            down: Mutex::default(),
         }
     }
 
@@ -749,6 +762,18 @@ impl Local {
             .insert(worker.into(), at);
     }
 
+    /// Has a test's cluster find `worker` dead, or alive again.
+    #[cfg(test)]
+    pub fn finds(&self, worker: &str, dead: bool) {
+        let mut down = self.down.lock().expect("those down are not poisoned");
+        match dead {
+            true => down.insert(worker.into()),
+            false => down.remove(&NodeName::from(worker)),
+        };
+        drop(down);
+        self.change(|_| ()).expect("the state is kept");
+    }
+
     /// Says, for a test, the room this cluster answers for live layers.
     #[cfg(test)]
     pub fn say_pool_room(&self, room: Option<(u64, u64)>) {
@@ -788,6 +813,12 @@ impl Cluster for Local {
     #[cfg(test)]
     async fn pool_room(&self) -> Option<(u64, u64)> {
         *self.pool_room.lock().expect("the room is not poisoned")
+    }
+
+    #[cfg(test)]
+    fn is_down(&self, worker: &NodeName) -> bool {
+        let down = self.down.lock().expect("those down are not poisoned");
+        down.contains(worker)
     }
 
     #[cfg(test)]

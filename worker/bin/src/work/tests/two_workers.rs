@@ -2138,6 +2138,10 @@ mod slowed {
             self.0.peer(worker)
         }
 
+        fn is_down(&self, worker: &NodeName) -> bool {
+            self.0.is_down(worker)
+        }
+
         fn runs_there(
             &self,
             worker: &NodeName,
