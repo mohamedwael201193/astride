@@ -265,7 +265,7 @@ class Try:
             if (self.looks.over or not load.thread.is_alive()) and machine.state()["phase"] != "running":
                 ended = time.time()
                 break
-            if not load.thread.is_alive():
+            if load.lines and load.lines[-1][1] == "all ended":
                 break
             time.sleep(0.1)
         self.vmm = [line for line in said_by_vmm(log, begins) if "WARN" in line or "ERROR" in line]
@@ -335,7 +335,7 @@ class Try:
         now = machine.boot()
         if not now:
             raise Stops(f"{self.victim.name} lost its part {self.at - load.lines[0][0]:.1f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}. "
-                        f"The machine is said to run and DOES NOT ANSWER within 20 s{self.stands(load, files, echo)}")
+                        f"The machine is said to be {machine.state()['phase']} and DOES NOT ANSWER within 20 s{self.stands(load, files, echo)}")
         if time.time() - asked > 3:
             self.bad.append(f"it answered only after {time.time() - asked:.0f} s")
         if now != boot:

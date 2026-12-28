@@ -322,7 +322,7 @@ def safe(given, say, every):
                 raise Stops(f"{kind}: the machine is not on all servers all the time, or its build foretells nothing: {looks.last}")
             for one in seen:
                 if "ends" in one:
-                    why = re.sub(r"\d+", "N", one["ends"])
+                    why = re.sub(r" \(.*\)$", "", re.sub(r"\d+(ms|s) ago", "some time ago", re.sub(r"processor \d+", "a processor", one["ends"])))
                     whys[why] = whys.get(why, 0) + 1
             share = 100 * (1 - sum(whys.values()) / len(seen))
             any_ = 100 * sum(all("ends" not in one for one in look["if_lost"]) for look in looks.all) / len(looks.all)

@@ -305,9 +305,10 @@ class Machine:
     def sent(self, processors):
         """These processors are at the other servers, by order."""
         for _ in range(20):
-            now = self.order("send", processors)
-            if now and set(now["away"]) >= set(processors):
+            here = sorted(set(processors) - set(self.away()))
+            if not here:
                 return
+            self.order("send", here)
             time.sleep(0.5)
         raise Stops(f"processors {processors} do not all go: {self.away()} are away")
 
