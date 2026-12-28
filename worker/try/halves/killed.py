@@ -283,14 +283,14 @@ class Try:
         else:
             self.went_on = True
             said += self.did_go_on(boot, mark, files, load, echo, directory)
-            again = self.is_again(90)
+            # A server that was reset is a worker again only after `is_back`.
+            again = None if self.resets else self.is_again(90)
             self.looks.ends()
             if again:
                 said += f"; on all servers again after {again - self.at:.1f} s"
-            else:
+            elif not self.resets:
                 said += "; NOT ON ALL SERVERS AGAIN"
-                if not self.resets:
-                    self.bad.append("it is not on all servers again")
+                self.bad.append("it is not on all servers again")
         said += "".join(f"\n    the vmm at home: {line[:400]}" for line in self.vmm[-3:])
         said += f"\n    NOT AS IT SHOULD BE: {'; '.join(self.bad)}" if self.bad else ""
         return said
@@ -347,6 +347,8 @@ class Try:
         self.exactly = not more and not fewer
         if more:
             self.bad.append(f"programs {more} ended and were not there")
+        if fewer:
+            self.bad.append(f"programs {fewer} were there and went on")
         if any(lived.values()):
             self.bad.append("a program that went on found its memory wrong")
         unheard = set(range(machine.processors)) - set(self.killed) - set(lived)
@@ -397,6 +399,8 @@ def tries(given, say, every, resets):
                 done.append(one)
                 if resets:
                     is_back(one.victim, given.after)
+                    machine.spread(len(every) - 1, 180)
+                    say(f"    {one.victim.name} runs again, and the machine is on all servers {time.time() - one.at:.0f} s after the reset")
     finally:
         machine.__exit__()
     say()

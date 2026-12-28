@@ -340,6 +340,17 @@ class Machine:
             time.sleep(0.5)
         raise Stops(f"processors {processors} do not all go: {self.away()} are away")
 
+    def fetched(self):
+        """All of them are at home, by order, and none goes by itself."""
+        self.sent(sum(self.lent().values(), []))
+        for _ in range(20):
+            away = self.away()
+            if not away:
+                return
+            self.order("fetch", away)
+            time.sleep(0.2)
+        raise Stops(f"processors {self.away()} do not come home")
+
     def why(self):
         """What the machine's record says of its end."""
         return (self.state().get("calledOff") or {}).get("why") or "NOT SAID WHY"

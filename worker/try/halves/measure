@@ -99,7 +99,7 @@ def spread(numbers):
 
 
 def speed(given, say, every):
-    each, files, made = every[0].cpus, built("rate"), {}
+    each, files, made, lenders = every[0].cpus, built("rate"), {}, {}
     alone = [(one.name, one, each, each, 0) for one in every]
     on_many = [(f"{many} servers", None, each * many, each * many, many - 1) for many in range(2, len(every) + 1)]
     most = each * len(every)
@@ -113,8 +113,9 @@ def speed(given, say, every):
             with Machine(processors, given.memory, on=server, files=files) as machine:
                 if others:
                     machine.spread(others if others > 0 else len(every) - 1)
+                    lenders[place] = [every[0].name, *machine.lent()]
                 if others < 0:
-                    machine.order("fetch", sum(machine.lent().values(), []))
+                    machine.fetched()
                 time.sleep(3)
                 for seconds in given.seconds:
                     out, _ = machine.do("/rate", programs_, seconds, seconds=seconds + 40)
@@ -133,9 +134,9 @@ def speed(given, say, every):
                 times = middle[place] / best if best else 0
                 line += f", {times:.2f} times the best server alone"
                 if others > 0 and programs_ > each:
-                    used = sum(middle[one.name] for one in every[: others + 1])
+                    used = sum(middle[name] for name in lenders[place])
                     share = 100 * middle[place] / used if used else 0
-                    line += f", {share:.0f}% of what {others + 1} do side by side"
+                    line += f", {share:.0f}% of what {', '.join(lenders[place])} do side by side"
                     numbers[f"on_{others + 1}_for_{seconds}_s_times"] = f"{times:.2f}"
                     numbers[f"on_{others + 1}_for_{seconds}_s_percent"] = f"{share:.0f}"
                 else:
@@ -309,8 +310,7 @@ def safe(given, say, every):
         for kind, what in [("control", "every processor is at home"), *kinds.items()]:
             load = None
             if kind == "control":
-                machine.sent(may)
-                machine.order("fetch", may)
+                machine.fetched()
             else:
                 machine.sent(may)
                 load = machine.start("/lives", kind, given.each + 6) if kind != "nothing" else None
@@ -575,11 +575,11 @@ class Inside:
 def asked_of(given, say, every):
     each, most, others = every[0].cpus, every[0].cpus * len(every), len(every) - 1
     say("A program counts on every processor of a machine that is on several servers. Then the machine is asked for what any machine can be asked, and")
-    say("it is looked at whether the same program went on on each processor, and how long the order took until vx said it was done. The control is a stop")
-    say("and a start, which has to be seen as another kernel.\n")
+    say("it is looked at whether it was done, whether the same program went on on each processor, and how long it took: until vx came back, until what was")
+    say("asked for is so, and until the machine is on the other servers again. The control is a stop and a start, which has to be seen as another kernel.\n")
     done, failed, refusals = 0, 0, 0
 
-    def step(machine, what, words, on, after=None):
+    def step(machine, what, words, on, came=lambda: True):
         nonlocal done, failed, refusals
         before = Inside(machine)
         began = time.time()
@@ -594,15 +594,16 @@ def asked_of(given, say, every):
             refusals, failed = refusals + 1, failed + bool(goes)
             say(f"  {what}: REFUSED or failed after {took:.1f} s: {why}; the machine {'goes on' if not goes else f'IS NOT AS BEFORE: {goes}'}")
             return False
+        so = until(60, came)
         until(30, lambda: machine.do("true", seconds=3)[1] == 0)
+        is_so = time.time() - began
         again = machine.sees(60, lambda look: is_on(look, on)) if on else True
         whole = time.time() - began
         time.sleep(1.5)
         why = Inside(machine).went_on(before)
-        also = after() if after else ""
-        wrong = [one for one in (why, also, "" if again else "it is not on the other servers again") if one]
+        wrong = [one for one in (why, "" if so else "what was asked for did not come within 60 s", "" if again else "it is not on the other servers again") if one]
         done, failed = done + 1, failed + bool(wrong)
-        say(f"  {what}: {took:.1f} s; " + (f"NOT AS IT SHOULD BE: {'; '.join(wrong)}" if wrong else "the program went on on every processor" + (f"; on {on + 1} servers again {whole:.1f} s after the order" if on else "")))
+        say(f"  {what}: vx came back after {took:.1f} s, it was so after {is_so:.1f} s; " + (f"NOT AS IT SHOULD BE: {'; '.join(wrong)}" if wrong else "the program went on on every processor" + (f"; on {on + 1} servers again {whole:.1f} s after the order" if on else "")))
         return not wrong
 
     def counts(machine):
@@ -616,8 +617,7 @@ def asked_of(given, say, every):
         vx("point", "wait", point["id"], seconds=300)
         point = asked("point", "get", point["id"])
         before = Inside(machine)
-        disks = point.get("disks") or point["shape"]["devices"]
-        frozen = next(one.get("disk") or one.get("id") for one in disks if one.get("kind", "block") == "block")
+        frozen = next(one["disk"] for one in point["disks"] if one["name"] == "boot")
         copy = asked("disk", "copy", frozen, "--name", f"measure-{random.randrange(GIB)}")["id"]
         vx("disk", "wait", copy)
         began = time.time()
@@ -658,15 +658,18 @@ def asked_of(given, say, every):
             step(machine, "hibernate and wake", [("machine", "hibernate", machine.id, "--wait"), ("machine", "wake", machine.id, "--wait")], on)
             extra = asked("disk", "copy", named("disk", os.environ["DISK"]), "--name", f"measure-{random.randrange(GIB)}")["id"]
             vx("disk", "wait", extra)
-            step(machine, "plug a disk", [("machine", "plug", machine.id, "block", "data", extra)], on)
-            step(machine, "unplug it", [("machine", "unplug", machine.id, "data")], on)
+            blocks = lambda: int(machine.do("sh", "-c", "ls /sys/block | grep -c ^vd", seconds=5)[0].strip() or 0)
+            memory_ = lambda: int(re.search(r"MemTotal:\s+(\d+)", machine.do("cat", "/proc/meminfo", seconds=5)[0] + "MemTotal: 0")[1])
+            had, was = blocks(), memory_()
+            step(machine, "plug a disk", [("machine", "plug", machine.id, "block", "data", extra)], on, lambda: blocks() == had + 1)
+            step(machine, "unplug it", [("machine", "unplug", machine.id, "data")], on, lambda: blocks() == had)
             until(20, lambda: run(["vx", "disk", "remove", extra])[1] == 0, every=1)
-            step(machine, "resize the memory to 3 GiB", [("machine", "resize", machine.id, "--memory", "3G")], on)
-            grown = lambda: "" if until(10, lambda: machine.do("nproc")[0].strip() == str(processors + 1)) else "it has no more processors than before"
+            step(machine, "resize the memory to 3 GiB", [("machine", "resize", machine.id, "--memory", "3G")], on, lambda: memory_() > was + 900 * KIB)
+            grown = lambda: machine.do("nproc", seconds=5)[0].strip() == str(processors + 1)
             if step(machine, "resize by one processor", [("machine", "resize", machine.id, "--cpus", processors + 1)], on, grown):
                 machine.processors += 1
             there = every[1].name
-            if step(machine, f"move to {there}", [("machine", "move", machine.id, "--to", there, "--wait")], 0):
+            if step(machine, f"move to {there}", [("machine", "move", machine.id, "--to", there, "--wait")], 0, lambda: machine.state().get("on") == there):
                 say(f"    it is now on {machine.state().get('on')}, lent by {[one['by'] for one in machine.state().get('lent') or []]}")
             before = Inside(machine)
             vx("machine", "stop", machine.id, "--force", "--wait")
@@ -707,7 +710,8 @@ def flight(given, say, every):
             event = {"at": time.time(), "what": " ".join([what, *more])}
             events.append(event)
             if what in ("send", "fetch"):
-                machine.order(what, sum(lent.values(), []))
+                away = machine.away()
+                machine.order(what, [cpu for cpu in sum(lent.values(), []) if (cpu in away) == (what == "fetch")])
             elif what == "die":
                 victim = every[int(more[0]) if more else 1]
                 event["server"] = victim.name
