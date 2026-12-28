@@ -14,8 +14,8 @@ from here, and results/ has what was printed.
     moves      half of the processors sent over and fetched back all the time,
                while every write inside is checked
     order      the order of memory between processors of both workers
-    programs   real programs, each on the largest machine one worker has and on
-               one of twice as many processors
+    programs   real programs, each on the largest machine one worker has and
+               right after on one of twice as many processors
     deaths     one of the two vmms is killed at named places in its own code
     alone      the other server is lost while it has nothing of the machine
     flight     one run, recorded ten times a second
@@ -109,7 +109,7 @@ class Machine:
         self.disk = json.loads(vx("disk", "copy", named("disk", disk or os.environ["DISK"]), "--name", f"measure-{random.randrange(1 << 30)}", "--json"))["id"]
         vx("disk", "wait", self.disk)
         self.processors = processors
-        made = vx("machine", "create", self.disk, "--name", "measured", "--cpus", processors, "--memory", memory,
+        made = vx("machine", "create", self.disk, "--name", f"measured-{processors}", "--cpus", processors, "--memory", memory,
                   "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--json", "--", "sleep", "infinity")
         self.id = json.loads(made)["id"]
         self.up()
@@ -306,18 +306,20 @@ def order(given):
 def programs(given):
     every = [line.split(":") for line in run([HERE / "programs", "list"], check=True)[0].split()]
     took = {}
-    for round_ in range(1, given.rounds + 1):
-        for processors in (CPUS, 2 * CPUS):
-            with Machine(processors, "4G") as machine:
-                machine.put(HERE / "programs")
-                time.sleep(3)
-                for name, _ in every:
-                    if given.only and name not in given.only:
-                        continue
-                    out, code = machine.do("sh", "/programs", name, processors, seconds=600)
+    # Both are there all the time and one of them does nothing, so that what else the servers do weighs on both alike.
+    with Machine(CPUS, "4G") as one, Machine(2 * CPUS, "4G") as two:
+        one.put(HERE / "programs")
+        two.put(HERE / "programs")
+        time.sleep(3)
+        for round_ in range(1, given.rounds + 1):
+            for name, _ in every:
+                if given.only and name not in given.only:
+                    continue
+                for machine in (one, two) if round_ % 2 else (two, one):
+                    out, code = machine.do("sh", "/programs", name, machine.processors, seconds=600)
                     seconds = float(out.split()[-1]) if code == 0 else None
-                    took.setdefault((name, processors), []).append(seconds)
-                    said(f"round {round_}, {processors} processors, {name}: {seconds} s")
+                    took.setdefault((name, machine.processors), []).append(seconds)
+                    said(f"round {round_}, {name}, {machine.processors} processors: {seconds} s")
                     time.sleep(2)
     for name, expected in every:
         one, two = (statistics.median(took[name, many]) if None not in took.get((name, many), [None]) else None for many in (CPUS, 2 * CPUS))
