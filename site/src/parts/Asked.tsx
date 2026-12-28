@@ -2,6 +2,11 @@ import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
 
 const COMMAND = 'vx machine create debian --cpus 8 --memory 2G';
+const MORE = [
+  ['Any number of servers.', 'The machine has a home, and home speaks to each of the others. It was tried on four.'],
+  ['More memory than any one has.', 'Each server keeps a part of it, and pages go to where they are used.'],
+  ['Nobody reads along.', 'What goes between the servers is encrypted, with keys made for that connection alone.'],
+] as const;
 
 /** The same request to two builds, on the same two servers. The words are what they printed. */
 export function Asked() {
@@ -14,7 +19,7 @@ export function Asked() {
         <div className="asked__two">
           <Reveal>
             <figure className="term">
-              <figcaption>virtax 0.1.25</figcaption>
+              <figcaption>virtax 0.1.25, on two servers</figcaption>
               <pre>
                 <b>$ {COMMAND}</b>
                 {'\n'}error: no worker has room for the machine{'\n'}  why: every worker lacks processors:{'\n'}  worker-0 has 4 processors and the{'\n'}  machine needs 8; worker-1 has 4{'\n'}  processors and the machine needs 8
@@ -24,16 +29,25 @@ export function Asked() {
           </Reveal>
           <Reveal delay={0.12}>
             <figure className="term term--on">
-              <figcaption>Astride, the same two servers</figcaption>
+              <figcaption>Astride, on the same two</figcaption>
               <pre>
                 <b>$ {COMMAND}</b>
-                {'\n'}       Phase: running{'\n'}      Worker: worker-0{'\n'}  Processors: 8 of at most 8{'\n'}        <mark>Lent: 4 of them run on worker-1</mark>
-                {'\n'}      Memory: 2 GiB of at most 2 GiB
+                {'\n'}       Phase: running{'\n'}      Worker: worker-0{'\n'}  Processors: 8 of at most 8{'\n'}        <mark>Lent: 4 on worker-1</mark>
               </pre>
             </figure>
             <p>Inside is an ordinary Linux with eight processors and one memory.</p>
           </Reveal>
         </div>
+        <ul className="asked__more">
+          {MORE.map(([title, words], i) => (
+            <li key={title}>
+              <Reveal delay={i * 0.06}>
+                <h3>{title}</h3>
+                <p>{words}</p>
+              </Reveal>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

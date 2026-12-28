@@ -1,48 +1,74 @@
 import { useReducedMotion } from 'framer-motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import dies from '../data/run-dies.json';
-import moves from '../data/run-moves.json';
+import runs from '../data/runs.json';
 import type { Engine } from '../hero/engine';
+import { day, many, on, which } from '../lib/build';
 import { token } from '../lib/token';
 import { thousands, useFrames, useSeen } from '../lib/use';
 import { Rise } from '../ui/Rise';
+import { inShort, moment, type Record, said, told } from './record';
 import './run.css';
 
-/** One recorded run: what was looked at ten times a second, and what the programs did in each tenth. */
-type Record = {
-  processors: number;
-  each: number;
-  alone: number;
-  seconds: number;
-  tenths: number[];
-  events: { at: number; took: number; what: string }[];
-  looks: number[][];
-  after?: { phase: string; why: string | null; at: number };
-};
+const RUNS = runs as Record[];
 
-const RUNS = [
-  { name: 'Home, and over again', record: moves as Record, about: 'Eight programs compute on eight processors. Half of these are fetched home and sent over again, by order, and nothing stops for it.' },
-  { name: 'The other server dies', record: dies as Record, about: 'The vmm on worker-1 is killed while four processors are there. Part of the memory went with it, so the machine ends and says why.' },
-];
-
-const said = (what: string) => (what === 'die' ? 'worker-1 is killed' : `halves ${what}`);
-
-/** The look that was true at this moment. */
-function at(record: Record, t: number) {
-  let low = 0;
-  let high = record.looks.length - 1;
-  while (low < high) {
-    const mid = (low + high + 1) >> 1;
-    if (record.looks[mid]![0]! <= t) low = mid;
-    else high = mid - 1;
-  }
-  return record.looks[low]!;
+/** The engine as it was at a moment: by moving there, or at once after a jump in time. */
+function shows(engine: Engine, record: Record, t: number, jumped: boolean) {
+  const now = moment(record, t);
+  const how = jumped ? 'at once' : 'now';
+  now.stands.forEach((wanted, server) => {
+    const is = engine.stands(server);
+    if (wanted === 'on') {
+      if (is === 'lost' || is === 'going') engine.lifts(server, 'at once');
+      engine.bolts(server, how);
+    } else if (wanted === 'lost') {
+      if (is !== 'lost') {
+        engine.bolts(server, 'at once');
+        engine.loses(server, how);
+      }
+    } else if (is !== 'off' && is !== 'going') {
+      engine.loses(server, 'at once');
+      engine.lifts(server, how);
+    }
+  });
+  // Until a new block is on the shaft, nobody goes there.
+  engine.away(
+    now.away.filter((id) => record.servers.every((one, at) => !one.runs.includes(id) || ['on', 'lost'].includes(engine.stands(at)))),
+    jumped ? 'at once' : 'cross',
+  );
+  engine.ends(now.ended);
+  engine.runs(now.rate / (record.alone ?? Math.max(...record.tenths, 1) / record.servers.length));
 }
 
 export function Run() {
-  const [which, setWhich] = useState(0);
-  const { record, about } = RUNS[which]!;
+  const [at, setAt] = useState(0);
+  const record = RUNS[at];
+  if (!record) return null;
+  return (
+    <section className="run" id="run" aria-labelledby="run-title">
+      <div className="wrap">
+        <div className="run__head">
+          <div id="run-title">
+            <Rise text={'This is a real run.'} />
+          </div>
+          <div className="run__tabs" role="group" aria-label="Recorded runs">
+            {RUNS.map((one, i) => (
+              <button key={i} aria-pressed={i === at} onClick={() => setAt(i)}>
+                {told(one).name}
+                <small>
+                  {many(one.servers.length)} servers{one.build.earlier && ', earlier build'}
+                </small>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <Replay key={at} record={record} />
+    </section>
+  );
+}
+
+function Replay({ record }: { record: Record }) {
   const [t, setT] = useState(0);
   const [plays, setPlays] = useState(true);
   const [box, seen] = useSeen<HTMLDivElement>('-15% 0px');
@@ -51,6 +77,7 @@ export function Run() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const engine = useRef<Engine>();
   const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!host.current || !canvas.current) return;
@@ -62,10 +89,13 @@ export function Run() {
           ground: token('--mist'),
           glow: '#eef3f6',
           shadow: '#23303d',
+          still: !!still,
           home: token('--key-deep'),
           other: token('--other'),
           face: '"Big Shoulders Variable"',
-          camera: { from: [0.1, 5.6, 11.4], to: [-0.4, 0.98, 0], angle: 27, phoneDistance: 18.5 },
+          servers: record.servers,
+          on: record.servers.length,
+          camera: { from: [0.1, 5.4, 10.7], to: [-0.3, 1, 0], angle: 27, phoneDistance: 19 },
           turn: 0.36,
         });
         if (gone) return made.destroy();
@@ -74,6 +104,7 @@ export function Run() {
         setReady(true);
       } catch {
         // No WebGL: the numbers and the chart still tell it.
+        setFailed(true);
       }
     };
     void begin();
@@ -82,83 +113,82 @@ export function Run() {
       engine.current?.destroy();
       engine.current = undefined;
     };
-  }, []);
+  }, [record, still]);
 
-  useFrames(plays && seen && !still, (dt) => setT((now) => (now + dt >= record.seconds ? 0 : now + dt)));
+  // Without motion it goes on in steps of a second, for whoever presses Play.
+  const [steps, setSteps] = useState(false);
+  const runsNow = still ? steps : plays;
+  const since = useRef(0);
+  useFrames(runsNow && seen, (dt) => {
+    since.current += dt;
+    if (still && since.current < 1) return;
+    const by = still ? 1 : dt;
+    since.current = 0;
+    setT((now) => (now + by >= record.seconds ? 0 : now + by));
+  });
 
-  const look = at(record, t);
-  const away = Array.from({ length: record.processors }, (_, id) => id).filter((id) => look[1]! & (1 << id));
-  const rate = record.tenths[Math.floor(t * 10)] ?? 0;
-  const ended = !!record.after && t >= record.after.at;
-  const killed = record.events.find((one) => one.what === 'die');
-  const lost = !!killed && t >= killed.at;
-  const crossed = useMemo(() => (t < 1 ? 0 : look[2]! + look[3]! - at(record, t - 1)[2]! - at(record, t - 1)[3]!), [record, t, look]);
-
+  const now = moment(record, t);
   // A big step in time is a jump of the hand, not a crossing.
-  const before = useRef(0);
+  const before = useRef(-9);
   useEffect(() => {
-    const jumped = Math.abs(t - before.current) > 0.6;
-    before.current = t;
+    const jumped = !!still || t < before.current || t - before.current > 0.6;
     if (!engine.current) return;
-    engine.current.away(ended ? [4, 5, 6, 7] : away, jumped || !ready ? 'at once' : 'cross');
-    engine.current.breaks(lost);
-    engine.current.runs(rate / record.alone);
+    before.current = t;
+    shows(engine.current, record, t, jumped);
+    if (still) engine.current.still();
   }, [t, ready]); // eslint-disable-line
 
-  const choose = (next: number) => {
-    setWhich(next);
-    setT(0);
-    setPlays(true);
-  };
-
+  const { about } = told(record);
+  const lost = now.lost === null ? null : record.servers[now.lost]!.name;
   return (
-    <section className="run" id="run" aria-labelledby="run-title">
-      <div className="wrap">
-        <div className="run__head">
-          <div id="run-title">
-            <Rise text={'This is a real run.'} />
-          </div>
-          <div className="run__tabs" role="tablist" aria-label="Recorded runs">
-            {RUNS.map((one, i) => (
-              <button key={one.name} role="tab" aria-selected={i === which} onClick={() => choose(i)}>
-                {one.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-      <div className="run__stage" ref={host}>
-        <canvas ref={canvas} role="img" aria-label={`${away.length} of ${record.processors} processors are on worker-1`} />
+    <>
+      <div className="run__stage" ref={host} hidden={failed}>
+        <canvas ref={canvas} role="img" aria-label={`${now.away.length} of the machine’s processors are on other servers${lost ? `, and ${lost} is lost` : ''}`} />
       </div>
       <div className="wrap" ref={box}>
         <div className="run__now">
-          <p>{ended ? record.after!.why ?? 'The machine ended.' : lost ? 'worker-1 is gone. The machine is ending.' : about}</p>
+          <p>{now.ended ? `Its record says: “${record.after!.why ?? 'it ended'}”.` : lost ? (record.after ? `${lost} is gone. The machine is ending.` : `${lost} is gone, and the programs that ran there. The others go on.`) : about}</p>
           <dl className="num">
+            {record.alone ? (
+              <div>
+                <dt>Work, against one server alone</dt>
+                <dd>{(now.rate / record.alone).toFixed(2)}×</dd>
+              </div>
+            ) : (
+              <div>
+                <dt>Work, in thousand passes a second</dt>
+                <dd>{now.rate.toFixed(0)}</dd>
+              </div>
+            )}
             <div>
-              <dt>Work, against one server alone</dt>
-              <dd>{(rate / record.alone).toFixed(2)}×</dd>
-            </div>
-            <div>
-              <dt>Processors on the other server</dt>
-              <dd>{lost ? '–' : away.length}</dd>
+              <dt>Processors on other servers</dt>
+              <dd>{now.ended ? '–' : now.away.length}</dd>
             </div>
             <div>
               <dt>Pages crossed in the last second</dt>
-              <dd>{lost ? '–' : thousands(Math.max(0, crossed))}</dd>
+              <dd>{now.ended ? '–' : thousands(now.crossed)}</dd>
             </div>
           </dl>
         </div>
-        <Chart record={record} t={t} onScrub={(next) => { setPlays(false); setT(next); }} />
+        <Chart
+          record={record}
+          t={t}
+          onScrub={(next) => {
+            setPlays(false);
+            setSteps(false);
+            setT(next);
+          }}
+        />
         <div className="run__foot">
-          <button className="btn btn--line" onClick={() => setPlays(!plays)}>
-            {plays && !still ? 'Pause' : 'Play'}
+          <button className="btn btn--line" onClick={() => (still ? setSteps(!steps) : setPlays(!plays))}>
+            {runsNow ? 'Pause' : 'Play'}
           </button>
           <p>
-            Recorded on two AMD servers of Google Cloud, four virtual processors each, 28 December 2026. Virtual servers with neighbours: read the shape, not the last percent.
+            Recorded on {day(record.build.day)}, on {on(record.build)}, with {which(record.build)}. They are virtual servers with neighbours: read the shape, not the last percent.
           </p>
         </div>
       </div>
-    </section>
+    </>
   );
 }
 
@@ -167,34 +197,41 @@ const H = 250;
 const TOP = 58;
 
 function Chart({ record, t, onScrub }: { record: Record; t: number; onScrub: (t: number) => void }) {
-  const most = Math.max(...record.tenths, record.alone * 2) * 1.04;
+  const most = Math.max(...record.tenths, (record.alone ?? 0) * 1.2) * 1.04;
   const x = (at: number) => (at / record.seconds) * W;
   const y = (rate: number) => TOP + (H - TOP) * (1 - rate / most);
   const bars = useMemo(
     () =>
-      record.tenths.map((rate, i) => {
-        const away = at(record, i / 10 + 0.05)[1]! > 0;
-        return <rect key={i} x={x(i / 10)} width={W / record.seconds / 10 + 0.6} y={y(rate)} height={H - y(rate)} className={away ? 'is-away' : ''} />;
-      }),
+      record.tenths.map((rate, i) => (
+        <rect key={i} x={x(i / 10)} width={W / record.seconds / 10 + 0.6} y={y(rate)} height={H - y(rate)} className={moment(record, i / 10 + 0.05).away.length ? 'is-away' : ''} />
+      )),
     [record], // eslint-disable-line
   );
   return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
-        {bars}
-        <line x1="0" x2={W} y1={y(record.alone)} y2={y(record.alone)} className="chart__alone" vectorEffect="non-scaling-stroke" />
-        <line x1={x(t)} x2={x(t)} y1={TOP - 14} y2={H} className="chart__now" vectorEffect="non-scaling-stroke" />
-      </svg>
-      <span className="chart__word" style={{ top: `${(y(record.alone) / H) * 100}%` }}>
-        what one server does alone
-      </span>
-      {record.events.map((one) => (
-        <button key={one.at} className="chart__event" style={{ left: `${(one.at / record.seconds) * 100}%` }} data-on={(t >= one.at && t < one.at + 5) || undefined} onClick={() => onScrub(Math.max(0, one.at - 0.4))}>
-          <code>{said(one.what)}</code>
-          <i aria-hidden>{one.what === 'die' ? 'killed' : one.what}</i>
-        </button>
-      ))}
-      <input type="range" min={0} max={record.seconds} step={0.05} value={t} aria-label="Moment of the run, in seconds" aria-valuetext={`${t.toFixed(1)} seconds`} onChange={(e) => onScrub(+e.target.value)} />
-    </div>
+    <>
+      <div className="chart">
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
+          {bars}
+          {record.alone && <line x1="0" x2={W} y1={y(record.alone)} y2={y(record.alone)} className="chart__alone" vectorEffect="non-scaling-stroke" />}
+          <line x1={x(t)} x2={x(t)} y1={TOP - 14} y2={H} className="chart__now" vectorEffect="non-scaling-stroke" />
+        </svg>
+        {record.alone && (
+          <span className="chart__word" style={{ top: `${(y(record.alone) / H) * 100}%` }}>
+            what one server does alone
+          </span>
+        )}
+        {record.events.map((one) => (
+          <button key={one.at} className="chart__event" style={{ left: `${(one.at / record.seconds) * 100}%` }} data-on={(t >= one.at && t < one.at + 5) || undefined} onClick={() => onScrub(Math.max(0, one.at - 0.4))}>
+            <code>{said(one, record)}</code>
+            <i aria-hidden>{inShort(one)}</i>
+          </button>
+        ))}
+        <input type="range" min={0} max={record.seconds} step={0.05} value={t} aria-label="Moment of the run, in seconds" aria-valuetext={`${t.toFixed(1)} seconds`} onChange={(e) => onScrub(+e.target.value)} />
+      </div>
+      <p className="chart__key">
+        <span data-is="home">all processors at home</span>
+        <span data-is="away">some on other servers</span>
+      </p>
+    </>
   );
 }

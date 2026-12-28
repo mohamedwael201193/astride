@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { Asked } from '../parts/Asked';
 import { Close, Costs } from '../parts/Costs';
 import { Gains } from '../parts/Gains';
+import { Losses } from '../parts/Losses';
 import { Nav } from '../parts/Nav';
 import '../parts/parts.css';
 import { Rules } from '../rules/Rules';
@@ -11,7 +12,7 @@ import { Run } from '../run/Run';
 import { Hero } from './Hero';
 import './landing.css';
 
-/** Grounds in order: key, paper, mist, night, paper, pair, ink. No two neighbours alike. */
+/** Grounds in order: key, paper, mist, night, mist, paper, pair, ink. No two neighbours alike. */
 export default function Landing() {
   useEffect(() => {
     // Smooth wheel scrolling. `?nolenis` turns it off for screenshots.
@@ -34,6 +35,7 @@ export default function Landing() {
         <Asked />
         <Run />
         <Rules />
+        <Losses />
         <Gains />
         <Costs />
       </main>

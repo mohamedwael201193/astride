@@ -1,12 +1,17 @@
 import { brand } from '../brand';
+import { measured, number } from '../data/measured';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
 
+const crossing = measured.order && number(measured.order, 'word there and back us');
+
 const COSTS = [
-  ['Either server dies, the machine dies.', 'It ends within seconds and says why. What it had written to its disks is there when it starts again. This is no kind of high availability.'],
-  ['Threads that write the same memory lose.', 'Such a page has to cross the network for every turn. The vmm sees it and brings the processors home, which takes it some seconds.'],
-  ['The memory crosses unencrypted.', 'It goes over the network between your workers in clear.'],
-  ['AMD only, so far.', 'And two small servers. Larger ones, faster networks and longer days are not known.'],
+  ['What ran on a lost server is lost.', 'Its programs are ended, not moved. What must not stop needs a second copy somewhere else, as before.'],
+  ['The machine does not always go on.', 'If a processor there was in the kernel, or held something of the kernel’s, the machine ends and says why. It starts again from its disks.'],
+  ['If its home is lost, it ends.', 'Its disks, its network and its console are there. What it had synced to its disks is there when it starts again.'],
+  ['With more memory than any server has, it needs all of them.', 'Each keeps a part of it that no other has. Lose any one, and that machine ends.'],
+  ['Threads that write the same memory lose.', `Such a page crosses the network for every turn${crossing ? `: ${crossing} µs there and back` : ''}. The vmm sees it and brings the processors home, which takes it some seconds.`],
+  ['AMD only, so far.', 'And four small virtual servers at the most. Larger ones, faster networks and longer days are not known.'],
 ] as const;
 
 export function Costs() {
@@ -14,7 +19,7 @@ export function Costs() {
     <section className="costs" id="dies" data-dark aria-labelledby="costs-title">
       <div className="wrap">
         <div id="costs-title">
-          <Rise text={'Two servers\nbreak more often\nthan one.'} />
+          <Rise text={'Several servers\nbreak more often\nthan one.'} />
         </div>
         <ul>
           {COSTS.map(([title, words], i) => (
@@ -45,7 +50,7 @@ export function Close() {
           </a>
         </div>
         <p>
-          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea is older: vNUMA, GiantVM and FragVisor spread one machine over servers before. This one does it inside a platform, on the KVM that Linux ships.
+          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea of one machine over several servers is older than this, and <a href={`${brand.source}/blob/main/HALVES.md`}>the design</a> names the work it stands on.
         </p>
         <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
       </div>
