@@ -237,9 +237,13 @@ impl Half {
         };
         let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
-        home.memory
-            .part(true)
-            .context("this worker's host module cannot keep a memory in halves")?;
+        // What it gives up stays, for the day the half that has it is lost,
+        // unless there is no room for all of it here.
+        match half.is_housed() {
+            true => home.memory.part(true),
+            false => home.memory.part_and_keep(),
+        }
+        .context("this worker's host module cannot keep a memory in halves")?;
         half.start(heard)?;
         half.runs("virtax-code", |half| {
             // The machine's kernel may be starting still.
@@ -278,9 +282,7 @@ impl Half {
     }
 
     /// The half at the other end of `way` is gone, for `why`: the machine goes on
-    /// without if it lost nothing by that, and ends if it did.
-    /// Between the two lies a machine whose processors there did nothing but
-    /// compute: it goes on without the programs that ran there ([`lost`]).
+    /// without ([`lost`]), and ends if home has not all that it needs for that.
     pub(super) fn loses(self: &Arc<Self>, way: usize, why: &anyhow::Error) {
         let found = self.line.lock().ways[way].why.take();
         let why = match found {
@@ -357,7 +359,7 @@ impl Half {
         let mut from = 0;
         while let Some(page) = self.memory.next_not_sole(from)? {
             from = page + 1;
-            self.line.step(|talk| {
+            self.step(|talk| {
                 let had = talk.pages.has(page)?;
                 talk.pages
                     .change(page, way, |page| *page = pages::Page::home())?;
@@ -374,7 +376,7 @@ impl Half {
         // The others may have asked for what it was to give first.
         let (mut left, mut room) = (memory::Left::default(), memory::Room::new());
         while !waits.is_empty() || !left.is_empty() {
-            self.line.step(|talk| {
+            self.step(|talk| {
                 std::mem::take(&mut waits)
                     .into_iter()
                     .try_for_each(|page| self.owes(talk, page, &mut left, &mut room))?;
@@ -418,7 +420,7 @@ impl Half {
             while let Some(page) = self.memory.next_not_sole(from)? {
                 self.are_all_there()?;
                 from = page + 1;
-                let waits = self.line.step(|talk| {
+                let waits = self.step(|talk| {
                     if !talk.pages.is_asked(page) {
                         self.need(talk, page, pages::Need::Write)?;
                         asked += 1;

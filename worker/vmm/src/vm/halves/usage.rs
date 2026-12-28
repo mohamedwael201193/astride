@@ -163,7 +163,7 @@ impl Half {
             })
             .flatten()
             .collect();
-        self.line.step(|talk| {
+        self.step(|talk| {
             let head = Head {
                 more: talk.ways[HOME].heard_olds,
                 at: talk.ways[HOME].heard_made,

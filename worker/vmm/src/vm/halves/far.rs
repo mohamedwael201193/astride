@@ -20,7 +20,7 @@ use vm_memory::mmap::MmapRegion;
 use super::rooms::Rooms;
 use super::sealed::Sealed;
 use super::wire::{self, Head, Kind};
-use super::{Begun, Half, PATIENCE, Side, Way, clock, memory, standin, twins};
+use super::{Begun, Half, PATIENCE, Side, Way, clock, kept, memory, standin, twins};
 use crate::proto;
 use crate::vm::arch;
 
@@ -66,6 +66,15 @@ impl Held {
         let memory = Memory::take(&held)?.map_err(|error| anyhow::anyhow!("{error:?}"))?;
         made.memory = Some(Arc::new(memory));
         Ok(made)
+    }
+}
+
+impl Held {
+    /// What tells of this memory which pages were written, for lots.
+    fn keeper(&self, vcpus: Vec<Option<VcpuFd>>) -> anyhow::Result<kept::Keeper> {
+        let size = self.memory.as_ref().context("no memory")?.size();
+        let memory = (self.region.clone(), size);
+        Ok(kept::Keeper::new(Control::open()?, memory, vcpus))
     }
 }
 
@@ -475,11 +484,18 @@ impl Made {
             let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
         });
         let half = Arc::new(Half::new(begun, fallen)?);
+        let mut again: Vec<Option<VcpuFd>> = present.iter().map(|_| None).collect();
         for (id, vcpu) in &vcpus {
             arch::see_breakpoints(vcpu, true)?;
             standin::stand_in(vcpu, *id)?;
+            if let Some(again) = again.get_mut(*id) {
+                *again = Some(once_more(&vm, vcpu)?);
+            }
         }
         half.say(memory::HOME, Head::new(Kind::Welcome), &[]);
+        if !half.is_housed() {
+            let _ = half.keeper.set(held.keeper(again)?);
+        }
         let per_us = match vcpus.first() {
             Some((_, vcpu)) => u64::from(vcpu.get_tsc_khz()?) / 1000,
             None => 1,
@@ -523,6 +539,20 @@ impl Made {
     }
 }
 
+/// The same processor on another descriptor, for another thread.
+fn once_more(vm: &VmFd, vcpu: &VcpuFd) -> anyhow::Result<VcpuFd> {
+    use std::os::fd::{AsFd, IntoRawFd};
+    let again = vcpu_descriptor(vcpu).as_fd().try_clone_to_owned()?;
+    // SAFETY: the descriptor is a processor's of this VM, and nothing else owns it.
+    Ok(unsafe { vm.create_vcpu_from_rawfd(again.into_raw_fd()) }?)
+}
+
+fn vcpu_descriptor(vcpu: &VcpuFd) -> std::os::fd::BorrowedFd<'_> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the descriptor is open for as long as the processor is borrowed.
+    unsafe { std::os::fd::BorrowedFd::borrow_raw(vcpu.as_raw_fd()) }
+}
+
 fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
     crate::vm::vcpu::sit(&mut vcpu);
     half.sits(id);
@@ -534,25 +564,36 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
             half.stops(&format!("the time of processor {id}: {error:#}"));
         }
         let away = half.is_away(id);
-        half.goes_in(id, &vcpu);
+        half.goes_in(id);
         half.looks_again(id, &vcpu);
         let ran = vcpu.run();
+        let written = match &ran {
+            Ok(VcpuExit::IoOut(port, data)) if !away => {
+                Some((true, u64::from(*port), data.to_vec()))
+            }
+            Ok(VcpuExit::MmioWrite(at, data)) => Some((false, *at, data.to_vec())),
+            _ => None,
+        };
+        if let Some(first) = written {
+            // The instruction is over before anybody reads what the processor
+            // is at: it is not run again, wherever the processor goes on.
+            let mut written = vec![first];
+            while let Some(more) = crate::vm::vcpu::settled(&mut vcpu) {
+                written.push(more);
+            }
+            half.has_written(id, written);
+            half.comes_out(id);
+            half.write(id);
+            continue;
+        }
         half.comes_out(id);
         let why = match ran {
-            Ok(VcpuExit::IoOut(port, data)) if away => {
-                half.said(id, port, data.first().copied().unwrap_or(0));
-                continue;
-            }
             Ok(VcpuExit::IoOut(port, data)) => {
-                half.write(id, true, u64::from(port), data);
+                half.said(id, port, data.first().copied().unwrap_or(0));
                 continue;
             }
             Ok(VcpuExit::IoIn(port, data)) => {
                 half.read(id, true, u64::from(port), data);
-                continue;
-            }
-            Ok(VcpuExit::MmioWrite(at, data)) => {
-                half.write(id, false, at, data);
                 continue;
             }
             Ok(VcpuExit::MmioRead(at, data)) => {

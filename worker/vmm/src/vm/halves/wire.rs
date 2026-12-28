@@ -39,8 +39,15 @@ pub enum Kind {
     /// Pages that nothing has written yet and that are the far half's from now
     /// on: a bit for each.
     Untouched,
-    /// What the machine needs to go on without the far half.
+    /// What each processor of the far half is at.
     Account,
+    /// What a far half says that shows what its processors did, with what home
+    /// needs to go on without it: messages, all acted on or none.
+    Lot,
+    /// What a page that stays the far half's holds by now.
+    Kept,
+    /// Pages of the far half's whose bytes home has not.
+    Unkept,
 }
 
 impl Kind {
@@ -59,6 +66,7 @@ impl Kind {
                 | Self::Alone
                 | Self::Along
                 | Self::Untouched
+                | Self::Kept
         )
     }
 
@@ -89,6 +97,9 @@ impl Kind {
             23 => Self::Along,
             24 => Self::Untouched,
             25 => Self::Account,
+            26 => Self::Lot,
+            27 => Self::Kept,
+            28 => Self::Unkept,
             _ => return None,
         })
     }
@@ -188,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=25 {
+        for code in 1..=28 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,
@@ -199,6 +210,6 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(26).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(29).is_none());
     }
 }

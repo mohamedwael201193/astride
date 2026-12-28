@@ -22,12 +22,15 @@
 //!   processors that are away, and what is fetched before it is needed.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
 //! - [`rooms`]: a machine with more memory than any of its workers.
-//! - [`lost`]: a machine goes on without a worker that is lost.
+//! - [`kept`]: nobody sees anything of a far half that home could not go on from
+//!   without it; [`lost`]: how it goes on once a worker is lost.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
 //! [`Half::moving`], [`Half::usage`], the line's. That of a seat's turn is held
-//! alone, and nothing is waited for with it.
+//! alone, and nothing is waited for with it. Nor is the line's with that of
+//! what a processor is at on the far side (`Seat::own_state`), but the other
+//! way round.
 
 mod ahead;
 mod along;
@@ -37,6 +40,7 @@ pub mod far;
 mod follows;
 mod hears;
 mod home;
+mod kept;
 mod lost;
 mod memory;
 pub mod need;
@@ -231,10 +235,22 @@ struct Seat {
     out: AtomicBool,
     answer: Mutex<Option<Vec<u8>>>,
     answered: Condvar,
-    /// On the far side: what it said it is at, for an account.
-    said: Mutex<lost::Said>,
-    /// And what KVM writes for it at home, and not there.
+    /// On the far side: what KVM writes for it at home, and not there.
     written_for: Mutex<arch::WrittenFor>,
+    /// Held while its thread changes what the processor is at, outside of the
+    /// machine.
+    own_state: Mutex<kept::Own>,
+    /// On the far side: how many accesses of devices it made, and which of them
+    /// it is reading in the middle of an instruction: 0 for none.
+    accesses: AtomicU64,
+    reads: AtomicU64,
+    /// And what it wrote to one that home has not been told of.
+    writes: Mutex<std::collections::VecDeque<proto::HalvesWrite>>,
+    /// At home: the read that it was in the middle of where it was lost, with
+    /// what home had read for it.
+    reads_again: Mutex<Option<Option<kept::Made>>>,
+    /// It has read it, and takes interrupts again before it next runs.
+    unblocks: AtomicBool,
 }
 
 impl Seat {
@@ -255,8 +271,13 @@ impl Seat {
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
             answered: Condvar::new(),
-            said: Mutex::default(),
             written_for: Mutex::default(),
+            own_state: Mutex::default(),
+            accesses: AtomicU64::new(0),
+            reads: AtomicU64::new(0),
+            writes: Mutex::default(),
+            reads_again: Mutex::default(),
+            unblocks: AtomicBool::new(false),
         }
     }
 
@@ -292,8 +313,13 @@ pub struct Counts {
     /// they had to wait for after all.
     pub rounds: AtomicU64,
     pub missed: AtomicU64,
-    /// How often the far half told home what the machine needs without it.
-    pub accounts: AtomicU64,
+    /// How often the far half told home what the machine needs without it, how
+    /// long that took in all, in microseconds, and how many pages went with it;
+    /// and how often a processor could not be called out for it.
+    pub lots: AtomicU64,
+    pub lots_us: AtomicU64,
+    pub kept: AtomicU64,
+    pub bad_lots: AtomicU64,
 }
 
 pub struct Half {
@@ -326,7 +352,10 @@ pub struct Half {
     /// processors' next timers is due, by its count of time. 0 for none.
     timers: AtomicU64,
     still: still::Still,
-    accounts: lost::Accounts,
+    accounts: kept::Accounts,
+    /// On the far side of a machine whose memory all has room at home: what it
+    /// needs to tell home at any time how to go on without it.
+    keeper: std::sync::OnceLock<kept::Keeper>,
     follows: follows::Follows,
     /// How far ahead of this host's count of time the machine's is.
     time: clock::Time,
@@ -352,7 +381,7 @@ pub struct Half {
     cpus: usize,
     /// Runs the accesses that the other half's processors make of the
     /// devices, which are here.
-    accesses: Mutex<Option<std::sync::mpsc::Sender<(usize, Access)>>>,
+    accesses: Mutex<Option<std::sync::mpsc::Sender<devices::Turn>>>,
     fallen: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -418,7 +447,8 @@ impl Half {
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
             still: still::Still::default(),
-            accounts: lost::Accounts::default(),
+            accounts: kept::Accounts::default(),
+            keeper: std::sync::OnceLock::new(),
             follows: follows::Follows::default(),
             time: clock::Time::new(time_offset),
             usage: Mutex::default(),
@@ -681,6 +711,6 @@ impl Half {
     fn say(&self, way: usize, head: Head, body: &[u8]) {
         let mut talk = self.line.lock();
         talk.ways[way].tell(head, body);
-        self.line.end(talk);
+        self.ends(talk);
     }
 }

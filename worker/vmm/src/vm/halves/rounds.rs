@@ -147,9 +147,8 @@ impl Half {
         let mut told = vec![0; self.seats.len()];
         let (mut looked_round, mut looks_every) = (Instant::now(), LOOKS_ROUND);
         let mut slept_then = Vec::new();
-        let mut tries = lost::Tries::new();
         while !self.is_done() {
-            self.tries_account(&mut tries, &mut room)?;
+            self.keeps_up()?;
             let looks_round = looked_round.elapsed() > looks_every;
             if looks_round {
                 looked_round = Instant::now();
@@ -232,8 +231,6 @@ impl Half {
                     .collect();
                 let seats: Vec<&Seat> = ticks.iter().map(|(seat, _)| *seat).collect();
                 self.round(&seats, &mut room)?;
-                // What the ticks used is home again, and nothing else is new.
-                tries.at_once();
                 let now = Instant::now();
                 for (seat, pace) in ticks {
                     let changed = seat.clock.changed.swap(false, Ordering::AcqRel);
@@ -259,7 +256,7 @@ impl Half {
         };
         if self.memory.look(page, &mut room.goes)? & 1 == 0 {
             // A processor at home set a timer of one that is here.
-            self.line.step(|talk| self.need(talk, page, Need::Read))?;
+            self.step(|talk| self.need(talk, page, Need::Read))?;
             return Ok(None);
         }
         Ok(room.goes.0.first_chunk().map(|at| u64::from_le_bytes(*at)))
@@ -274,7 +271,7 @@ impl Half {
         if next >= many {
             return Ok(next);
         }
-        self.line.step(|talk| {
+        self.step(|talk| {
             let mut given = 0;
             for page in next..(next + LOOKED_AT).min(many) {
                 // What has its house here stays.
@@ -327,7 +324,7 @@ impl Half {
     /// Asks for the pages that ticks are known to use, all at once, and waits
     /// for them: for as long as is worth it, the processors go on computing.
     fn fetch_for_ticks(&self) -> anyhow::Result<Vec<(u64, Need)>> {
-        let fetched = self.line.step(|talk| {
+        let fetched = self.step(|talk| {
             talk.habit.next();
             talk.held = Some(Instant::now() + HELD_FOR);
             let pages = talk.habit.pages();
@@ -399,7 +396,7 @@ impl Half {
     /// Gives home its pages back before it asks for them, and learns from what
     /// the ticks used and what they still had to wait for.
     fn give_back(&self, fetched: &[(u64, Need)], room: &mut Room) -> anyhow::Result<()> {
-        self.line.step(|talk| {
+        self.step(|talk| {
             let many = fetched.len() + talk.during.as_ref().map_or(0, Vec::len) >= still::MANY;
             let _held = many.then(|| self.hold_still());
             let during = talk.during.take().unwrap_or_default();

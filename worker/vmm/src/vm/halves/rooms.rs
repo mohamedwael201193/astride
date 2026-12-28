@@ -169,7 +169,7 @@ impl Half {
 
     /// Goes through some of the others' pages: how many went.
     fn makes_room(&self, rooms: &Rooms, room: &mut Room) -> anyhow::Result<usize> {
-        self.line.step(|talk| {
+        self.step(|talk| {
             let _held = self.hold_still();
             let mut went = 0;
             for _ in 0..STEP {
@@ -246,7 +246,7 @@ impl Half {
             let mut from = part.start;
             while from < part.end && !self.is_done() {
                 let many = Untouched::MANY.min(part.end - from);
-                self.line.step(|talk| {
+                self.step(|talk| {
                     let mut some = Untouched::none();
                     for at in 0..many {
                         let page = from + at;
@@ -282,7 +282,7 @@ impl Half {
         }
         // The rest is listed as any page of another's, and goes when there is
         // no room for it: what the kernel wrote as it began is little.
-        self.line.step(|talk| {
+        self.step(|talk| {
             for page in &written {
                 if talk.pages.has(*page)? != Has::Nothing {
                     self.lodges(talk, *page);

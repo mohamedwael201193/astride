@@ -116,7 +116,7 @@ impl Half {
                 continue;
             }
             self.waits_for_room();
-            self.line.step(|talk| {
+            self.step(|talk| {
                 for want in &wants[..count] {
                     let (page, need) = (
                         want >> 1,
@@ -307,11 +307,14 @@ impl Half {
             says == Says::Gone,
             "page {page:#x} is given and is not here"
         );
+        // It tells of nothing but the page's own ways, and nobody has to wait
+        // for it: a processor here may ask for the page again, and home sees to
+        // that only after this.
         let head = Head {
             at: page,
             ..Head::new(Kind::Gone)
         };
-        talk.ways[way].tell(head, &[]);
+        talk.ways[way].say(head, &[]);
         Ok(Answer::Given)
     }
 
@@ -386,7 +389,7 @@ impl Half {
             ..Head::new(Kind::Twin)
         };
         talk.ways[way].made.says(page);
-        talk.ways[way].say(head, &body);
+        talk.ways[way].shows(head, &body);
         // What changed since its entries were taken down is said after it: with
         // a look here it would be found, go ahead, and be lost.
         talk.places(way);
@@ -412,9 +415,6 @@ impl Half {
             Lent::Bytes if bytes => &room.0,
             _ => &[],
         };
-        if need == Need::Write && self.side == Side::Home {
-            talk.ways[way].known.gives(page);
-        }
         if need == Need::Write && lent == Lent::Bytes {
             talk.twins.seen(page, &room.0);
         }
@@ -559,6 +559,9 @@ impl Half {
             Kind::Give | Kind::Back | Kind::Along => {
                 let need = need_of(head.how)?;
                 let had = talk.pages.has(page)?;
+                if home {
+                    talk.ways[way].known.has_kept(page);
+                }
                 let says = match head.kind {
                     Kind::Give => Says::Give {
                         need,
@@ -604,10 +607,6 @@ impl Half {
                 }
                 if had == Has::Nothing {
                     self.lodges(talk, page);
-                }
-                if !home && need == Need::Write {
-                    talk.ways[way].heard_given += 1;
-                    self.accounts.news.fetch_add(1, Ordering::Release);
                 }
                 if head.kind == Kind::Give {
                     self.came(talk, page, need);
@@ -689,6 +688,26 @@ impl Half {
                     talk.twins.parts(page, way);
                 }
                 self.owes(talk, page, left, room)
+            }
+            Kind::Kept => {
+                let holds = match head.bytes as usize {
+                    0 => Came::Zeros,
+                    wire::PAGE => {
+                        from.read_exact(&mut room.came.0)?;
+                        Came::Bytes(&room.came)
+                    }
+                    other => anyhow::bail!("a page of {other} bytes"),
+                };
+                anyhow::ensure!(home, "home keeps nothing on the far side");
+                if talk.pages.with(page, way)?.has != Has::Nothing {
+                    // A table that both let go of: it is home's.
+                    return Ok(());
+                }
+                talk.ways[way].known.has_kept(page);
+                self.memory
+                    .keep(page, &holds)
+                    .with_context(|| format!("page {page:#x} cannot be kept"))?;
+                Ok(())
             }
             Kind::Untouched => {
                 let body = wire::body(from, head)?;

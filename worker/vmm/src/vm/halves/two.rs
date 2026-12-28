@@ -109,6 +109,7 @@ fn half(
             (Way::new(stream, seals), heard)
         })
         .unzip();
+    let others = rooms.is_some();
     let begun = Begun {
         side,
         vm: Arc::new(vm),
@@ -134,7 +135,11 @@ fn half(
         region,
     };
     if side == Side::Home {
-        memory.part(true).expect("parted");
+        match others {
+            true => memory.part(true),
+            false => memory.part_and_keep(),
+        }
+        .expect("parted");
     }
     made.half.start(heard).expect("begun");
     made

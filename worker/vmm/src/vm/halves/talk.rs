@@ -44,10 +44,8 @@ pub struct Way {
     /// before it heard so, and asks no more since.
     pub made: super::pages::Olds,
     pub heard_made: u64,
-    /// At home, what the machine would lose with it; on the far side, how many
-    /// pages it was given to write.
-    pub known: super::lost::Known,
-    pub heard_given: u64,
+    /// At home, what the machine goes on from without it.
+    pub known: super::kept::Known,
     /// Said in this step so far.
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
@@ -57,6 +55,11 @@ pub struct Way {
     seals: Seals,
     /// Sealed and not yet taken by the connection.
     sealed: Vec<u8>,
+    /// Some of what was said since the last flush shows what the processors of
+    /// this half did.
+    pub shows: bool,
+    /// What goes with it, for home to go on without this half.
+    lot: Option<Vec<u8>>,
     /// The writer has what was before, and takes what is in the queue next.
     behind: bool,
     stream: Option<TcpStream>,
@@ -94,6 +97,12 @@ pub struct Talk {
     pub habit: super::ahead::Habit,
     /// The pages here that have their house in another half.
     pub others: super::rooms::Others,
+    /// On the far side: the pages of programs that are here alone and whose
+    /// bytes home has not.
+    pub unkept: std::collections::HashSet<u64>,
+    /// And those that were tables until a moment ago: what they hold goes with
+    /// the next lot, whether or not something writes them.
+    pub untold: std::collections::HashSet<u64>,
 }
 
 impl Way {
@@ -103,13 +112,14 @@ impl Way {
             heard_olds: 0,
             made: super::pages::Olds::default(),
             heard_made: 0,
-            known: super::lost::Known::default(),
-            heard_given: 0,
+            known: super::kept::Known::default(),
             said: Vec::new(),
             tells: false,
             queue: Vec::new(),
             seals,
             sealed: Vec::new(),
+            shows: false,
+            lot: None,
             behind: false,
             stream: Some(stream),
             why: None,
@@ -127,12 +137,31 @@ impl Way {
     /// Says something the other half may learn of a change by.
     pub fn tell(&mut self, head: Head, body: &[u8]) {
         self.tells = true;
+        self.shows(head, body);
+    }
+
+    /// Says something that shows what this half's processors did.
+    pub fn shows(&mut self, head: Head, body: &[u8]) {
+        self.shows = true;
         self.say(head, body);
+    }
+
+    /// Nothing was said since the last flush.
+    pub fn is_silent(&self) -> bool {
+        self.said.is_empty() && self.queue.is_empty()
+    }
+
+    /// All that is said until the next flush goes as one, with this at its end:
+    /// the other half takes it in whole or not at all.
+    pub fn has_lot(&mut self, lot: Vec<u8>) {
+        self.tells = true;
+        self.lot = Some(lot);
     }
 
     /// Puts what was said so far in its place on the wire, the news of the
     /// twins ahead of it: what is said from now on comes after both.
-    fn compose(&mut self, news: Vec<News>) {
+    pub fn compose(&mut self, news: Vec<News>) {
+        self.shows |= !news.is_empty();
         for news in news {
             let (page, kind, body) = match news {
                 News::Untwinned(page) => (page, Kind::Untwin, Vec::new()),
@@ -165,10 +194,17 @@ impl Way {
     /// What was composed goes out, or is left to the writer. Whether it was.
     /// It is sealed once, in the order in which it goes.
     fn flush(&mut self) -> bool {
+        self.shows = false;
+        let lot = self.lot.take();
         let Some(stream) = &self.stream else {
             self.queue.clear();
             return false;
         };
+        if let Some(mut lot) = lot {
+            let mut all = std::mem::take(&mut self.queue);
+            all.append(&mut lot);
+            wire::put(&mut self.queue, Head::new(Kind::Lot), &all);
+        }
         let sealed = self.seals.seal(&self.queue, &mut self.sealed);
         self.queue.clear();
         if let Err(error) = sealed {
@@ -263,6 +299,8 @@ impl Talk {
             held: None,
             habit: super::ahead::Habit::default(),
             others: super::rooms::Others::default(),
+            unkept: std::collections::HashSet::new(),
+            untold: std::collections::HashSet::new(),
         }
     }
 
@@ -292,7 +330,9 @@ impl Talk {
                 true => self.twins.news(at),
                 false => Vec::new(),
             };
-            if !(news.is_empty() && way.said.is_empty() && way.queue.is_empty()) {
+            let is_nothing =
+                news.is_empty() && way.said.is_empty() && way.queue.is_empty() && way.lot.is_none();
+            if !is_nothing {
                 way.compose(news);
                 left |= way.flush();
             }
@@ -342,7 +382,7 @@ impl Line {
         lock(&self.talk)
     }
 
-    /// One step: whatever `step` gives up and says, together.
+    #[cfg(test)]
     pub fn step<R>(&self, step: impl FnOnce(&mut Talk) -> anyhow::Result<R>) -> anyhow::Result<R> {
         let mut talk = self.lock();
         let done = step(&mut talk)?;
