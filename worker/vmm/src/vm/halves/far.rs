@@ -375,6 +375,7 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
         }),
     )?);
     for (id, vcpu) in &vcpus {
+        arch::see_breakpoints(vcpu, true)?;
         standin::stand_in(vcpu, *id)?;
     }
     wire::send(stream, Head::new(Kind::Welcome), &[])?;
@@ -452,6 +453,10 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: rounds::Timer) 
                 half.read(id, false, at, data);
                 continue;
             }
+            Ok(VcpuExit::Debug(met)) => match half.meets_breakpoint(&vcpu, met.pc) {
+                Ok(()) => continue,
+                Err(error) => format!("a breakpoint: {error:#}"),
+            },
             Ok(VcpuExit::Hlt | VcpuExit::IrqWindowOpen | VcpuExit::Intr) => continue,
             Ok(other) => format!("{other:?}"),
             Err(error) if matches!(error.errno(), libc::EINTR | libc::EAGAIN) => {

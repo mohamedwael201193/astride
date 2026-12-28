@@ -69,6 +69,11 @@ impl Map {
             .map(|stretch| (at - stretch.at + stretch.offset) >> 12)
     }
 
+    /// The byte at the machine's address `at`, as [`Map::word`].
+    pub fn byte(&self, at: u64) -> Option<u8> {
+        self.word(at).map(|word| word.to_le_bytes()[usize::from(at as u8 % 8)])
+    }
+
     /// The word at the machine's address `at`: on a processor's own thread
     /// alone, since the page may be with the other half.
     pub fn word(&self, at: u64) -> Option<u64> {

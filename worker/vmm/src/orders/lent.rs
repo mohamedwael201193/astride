@@ -19,6 +19,9 @@ const LOOK: Duration = Duration::from_millis(100);
 /// How long init is given to take the kernel's work off lent processors: one
 /// that does not know of them, or does not answer, holds nothing up.
 const TOLD_WITHIN: Duration = Duration::from_secs(2);
+/// How soon one that could not be told, as the machine's init is not up yet,
+/// is told again.
+const TOLD_AGAIN: Duration = Duration::from_millis(100);
 
 /// What init is told: virtax.init.LentRequest.
 #[derive(Clone, PartialEq, prost::Message)]
@@ -40,8 +43,11 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
     let teller = tokio::spawn(async move {
         loop {
             let away = says.borrow_and_update().clone();
-            tell(&shared, run, away, true).await;
-            if says.changed().await.is_err() {
+            let next = match tell(&shared, run, away, true).await {
+                true => says.changed().await,
+                false => tokio::time::timeout(TOLD_AGAIN, says.changed()).await.unwrap_or(Ok(())),
+            };
+            if next.is_err() {
                 break;
             }
         }
@@ -107,7 +113,8 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
     let _ = teller.await;
 }
 
-async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool) {
+/// Whether init heard it, or never will.
+async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool) -> bool {
     // What holds it may wait for this very runtime: a machine that starts
     // again does, for its disks.
     let (asked, runtime) = (Arc::clone(shared), tokio::runtime::Handle::current());
@@ -123,7 +130,7 @@ async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool)
         Some(held.connections.of(false, run, open))
     });
     let Ok(Some(channel)) = channel.await else {
-        return;
+        return true;
     };
     let said = tokio_stream::once(Ok(proto::CallRequest {
         method: "/virtax.init.Init/Lent".into(),
@@ -139,10 +146,15 @@ async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool)
         Ok::<_, tonic::Status>(())
     };
     match tokio::time::timeout(TOLD_WITHIN, told).await {
-        Ok(Ok(())) => {}
+        Ok(Ok(())) => true,
         Ok(Err(status)) => {
             tracing::debug!(why = status.message(), "init keeps nothing off the lent processors");
+            // One from before this was asked never does.
+            status.code() == tonic::Code::Unimplemented
         }
-        Err(_) => tracing::debug!("init did not say in time that it keeps off the lent processors"),
+        Err(_) => {
+            tracing::debug!("init did not say in time that it keeps off the lent processors");
+            false
+        }
     }
 }

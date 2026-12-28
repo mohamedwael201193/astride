@@ -247,6 +247,10 @@ impl Half {
         };
         tracing::info!(room, "LOOK home {} | away {}", said(&home), said(&away));
         if flag("out") { let n = most.saturating_sub(away.len()); return home.iter().filter(|(cpu, _)| *cpu != 0).take(n).map(|(cpu, _)| Move::Send(*cpu)).collect(); } // DEBUG
+        if flag("swing") { // DEBUG: all there, all back, twice a second
+            let there = since.elapsed().as_millis() / 250 % 2 == 0;
+            return if there { home.iter().filter(|(cpu, _)| *cpu != 0).take(most.saturating_sub(away.len())).map(|(cpu, _)| Move::Send(*cpu)).collect() } else { away.iter().map(|(cpu, _)| Move::Fetch(*cpu)).collect() };
+        }
         if flag("shake") { // DEBUG
             let mut x = since.elapsed().as_nanos() as u64 | 1; let mut next = |n: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as usize % n.max(1) };
             let mut moves = Vec::new();

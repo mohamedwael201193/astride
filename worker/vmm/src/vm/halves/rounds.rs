@@ -420,7 +420,7 @@ impl Half {
             }
             match paces.iter().any(Option::is_some) {
                 true => (empty, next) = (None, 0),
-                false if empty.get_or_insert(now).elapsed() > EMPTY_FOR => {
+                false if empty.get_or_insert(now).elapsed() > EMPTY_FOR && !flag("nogiveall") => {
                     next = self.give_all_back(next, &mut room)?;
                 }
                 false => {}
@@ -521,7 +521,7 @@ impl Half {
         let fetched = self.line.step(|talk| {
             talk.habit.next();
             talk.held = Some(Instant::now() + HELD_FOR);
-            let pages = talk.habit.pages();
+            let pages = if flag("nohabit") { Vec::new() } else { talk.habit.pages() };
             for (page, need) in &pages {
                 if !talk.twins.is_twin(*page) && !talk.pages.get(*page)?.has.allows(*need) {
                     self.need(talk, *page, *need)?;

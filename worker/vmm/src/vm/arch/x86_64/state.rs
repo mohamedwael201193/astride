@@ -467,6 +467,56 @@ pub fn tell_late_pages(vcpu: &VcpuFd, late: LatePages) -> anyhow::Result<()> {
     set_msr(vcpu, LATE_PAGES, late.at)
 }
 
+/// What a processor that meets a breakpoint (INT3) runs next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Breakpoint {
+    /// The machine's kernel is told of it, as ever.
+    Told,
+    /// What is at its place now, which is no breakpoint any more.
+    Gone,
+}
+
+const INT3: u8 = 0xcc;
+
+/// Has a processor's breakpoints end in this vmm first, or not.
+///
+/// The machine's kernel changes its own code while its processors run it: a
+/// breakpoint stands in the place for a moment, and who meets it is sent on by
+/// the kernel. When KVM is held up on its way into the kernel, by a page that
+/// is not there, it reads the place again to know how long the breakpoint was
+/// (on AMD, before Linux 6.18.1), and if the kernel is done by then it finds
+/// another instruction, longer, and tells the kernel of a breakpoint where
+/// none ever was: the end of the machine. With half of its pages on another
+/// worker that comes about. So this vmm looks at the place itself, right
+/// before KVM does.
+pub fn see_breakpoints(vcpu: &VcpuFd, see: bool) -> anyhow::Result<()> {
+    debugs(vcpu, if see { SEES } else { 0 })
+}
+
+const SEES: u32 = kvm_bindings::KVM_GUESTDBG_ENABLE | kvm_bindings::KVM_GUESTDBG_USE_SW_BP;
+
+fn debugs(vcpu: &VcpuFd, control: u32) -> anyhow::Result<()> {
+    vcpu.set_guest_debug(&kvm_bindings::kvm_guest_debug {
+        control,
+        ..Default::default()
+    })
+    .context("KVM does not show a processor's breakpoints")
+}
+
+/// A processor met a breakpoint at `at`. `byte` reads the machine's memory.
+pub fn meets_breakpoint(
+    vcpu: &VcpuFd,
+    at: u64,
+    byte: impl Fn(u64) -> Option<u8>,
+) -> anyhow::Result<Breakpoint> {
+    let there = vcpu.translate_gva(at)?;
+    if there.valid != 0 && byte(there.physical_address).is_some_and(|byte| byte != INT3) {
+        return Ok(Breakpoint::Gone);
+    }
+    debugs(vcpu, SEES | kvm_bindings::KVM_GUESTDBG_INJECT_BP)?;
+    Ok(Breakpoint::Told)
+}
+
 /// Readies a processor of the other half's machine: what it shows and its
 /// local APIC as `saved` has them, with nothing pending.
 pub fn seat_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {

@@ -110,8 +110,8 @@ impl Half {
                 for want in &wants[..count] {
                     let (page, need) = (want >> 1, if want & 1 == 1 { Need::Write } else { Need::Read });
                     let many = self.memory.size().0 >> 12;
-                    let mut next = runs.after(page, need, many);
-                    if self.side == Side::Far {
+                    let mut next = if flag("noruns") { Vec::new() } else { runs.after(page, need, many) };
+                    if self.side == Side::Far && !flag("noaround") {
                         next.extend(around.after(page, need, many));
                     }
                     for ahead in next {

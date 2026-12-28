@@ -1861,8 +1861,8 @@ impl Vm {
         Ok(())
     }
 
-    /// Has KVM not tell the machine's kernel that a page is late while the
-    /// machine is in two halves. Every page it said so of is said to be there
+    /// Has the machine's breakpoints seen here first, and KVM not tell the
+    /// machine's kernel that a page is late, while the machine is in two halves. Every page it said so of is said to be there
     /// now: whoever sleeps for one tries again, and none sleeps for ever.
     #[cfg(target_arch = "x86_64")]
     fn hold_late_pages(&self) -> anyhow::Result<()> {
@@ -1872,7 +1872,9 @@ impl Vm {
             anyhow::ensure!(paused == vcpu::Paused::Whole, "the machine is ending");
             let mut held = Vec::new();
             for (id, vcpu) in self.processors.vcpus().iter().enumerate() {
-                if let Some(late) = arch::hold_late_pages(&lock(vcpu))? {
+                let vcpu = lock(vcpu);
+                arch::see_breakpoints(&vcpu, true)?;
+                if let Some(late) = arch::hold_late_pages(&vcpu)? {
                     held.push((id, late));
                 }
             }
@@ -1899,10 +1901,13 @@ impl Vm {
             self.processors.resume();
             anyhow::bail!("the machine is ending");
         }
-        let told = held.into_iter().try_for_each(|(id, late)| {
+        let mut told = held.into_iter().try_for_each(|(id, late)| {
             let vcpu = self.processors.vcpus().get(id).context("a processor less")?;
             arch::tell_late_pages(&lock(vcpu), late)
         });
+        for vcpu in self.processors.vcpus() {
+            told = told.and(arch::see_breakpoints(&lock(vcpu), false));
+        }
         self.processors.resume();
         told
     }

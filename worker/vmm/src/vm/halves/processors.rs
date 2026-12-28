@@ -56,6 +56,15 @@ impl Half {
         }
     }
 
+    /// On a processor's own thread: the machine met a breakpoint at `at`.
+    pub fn meets_breakpoint(&self, vcpu: &VcpuFd, at: u64) -> anyhow::Result<()> {
+        // The place may be a page that has to come: nothing is held meanwhile.
+        let map = self.line.lock().twins.map().clone();
+        let next = arch::meets_breakpoint(vcpu, at, |at| map.byte(at))?;
+        tracing::trace!(at, ?next, "a breakpoint");
+        Ok(())
+    }
+
     /// The thread of processor `id` runs it no more.
     pub fn stands_up(&self, id: usize) {
         if let Ok(seat) = self.seat(id) {

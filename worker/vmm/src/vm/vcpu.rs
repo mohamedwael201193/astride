@@ -433,6 +433,15 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
             Ok(VcpuExit::IoOut(port, data)) => buses.ports.write(u64::from(port), data),
             Ok(VcpuExit::MmioRead(address, data)) => buses.memory.read(address, data),
             Ok(VcpuExit::MmioWrite(address, data)) => buses.memory.write(address, data),
+            #[cfg(target_arch = "x86_64")]
+            Ok(VcpuExit::Debug(met)) => {
+                let at = met.pc;
+                if let Some(half) = &halves
+                    && let Err(error) = half.meets_breakpoint(&vcpu, at)
+                {
+                    half.stops(&format!("processor {id} met a breakpoint: {error:#}"));
+                }
+            }
             Ok(VcpuExit::Shutdown) => break Some(Ending::Reset),
             Ok(VcpuExit::SystemEvent(kind, _)) => match kind {
                 kvm_bindings::KVM_SYSTEM_EVENT_SHUTDOWN => break Some(Ending::PowerOff),
