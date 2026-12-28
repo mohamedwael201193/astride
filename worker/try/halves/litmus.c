@@ -1,0 +1,222 @@
+/*
+ * litmus SECONDS CPU CPU CPU CPU: whether four processors of a machine see each
+ * other's writes in an order that x86 allows, wherever each of them is.
+ *
+ * In each turn the four take the parts of one small program, all at once, on
+ * words of two different pages, and what each has read is held against what the
+ * architecture forbids (Intel SDM 3A 9.2, AMD APM 2 7.2). The parts go round,
+ * so that each processor takes each. A word goes up by one a turn: "new" is this
+ * turn's, "old" any before.
+ *
+ * Ends with 1 if anything forbidden was seen. That the last shape is seen both
+ * ways is no fault: x86 lets a processor read before its own write is out, and
+ * a run that never sees it tried nothing.
+ */
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <time.h>
+
+#define PAGES 24
+#define WORDS 512
+#define CPUS 4
+
+enum shape {
+	MESSAGE, /* one writes a, then b: who finds b new finds a new */
+	FENCED,	 /* two write one each, fence, read the other's: not both find it old */
+	LOADS,	 /* two read one each, then write the other's: not both find it new */
+	APART,	 /* two write one each, two read both, each its own way: they agree */
+	ADDS,	 /* all four add to a: each finds another number */
+	UNFENCED,
+	SHAPES
+};
+
+static const char *const names[SHAPES] = {
+	"message passing", "store buffering, fenced", "load buffering",
+	"independent reads of independent writes", "atomic additions", "store buffering, unfenced",
+};
+
+static _Atomic uint64_t (*memory)[WORDS];
+static int cpus[CPUS];
+static uint64_t found[CPUS][2];
+static uint64_t turns[SHAPES], forbidden[SHAPES], both_old;
+static _Atomic int over;
+static double until;
+
+/* A barrier in memory that all four share as they do the rest. */
+static _Atomic uint64_t arrived;
+
+static void meet(uint64_t *times)
+{
+	uint64_t all = ++*times * CPUS;
+
+	atomic_fetch_add(&arrived, 1);
+	while (atomic_load_explicit(&arrived, memory_order_acquire) < all)
+		__builtin_ia32_pause();
+}
+
+static double now(void)
+{
+	struct timespec at;
+
+	clock_gettime(CLOCK_MONOTONIC, &at);
+	return at.tv_sec + at.tv_nsec / 1e9;
+}
+
+static uint64_t roll(uint64_t *dice, uint64_t sides)
+{
+	*dice = *dice * 6364136223846793005u + 1442695040888963407u;
+	return (*dice >> 33) % sides;
+}
+
+static void judge(enum shape shape, uint64_t turn)
+{
+	int bad = 0;
+
+	switch (shape) {
+	case MESSAGE:
+		for (int part = 1; part < CPUS; part++)
+			bad |= found[part][0] && !found[part][1];
+		break;
+	case FENCED:
+		bad = !found[0][0] && !found[1][0];
+		break;
+	case UNFENCED:
+		both_old += !found[0][0] && !found[1][0];
+		break;
+	case LOADS:
+		bad = found[0][0] && found[1][0];
+		break;
+	case APART:
+		bad = found[2][0] && !found[2][1] && found[3][0] && !found[3][1];
+		break;
+	default:
+		for (int one = 0; one < CPUS; one++)
+			for (int other = 0; other < one; other++)
+				bad |= found[one][0] == found[other][0];
+	}
+	turns[shape]++;
+	if (bad && !forbidden[shape]++)
+		printf("turn %lu: %s, forbidden\n", (unsigned long)turn, names[shape]);
+}
+
+static void *run(void *which)
+{
+	int id = (int)(intptr_t)which;
+	uint64_t same = 5, own = id + 77, times = 0;
+	cpu_set_t only;
+
+	CPU_ZERO(&only);
+	CPU_SET(cpus[id], &only);
+	if (sched_setaffinity(0, sizeof(only), &only)) {
+		perror("litmus: no such processor");
+		exit(2);
+	}
+	for (uint64_t turn = 1;; turn++) {
+		/* All of them roll the same here. */
+		enum shape shape = roll(&same, SHAPES);
+		uint64_t one = roll(&same, PAGES), other = (one + 1 + roll(&same, PAGES - 1)) % PAGES;
+		uint64_t at = roll(&same, WORDS);
+		int part = (id + roll(&same, CPUS)) % CPUS;
+		_Atomic uint64_t *a = &memory[one][at], *b = &memory[other][at];
+		_Atomic uint64_t *mine = part ? b : a, *others = part ? a : b;
+		uint64_t saw[2] = { 0, 0 };
+
+#define NEW(word) (atomic_load_explicit(word, memory_order_relaxed) == turn << 8)
+#define WRITE(word) atomic_store_explicit(word, turn << 8, memory_order_relaxed)
+#define IN_ORDER() atomic_signal_fence(memory_order_seq_cst)
+		if (shape == ADDS && part == 0)
+			WRITE(a);
+		meet(&times);
+		for (uint64_t wait = roll(&own, 3000); wait; wait--)
+			__builtin_ia32_pause();
+		switch (shape) {
+		case MESSAGE:
+			if (part == 0) {
+				WRITE(a);
+				IN_ORDER();
+				WRITE(b);
+			} else {
+				saw[0] = NEW(b);
+				IN_ORDER();
+				saw[1] = NEW(a);
+			}
+			break;
+		case FENCED:
+		case UNFENCED:
+			if (part > 1)
+				break;
+			WRITE(mine);
+			IN_ORDER();
+			if (shape == FENCED)
+				__builtin_ia32_mfence();
+			saw[0] = NEW(others);
+			break;
+		case LOADS:
+			if (part > 1)
+				break;
+			saw[0] = NEW(others);
+			IN_ORDER();
+			WRITE(mine);
+			break;
+		case APART:
+			if (part < 2) {
+				WRITE(mine);
+				break;
+			}
+			saw[0] = NEW(part == 2 ? a : b);
+			IN_ORDER();
+			saw[1] = NEW(part == 2 ? b : a);
+			break;
+		default:
+			saw[0] = atomic_fetch_add(a, 1);
+		}
+		found[part][0] = saw[0];
+		found[part][1] = saw[1];
+		meet(&times);
+		if (id == 0) {
+			judge(shape, turn);
+			atomic_store(&over, now() > until);
+		}
+		meet(&times);
+		if (atomic_load(&over))
+			return NULL;
+	}
+}
+
+int main(int count, char **words)
+{
+	pthread_t threads[CPUS];
+	uint64_t bad = 0;
+
+	if (count != 2 + CPUS) {
+		fprintf(stderr, "usage: litmus SECONDS CPU CPU CPU CPU\n");
+		return 2;
+	}
+	for (int id = 0; id < CPUS; id++)
+		cpus[id] = atoi(words[2 + id]);
+	memory = mmap(NULL, PAGES * sizeof(*memory), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (memory == MAP_FAILED) {
+		perror("litmus");
+		return 2;
+	}
+	until = now() + atof(words[1]);
+	for (int id = 0; id < CPUS; id++)
+		pthread_create(&threads[id], NULL, run, (void *)(intptr_t)id);
+	for (int id = 0; id < CPUS; id++)
+		pthread_join(threads[id], NULL);
+	for (int shape = 0; shape < SHAPES; shape++) {
+		printf("%-40s %8lu turns, ", names[shape], (unsigned long)turns[shape]);
+		if (shape == UNFENCED)
+			printf("%lu with both old, as x86 allows\n", (unsigned long)both_old);
+		else
+			printf("%lu forbidden\n", (unsigned long)forbidden[shape]);
+		bad += forbidden[shape];
+	}
+	return bad != 0;
+}

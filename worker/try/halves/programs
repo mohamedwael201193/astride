@@ -2,9 +2,9 @@
 # programs NAME THREADS: does one fixed piece of work inside a machine and says
 # how many seconds it took. Each program is as Debian ships it.
 #
-# The list was fixed on 28 December 2026 at 08:30 UTC, before any of them but
-# openssl and 7-Zip had been run on a machine in two halves, with what was
-# expected of each: "gains" for programs whose threads compute on memory of
+# The list was fixed on 28 December 2026 at 08:17 UTC, before any of them but
+# openssl had been measured on a machine in two halves, with what was expected
+# of each: "gains" for programs whose threads compute on memory of
 # their own, "loses" for those whose threads share what they write, sleep and
 # wake each other all along, or start other programs. None is left out of the
 # results, whatever comes of it.
@@ -20,6 +20,7 @@ fi
 
 what=$1
 threads=$2
+PATH=$PATH:/usr/games:/usr/sbin
 kept=/var/tmp/programs
 mkdir -p "$kept"
 
@@ -89,15 +90,16 @@ case $what in
 openssl) said=$(openssl speed -elapsed -multi "$threads" -seconds 15 -bytes 16384 -evp sha256 2>/dev/null | tail -1) ;;
 # Every prime below 2 * 10^12.
 primesieve) primesieve 2e12 --threads="$threads" --quiet ;;
-# How many passwords are tried in a time, OpenMP.
-john) said=$(OMP_NUM_THREADS=$threads john --test=15 --format=sha512crypt 2>&1 | grep -m1 "Raw\|Many") ;;
+# How many passwords are tried in a time, OpenMP: the seconds said are those
+# for 100,000 of them.
+john) said=$(OMP_NUM_THREADS=$threads john --test=15 --format=bcrypt 2>&1 | grep -m1 "^Raw") ;;
 povray) povray +I"$kept/scene.pov" +O/dev/null +FN +W2560 +H1440 +A0.1 +R3 +WT"$threads" -D >/dev/null 2>&1 ;;
 # 240 frames of 1080p made up by ffmpeg.
 x265)
     ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -frames:v 240 -c:v libx265 \
         -x265-params "pools=$threads:log-level=error" -f null - 2>/dev/null
     ;;
-7zip) said=$(7zz b -mmt"$threads" 3 | grep "^Tot") ;;
+7zip) said=$(7z b -mmt"$threads" 3 | grep "^Tot") ;;
 xz) xz -T"$threads" --block-size=8MiB -6 -k -c "$kept/text" >/dev/null ;;
 zstd) zstd -q -T"$threads" -17 -c "$kept/text" >/dev/null ;;
 # Two matrices of 9,000 by 9,000 multiplied.
@@ -120,7 +122,7 @@ took=$((($(date +%s%N) - began) / 1000000))
 
 case $what in
 openssl) echo "$said" | awk '{ sub("k", "", $NF); printf "%.3f\n", 400 / ($NF / 1e6) }' ;;
-john) echo "$said" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+K?$/) { n = $i; if (sub("K", "", n)) n *= 1000; break }; printf "%.3f\n", 100000 / n }' ;;
+john) echo "$said" | awk '{ n = $2; if (sub("K", "", n)) n *= 1000; printf "%.3f\n", 100000 / n }' ;;
 7zip) echo "$said" | awk '{ printf "%.3f\n", 1000000 / $NF }' ;;
 *) echo "$took" | awk '{ printf "%.3f\n", $1 / 1000 }' ;;
 esac
