@@ -402,6 +402,16 @@ class Try:
         said += f"\n    NOT AS IT SHOULD BE: {'; '.join(self.bad)}" if self.bad else ""
         return said
 
+    def known(self):
+        """What is known of a try that came to no end."""
+        if not hasattr(self, "at"):
+            return " (before anything was lost)"
+        said = f"\n    before that: {self.victim.name} was lost {self.at - self.began:.2f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}"
+        state = self.machine.state()
+        ended = (state.get("calledOff") or {}).get("why")
+        said += f"\n    {time.time() - self.at:.0f} s after the loss the machine is {state['phase']}" + (f", as \"{ended}\"" if ended else "")
+        return said + "".join(f"\n    the vmm at home: {line[:400]}" for line in getattr(self, "vmm", [])[-3:])
+
     def closes(self):
         for echo in self.echoes.values():
             echo.ends()
@@ -518,7 +528,7 @@ def tries(given, say, every, resets):
                     say("  " + one.run())
                 except Stops as why:
                     # What stands still is as bad as can be: it counts, and the next try has a new machine.
-                    say(f"  {number}, {kind}: NOT AS IT SHOULD BE: {why}")
+                    say(f"  {number}, {kind}: NOT AS IT SHOULD BE: {why}{one.known()}")
                     one.bad.append(str(why))
                     one.cost = None
                     machine.__exit__()

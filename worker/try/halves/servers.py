@@ -132,6 +132,11 @@ def quiet(every, stops, seconds=420):
     def loads():
         return {one.name: float((one.do("cut -d' ' -f1 /proc/loadavg")[0].strip() or "99")) for one in every}
 
+    # A server without memory swaps its programs out of the cache, and is taken for dead before long.
+    for one in every:
+        free = int(one.do("awk '/MemAvailable/{print $2}' /proc/meminfo")[0].strip() or 0) / (1 << 20)
+        if free < one.memory / (1 << 30) / 2:
+            raise Stops(f"{one.name} has {free:.1f} GiB of memory left with no machine running: something was left behind there")
     now = loads()
     end = time.time() + seconds
     while max(now.values()) > QUIET:

@@ -219,8 +219,8 @@ class Results(unittest.TestCase):
 
     def test_no_measurement_beside_another_machine_or_on_a_busy_server(self):
         kept = servers.asked, servers.QUIET
-        busy = types.SimpleNamespace(name="worker-0", do=lambda _: ("0.31\n", 0))
-        calm = types.SimpleNamespace(name="worker-1", do=lambda _: ("0.30\n", 0))
+        busy = types.SimpleNamespace(name="worker-0", memory=4 << 30, do=lambda what: ("9999999" if "Mem" in what else "0.31\n", 0))
+        calm = types.SimpleNamespace(name="worker-1", memory=4 << 30, do=lambda what: ("9999999" if "Mem" in what else "0.30\n", 0))
         try:
             servers.asked = lambda *_: {"machines": [{"name": "web", "phase": "running", "id": "mch_1"}]}
             with self.assertRaisesRegex(servers.Stops, "other machines run here: web"):
@@ -229,6 +229,9 @@ class Results(unittest.TestCase):
             self.assertEqual(servers.quiet([calm], False, 0), {"worker-1": 0.3})
             with self.assertRaisesRegex(servers.Stops, "more than 0.3 is no measurement"):
                 servers.quiet([calm, busy], False, -1)
+            calm.memory = 32 << 30
+            with self.assertRaisesRegex(servers.Stops, "something was left behind there"):
+                servers.quiet([calm], False, 0)
         finally:
             servers.asked, servers.QUIET = kept
 

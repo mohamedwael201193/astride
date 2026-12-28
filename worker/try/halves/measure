@@ -45,6 +45,7 @@ import os
 import random
 import re
 import secrets
+import signal
 import socket
 import statistics
 import subprocess
@@ -868,6 +869,9 @@ def main():
     if given.what == "disk":
         disk(given)
         return
+    # Whoever stops it finds no machine left behind: what a shell starts beside itself does not hear an interrupt, unless it says so.
+    for stops in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(stops, signal.default_int_handler)
     say = Result(given.out or HERE / f"results/{given.what}.txt")
     try:
         if given.what in ALONE:
@@ -881,7 +885,7 @@ def main():
             where(say, every, given.stop_others)
             good = WORDS[given.what](given, say, every)
     except (Stops, KeyboardInterrupt) as why:
-        say.breaks(why or "by hand")
+        say.breaks(str(why) or "by hand")
         sys.exit(2)
     except Exception as error:
         say.breaks(f"{type(error).__name__}: {error}")
