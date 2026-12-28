@@ -190,6 +190,8 @@ struct Seat {
     /// Where the page tables begin of the memory it ran in when that was last
     /// looked at, and whether it is to say so: 0 when it ran in none.
     top: AtomicU64,
+    /// Where the kernel keeps what is this processor's alone.
+    own: AtomicU64,
     says_top: AtomicBool,
     ring: Mutex<std::collections::VecDeque<(Instant, &'static str, u32)>>, // DEBUG
     /// The processor is in the machine, or as good as.
@@ -213,6 +215,7 @@ impl Seat {
             asked_where: Default::default(), // DEBUG
             dump: Default::default(), // DEBUG
             top: AtomicU64::new(0),
+            own: AtomicU64::new(0),
             says_top: AtomicBool::new(false),
             ring: Default::default(), // DEBUG
             inside: AtomicBool::new(false),
@@ -276,6 +279,9 @@ pub struct Half {
     /// How far ahead of this host's count of time the machine's is.
     time: rounds::Time,
     usage: Mutex<usage::Usage>,
+    /// How many pages the machine's kernel keeps for each processor alone: 0
+    /// while that is not known.
+    own: AtomicU64,
     /// Held while processors go or come, one order of them at a time.
     moving: Mutex<()>,
     /// Some processor is asked for something: for the thread that calls them.
@@ -327,6 +333,7 @@ impl Half {
             still: still::Still::default(),
             time: rounds::Time::new(offset),
             usage: Mutex::default(),
+            own: AtomicU64::new(0),
             moving: Mutex::default(),
             asks: Mutex::default(),
             asked: Condvar::new(),
@@ -497,6 +504,18 @@ impl Half {
 
     pub fn may_lend(&self, most: usize) {
         self.most.store(most, Ordering::Release);
+    }
+
+    /// The processors that may go to the other worker: the last ones there are,
+    /// as many as may be away at once. What the machine's kernel does for all
+    /// of them stays on the others, and so do its programs' threads that wake
+    /// one another as long as there is room: a kernel looks for an idle
+    /// processor near by, among those that are shown to share a cache, and
+    /// these lie together.
+    pub fn may_go(&self) -> Vec<u32> {
+        let there = self.seats.iter().enumerate().skip(1).filter(|(_, seat)| seat.is_some());
+        let last: Vec<u32> = there.rev().take(self.most()).map(|(id, _)| id as u32).collect();
+        last.into_iter().rev().collect()
     }
 
     /// Whether nothing is left to do for its threads: the machine is whole

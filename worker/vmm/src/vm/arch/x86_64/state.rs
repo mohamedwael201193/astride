@@ -599,6 +599,34 @@ pub fn let_timer(state: &mut saved::Processor) {
     }
 }
 
+/// The model-specific register that keeps the kernel's gs while a program runs.
+const KERNEL_GS: u32 = 0xc000_0102;
+
+/// Where the kernel's gs points, by which it finds what is a processor's
+/// alone: none for a kernel that has it in the program's half.
+fn kernel_gs(sregs: &kvm_bindings::kvm_sregs, kept: Option<u64>) -> Option<u64> {
+    match sregs.cs.dpl {
+        0 => Some(sregs.gs.base),
+        _ => kept,
+    }
+    .filter(|at| *at >> 63 == 1)
+}
+
+/// The same for a processor that has left.
+pub fn own_area(saved: &saved::Processor) -> Option<u64> {
+    let sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers").ok()?;
+    let kept = saved.msrs.iter().find(|msr| msr.index == KERNEL_GS).map(|msr| msr.data);
+    kernel_gs(&sregs, kept)
+}
+
+/// Where the page tables begin of the memory a processor runs in, and where
+/// what is its alone does, 0 if that is not known.
+pub fn runs_in(vcpu: &VcpuFd) -> anyhow::Result<(u64, u64)> {
+    let sregs = vcpu.get_sregs()?;
+    let kept = read_msrs(vcpu, &[KERNEL_GS])?.first().map(|msr| msr.data);
+    Ok((sregs.cr3, kernel_gs(&sregs, kept).unwrap_or(0)))
+}
+
 /// Where a processor's page tables begin, and how many levels they have.
 pub fn page_tables(saved: &saved::Processor) -> anyhow::Result<(u64, u8)> {
     const LEVELS_5: u64 = 1 << 12;

@@ -143,13 +143,14 @@ impl Default for Judge {
 
 impl Judge {
     /// What to move `now` (any clock that only goes on), for a machine that
-    /// may have `most` of its processors away: `home` and `away` are what its
-    /// processors did on either side, and `room` how many processors of its
-    /// own worker did nothing at all.
+    /// may have `most` of its processors away, any of those that `may_go`:
+    /// `home` and `away` are what its processors did on either side, and `room`
+    /// how many processors of its own worker did nothing at all.
     pub fn look(
         &mut self,
         now: Duration,
         most: usize,
+        may_go: &[u32],
         home: &[(usize, Did)],
         away: &[(usize, Did)],
         room: f64,
@@ -211,7 +212,7 @@ impl Judge {
             self.short = So::default();
             return back.into_iter().map(Move::Fetch).collect();
         }
-        let sent = self.sent(now, most.saturating_sub(away.len()), home);
+        let sent = self.sent(now, most.saturating_sub(away.len()), may_go, home);
         if now < self.until {
             return Vec::new();
         }
@@ -250,9 +251,8 @@ impl Judge {
     }
 
     /// The processors to send, `most` of them: as many as wait for one all the
-    /// time, those first that compute the most. Never the first, which keeps
-    /// the machine's time.
-    fn sent(&mut self, now: Duration, most: usize, home: &[(usize, Did)]) -> Vec<usize> {
+    /// time, those first that compute the most.
+    fn sent(&mut self, now: Duration, most: usize, may_go: &[u32], home: &[(usize, Did)]) -> Vec<usize> {
         self.avoided.retain(|(_, until)| *until > now);
         let mut busy: Vec<(usize, Did)> = home
             .iter()
@@ -268,7 +268,8 @@ impl Judge {
         }
         let avoided = |cpu: usize| self.avoided.iter().any(|(avoided, _)| *avoided == cpu);
         busy.retain(|(cpu, did)| {
-            *cpu != 0 && did.kernel <= KERNEL && did.switches <= SWITCHES && !avoided(*cpu)
+            may_go.iter().any(|may| *may as usize == *cpu)
+                && did.kernel <= KERNEL && did.switches <= SWITCHES && !avoided(*cpu)
         });
         busy.sort_by(|(a, one), (b, other)| {
             let wants = |did: &Did| did.ran + did.waited - did.paged - did.kernel - did.switches / SWITCHES;
@@ -302,6 +303,7 @@ mod tests {
         now: Duration,
         cpus: f64,
         most: usize,
+        may_go: Vec<u32>,
         programs: Vec<Did>,
         away: Vec<usize>,
         moves: usize,
@@ -314,6 +316,7 @@ mod tests {
                 now: Duration::ZERO,
                 cpus: cpus as f64,
                 most,
+                may_go: (1..programs.len() as u32).collect(),
                 programs,
                 away: Vec::new(),
                 moves: 0,
@@ -344,7 +347,7 @@ mod tests {
             let away: Vec<(usize, Did)> =
                 self.away.iter().map(|cpu| (*cpu, self.programs[*cpu])).collect();
             let room = (self.cpus - wants).max(0.0);
-            let moves = self.judge.look(self.now, self.most, &home, &away, room);
+            let moves = self.judge.look(self.now, self.most, &self.may_go, &home, &away, room);
             for step in moves {
                 self.moves += 1;
                 match step {
@@ -370,6 +373,15 @@ mod tests {
         assert!(!world.away.contains(&0));
         assert!(world.looks(60) > 23.9);
         assert_eq!(world.moves, 8, "and they stay");
+    }
+
+    #[test]
+    fn only_those_go_that_may() {
+        let mut world = World::new(16, 8, vec![COMPUTES; 24]);
+        world.may_go = (16..24).collect();
+        world.looks(5);
+        world.away.sort_unstable();
+        assert_eq!(world.away, (16..24).collect::<Vec<_>>());
     }
 
     #[test]

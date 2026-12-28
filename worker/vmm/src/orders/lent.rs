@@ -30,6 +30,8 @@ struct Lent {
     processors: Vec<u32>,
     #[prost(bool, tag = "2")]
     split: bool,
+    #[prost(uint32, repeated, tag = "3")]
+    may_go: Vec<u32>,
 }
 
 /// Until the machine of `run` is whole again, or gone.
@@ -40,10 +42,11 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
     // machine is busy, and the last word is the one that counts.
     let (said, mut says) = watch::channel(half.away());
     let asked = Arc::clone(&shared);
+    let goes = Arc::clone(&half);
     let teller = tokio::spawn(async move {
         loop {
             let away = says.borrow_and_update().clone();
-            let next = match tell(&shared, run, away, true).await {
+            let next = match tell(&shared, run, away, Some(goes.may_go())).await {
                 true => says.changed().await,
                 false => tokio::time::timeout(TOLD_AGAIN, says.changed()).await.unwrap_or(Ok(())),
             };
@@ -51,7 +54,7 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
                 break;
             }
         }
-        tell(&shared, run, Vec::new(), false).await;
+        tell(&shared, run, Vec::new(), None).await;
     });
     while half.is_split() {
         tokio::time::sleep(LOOK).await;
@@ -113,8 +116,9 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
     let _ = teller.await;
 }
 
-/// Whether init heard it, or never will.
-async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool) -> bool {
+/// Whether init heard it, or never will. `may_go`: the processors that may go
+/// over, while the machine is on two workers.
+async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, may_go: Option<Vec<u32>>) -> bool {
     // What holds it may wait for this very runtime: a machine that starts
     // again does, for its disks.
     let (asked, runtime) = (Arc::clone(shared), tokio::runtime::Handle::current());
@@ -136,7 +140,11 @@ async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, split: bool)
     let said = tokio_stream::once(Ok(proto::CallRequest {
         method: "/virtax.init.Init/Lent".into(),
         said: Some(proto::Characters {
-            bytes: prost::Message::encode_to_vec(&Lent { processors, split }),
+            bytes: prost::Message::encode_to_vec(&Lent {
+                processors,
+                split: may_go.is_some(),
+                may_go: may_go.unwrap_or_default(),
+            }),
         }),
     }));
     let told = async {

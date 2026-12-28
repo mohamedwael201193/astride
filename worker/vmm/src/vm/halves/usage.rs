@@ -264,7 +264,7 @@ impl Half {
                 let step = if !a.is_empty() && (a.len() >= most || next(2) == 0) { Move::Fetch(a[next(a.len())]) } else if !h.is_empty() && a.len() < most { Move::Send(h[next(h.len())]) } else { continue }; if !moves.contains(&step) { moves.push(step); } }
             return moves;
         }
-        let mut moves = judge.look(since.elapsed(), most, &home, &away, room);
+        let mut moves = judge.look(since.elapsed(), most, &self.may_go(), &home, &away, room);
         // None goes to a half that has fallen silent: it may be gone, and what
         // is there then is lost with it.
         moves.retain(|step| hears || matches!(step, Move::Fetch(_)));
