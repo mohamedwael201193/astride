@@ -120,6 +120,11 @@ export class Stage {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     if (!this.seen || document.hidden) return;
+    this.step(dt);
+  };
+
+  /** This much time goes by, and the picture is drawn. */
+  step(dt: number) {
     this.clock += dt;
     const ease = 1 - Math.exp(-dt * 5);
     this.lean.z += (-this.pointer.x * 0.07 - this.lean.z) * ease;
@@ -127,7 +132,7 @@ export class Stage {
     this.group.rotation.y = this.pointer.x * 0.05;
     for (const run of this.frames) run(dt);
     this.draw();
-  };
+  }
 
   private resize() {
     const { clientWidth: w, clientHeight: h } = this.host;
