@@ -304,6 +304,7 @@ async fn a_machine_saved_while_paused_carries_on_from_its_state() {
     }
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: kernel.into(),
@@ -507,6 +508,7 @@ async fn what_is_typed_in_while_the_state_is_read_goes_in_only_after() {
     let machine = machine(4, size, None);
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: kernel.into(),

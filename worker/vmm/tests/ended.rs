@@ -100,6 +100,7 @@ async fn a_command_that_exits_3_is_told_and_its_machine_goes_off_once_the_end_is
         }),
         fittings: Some(Fittings {
             interrupt_controller: virtax_vmm::proto::saved::InterruptController::GicV3.into(),
+            nodes: Vec::new(),
             seen: None,
             boot: Some(fittings::Boot::Kernel(KernelBoot {
                 kernel: wanted("VIRTAX_TRY_KERNEL"),

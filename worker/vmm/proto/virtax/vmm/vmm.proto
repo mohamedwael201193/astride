@@ -58,18 +58,31 @@ message HalvesRequest {
     HalvesMoves moves = 2;
     HalvesGather gather = 3;
     HalvesLook look = 4;
-    // How many processors may be on the other worker from now on: which of
+    // How many processors may be on the other workers from now on: which of
     // them are, and when, the vmm judges by what they do.
-    uint32 most = 5;
+    HalvesMost most = 5;
   }
 }
 
+// The machine is on these workers too from now on. The machine's last
+// processors are the ones that may go: those of the first of these workers
+// before those of the second, and so on to the last processor there is.
 message HalvesPart {
-  // The address the other worker's half waits at, and the key it was given.
+  repeated HalvesLender lenders = 1;
+}
+
+message HalvesLender {
+  // The address the worker's half waits at, and the key it was given.
   string with = 1;
   string key = 2;
-  // As `most` of the request.
+  // How many processors may be there.
   uint32 most = 3;
+}
+
+message HalvesMost {
+  // For each of the lenders, as they stood in the order that parted the
+  // machine.
+  repeated uint32 each = 1;
 }
 
 // All of these at once.
@@ -78,7 +91,7 @@ message HalvesMoves {
   repeated uint32 fetch = 2;
 }
 
-// The machine is on two workers, with these processors on the other one.
+// The machine is on more workers than its own, with these processors away.
 message InHalves {
   repeated uint32 away = 1;
 }
@@ -89,7 +102,7 @@ message HalvesLook {}
 
 message HalvesAnswer {
   bool parted = 1;
-  // The processors on the other worker.
+  // The processors on the other workers.
   repeated uint32 away = 2;
   // How long the order took, in microseconds.
   uint64 took_us = 3;
@@ -105,6 +118,8 @@ message HalvesAnswer {
   // It is on one worker, and its kernel has not started all of its processors
   // yet: it cannot be on two before.
   bool starting = 9;
+  // How many other workers it is on.
+  uint32 lenders = 10;
 }
 
 // What a home says to the worker that is to have the other half.
@@ -291,6 +306,10 @@ message Fittings {
   // arm64: the machine's interrupt controller; unset is gic-v3, as every
   // arm64 machine had before. A vmm refuses one its host's KVM does not give.
   virtax.vmm.saved.InterruptController interrupt_controller = 9;
+  // How many of the machine's processors each worker is to run, its own worker
+  // first and then those that lend, in their order: the machine's kernel is
+  // told of as many nodes. Empty for a machine that fits its worker.
+  repeated uint32 nodes = 10;
 }
 
 message TakeRequest {

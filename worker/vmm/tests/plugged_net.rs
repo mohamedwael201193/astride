@@ -59,6 +59,7 @@ fn machine() -> Machine {
 fn fittings(disk: &Path) -> Fittings {
     Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: wanted("VIRTAX_TRY_KERNEL").into(),

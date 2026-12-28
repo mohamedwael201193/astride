@@ -180,9 +180,11 @@ fn run(flags: Flags) -> anyhow::Result<()> {
         } => (
             machine,
             Order::Part(proto::HalvesPart {
-                with,
-                key: key()?,
-                most,
+                lenders: vec![proto::HalvesLender {
+                    with,
+                    key: key()?,
+                    most,
+                }],
             }),
         ),
         What::Send { machine, cpus } => (

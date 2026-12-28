@@ -61,6 +61,19 @@ async fn halves(orders: &mut Orders, order: Order) -> anyhow::Result<Option<orde
     }
 }
 
+/// How many of a machine's processors each worker is to run, for a machine that
+/// has more than this one: none for any other, whose processors may all run
+/// here.
+pub(super) fn nodes(wanted: &Machine) -> Vec<u32> {
+    let here = std::thread::available_parallelism().map_or(usize::MAX, usize::from);
+    match &wanted.lent {
+        Some(lent) if wanted.shape.cpus as usize > here => {
+            vec![wanted.shape.cpus.saturating_sub(lent.cpus), lent.cpus]
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn look() -> Order {
     Order::Look(orders::HalvesLook::default())
 }
@@ -144,7 +157,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
-        halves(&mut running.orders, Order::Most(lent.cpus)).await?;
+        halves(&mut running.orders, Order::Most(orders::HalvesMost {
+                each: vec![lent.cpus],
+            })).await?;
         Ok(())
     }
 
@@ -183,9 +198,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         halves(
             &mut running.orders,
             Order::Part(orders::HalvesPart {
-                with: format!("{}:{}", answer.at, answer.port),
-                key: answer.key,
-                most: lent.cpus,
+                lenders: vec![orders::HalvesLender {
+                    with: format!("{}:{}", answer.at, answer.port),
+                    key: answer.key,
+                    most: lent.cpus,
+                }],
             }),
         )
         .await

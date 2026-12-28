@@ -180,6 +180,7 @@ async fn a_machine_booted_by_kernel_keeps_its_net_when_carried_on_and_nets_plug_
     };
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: wanted("VIRTAX_TRY_KERNEL").into(),

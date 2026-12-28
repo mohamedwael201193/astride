@@ -200,6 +200,7 @@ async fn a_machine_boots_by_firmware_and_carries_on_from_its_state() {
     }
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Firmware {
             firmware: HostFile::from(wanted("VIRTAX_TRY_FIRMWARE")),
@@ -351,6 +352,7 @@ async fn an_efi_machine_s_clocks_run_on_through_a_pause() {
     }
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Firmware {
             firmware: HostFile::from(wanted("VIRTAX_TRY_FIRMWARE")),

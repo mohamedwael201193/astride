@@ -1655,6 +1655,7 @@ impl Vm {
                     built.room,
                     &built.fittings.boot,
                     built.machine.id.as_str(),
+                    &built.fittings.nodes,
                     &built.irqchip,
                 )?;
                 for (id, vcpu) in built.vcpus.iter().enumerate() {

@@ -458,21 +458,24 @@ fn mcfg() -> Vec<u8> {
     bytes(&table)
 }
 
-/// The processors of a machine larger than its worker that another worker is to
-/// run, and as large a share of the machine's memory: a node of their own to
-/// its kernel, as on a server of two sockets.
+/// The processors that one worker is to run of a machine larger than any, and
+/// as large a share of the machine's memory: a node of their own to its kernel,
+/// as on a server of several sockets.
 ///
-/// What the two halves of such a machine have in common crosses between the
-/// workers. A kernel that is told of two nodes keeps apart what it can of its
+/// What the parts of such a machine have in common crosses between the
+/// workers. A kernel that is told of nodes keeps apart what it can of its
 /// own: each has its own free memory, with its own locks, and a processor
 /// looks for work, and for one to wake, in its own node first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Far {
-    /// The first of these processors: they are the last ones.
+pub struct Node {
+    /// The first of these processors.
     pub first: u8,
     /// Where their share of the memory begins, by its place in the memory.
     pub memory: u64,
 }
+
+/// Every node, in the order of the processors: none for a machine on one worker.
+pub type Nodes = Vec<Node>;
 
 /// The sections Linux keeps its memory in: none is of two nodes.
 const SECTION: u64 = 128 << 20;
@@ -482,56 +485,71 @@ const SECTION: u64 = 128 << 20;
 /// for a program that may be over in a moment.
 const APART: u8 = 40;
 
-impl Far {
-    /// Of a machine on a worker of `worker` processors: none when it fits, and
-    /// none when it may grow, as what is plugged in later is of no node.
-    pub fn of(size: u64, cpus: u8, room: Room, worker: usize) -> Option<Self> {
-        let first = u8::try_from(worker)
-            .ok()
-            .filter(|first| *first > 0 && *first < cpus)?;
-        let memory = size * u64::from(first) / u64::from(cpus) / SECTION * SECTION;
-        (room.cpus <= cpus && room.memory == 0 && memory > 0 && memory < size)
-            .then_some(Self { first, memory })
+/// The nodes of a machine whose processors `each` of the workers is to run so
+/// many of: none when one runs them all, and none when it may grow, as what is
+/// plugged in later is of no node.
+pub fn nodes(size: u64, cpus: u8, room: Room, each: &[u32]) -> Nodes {
+    let mut nodes = Vec::new();
+    let mut first = 0u32;
+    for some in each.iter().filter(|some| **some > 0) {
+        let share = size * u64::from(first) / u64::from(cpus) / SECTION * SECTION;
+        nodes.extend(u8::try_from(first).ok().map(|first| Node {
+            first,
+            memory: share,
+        }));
+        first += some;
+    }
+    let apart = nodes.windows(2).all(|two| two[0].memory < two[1].memory);
+    let whole = first == u32::from(cpus) && room.cpus <= cpus && room.memory == 0;
+    match nodes.len() > 1 && apart && whole {
+        true => nodes,
+        false => Vec::new(),
     }
 }
 
 /// Which processors and which memory are of which node.
-fn srat(size: u64, cpus: u8, far: Far) -> Vec<u8> {
+fn srat(size: u64, cpus: u8, nodes: &[Node]) -> Vec<u8> {
     const ENABLED: u32 = 1;
     let mut table = Sdt::new(*b"SRAT", 36, 3, OEM, TABLE, REVISION);
     table.append_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     for id in 0..cpus {
-        let node = u8::from(id >= far.first);
-        table.append_slice(&[0, 16, node, id]);
+        let node = nodes.iter().rposition(|node| node.first <= id).unwrap_or(0);
+        table.append_slice(&[0, 16, node as u8, id]);
         table.append_slice(&ENABLED.to_le_bytes());
         table.append_slice(&[0; 8]);
     }
-    let mut memory = |node: u32, at: u64, length: u64| {
-        if length == 0 {
-            return;
+    for (number, node) in (0u32..).zip(nodes) {
+        let end = nodes
+            .get(number as usize + 1)
+            .map_or(size, |next| next.memory);
+        for stretch in layout::ram(size) {
+            let from = node.memory.max(stretch.offset);
+            let to = end.min(stretch.offset + stretch.size);
+            if from >= to {
+                continue;
+            }
+            table.append_slice(&[1, 40]);
+            table.append_slice(&number.to_le_bytes());
+            table.append_slice(&[0; 2]);
+            table.append_slice(&(stretch.at + (from - stretch.offset)).to_le_bytes());
+            table.append_slice(&(to - from).to_le_bytes());
+            table.append_slice(&[0; 4]);
+            table.append_slice(&ENABLED.to_le_bytes());
+            table.append_slice(&[0; 8]);
         }
-        table.append_slice(&[1, 40]);
-        table.append_slice(&node.to_le_bytes());
-        table.append_slice(&[0; 2]);
-        table.append_slice(&at.to_le_bytes());
-        table.append_slice(&length.to_le_bytes());
-        table.append_slice(&[0; 4]);
-        table.append_slice(&ENABLED.to_le_bytes());
-        table.append_slice(&[0; 8]);
-    };
-    for stretch in layout::ram(size) {
-        let near = far.memory.saturating_sub(stretch.offset).min(stretch.size);
-        memory(0, stretch.at, near);
-        memory(1, stretch.at + near, stretch.size - near);
     }
     bytes(&table)
 }
 
-/// How far the nodes are from each other.
-fn slit() -> Vec<u8> {
+/// How far the nodes are from each other: all alike, by way of the first.
+fn slit(many: usize) -> Vec<u8> {
     let mut table = Sdt::new(*b"SLIT", 36, 1, OEM, TABLE, REVISION);
-    table.append_slice(&2u64.to_le_bytes());
-    table.append_slice(&[10, APART, APART, 10]);
+    table.append_slice(&(many as u64).to_le_bytes());
+    for one in 0..many {
+        for other in 0..many {
+            table.append_slice(&[if one == other { 10 } else { APART }]);
+        }
+    }
     bytes(&table)
 }
 
@@ -541,7 +559,7 @@ pub fn write(
     cpus: u8,
     room: Room,
     timer: Option<u16>,
-    far: Option<Far>,
+    nodes: &[Node],
 ) -> anyhow::Result<()> {
     let mut at = layout::ACPI + 0x100;
     let mut place = |table: Vec<u8>| -> anyhow::Result<u64> {
@@ -562,9 +580,9 @@ pub fn write(
     for entry in [fadt, madt, mcfg] {
         xsdt.add_entry(entry);
     }
-    if let Some(far) = far {
-        xsdt.add_entry(place(srat(size, cpus, far))?);
-        xsdt.add_entry(place(slit())?);
+    if !nodes.is_empty() {
+        xsdt.add_entry(place(srat(size, cpus, nodes))?);
+        xsdt.add_entry(place(slit(nodes.len()))?);
     }
     let xsdt = place(bytes(&xsdt))?;
     memory.write_slice(&bytes(&Rsdp::new(OEM, xsdt)), GuestAddress(layout::ACPI))?;
@@ -655,39 +673,48 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_larger_than_its_worker_is_two_nodes_and_no_other_is() {
+    fn a_machine_that_several_workers_run_has_a_node_for_each_and_no_other_has() {
         const GIB: u64 = 1 << 30;
-        let far = |size, cpus, most, worker| Far::of(size, cpus, Room::none(most), worker);
-        let half = Some(Far {
-            first: 16,
-            memory: GIB,
-        });
-        assert_eq!(far(2 * GIB, 32, 32, 16), half);
-        assert_eq!(far(2 * GIB, 16, 16, 16), None, "it fits");
-        assert_eq!(far(2 * GIB, 32, 48, 16), None, "it may grow");
-        assert_eq!(far(SECTION, 32, 32, 16), None, "too little to share");
+        let of = |size, cpus, most, each: &[u32]| nodes(size, cpus, Room::none(most), each);
+        let node = |first, memory| Node { first, memory };
+        assert_eq!(
+            of(2 * GIB, 32, 32, &[16, 16]),
+            [node(0, 0), node(16, GIB)]
+        );
+        assert_eq!(
+            of(8 * GIB, 8, 8, &[2, 2, 3, 1]),
+            [node(0, 0), node(2, 2 * GIB), node(4, 4 * GIB), node(7, 7 * GIB)]
+        );
+        assert_eq!(of(2 * GIB, 16, 16, &[]), [], "it fits");
+        assert_eq!(of(2 * GIB, 16, 16, &[16]), [], "it fits");
+        assert_eq!(of(2 * GIB, 32, 48, &[16, 16]), [], "it may grow");
+        assert_eq!(of(2 * GIB, 32, 32, &[16, 8]), [], "not all are somebody's");
+        assert_eq!(of(SECTION, 32, 32, &[16, 16]), [], "too little to share");
         let grows = Room {
             cpus: 32,
             memory: GIB,
         };
-        assert_eq!(Far::of(2 * GIB, 32, grows, 16), None);
+        assert_eq!(nodes(2 * GIB, 32, grows, &[16, 16]), []);
     }
 
     #[test]
     fn each_processor_and_all_of_the_memory_is_of_one_node() {
         const GIB: u64 = 1 << 30;
-        let far = Far::of(8 * GIB, 6, Room::none(6), 3).unwrap();
-        let table = srat(8 * GIB, 6, far);
+        let table = srat(
+            8 * GIB,
+            6,
+            &nodes(8 * GIB, 6, Room::none(6), &[3, 2, 1]),
+        );
         let sum = table.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
         assert_eq!(sum, 0);
         let (processors, memory) = table[48..].split_at(6 * 16);
-        let nodes: Vec<(u8, u8)> = processors
+        let of: Vec<(u8, u8)> = processors
             .as_chunks::<16>()
             .0
             .iter()
             .map(|one| (one[3], one[2]))
             .collect();
-        assert_eq!(nodes, [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 1)]);
+        assert_eq!(of, [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 2)]);
         let long = |one: &[u8]| u64::from_le_bytes(one.try_into().unwrap());
         let memory: Vec<(u8, u64, u64)> = memory
             .as_chunks::<40>()
@@ -697,13 +724,15 @@ mod tests {
             .collect();
         // What there is below the hole, and the rest from 4 GiB on.
         let below = layout::ram(8 * GIB)[0].size;
-        let near = 4 * GIB - below;
+        let [second, third] = [3, 5].map(|first| 8 * GIB * first / 6 / SECTION * SECTION);
+        let above = |at: u64| 4 * GIB + at - below;
         assert_eq!(
             memory,
             [
                 (0, 0, below),
-                (0, 4 * GIB, near),
-                (1, 4 * GIB + near, 4 * GIB)
+                (0, 4 * GIB, second - below),
+                (1, above(second), third - second),
+                (2, above(third), 8 * GIB - third)
             ]
         );
     }
@@ -711,10 +740,9 @@ mod tests {
     #[test]
     fn the_tables_of_the_most_processors_fit_below_the_smbios_tables() {
         let memory = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 1 << 20)]).unwrap();
-        let far = Far {
-            first: 128,
-            memory: SECTION,
-        };
-        write(&memory, 1 << 20, 255, Room::none(255), None, Some(far)).unwrap();
+        let size = 64 * SECTION;
+        let nodes = nodes(size, 255, Room::none(255), &[64, 64, 64, 63]);
+        assert_eq!(nodes.len(), 4);
+        write(&memory, size, 255, Room::none(255), None, &nodes).unwrap();
     }
 }

@@ -129,6 +129,7 @@ fn request(memory: &str, root: &std::path::Path, state: Option<Vec<u8>>) -> Take
         }),
         fittings: Some(Fittings {
             interrupt_controller: virtax_vmm::proto::saved::InterruptController::GicV3.into(),
+            nodes: Vec::new(),
             seen: None,
             boot: Some(fittings::Boot::Kernel(KernelBoot {
                 kernel: wanted("VIRTAX_TRY_KERNEL"),

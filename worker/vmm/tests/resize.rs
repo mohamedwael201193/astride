@@ -270,6 +270,7 @@ async fn a_running_machine_grows_and_shrinks_and_carries_on_at_its_size() {
     };
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: wanted("VIRTAX_TRY_KERNEL").into(),
@@ -430,6 +431,7 @@ async fn a_shrink_its_guest_cannot_follow_takes_nothing_after_the_answer_nor_onc
     };
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: wanted("VIRTAX_TRY_KERNEL").into(),
@@ -608,6 +610,7 @@ async fn a_machine_carried_on_with_a_plugged_disk_still_grows() {
         state: None,
         assets: None,
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
     };
     let storage = Storage::new(
         &directory.path().join("no-storage.sock"),

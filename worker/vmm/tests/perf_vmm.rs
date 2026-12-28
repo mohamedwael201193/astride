@@ -148,6 +148,7 @@ async fn perf_vmm() {
     std::fs::write(&data, vec![7u8; 64 << 20]).expect("the data disk");
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV3,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: wanted("VIRTAX_TRY_KERNEL").into(),

@@ -1452,9 +1452,12 @@ impl vmm_server::Vmm for Orders {
             let mut took = None;
             match order {
                 Order::Part(part) => {
-                    vm.part(&part.with, &part.key).map_err(refused)?;
+                    let [lender] = part.lenders.as_slice() else {
+                        return Err(Status::invalid_argument("one other worker, yet"));
+                    };
+                    vm.part(&lender.with, &lender.key).map_err(refused)?;
                     if let Some(half) = vm.half() {
-                        half.may_lend(part.most as usize);
+                        half.may_lend(lender.most as usize);
                         tokio::runtime::Handle::current().spawn(lent::keeps(
                             shared.clone(),
                             held.run,
@@ -1462,7 +1465,7 @@ impl vmm_server::Vmm for Orders {
                         ));
                     }
                 }
-                Order::Most(most) => half()?.may_lend(most as usize),
+                Order::Most(most) => half()?.may_lend(most.each.iter().sum::<u32>() as usize),
                 Order::Moves(moves) => {
                     use crate::vm::halves::need::Move;
                     let half = half()?;
@@ -1490,6 +1493,7 @@ impl vmm_server::Vmm for Orders {
             let starting = half.is_none() && !vm.is_started().map_err(refused)?;
             Ok(Response::new(proto::HalvesAnswer {
                 starting,
+                lenders: u32::from(half.is_some()),
                 parted: half.is_some(),
                 took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
                 away: half.as_ref().map_or_else(Vec::new, |half| half.away()),

@@ -94,6 +94,7 @@ fn taking(from: &Path, saved: Option<proto::Saved>, seen: Option<proto::Seen>) -
                 from: vec![from.display().to_string()],
             }),
             interrupt_controller: crate::proto::saved::InterruptController::GicV3.into(),
+            nodes: Vec::new(),
         }),
     }
 }

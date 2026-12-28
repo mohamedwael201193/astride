@@ -309,6 +309,7 @@ async fn a_machine_with_a_gic_v2_boots_carries_on_and_resizes() {
     }
     let fittings = Fittings {
         interrupt_controller: fitting::InterruptController::GicV2,
+        nodes: Vec::new(),
         seen: None,
         boot: fitting::Boot::Kernel {
             kernel: kernel.into(),

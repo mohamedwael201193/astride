@@ -84,6 +84,8 @@ pub struct Fittings {
     pub assets: Option<Assets>,
     /// arm64: the machine's interrupt controller, gic-v3 unless said.
     pub interrupt_controller: InterruptController,
+    /// The machine's processors by the worker that is to run them.
+    pub nodes: Vec<u32>,
 }
 
 pub use crate::proto::saved::InterruptController;
@@ -176,6 +178,7 @@ impl TryFrom<proto::Fittings> for Fittings {
                 })
                 .transpose()?,
             interrupt_controller,
+            nodes: fittings.nodes,
         })
     }
 }

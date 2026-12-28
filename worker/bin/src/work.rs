@@ -7819,6 +7819,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     .collect(),
             }),
             fittings: Some(vmm::Fittings {
+                nodes: lent::nodes(wanted),
                 interrupt_controller: match wanted.interrupt_controller {
                     InterruptController::GicV3 => {
                         virtax_vmm::proto::saved::InterruptController::GicV3

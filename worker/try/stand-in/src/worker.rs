@@ -433,6 +433,7 @@ impl Worker {
                     }],
                 }),
                 fittings: Some(vmm::Fittings {
+                    nodes: Vec::new(),
                     interrupt_controller: virtax_vmm::proto::saved::InterruptController::GicV3
                         .into(),
                     seen: None,

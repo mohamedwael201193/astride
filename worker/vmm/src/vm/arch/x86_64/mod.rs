@@ -317,22 +317,22 @@ pub fn boot(
     room: Room,
     how: &Boot,
     machine: &str,
+    each: &[u32],
     _irqchip: &Irqchip,
 ) -> anyhow::Result<Entry> {
     let timer = match how {
         Boot::Kernel { .. } => None,
         Boot::Firmware { .. } => Some(layout::ACPI_TIMER),
     };
-    let worker = std::thread::available_parallelism()?.get();
-    let far = acpi::Far::of(size, cpus, room, worker);
-    acpi::write(memory, size, cpus, room, timer, far)?;
+    let nodes = acpi::nodes(size, cpus, room, each);
+    acpi::write(memory, size, cpus, room, timer, &nodes)?;
     match how {
         Boot::Kernel {
             kernel,
             command_line,
             initramfs,
         } => {
-            let ticks = if far.is_some() { TICKS_ON } else { "" };
+            let ticks = if nodes.is_empty() { "" } else { TICKS_ON };
             let command_line = format!("{ticks}{command_line}");
             let entry = boot::load(
                 memory,

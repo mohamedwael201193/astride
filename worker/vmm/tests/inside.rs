@@ -290,6 +290,7 @@ async fn reaches_inside_a_machine_through_its_vmm() {
         }),
         fittings: Some(Fittings {
             interrupt_controller: virtax_vmm::proto::saved::InterruptController::GicV3.into(),
+            nodes: Vec::new(),
             seen: None,
             boot: Some(fittings::Boot::Kernel(KernelBoot {
                 kernel,
