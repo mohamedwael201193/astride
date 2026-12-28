@@ -136,15 +136,6 @@ impl Program {
     }
 }
 
-/// What was left out and is told of again.
-#[derive(Default)]
-pub(super) struct Again {
-    /// These are their program's no more.
-    pub gone: Vec<u64>,
-    /// What is written from now on is to be told of anew.
-    pub anew: bool,
-}
-
 /// Has home know that these pages are the program's whose tables begin at `top`,
 /// and that it has not their bytes: or, with 0, that nobody misses them.
 fn say(lot: &mut Vec<u8>, top: u64, pages: &[u64]) {
@@ -163,12 +154,12 @@ impl Half {
         talk.pages.has(page).is_ok_and(|has| has == Has::Write) && !talk.twins.is_twin(page)
     }
 
-    /// As a lot begins: which of the pages that were left out are looked at
-    /// again.
-    pub(super) fn takes_up(&self, talk: &mut Talk) -> anyhow::Result<Again> {
+    /// As a lot begins: some of the pages that were left out may be looked at
+    /// again, and go with it. Which of these are their program's no more.
+    pub(super) fn takes_up(&self, talk: &mut Talk) -> anyhow::Result<Vec<u64>> {
         let now = Instant::now();
         let mut programs = std::mem::take(&mut talk.unkept);
-        let (mut again, mut back) = (Again::default(), Vec::new());
+        let (mut gone, mut back) = (Vec::new(), Vec::new());
         programs.0.retain(|top, program| {
             let page = self.map.page(top & twins::FRAME);
             let is_one =
@@ -180,7 +171,7 @@ impl Half {
                 };
                 for page in program.left.without(&own) {
                     program.takes(page);
-                    again.gone.push(page);
+                    gone.push(page);
                 }
             }
             program.back = 0;
@@ -190,7 +181,6 @@ impl Half {
                 some.iter().for_each(|page| program.takes(*page));
                 back.extend(&some);
                 program.looks = Some((some, now));
-                again.anew = true;
             }
             if program.returns.is_some_and(|last| now - last >= BACK_EVERY) {
                 let some: Vec<u64> = program.left.pages().take(BACK).collect();
@@ -202,27 +192,27 @@ impl Half {
             is_one
         });
         talk.unkept = programs;
-        self.memory.leave(&again.gone, false)?;
+        self.memory.leave(&gone, false)?;
         self.memory.leave(&back, false)?;
         // Home has what they held before they were left out, or less: they go
         // with this lot whether or not they were written since.
-        talk.untold.extend(again.gone.iter().chain(&back));
-        Ok(again)
+        talk.untold.extend(gone.iter().chain(&back));
+        Ok(gone)
     }
 
     /// Of the programs that were looked at again: whether they come back, now that
-    /// it is known which pages were `written` since, in their order. Which of
-    /// these are left out once more.
+    /// it is known which pages `differ` from what home was told then, in their
+    /// order. Which of these are left out once more.
     pub(super) fn judges_unkept(
         &self,
         talk: &mut Talk,
-        written: &[u64],
+        differ: &[u64],
         lot: &mut Vec<u8>,
     ) -> anyhow::Result<Vec<u64>> {
         let now = Instant::now();
         let mut out = Vec::new();
         for (top, program) in &mut talk.unkept.0 {
-            let is_written = |page: u64| written.binary_search(&page).is_ok();
+            let is_written = |page: u64| differ.binary_search(&page).is_ok();
             let Some(writes) = program.writes(is_written, now) else {
                 continue;
             };

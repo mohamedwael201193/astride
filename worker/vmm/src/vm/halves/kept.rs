@@ -52,11 +52,14 @@ const EVERY: Duration = Duration::from_millis(50);
 /// How soon after one that home cannot go on from another is tried.
 const SOON: Duration = Duration::from_millis(1);
 /// How many pages are looked at for each lot rather than protected.
-const LOOKED_AT: usize = 1024;
+const LOOKED_AT: usize = 4096;
+/// What the next write to a page costs that is protected: a fault of the
+/// machine's and of this worker's.
+const FAULT: Duration = Duration::from_micros(30);
 /// How the host module says that nothing has used a page yet since it came.
 const UNUSED: u32 = 8;
 /// Of how many pages it is remembered what home was told.
-const REMEMBERED: usize = 4 * LOOKED_AT;
+const REMEMBERED: usize = 2 * LOOKED_AT;
 /// The largest lot.
 const MOST_LOT: u32 = 1 << 30;
 
@@ -71,6 +74,9 @@ pub(super) struct Keeper {
     /// What home was told of each that the last account named.
     told: Mutex<Vec<Option<saved::Processor>>>,
     last: Mutex<Last>,
+    /// How long it took to look at pages that were as home was told, since all
+    /// were protected last.
+    in_vain: Mutex<Duration>,
     /// What was written is not known any more, as the host module failed.
     broken: AtomicBool,
 }
@@ -101,6 +107,7 @@ impl Keeper {
                 slept: Vec::new(),
             }),
             vcpus,
+            in_vain: Mutex::default(),
             broken: AtomicBool::new(false),
         }
     }
@@ -108,13 +115,13 @@ impl Keeper {
     /// The pages that may have been written since the last lot.
     ///
     /// To be told of the next write to a page costs a protect now and a fault
-    /// then, and what the machine's kernel writes it writes again and again. So
-    /// while there are few they are left as they are, and each is looked at for
-    /// every lot whether it is as home was told ([`Told`]). Only once there are
-    /// many are all protected, and it begins anew. That is done before they are
-    /// named here, so that a write after it is told of the next time.
-    /// Or `anew`, when it has to be known what is written from now on.
-    fn written(&self, anew: bool) -> anyhow::Result<Vec<u64>> {
+    /// then, and what is written is written again and again, most often. So the
+    /// pages are left as they are, and each is looked at for every lot whether it
+    /// is as home was told ([`Told`]). Only once there are many, or that has
+    /// taken as long in vain as the faults would, all are protected, and it
+    /// begins anew. That is done before they are named here, so that a write
+    /// after it is told of the next time.
+    fn written(&self) -> anyhow::Result<Vec<u64>> {
         const PAGE: u64 = wire::PAGE as u64;
         let failed = |error| anyhow::anyhow!("{error:?}");
         let few = self
@@ -122,12 +129,15 @@ impl Keeper {
             .looks_written(&self.region, LOOKED_AT)?
             .map_err(failed)?;
         let many: u64 = few.runs.iter().map(|run| run.size.0 / PAGE).sum();
-        let runs = match !anew && few.next.is_none() && many <= LOOKED_AT as u64 {
+        let is_worth_it = *lock(&self.in_vain) < FAULT.mul_f64(many as f64);
+        let runs = match is_worth_it && few.next.is_none() && many <= LOOKED_AT as u64 {
             true => few.runs,
-            false => self
-                .control
-                .written(&self.region, self.size)?
-                .map_err(failed)?,
+            false => {
+                *lock(&self.in_vain) = Duration::ZERO;
+                self.control
+                    .written(&self.region, self.size)?
+                    .map_err(failed)?
+            }
         };
         Ok(runs
             .iter()
@@ -442,22 +452,21 @@ impl Half {
         left: &[proto::HalvesLeft],
         lot: &mut Vec<u8>,
     ) -> anyhow::Result<()> {
-        let again = self.takes_up(talk)?;
+        let gone = self.takes_up(talk)?;
         let began = Instant::now();
-        let mut written = keeper.written(again.anew)?;
+        let mut written = keeper.written()?;
         let (many, asked) = (written.len(), began.elapsed());
         // What a page holds that was a table until now was never told of.
         written.extend(talk.untold.drain());
         written.sort_unstable();
         written.dedup();
-        let out = self.judges_unkept(talk, &written, lot)?;
         let is_alone = |talk: &Talk, page: u64| -> anyhow::Result<bool> {
             Ok(talk.pages.has(page)? == Has::Write && !talk.twins.is_twin(page))
         };
         let mut looked = PageBuffer([0; wire::PAGE]);
         let mut alone = Vec::with_capacity(written.len());
         for page in written.drain(..) {
-            if !is_alone(talk, page)? || out.binary_search(&page).is_ok() {
+            if !is_alone(talk, page)? {
                 continue;
             }
             if talk.told.came.contains(&page) {
@@ -473,8 +482,12 @@ impl Half {
             }
         }
         let differ = alone.len();
+        let in_vain = (many - differ) as f64 / many.max(1) as f64;
+        *lock(&keeper.in_vain) += (began.elapsed() - asked).mul_f64(in_vain);
+        let out = self.judges_unkept(talk, &alone, lot)?;
+        alone.retain(|page| out.binary_search(page).is_err());
         if differ > unkept::FEW {
-            alone = self.leaves_out(talk, alone, &lost::tops_of(left)?, &again.gone, lot)?;
+            alone = self.leaves_out(talk, alone, &lost::tops_of(left)?, &gone, lot)?;
         }
         for page in &alone {
             let holds = self.map.table(*page).context("a page of no memory")?;
