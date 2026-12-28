@@ -204,6 +204,9 @@ impl Half {
         talk.unkept = programs;
         self.memory.leave(&again.gone, false)?;
         self.memory.leave(&back, false)?;
+        // Home has what they held before they were left out, or less: they go
+        // with this lot whether or not they were written since.
+        talk.untold.extend(again.gone.iter().chain(&back));
         Ok(again)
     }
 
