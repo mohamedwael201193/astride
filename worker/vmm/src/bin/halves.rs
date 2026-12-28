@@ -1,5 +1,5 @@
-//! Puts a running machine of this worker on a second worker too, one
-//! processor at a time, and brings it back.
+//! Puts a running machine of this worker on other workers too, one processor at
+//! a time, and brings it back.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,6 +17,25 @@ struct Flags {
     order: What,
 }
 
+/// Another worker, and how many processors may be there.
+#[derive(Clone)]
+struct Other {
+    with: String,
+    most: u32,
+}
+
+impl std::str::FromStr for Other {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(given: &str) -> Result<Self, Self::Err> {
+        let (with, most) = given.split_once('=').unwrap_or((given, "0"));
+        Ok(Self {
+            with: with.to_owned(),
+            most: most.parse()?,
+        })
+    }
+}
+
 #[derive(Subcommand)]
 enum What {
     /// Lend this worker's processors to a machine of another worker.
@@ -28,14 +47,14 @@ enum What {
         #[arg(long)]
         again: bool,
     },
-    /// Have a machine of this worker be on the other one too.
+    /// Have a machine of this worker be on others too.
     Part {
         machine: String,
-        with: String,
-        /// How many of its processors may go there, as the vmm judges; none
-        /// goes but by `send`, unless given.
-        #[arg(default_value_t = 0)]
-        most: u32,
+        /// Where each of them waits, as ADDRESS:PORT, or as ADDRESS:PORT=MOST
+        /// for how many of the machine's processors may go there: its last
+        /// ones, those that go to the first worker before the others.
+        #[arg(required = true)]
+        with: Vec<Other>,
     },
     /// Send these of its processors over, while the others run. From now on
     /// none is moved but by such an order.
@@ -131,8 +150,9 @@ async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
         tell(&mut vmm, answer.away.clone()).await;
     }
     println!(
-        "{{\"parted\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{}}}",
+        "{{\"parted\":{},\"lenders\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{}}}",
         answer.parted,
+        answer.lenders,
         answer.away,
         answer.took_us,
         answer.asked,
@@ -173,22 +193,19 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                 }
             }
         }
-        What::Part {
-            machine,
-            with,
-            most,
-        } => (
-            machine,
-            Order::Part(proto::HalvesPart {
-                lenders: vec![proto::HalvesLender {
-                    with,
-                    key: key()?,
-                    most,
+        What::Part { machine, with } => {
+            let key = key()?;
+            let lenders = with
+                .into_iter()
+                .map(|other| proto::HalvesLender {
+                    with: other.with,
+                    key: key.clone(),
+                    most: other.most,
                     room: 0,
-                }],
-                room: 0,
-            }),
-        ),
+                })
+                .collect();
+            (machine, Order::Part(proto::HalvesPart { lenders, room: 0 }))
+        }
         What::Send { machine, cpus } => (
             machine,
             Order::Moves(proto::HalvesMoves {
