@@ -184,6 +184,9 @@ static int reads(const char *name)
 			bad = !(words[at] >> 32) || (uint32_t)words[at] != page * EACH + at;
 		whole += !bad;
 		wrong += bad;
+		if (bad && wrong < 6)
+			fprintf(stderr, "page %lu: %ld bytes, words %lx, %lx and %lx\n", (unsigned long)page, (long)came,
+				(unsigned long)words[0], (unsigned long)words[EACH / 2], (unsigned long)words[EACH - 1]);
 	}
 	printf("%d whole, %d lost, %d wrong\n", whole, lost, wrong);
 	return wrong != 0;

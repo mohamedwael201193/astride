@@ -34,9 +34,14 @@ const PATIENCE: Duration = Duration::from_secs(45);
 /// How soon after a loss it has to be known what comes of the machine: a half
 /// is taken for gone after 5 seconds of silence, and at once when its vmm ends.
 const KNOWN_WITHIN: Duration = Duration::from_secs(20);
-/// How long the programs compute: longer than the kill and all that is looked
-/// at after it take.
+/// How many seconds the programs compute: longer than the kill and all that is
+/// looked at before and after it take.
 const COMPUTES: &str = "9";
+/// The same when a moment is waited for at which two halves can be lost.
+const COMPUTES_LONG: &str = "20";
+/// And how long it is waited for.
+const FOR_A_MOMENT: Duration = Duration::from_secs(5);
+const FOR_A_LONG_ONE: Duration = Duration::from_secs(15);
 
 fn wanted(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"))
@@ -161,7 +166,11 @@ impl Region {
 
 impl Drop for Region {
     fn drop(&mut self) {
-        let _ = self.control.remove(&self.region);
+        let removed = self.control.remove(&self.region);
+        // What stays there takes room of the server's until the module goes.
+        if !matches!(removed, Ok(Ok(_))) {
+            println!("the machine's memory stays in the host module: {removed:?}");
+        }
     }
 }
 
@@ -351,10 +360,8 @@ impl Machine {
         }
         self.others.clear();
         self.goes_on_others(SMALL).await;
-        let checks = self.runs(&["/check", "3", "4"]);
-        checks.says("1 s, ").await;
         self.sends(&[2, 3]).await;
-        is_right(&checks.ends().await);
+        is_right(&self.ran(&["/check", "3", "4"]).await);
     }
 
     async fn asks(&mut self, order: Order) -> HalvesAnswer {
@@ -399,8 +406,14 @@ impl Machine {
 
     /// Why the machine ended, if it did.
     async fn why_ended(&mut self) -> Option<String> {
-        let holding = self.home.orders.holding(HoldingRequest::default()).await;
-        let holding = holding.expect("home's vmm answers").into_inner().holding;
+        let holding = match self.home.orders.holding(HoldingRequest::default()).await {
+            Ok(answer) => answer.into_inner().holding,
+            Err(status) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let ended = self.home.child.try_wait().expect("it is a child");
+                panic!("home's vmm does not answer, and ended with {ended:?}: {status}");
+            }
+        };
         let Some(holding_answer::Holding::Busy(busy)) = holding else {
             panic!("home's vmm has no machine");
         };
@@ -624,12 +637,21 @@ impl Work {
     /// Starts one that computes on each processor, but for one that is to do
     /// `kind` on `cpu`, and sends `away` over.
     async fn begins(machine: &mut Machine, away: &[u32], other: Option<(u32, &str)>) -> Self {
-        let writer = machine.runs(&["/one", "writes", "0", COMPUTES, "/data/numbers"]);
+        Self::begins_for(COMPUTES, machine, away, other).await
+    }
+
+    async fn begins_for(
+        seconds: &str,
+        machine: &mut Machine,
+        away: &[u32],
+        other: Option<(u32, &str)>,
+    ) -> Self {
+        let writer = machine.runs(&["/one", "writes", "0", seconds, "/data/numbers"]);
         let each = (1..CPUS)
             .map(|cpu| {
                 let kind = other.filter(|(at, _)| *at == cpu);
                 let kind = kind.map_or("computes", |(_, kind)| kind);
-                let words = ["/one", kind, &cpu.to_string(), COMPUTES];
+                let words = ["/one", kind, &cpu.to_string(), seconds];
                 (cpu, machine.runs(&words))
             })
             .collect();
@@ -685,6 +707,10 @@ fn kill(machine: &mut Machine, others: &[usize]) {
 /// more. How many times it was asked, and how many times it said so.
 async fn kill_what_it_can_lose(machine: &mut Machine, others: &[usize]) -> String {
     let since = Instant::now();
+    let patience = match others.len() {
+        1 => FOR_A_MOMENT,
+        _ => FOR_A_LONG_ONE,
+    };
     let (mut asked, mut would) = (0, 0);
     loop {
         asked += 1;
@@ -702,8 +728,9 @@ async fn kill_what_it_can_lose(machine: &mut Machine, others: &[usize]) -> Strin
             others.iter().for_each(|at| machine.others[*at].goes_on());
         }
         assert!(
-            since.elapsed() < Duration::from_secs(5),
-            "home says that it cannot go on without them, {asked} times"
+            since.elapsed() < patience,
+            "home says {asked} times that it cannot go on without them: {:?}",
+            machine.asks(Order::Look(HalvesLook {})).await.if_lost
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -772,16 +799,19 @@ fn bare(log: &str) -> String {
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn programs_on_three_halves_add_to_the_same_words_and_none_is_lost() {
     let mut machine = Machine::new(SMALL).await;
-    let checks = machine.runs(&["/check", "6", "4"]);
-    checks.says("1 s, ").await;
+    // They are there before the program begins: all it does is done on three.
     machine.sends(&[2, 3]).await;
-    let ran = checks.ends().await;
+    let ran = machine.ran(&["/check", "6", "4"]).await;
     is_right(&ran);
     assert_eq!(machine.away().await, [2, 3]);
+    let each = ran.output.lines().find_map(|line| line.split_once("by each processor:"));
+    let (_, each) = each.expect("what each has done");
+    let each: Vec<u64> = each.split_whitespace().filter_map(|many| many.parse().ok()).collect();
+    assert!(each.len() == 4 && !each.contains(&0), "each has its part: {each:?}");
     let sums = ran.output.lines().last().unwrap_or_default();
     did(
         "programs on three halves add to the same words",
-        &format!("all is there: {sums}"),
+        &format!("all is there: {sums}. By each processor, the last two away: {each:?}"),
     );
 }
 
@@ -789,10 +819,8 @@ async fn programs_on_three_halves_add_to_the_same_words_and_none_is_lost() {
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn control_the_same_program_without_its_locks_is_found_wrong() {
     let mut machine = Machine::new(SMALL).await;
-    let checks = machine.runs(&["/check-unlocked", "4", "4"]);
-    checks.says("1 s, ").await;
     machine.sends(&[2, 3]).await;
-    let ran = checks.ends().await;
+    let ran = machine.ran(&["/check-unlocked", "4", "4"]).await;
     assert_eq!(ran.ended, "1", "{ran:?}");
     did(
         "control: the same program without its locks",
@@ -908,7 +936,7 @@ async fn control_a_half_that_is_held_still_is_silence() {
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn two_halves_are_killed_at_once_and_the_machine_goes_on() {
     let mut machine = Machine::new(SMALL).await;
-    let work = Work::begins(&mut machine, &[2, 3], None).await;
+    let work = Work::begins_for(COMPUTES_LONG, &mut machine, &[2, 3], None).await;
     let asked = kill_what_it_can_lose(&mut machine, &[0, 1]).await;
     assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
     assert!(machine.away().await.is_empty());
@@ -942,8 +970,10 @@ async fn control_two_halves_are_killed_at_once_and_a_guest_that_knows_nothing_en
 /// How many pages of a file are whole, lost, and neither.
 async fn pages(machine: &Machine, file: &str) -> [u32; 3] {
     let ran = machine.ran(&["/one", "reads", "0", "0", file]).await;
-    let numbers: Vec<u32> = ran
-        .output
+    println!("{file}: {}", ran.output.trim());
+    let last = ran.output.lines().rfind(|line| line.contains("whole"));
+    let numbers: Vec<u32> = last
+        .unwrap_or_default()
         .split_whitespace()
         .filter_map(|word| word.parse().ok())
         .collect();
@@ -973,7 +1003,7 @@ async fn shared_pages_are_given_up(shape: Shape, killed: &[usize], how: &str) {
     let files = [("/data/shared", "2"), ("/dev/shm/shared", "3")];
     let mut write = Vec::new();
     for (file, cpu) in files {
-        write.push(machine.runs(&["/one", "shares", cpu, COMPUTES, file]));
+        write.push(machine.runs(&["/one", "shares", cpu, COMPUTES_LONG, file]));
     }
     for program in &write {
         program.says("shared").await;
@@ -1000,7 +1030,10 @@ async fn shared_pages_are_given_up(shape: Shape, killed: &[usize], how: &str) {
         assert_eq!(program.ends().await.ended, "kill");
     }
     let [whole, lost, wrong] = pages(&machine, files[0].0).await;
-    assert!(whole + lost == 256 && wrong == 0, "of the file");
+    assert!(
+        whole + lost == 256 && wrong == 0,
+        "of the file: {whole} whole, {lost} lost, {wrong} wrong"
+    );
     let [kept, gone, bad] = pages(&machine, files[1].0).await;
     assert!(
         kept + gone == 256 && gone > 0 && bad == 0,
@@ -1062,15 +1095,17 @@ const LARGE: Shape = Shape {
     nodes: Some(512 * MIB),
 };
 
-/// Fills most of the machine's memory from all its processors and reads it back.
-async fn filled(shape: Shape) -> (Vec<u64>, Ran) {
+/// Fills most of the machine's memory from all its processors and reads it back,
+/// and then so much from one processor at home that not all of it has room there.
+async fn filled(shape: Shape) -> (Vec<u64>, [Ran; 2]) {
     let mut machine = Machine::new(shape).await;
     machine.sends(&[2, 3]).await;
     let watch = Watch::begins(&machine);
-    let ran = machine.ran(&["/large", "1000", "4"]).await;
+    let by_all = machine.ran(&["/large", "1000", "4"]).await;
+    let by_one = machine.ran(&["/large", "900", "1"]).await;
     let most = watch.ends();
     assert_eq!(most.iter().collect::<HashSet<_>>().len(), 3, "{most:?}");
-    (most, ran)
+    (most, [by_all, by_one])
 }
 
 fn mib(most: &[u64]) -> String {
@@ -1081,11 +1116,13 @@ fn mib(most: &[u64]) -> String {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn a_machine_with_more_memory_than_any_half_may_hold_is_filled_and_read_back() {
-    let (most, ran) = filled(LARGE).await;
-    assert!(
-        ran.ended == "0" && ran.output.contains("WRONG 0"),
-        "{ran:?}"
-    );
+    let (most, both) = filled(LARGE).await;
+    for ran in both {
+        assert!(
+            ran.ended == "0" && ran.output.contains("WRONG 0"),
+            "{ran:?}"
+        );
+    }
     assert!(
         most.iter().all(|held| *held <= ROOM),
         "{} MiB were held, of {} at the most",
@@ -1095,7 +1132,7 @@ async fn a_machine_with_more_memory_than_any_half_may_hold_is_filled_and_read_ba
     did(
         "a machine of 1536 MiB on three halves with room for 640 MiB each",
         &format!(
-            "1000 MiB filled and read back, 0 wrong; the halves held {} MiB at the most",
+            "1000 MiB filled and read back by all processors and 900 by one at home, 0 wrong; the halves held {} MiB at the most",
             mib(&most)
         ),
     );

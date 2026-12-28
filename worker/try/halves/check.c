@@ -101,12 +101,15 @@ int main(int count, char **words)
 		fflush(stdout);
 	}
 	atomic_store(&over, 1);
+	printf("additions by each processor:");
 	for (int id = 0; id < threads; id++) {
 		pthread_join(each[id], NULL);
+		printf(" %lu", (unsigned long)did[id].added);
 		all.added += did[id].added;
 		all.locked += did[id].locked;
 		all.read_back += did[id].read_back;
 	}
+	printf("\n");
 	for (int at = 0; at < SHARED; at++)
 		found += atomic_load(&shared[at]);
 	if (found != all.added || locked != all.locked)
