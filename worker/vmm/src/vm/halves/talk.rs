@@ -99,7 +99,7 @@ pub struct Talk {
     pub others: super::rooms::Others,
     /// On the far side: the pages of programs that are here alone and whose
     /// bytes home has not.
-    pub unkept: std::collections::HashSet<u64>,
+    pub unkept: super::kept::Unkept,
     /// And those that were tables until a moment ago: what they hold goes with
     /// the next lot, whether or not something writes them.
     pub untold: std::collections::HashSet<u64>,
@@ -316,7 +316,7 @@ impl Talk {
             held: None,
             habit: super::ahead::Habit::default(),
             others: super::rooms::Others::default(),
-            unkept: std::collections::HashSet::new(),
+            unkept: super::kept::Unkept::default(),
             untold: std::collections::HashSet::new(),
             told: super::kept::Told::default(),
             is_kept: false,

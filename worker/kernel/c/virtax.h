@@ -44,6 +44,7 @@ bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, s
 long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants);
 long virtax_apart_waits(struct virtax_apart *apart, struct virtax_waits *waits);
 int virtax_memory_part(void *memory, bool all_here, bool keeps);
+int virtax_memory_leave(void *memory, u64 page, bool leave);
 int virtax_memory_join(void *memory);
 void *virtax_memory_waits(void *memory);
 int virtax_memory_lose(void *memory);

@@ -294,6 +294,22 @@ impl Memory {
         Ok(())
     }
 
+    /// Has the pages that are told as written ([`crate::Control::written`]) pass
+    /// over these from now on, or tell of them again: they stay writable
+    /// meanwhile, and marked.
+    pub fn leave(&self, pages: &[u64], leave: bool) -> io::Result<()> {
+        for some in pages.chunks(1 << 20) {
+            let argument = abi::Left {
+                pages: some.as_ptr().addr() as u64,
+                count: some.len() as u32,
+                leave: u32::from(leave),
+            };
+            // SAFETY: the argument is the struct this ioctl takes and points at as many numbers as it says; both live through the call.
+            unsafe { abi::leave(self.file.as_raw_fd(), &argument) }?;
+        }
+        Ok(())
+    }
+
     /// Whole again: every page is this half's from now on.
     pub fn join(&self) -> io::Result<()> {
         // SAFETY: the ioctl takes no argument, on a descriptor this owns.

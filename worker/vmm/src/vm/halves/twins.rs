@@ -787,7 +787,7 @@ impl Twins {
     }
 
     /// Whether the page is the top of a program's address space still.
-    fn is_still_top(&self, page: u64) -> bool {
+    pub fn is_still_top(&self, page: u64) -> bool {
         self.map.table(page).is_some_and(|entries| {
             let entries = std::array::from_fn(|at| entries[at].load(Ordering::Acquire));
             self.is_top(page, &entries)

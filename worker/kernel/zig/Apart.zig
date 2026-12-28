@@ -208,6 +208,8 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
     }
     put(apart.sole, page, false);
     put(apart.fresh, page, false);
+    // Should it come back, it is told as written like any other.
+    put(region.left, index, false);
     if (how == @backingInt(State.sole)) {
         put(apart.here, page, false);
         region.zap(index, 1);
@@ -296,6 +298,19 @@ export fn virtax_memory_untouched(memory: *Memory, page: u64, give: bool) callco
     region.zap(index, 1);
     if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);
     return 1;
+}
+
+/// Has the pages that are told as written pass over this one from now on, or no
+/// more: nothing protects a page for that which is written all along.
+export fn virtax_memory_leave(memory: *Memory, page: u64, leave: bool) callconv(.c) c_int {
+    var index: u64 = 0;
+    if (page >= memory.pages) return -E.INVAL;
+    const region = found(memory, page, &index) orelse return -E.INVAL;
+    const bucket = Region.bucketOf(index);
+    kernel.lock.holdBucket(region.table, bucket);
+    defer kernel.lock.releaseBucket(region.table, bucket);
+    put(region.left, index, leave);
+    return 0;
 }
 
 /// The next page from `from` on that is this side's alone or, with `there`,

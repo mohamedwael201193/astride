@@ -117,6 +117,11 @@ const Streak = struct {
     }
 };
 
+/// The pages of a word that are marked and not passed over.
+fn marked(region: *Region, word: u64) u64 {
+    return @atomicLoad(u64, &region.written[word], .monotonic) & ~@atomicLoad(u64, &region.left[word], .monotonic);
+}
+
 /// Tells the runs of pages written since last asked, from `from` on, and
 /// write-protects and cleans them in place, every page before the runs that
 /// hold it are copied to the caller. With `look` they are only told: the marks
@@ -132,10 +137,11 @@ pub fn list(region: *Region, from: u64, to: u64, capacity: u64, look: bool, coun
     var word: u64 = @min(from / 64, region.words);
     var full = false;
     while (word < region.words and !full) : (word += 1) {
-        if (@atomicLoad(u64, &region.written[word], .monotonic) == 0) continue;
+        if (marked(region, word) == 0) continue;
         const bucket = Region.bucketOfWord(word);
         kernel.lock.holdBucket(region.table, bucket);
-        const bits = if (look) @atomicLoad(u64, &region.written[word], .monotonic) else @atomicRmw(u64, &region.written[word], .Xchg, 0, .monotonic);
+        const bits = marked(region, word);
+        if (!look) _ = @atomicRmw(u64, &region.written[word], .And, ~bits, .monotonic);
         var left = bits;
         while (left != 0) {
             const low: u6 = @intCast(@ctz(left));

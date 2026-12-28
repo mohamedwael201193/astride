@@ -111,6 +111,13 @@ struct virtax_wait {
 	u64 waited;
 };
 
+/* Pages by their numbers, count of them, that are not to be told as written from now on (leave), or are again. */
+struct virtax_left {
+	u64 pages;
+	u32 count;
+	u32 leave;
+};
+
 struct virtax_waits {
 	u64 entries;
 	u32 capacity;
@@ -129,6 +136,7 @@ struct virtax_waits {
 #define VIRTAX_MEMORY_UNTOUCHED _IOWR(VIRTAX_KIND, 12, struct virtax_untouched)
 #define VIRTAX_MEMORY_WAITS _IOWR(VIRTAX_KIND, 13, struct virtax_waits)
 #define VIRTAX_MEMORY_HURRY _IOW(VIRTAX_KIND, 14, int)
+#define VIRTAX_MEMORY_LEAVE _IOW(VIRTAX_KIND, 15, struct virtax_left)
 
 #define VIRTAX_STORAGE_OUTGOING _IOWR(VIRTAX_KIND, 1, struct virtax_open)
 #define VIRTAX_STORAGE_INCOMING _IOWR(VIRTAX_KIND, 2, struct virtax_open)

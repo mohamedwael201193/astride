@@ -189,16 +189,10 @@ impl Half {
             page.is_ok_and(|page| page.has == Has::Nothing)
         };
         let pages: Vec<u64> = known.unkept().keys().filter(is_there).copied().collect();
-        // A page may be nobody's any more: then nobody misses it.
         let failed = |error: anyhow::Error| format!("{error:#}");
         let mut end: Vec<u64> = pages.iter().map(|page| known.unkept()[page]).collect();
         end.sort_unstable();
         end.dedup();
-        end.retain(|top| {
-            let own = self.of_programs(talk, &[*top]);
-            let theirs = |page: &&u64| known.unkept()[*page] == *top;
-            pages.iter().filter(theirs).any(|page| own.has(*page))
-        });
         for left in known.left() {
             let state = left.state.as_ref().ok_or("a processor without its state")?;
             let top = tops_of([left]).map_err(failed)?;
@@ -253,7 +247,7 @@ impl Half {
     pub(super) fn contains(self: &Arc<Self>, way: usize) -> anyhow::Result<bool> {
         let since = Instant::now();
         let talk = self.line.lock();
-        let loss = match self.would_lose(&talk, way) {
+        let mut loss = match self.would_lose(&talk, way) {
             Ok(loss) => loss,
             Err(why) => {
                 tracing::warn!(
@@ -274,6 +268,23 @@ impl Half {
         // devices may need a page, one that another half has perhaps.
         self.are_home(way, &kept, &Came::AsItIs)?;
         self.all_made(HERE_WITHIN)?;
+        // The tables are here by now. A page may be nobody's any more, or
+        // another's than it was left out for, and nobody misses it then.
+        if !loss.tops.is_empty() {
+            let talk = self.line.lock();
+            let left_out = talk.ways[way].known.unkept();
+            let misses = |top: &u64| {
+                let own = self.of_programs(&talk, &[*top]);
+                let theirs = |page: &&u64| left_out.get(*page) == Some(top);
+                loss.pages.iter().filter(theirs).any(|page| own.has(*page))
+            };
+            loss.tops = loss
+                .tops
+                .iter()
+                .filter(|top| misses(top))
+                .copied()
+                .collect();
+        }
         // One that ran a program which has to end was between two of its
         // instructions, and stays there until that is done. Any other goes on
         // at once: it may hold a lock that the kernel needs for the rest.
