@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 
 use virtax_cluster::proto as cluster;
 use virtax_machine::proto as model;
@@ -318,7 +318,7 @@ pub fn routes(
             .collect(),
         services: Vec::new(),
         nodes: workers.iter().map(|(_, at, _)| *at).collect(),
-        replies: replies(state, &workers),
+        replies: replies(state, &workers, this),
         public: Vec::new(),
         connected: connected(state),
     }
@@ -340,15 +340,24 @@ fn net_address(state: &virtax_cluster::state::State, machine: &str, net: &str) -
         })
 }
 
+/// The public ports that point at a machine on this worker: what its view
+/// of the ports holds, bounded by what the worker carries, not by the
+/// cluster's ports.
 fn replies(
     state: &virtax_cluster::state::State,
     hosts: &[(&str, Ipv4Addr, HostKind)],
+    this: &NodeName,
 ) -> Vec<ReplyRoute> {
+    let machines = state.table::<virtax_cluster::state::Machines>();
     state
         .table::<virtax_cluster::state::Ports>()
         .in_order()
         .filter_map(|public| {
             let to = public.to.as_ref()?;
+            machines
+                .get(&to.machine)
+                .and_then(|machine| machine.on.as_deref())
+                .filter(|on| *on == this.0.as_str())?;
             let holder = state
                 .table::<virtax_cluster::state::Ranges>()
                 .by_in_order::<virtax_cluster::state::RangeByAddress>(
@@ -368,6 +377,12 @@ fn replies(
                 },
                 port: u16::try_from(to.port).ok()?,
                 ingress,
+                public: public
+                    .address
+                    .parse()
+                    .ok()
+                    .zip(u16::try_from(public.port).ok())
+                    .map(|(address, port)| SocketAddrV4::new(address, port)),
             })
         })
         .collect()
@@ -962,7 +977,10 @@ mod tests {
                 cluster::State {
                     ..Default::default()
                 },
-                vec![machine("mch_a", "worker-0", "10.64.0.2")],
+                vec![
+                    machine("mch_a", "worker-0", "10.64.0.2"),
+                    machine("mch_b", "worker-1", "10.64.0.3"),
+                ],
             ),
             vec![
                 worker("worker-0", "10.1.0.1"),
@@ -995,6 +1013,18 @@ mod tests {
             }),
             ..Default::default()
         });
+        let Ok(_) = state.put::<virtax_cluster::state::Ports>(cluster::PublicPort {
+            id: "prt_b".into(),
+            address: "203.0.113.7".into(),
+            port: 444,
+            protocol: cluster::Protocol::Tcp.into(),
+            to: Some(cluster::Target {
+                machine: "mch_b".into(),
+                net: "eth0".into(),
+                port: 8443,
+            }),
+            ..Default::default()
+        });
         let routes = routes(&state, 1, &"worker-0".into(), &|_, _| "tap".into());
         assert_eq!(
             routes.replies,
@@ -1003,6 +1033,7 @@ mod tests {
                 protocol: Transport::Tcp,
                 port: 8443,
                 ingress: Ipv4Addr::new(10, 1, 0, 9),
+                public: Some(SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 7), 443)),
             }]
         );
     }

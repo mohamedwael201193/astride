@@ -1,4 +1,4 @@
-# The tests that need the module's test hooks (fail_writebacks, hold_writebacks, hold_reads, steer_slot, hold_listed, vmalloc_heap, probe_stack, refuse_runs_buffer,
+# The tests that need the module's test hooks (fail_writebacks, fail_reads, hold_writebacks, hold_reads, steer_slot, hold_listed, vmalloc_heap, probe_stack, refuse_runs_buffer,
 # hold_written_taken, hold_written_protected, hold_write, hold_zap_flush, hold_zap_at, hold_freeze_protect, hold_copied, hold_freeze_faults, hold_looked),
 # one full name a line: a run on a module without them (try/gate-module) skips
 # exactly these, and a run with them checks that these are the tests that say so.
@@ -20,3 +20,6 @@ freeze::a_page_is_unmapped_everywhere_before_it_is_copied_up
 away::a_page_brought_back_by_another_machine_while_one_looks_for_it_is_found
 freeze::a_copy_up_unmaps_the_page_below_only_where_its_own_region_maps_it
 freeze::a_copy_up_held_across_a_freeze_keeps_its_page_unmapped_before_a_write_through_another_mapping
+laying::a_region_a_write_lays_into_is_frozen_only_once_the_write_has_ended
+away::a_layer_exported_with_a_page_that_cannot_be_read_back_fails_the_export
+away::an_export_leaves_the_modules_other_calls_answered_while_it_reads_a_page_put_away

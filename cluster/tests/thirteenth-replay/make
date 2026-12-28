@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 
 if ! git -C "$root" show "$base:cluster/src/lib.rs" | grep -q 'Applies { from: 5, to: 12 }'; then
-    echo "make: $base does not apply rules 5 to 12" >&2
+    echo "make: $base does not apply rules 5 to 10" >&2
     exit 2
 fi
 git -C "$root" worktree add --quiet --detach "$tree" "$base"

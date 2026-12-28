@@ -103,9 +103,37 @@ pub struct ClusterConfig {
     /// Whether the cluster sends boxd its usage reports (`usage_reports = false` turns them off
     /// while a license allows it); written into every node's configuration as given
     pub usage_reports: Option<bool>,
+    /// Where the token endpoint that a registry names may be, for a registry the cluster keeps a
+    /// credential for: "own-domain" when not given, the registry's own host or another host of its
+    /// registrable domain; "any" takes whatever host the registry names, which lets a registry have
+    /// its credential sent where it chooses. Written into every node's configuration only as "any"
+    pub registry_token_hosts: Option<RegistryTokenHosts>,
     /// What the endpoints of the cluster's hosts in an EVPN fabric have in common (`[cluster.evpn]`),
     /// and what of the fabric no network may name
     pub evpn: Option<ClusterEvpn>,
+}
+
+/// Where a registry's token endpoint may be (`registry_token_hosts`): its own registrable domain,
+/// or any host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum RegistryTokenHosts {
+    OwnDomain,
+    Any,
+}
+
+impl TryFrom<String> for RegistryTokenHosts {
+    type Error = String;
+
+    fn try_from(said: String) -> Result<Self, Self::Error> {
+        match said.as_str() {
+            "own-domain" => Ok(Self::OwnDomain),
+            "any" => Ok(Self::Any),
+            _ => Err(format!(
+                "cluster.registry_token_hosts is {said:?}: it is \"own-domain\" (a registry's token endpoint in the registry's own registrable domain, as when it is left out) or \"any\" (any host the registry names)"
+            )),
+        }
+    }
 }
 
 /// `[cluster.evpn]`: the AS number and the links when every host has the same, said once, and the
@@ -310,7 +338,8 @@ pub struct WorkerNode {
     pub outside: Option<String>,
     /// Number of VMM processes started in advance on this worker (defaults to 2)
     pub spare: Option<u32>,
-    /// Memory overcommit ratio (`>= 1.0`, or `"disabled"`; defaults to `2.0`)
+    /// Memory overcommit ratio (`>= 1.0`, or `"disabled"`; when left out, `2.0` on a worker with `put_away` and `1.0`
+    /// on one without, as the worker decides)
     pub overcommit: Option<Overcommit>,
     /// Optional host-module swap file for cold guest memory pages (`{ file, size, keep? }`)
     pub put_away: Option<PutAway>,
@@ -694,6 +723,7 @@ impl ClusterSpec {
             telemetry.validate()?;
         }
 
+        check_host_services_apart(&self.cluster.host_services)?;
         check_control_count(self.control.len())?;
         check_move_still(self.cluster.move_still, self.cluster.move_still_at_most)?;
 
@@ -1457,6 +1487,29 @@ fn check_push_before_stop(worker: &str, seconds: Option<u64>) -> Result<()> {
         ),
         _ => Ok(()),
     }
+}
+
+/// Each host service runs as a system user of its own: two whose names
+/// would give one user are refused before any host is touched, in the words
+/// every node's start would say, by the one rule the worker makes its users by.
+fn check_host_services_apart(services: &[toml::Value]) -> Result<()> {
+    let mut users: BTreeMap<String, String> = BTreeMap::new();
+    for service in services {
+        let Some(name) = service.get("name").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        let user = virtax_cluster::configuration::host_service_user(name);
+        if let Some(first) = users.get(&user) {
+            return Err(virtax_cluster::configuration::SharedUser {
+                first: first.clone(),
+                second: name.to_owned(),
+                user,
+            }
+            .into());
+        }
+        users.insert(user, name.to_owned());
+    }
+    Ok(())
 }
 
 fn check_unique_name(names: &mut BTreeSet<String>, name: &str, role: &str) -> Result<()> {

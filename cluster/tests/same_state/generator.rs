@@ -1009,6 +1009,9 @@ fn logged(
     if log.rules >= 7 {
         log.covered_two_scopes();
     }
+    if virtax_cluster::rules::twelfth_number(log.rules) {
+        log.no_room_said();
+    }
     (log.changes, log.extras, log.raised)
 }
 
@@ -2134,6 +2137,107 @@ impl Log {
         self.transition(&made[2], model::Phase::Stopped, "w1");
     }
 
+    /// A machine left waiting because no worker has room for it, and one a
+    /// drain cannot move: from the thirteenth rules each says, in its
+    /// waiting, what each worker is short of. At the end of the log, so that
+    /// nothing before it changes; it rolls no dice. Every worker is given
+    /// 512 GiB, a machine of 16 GiB runs on w2 and one of 64 GiB
+    /// runs on w1 and stops there, w1 holding its disk; then every worker is
+    /// down to 8 GiB, the larger is asked to start and waits for its disk,
+    /// which w1 lets go: it waits for room. And w2 drains, its machine asked
+    /// to move off it.
+    fn no_room_said(&mut self) {
+        // Every worker the log may have joined says its memory: one that
+        // says none would take any machine. A name that is no member is
+        // refused, as it is everywhere.
+        let workers: Vec<String> = (1..=9).map(|at| format!("w{at}")).collect();
+        let capacity = |memory_total: u64, times: f64, worker: &str| {
+            C::Capacity(proto::Capacity {
+                node: String::from(worker),
+                cpus: 64,
+                memory_total,
+                memory_in_use: Some(0),
+                overcommit: Some(proto::overcommit::Most::Times(times))
+                    .map(|most| proto::Overcommit { most: Some(most) }),
+                segment: 64 << 20,
+                ..Default::default()
+            })
+        };
+        for worker in &workers {
+            self.push(capacity(512 << 30, 64.0, worker));
+        }
+        let mut made = Vec::new();
+        for (memory, on) in [(16u64, "w2"), (64, "w1")] {
+            let i = self.disks;
+            self.disks += 1;
+            let m = self.machines;
+            self.machines += 1;
+            let machine = format!("m{m}");
+            self.push(C::CreateDisk(proto::CreateDisk {
+                id: format!("d{i}"),
+                made: self.time(),
+                size: 1 << 30,
+                described: None,
+                live: format!("d{i}-live"),
+                base: format!("d{i}-base"),
+            }));
+            self.report(Reported::Ready(proto::ReadyDisk {
+                disk: format!("d{i}"),
+                size: 0,
+                says: None,
+                ..Default::default()
+            }));
+            self.push(C::CreateMachine(proto::CreateMachine {
+                id: machine.clone(),
+                made: self.time(),
+                start: Some(model::Start {
+                    from: Some(model::start::From::Efi(model::FromEfi {
+                        architecture: None,
+                        disk: format!("d{i}"),
+                        size: Some(model::Size {
+                            cpus: 1,
+                            memory: memory << 30,
+                            most: None,
+                        }),
+                    })),
+                }),
+                described: None,
+                devices: Vec::new(),
+                on: String::from(on),
+            }));
+            self.transition(&machine, model::Phase::Running, on);
+            made.push((machine, format!("d{i}")));
+        }
+        let (moving, _) = made[0].clone();
+        let (waiting, disk) = made[1].clone();
+        self.push(C::StopMachine(proto::StopMachine {
+            machine: waiting.clone(),
+            force: true,
+            grace: 0,
+        }));
+        self.transition(&waiting, model::Phase::Stopped, "w1");
+        for worker in &workers {
+            self.push(capacity(8 << 30, 1.0, worker));
+        }
+        self.push(C::StartMachine(proto::StartMachine {
+            machine: waiting,
+            on: String::new(),
+        }));
+        self.report(Reported::Dropped(proto::reported::Dropped {
+            node: String::from("w1"),
+            volumes: vec![disk],
+        }));
+        self.push(C::Drain(proto::DrainNode {
+            node: String::from("w2"),
+        }));
+        self.push(C::MoveMachine(proto::MoveMachine {
+            machine: moving,
+            to: String::new(),
+            held_still_at_most: None,
+            draining: String::from("w2"),
+        }));
+    }
+
     /// A gateway given an address from the range for ports: on the seeded
     /// states every such address is held by two nodes, so the node it is
     /// held by is the first holder the cluster finds.
@@ -3080,7 +3184,7 @@ fn seeded_beside(state: &mut proto::State) -> Beside {
 pub const NOT_MADE: &[(&str, &str)] = &[
     (
         "LendProcessors",
-        "of the thirteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; apply's lent tests apply it at 13",
+        "of the fourteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; apply's lent tests apply it at 14",
     ),
     (
         "Reported::HoldsNothing",
@@ -4115,6 +4219,69 @@ impl Log {
                     self.push(C::RemoveDisk(proto::RemoveDisk { disk: spare }));
                 }
             }
+        }
+        // From the thirteenth rules a capture asked of a run its worker then
+        // finds ended, the machine's process gone: the worker says so before
+        // it starts the machine again, and the point fails, the machine
+        // running on.
+        if virtax_cluster::rules::thirteenth_number(self.rules) {
+            let point = format!("{machine}.unseen{round}");
+            self.push(C::CaptureMachine(proto::CaptureMachine {
+                machine: m(),
+                point: point.clone(),
+                disks: ["boot", "data"]
+                    .into_iter()
+                    .map(|name| proto::CapturedDisk {
+                        name: String::from(name),
+                        disk: format!("{point}-{name}"),
+                        live: format!("{point}-{name}-live"),
+                    })
+                    .collect(),
+                ..Default::default()
+            }));
+            self.stamped(
+                on,
+                Reported::Stayed(proto::reported::Stayed {
+                    machine: m(),
+                    why: String::from(
+                        "the machine's process was gone when its worker came to it: that run ended, and the machine is started again",
+                    ),
+                    doing: proto::Doing::Run as i32,
+                    at: self.time(),
+                    ..Default::default()
+                }),
+                None,
+            );
+            // And one asked of a run that ended unseen below them, named by
+            // the worker once the cluster is at the thirteenth: it fails that
+            // point alone.
+            let named = format!("{machine}.named{round}");
+            self.push(C::CaptureMachine(proto::CaptureMachine {
+                machine: m(),
+                point: named.clone(),
+                disks: ["boot", "data"]
+                    .into_iter()
+                    .map(|name| proto::CapturedDisk {
+                        name: String::from(name),
+                        disk: format!("{named}-{name}"),
+                        live: format!("{named}-{name}-live"),
+                    })
+                    .collect(),
+                ..Default::default()
+            }));
+            self.stamped(
+                on,
+                Reported::Stayed(proto::reported::Stayed {
+                    machine: m(),
+                    why: String::from(
+                        "the machine's process was gone when its worker came to it: that run ended, and the machine is started again",
+                    ),
+                    doing: proto::Doing::Run as i32,
+                    point: named,
+                    at: self.time(),
+                }),
+                None,
+            );
         }
         // From the eleventh rules a block is not taken from a paused
         // machine: the unplug while it is paused is refused.

@@ -309,6 +309,9 @@ pub fn public_reach(
         registries,
         members.chain(networks).chain(controls).chain(ranges),
     )
+    .with_any_token_host(
+        common.registry_token_hosts == virtax_cluster::configuration::RegistryTokenHosts::Any,
+    )
 }
 
 pub(crate) struct Bridge(pub(crate) Arc<dyn Hooks>);

@@ -222,6 +222,38 @@ pub fn processor_as(
     Ok(())
 }
 
+/// KVM_REG_ARM_TIMER_CNT: the virtual counter, which the guest's clock and
+/// timers count by. Its write sets the offset every processor of the
+/// machine sees it through (the VM's voffset), so it is read and written on
+/// the first processor alone.
+const TIMER_CNT: u64 = 0x6030_0000_0013_df1a;
+
+/// What a machine counts its time by, read when its processors are held
+/// still: the virtual counter. Put back at the resume (`run_on`), it leaves
+/// the time it was held out, as a restore does for a hibernation.
+pub struct Still {
+    counter: u64,
+}
+
+pub fn still(_vm: &VmFd, vcpus: &[&VcpuFd]) -> anyhow::Result<Still> {
+    let first = vcpus.first().context("the machine has no processor")?;
+    let mut value = [0u8; 8];
+    first
+        .get_one_reg(TIMER_CNT, &mut value)
+        .context("cannot read the machine's virtual counter")?;
+    Ok(Still {
+        counter: u64::from_le_bytes(value),
+    })
+}
+
+pub fn run_on(_vm: &VmFd, vcpus: &[&VcpuFd], still: &Still) -> anyhow::Result<()> {
+    let first = vcpus.first().context("the machine has no processor")?;
+    first
+        .set_one_reg(TIMER_CNT, &still.counter.to_le_bytes())
+        .context("cannot set the machine's virtual counter back")?;
+    Ok(())
+}
+
 pub fn save_chips(_vm: &VmFd, irqchip: &Irqchip) -> anyhow::Result<saved::Chips> {
     let gic = match irqchip {
         Irqchip::V3(chip) => {
@@ -291,6 +323,34 @@ pub fn shown_saved<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On KVM: the virtual counter read when a machine is held still and set
+    /// back after a while reads as it did then, and goes on from there.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn on_kvm_the_counter_set_back_after_a_hold_leaves_the_hold_out() {
+        let kvm = Kvm::new().expect("KVM");
+        let vm = kvm.create_vm().expect("a VM");
+        let vcpu = vm.create_vcpu(0).expect("processor 0");
+        cpu::init(&vm, &vcpu, true).expect("it starts");
+        let counter = |vcpu: &VcpuFd| {
+            let mut value = [0u8; 8];
+            vcpu.get_one_reg(TIMER_CNT, &mut value)
+                .expect("the counter reads");
+            u64::from_le_bytes(value)
+        };
+        let still = still(&vm, &[&vcpu]).expect("read");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let held = counter(&vcpu) - still.counter;
+        assert!(held > 0, "the counter runs while it is held");
+        run_on(&vm, &[&vcpu], &still).expect("set back");
+        let after = counter(&vcpu);
+        assert!(
+            after >= still.counter && after - still.counter < held / 30,
+            "the counter goes on from where it was held, not 300 ms later: {} then {after}, {held} ticks held",
+            still.counter
+        );
+    }
 
     #[test]
     fn a_pending_serror_is_kept_whole_and_a_state_before_holds_none() {

@@ -11,8 +11,8 @@ use virtax_host_module::Pages;
 use super::cluster::{AnyLayer, Asking, MemoryLayerName, PoolName, Segment, Told};
 use super::engine::{Engine, InUse};
 use super::format::{
-    BLOCK, BLOCK_U64, MemoryHeader, MemoryIndex, PIECE, Saving, SavingPlace, SegmentKind, data_crc,
-    tag,
+    BLOCK, BLOCK_U64, FormatError, MemoryHeader, MemoryIndex, PIECE, Saving, SavingPlace,
+    SegmentKind, data_crc, tag,
 };
 use super::pin::Said;
 use super::place::{PoolPlace, Stream, flush_all};
@@ -99,18 +99,20 @@ struct Runs {
 }
 
 impl Runs {
-    fn new(pages: Vec<Pages>) -> Self {
+    /// The runs of `pages` one after another: none where they add up to
+    /// more than a count of bytes can be.
+    fn new(pages: Vec<Pages>) -> Option<Self> {
         let mut starts = Vec::with_capacity(pages.len());
-        let mut total = 0;
+        let mut total = 0u64;
         for run in &pages {
             starts.push(total);
-            total += run.size.0;
+            total = total.checked_add(run.size.0)?;
         }
-        Self {
+        Some(Self {
             pages,
             starts,
             total,
-        }
+        })
     }
 
     fn parts(&self, from: u64, len: u64) -> Vec<(u64, usize, usize)> {
@@ -159,7 +161,12 @@ fn check_pages(layer: &MemoryLayerName, pages: &[Pages]) -> Result<(), EngineErr
                 run.size.0, run.from.0
             )));
         }
-        end = run.from.0 + run.size.0;
+        end = run.from.0.checked_add(run.size.0).ok_or_else(|| {
+            EngineError::Invalid(format!(
+                "layer of memory {layer} gives pages that end past any place: {} bytes at {}",
+                run.size.0, run.from.0
+            ))
+        })?;
     }
     Ok(())
 }
@@ -218,16 +225,16 @@ impl Engine {
             return None;
         }
         let mut places = BTreeMap::new();
-        for (ordinal, place) in saving.places.iter().enumerate() {
+        for place in &saving.places {
             let segment = Segment {
                 on: PoolName::from(place.pool.as_str()),
                 at: place.at,
                 usage: super::cluster::Use::Free,
             };
-            places.insert(
-                u32::try_from(ordinal).ok()?,
-                self.shared.pools.place(&segment).ok()?,
-            );
+            let placed = self.shared.pools.place(&segment).ok()?;
+            if places.insert(place.ordinal, placed).is_some() {
+                return None;
+            }
         }
         Some((saving.done, places))
     }
@@ -244,8 +251,9 @@ impl Engine {
             pages: sum,
             done,
             places: places
-                .values()
-                .map(|place| SavingPlace {
+                .iter()
+                .map(|(ordinal, place)| SavingPlace {
+                    ordinal: *ordinal,
                     pool: place.name.to_string(),
                     at: place.at,
                 })
@@ -375,23 +383,46 @@ impl Engine {
         if header.tag != tag(layer.as_str()) {
             return Err(not_whole());
         }
-        if header.index_bytes() + BLOCK_U64 > header.data_at || header.data_at > MAX_INDEX {
-            return Err(not_whole());
-        }
-        let mut body = vec![0; (header.data_at - BLOCK_U64) as usize];
+        let damaged = |why: String| EngineError::Corrupt(any.clone(), why);
+        let body_len = header
+            .index_bytes()
+            .filter(|index| {
+                header.data_at <= MAX_INDEX
+                    && index
+                        .checked_add(BLOCK_U64)
+                        .is_some_and(|end| end <= header.data_at)
+            })
+            .and_then(|_| usize::try_from(header.data_at - BLOCK_U64).ok())
+            .ok_or_else(|| {
+                damaged(format!(
+                    "its index claims {} runs and {} bytes, ending at {}, which no index holds",
+                    header.runs, header.data_bytes, header.data_at
+                ))
+            })?;
+        let mut body = vec![0; body_len];
         layout
             .read(places, BLOCK_U64, &mut body)
             .map_err(|_| not_whole())?;
-        let index = MemoryIndex::decode(&header, &body).map_err(|_| not_whole())?;
-        let total = Runs::new(index.pages.clone()).total;
-        let last = layout
-            .spans(header.data_at, total)
-            .last()
-            .map(|span| span.0);
-        if let Some(last) = last
-            && (0..=last).any(|ordinal| !places.contains_key(&ordinal))
-        {
+        let index = MemoryIndex::decode(&header, &body).map_err(|error| match error {
+            FormatError::Invalid(why) => damaged(format!("its index: {why}")),
+            _ => not_whole(),
+        })?;
+        check_pages(layer, &index.pages).map_err(|error| damaged(error.to_string()))?;
+        let total = Runs::new(index.pages.clone())
+            .ok_or_else(|| damaged("its index's runs add up to more than any memory".to_owned()))?
+            .total;
+        let end = header
+            .data_at
+            .checked_add(total)
+            .ok_or_else(|| damaged("its index's runs end past any stream".to_owned()))?;
+        if end > layout.held(places) {
             return Err(not_whole());
+        }
+        if total > 0 {
+            let last = u32::try_from((end - 1) / layout.room()).map_err(|_| not_whole())?;
+            if (0..=last).any(|ordinal| !places.contains_key(&ordinal)) {
+                return Err(not_whole());
+            }
         }
         Ok((header, index))
     }
@@ -412,13 +443,33 @@ impl Engine {
         let pages = source.pages();
         check_pages(layer, &pages)?;
         let sum = Saving::pages_sum(&pages);
-        let runs = Runs::new(pages);
-        let data_at = MemoryIndex::data_at(&runs.pages);
+        let too_much = || {
+            EngineError::Invalid(format!(
+                "layer of memory {layer} gives pages that add up to more than any memory"
+            ))
+        };
+        let runs = Runs::new(pages).ok_or_else(too_much)?;
+        let data_at = MemoryIndex::data_at(&runs.pages)
+            .filter(|data_at| data_at.checked_add(runs.total).is_some())
+            .ok_or_else(too_much)?;
         let layout = Stream {
             segment: self.shared.segment,
         };
         let any = AnyLayer::Memory(layer.clone());
-        let resumed = self.saving(layer, sum);
+        // A save carried on from its record goes on only in places the
+        // cluster holds for the layer, each at the ordinal the record says:
+        // otherwise it is saved again from the start in those it holds.
+        let resumed = self.saving(layer, sum).and_then(|(done, recorded)| {
+            let held = recorded.iter().all(|(ordinal, place)| {
+                begun
+                    .get(ordinal)
+                    .is_some_and(|held| held.name == place.name && held.at == place.at)
+            });
+            if !held {
+                tracing::warn!(%layer, "the record of how far a layer of memory was saved names places the cluster does not hold for it: it is saved again from the start");
+            }
+            held.then_some((done, begun.clone()))
+        });
         let knows_all = resumed.is_none() && begun.is_empty();
         let (mut done, mut places) = resumed.unwrap_or_else(|| (0, begun.clone()));
         done = done.min(runs.total) / PIECE * PIECE;
@@ -599,7 +650,12 @@ impl Engine {
             pages: runs.pages.clone(),
             crcs,
         };
-        layout.write(&places, 0, &index.encode(), SegmentKind::Memory)?;
+        let encoded = index.encode().ok_or_else(|| {
+            EngineError::Invalid(format!(
+                "layer of memory {layer} gives pages that add up to more than any memory"
+            ))
+        })?;
+        layout.write(&places, 0, &encoded, SegmentKind::Memory)?;
         flush_all(&places.values().collect::<Vec<_>>(), mark)?;
         if let Err(error) = fs::remove_file(self.saving_path(layer)) {
             tracing::warn!(%layer, %error, "the record of a saved layer of memory was not removed");
@@ -690,7 +746,12 @@ impl Engine {
         let layout = Stream {
             segment: self.shared.segment,
         };
-        let runs = Runs::new(index.pages);
+        let runs = Runs::new(index.pages).ok_or_else(|| {
+            EngineError::Corrupt(
+                any.clone(),
+                "its index's runs add up to more than any memory".to_owned(),
+            )
+        })?;
         let pieces = runs.total.div_ceil(PIECE);
         let crcs = &index.crcs;
         let runs = &runs;

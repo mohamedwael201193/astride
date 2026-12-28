@@ -125,7 +125,7 @@ fn now(devices: &Devices, mount: &Mount, mark: &disks::Mark) -> io::Result<Now> 
     if !disks::there(mark.id)? {
         return Ok(Now::Gone);
     }
-    let reached = disks::top(Path::new(&mount.at)) == Some(mark.id);
+    let reached = disks::top(Path::new(&mount.at))? == Some(mark.id);
     let left = devices.number(&mount.block) != Some(mark.disk);
     Ok(match (left, reached) {
         (true, true) => Now::Left,
@@ -136,9 +136,10 @@ fn now(devices: &Devices, mount: &Mount, mark: &disks::Mark) -> io::Result<Now> 
 }
 
 impl Changed {
-    /// Lets go of a disk whose mount is the one its path reaches.
-    fn unmount(&mut self, mount: Mount) -> Result<(), Unmade> {
-        match disks::unmount(Path::new(&mount.at)) {
+    /// Lets go of a disk whose mount is the one its path reaches: with its
+    /// mark, only that mount.
+    fn unmount(&mut self, mount: Mount, mark: Option<&disks::Mark>) -> Result<(), Unmade> {
+        match disks::unmount(Path::new(&mount.at), mark.map(|mark| mark.id)) {
             Ok(how) => {
                 tracing::info!(block = %mount.block, at = %mount.at, ?how, "a disk is let go");
                 self.unmounted.push(mount);
@@ -206,13 +207,13 @@ impl Changed {
             // from an older library) is let go by its path, as it was.
             let Some(mark) = marks.get(&mount.at) else {
                 if !keep {
-                    self.unmount(mount)?;
+                    self.unmount(mount, None)?;
                 }
                 continue;
             };
             match now(&devices, &mount, mark)? {
                 Now::There if keep => {}
-                Now::There => self.unmount(mount)?,
+                Now::There => self.unmount(mount, Some(mark))?,
                 Now::Under if keep => {}
                 Now::Under => {
                     return Err(Unmade::Busy {
@@ -232,7 +233,7 @@ impl Changed {
                     // as init mounted it) leaves its file system shut down
                     // at its path: it is detached, with nothing synced, and
                     // mounted again when the disk is back.
-                    disks::detach(at)?;
+                    disks::detach(at, Some(mark.id))?;
                     let back = devices.number(&mount.block).is_some();
                     tracing::warn!(block = %mount.block, at = %mount.at, back, "a disk left the machine while mounted: it is let go");
                     self.unmounted.push(mount.clone());
@@ -990,6 +991,14 @@ fn stage_file_whole(
 
 impl Machine {
     pub fn resume(mut handoff: Handoff) -> Arc<Self> {
+        // The reporters of the kept commands are init's children too: known,
+        // never strangers.
+        let reporters: Vec<i32> = handoff
+            .execs
+            .iter()
+            .map(|exec| exec.reporter)
+            .filter(|reporter| *reporter > 0)
+            .collect();
         let children = Children::start(
             handoff
                 .command
@@ -1000,8 +1009,10 @@ impl Machine {
                         .services
                         .iter()
                         .filter_map(|service| Some((service.pid?, service.ended))),
-                ),
+                )
+                .chain(reporters.iter().map(|reporter| (*reporter, None))),
         );
+        crate::exec::take_up(std::mem::take(&mut handoff.execs));
         let command = handoff.command.and_then(|command| {
             Some(Running {
                 pid: command.pid,
@@ -1086,6 +1097,7 @@ impl Machine {
                     .services
                     .iter()
                     .filter_map(|service| service.pid)
+                    .chain(reporters.iter().copied())
                     .collect::<Vec<_>>(),
             ),
         }
@@ -1111,7 +1123,10 @@ impl Machine {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub async fn hand_off(&self) -> Handoff {
+    /// What the next library is handed; the kept commands only when
+    /// `takes_execs` (else they end with this library, as their descriptors
+    /// close).
+    pub async fn hand_off(&self, takes_execs: bool) -> Handoff {
         // A begin waiting for a net's device gives up, so that the next
         // library is handed the machine at once; its caller is answered
         // ABORTED and tells the next library again.
@@ -1127,10 +1142,45 @@ impl Machine {
                 None
             }
         };
-        let seen = self.children.hand_off();
+        // The kept commands first, while init's reaper still runs: each
+        // session stops between two reads and gives its descriptors back.
+        let execs = match takes_execs {
+            true => crate::exec::hand_off().await,
+            false => Vec::new(),
+        };
+        // Every field is named: one added to the machine or its state is
+        // handed below, or said here not to be, before init builds.
+        let Machine {
+            told,
+            state,
+            services,
+            serial: _,
+            tellings: _,
+            log,
+            children,
+            ends: _,
+            waiting: _,
+            stop_asked: _,
+            lent,
+        } = self;
+        let lent = lent.now();
+        let seen = children.hand_off();
         let ended = |pid: i32| seen.get(&pid).copied().flatten();
-        let mut state = self.state();
-        let command = state.command.take().map(|running| handoff::Command {
+        let mut state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let State {
+            begun,
+            known,
+            dropped,
+            mounted,
+            marks,
+            stopping,
+            runs,
+            command,
+            unanswered,
+        } = &mut *state;
+        let command = command.take().map(|running| handoff::Command {
             pid: running.pid,
             ended: ended(running.pid),
             pidfd: running.pidfd.into_raw_fd(),
@@ -1138,16 +1188,15 @@ impl Machine {
             errors: running.errors.into_raw_fd(),
         });
         Handoff {
-            lent: self.lent.now().lent,
-            split: self.lent.now().split,
-            may_go: self.lent.now().may_go,
-            begun: state.begun.clone(),
-            dropped: state.dropped,
+            lent: lent.lent,
+            split: lent.split,
+            may_go: lent.may_go,
+            begun: begun.clone(),
+            dropped: *dropped,
             command,
-            lines: self.log.kept(),
-            mounted: state.mounted.clone(),
-            marks: state
-                .marks
+            lines: log.kept(),
+            mounted: mounted.clone(),
+            marks: marks
                 .iter()
                 .map(|(at, mark)| crate::handoff::Mark {
                     at: at.clone(),
@@ -1155,25 +1204,18 @@ impl Machine {
                     disk: mark.disk,
                 })
                 .collect(),
-            stopping: state.stopping,
-            runs: state.runs,
-            unanswered: state.unanswered.map(Ending::status),
-            services: self.services.hand_off(ended),
-            ends: self.told.number(),
-            last_end: self
-                .told
-                .last
-                .borrow()
-                .map(|(_, ending, _)| ending.status()),
-            last_end_goes_off: self
-                .told
-                .last
-                .borrow()
-                .is_some_and(|(_, _, goes_off)| goes_off),
-            asked: self.told.asked(),
+            stopping: *stopping,
+            runs: *runs,
+            unanswered: unanswered.map(Ending::status),
+            services: services.hand_off(ended),
+            ends: told.number(),
+            last_end: told.last.borrow().map(|(_, ending, _)| ending.status()),
+            last_end_goes_off: told.last.borrow().is_some_and(|(_, _, goes_off)| goes_off),
+            asked: told.asked(),
             unanswered_counted: true,
-            nets: Some(state.known.handed()),
-            heard: *self.told.heard.borrow(),
+            nets: Some(known.handed()),
+            execs,
+            heard: *told.heard.borrow(),
         }
     }
 
@@ -1732,20 +1774,23 @@ impl Machine {
             );
             self.log.write(Stream::Errors, said.as_bytes());
         }
-        let mounted: Vec<Mount> = {
+        let (mounted, marks) = {
             let mut state = self.state();
             state.stopping = true;
-            state.mounted.clone()
+            (state.mounted.clone(), state.marks.clone())
         };
         let dropped = self.state().dropped;
         let released = tokio::task::spawn_blocking(move || {
             nix::unistd::sync();
             for mount in mounted.iter().rev() {
-                if let Err(error) = disks::let_go(Path::new(&mount.at)) {
-                    tracing::warn!(at = %mount.at, %error, "cannot let go of a disk");
+                let mark = marks.get(&mount.at).map(|mark| mark.id);
+                if let Err(error) = disks::let_go(Path::new(&mount.at), mark) {
+                    // What was written before the stop is written out by the
+                    // sync above; the disk is not made read-only.
+                    tracing::warn!(at = %mount.at, %error, "a disk cannot be let go by its way: it stays writable until the machine ends");
                 }
             }
-            if dropped && let Err(error) = disks::let_go(Path::new("/")) {
+            if dropped && let Err(error) = disks::let_go(Path::new("/"), None) {
                 tracing::warn!(%error, "cannot let go of the boot disk");
             }
         })
@@ -1938,6 +1983,13 @@ impl Init for Service {
         Ok(Response::new(
             self.0.told.answer(request.get_ref().after).await,
         ))
+    }
+
+    async fn forget(
+        &self,
+        request: Request<virtax_init_proto::init::ForgetRequest>,
+    ) -> Result<Response<virtax_init_proto::init::ForgetAnswer>, Status> {
+        crate::exec::forget(request.into_inner().exec).map(Response::new)
     }
 }
 

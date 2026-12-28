@@ -1128,6 +1128,8 @@ impl RaftStateMachine<Types> for Machine {
         while let Some(next) = entries.next().await {
             let (entry, responder) = next?;
             let at = entry.log_id.index;
+            #[cfg(feature = "apply-held")]
+            crate::apply_held::until_let_go(&self.store_at, at).await;
             self.flushed
                 .wait_for(|flushed| *flushed > at)
                 .await

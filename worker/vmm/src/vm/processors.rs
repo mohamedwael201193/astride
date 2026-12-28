@@ -151,7 +151,15 @@ impl Presence {
             return Ok(Removed::ByTheMachine);
         }
         self.changed();
-        self.hotplug.raise(Event::Processors)?;
+        // The machine never heard the ask: the processor is left as it was
+        // before it, as a removal not given up in time is.
+        if let Err(error) = self.hotplug.raise(Event::Processors) {
+            if let Some(flag) = lock(&self.flags).get_mut(id) {
+                *flag &= !(REMOVING | ASKED);
+            }
+            self.changed();
+            return Err(error);
+        }
         let deadline = Instant::now() + patience;
         let mut flags = lock(&self.flags);
         while flags.get(id).is_some_and(|flag| flag & PRESENT != 0) {
@@ -235,12 +243,38 @@ mod tests {
     /// Three processors given, with no machine under them: what they are
     /// told and what they say is the registers' alone.
     fn presence() -> Arc<Presence> {
-        let hotplug = Arc::new(Hotplug::without_a_machine(Arc::new(
-            Mutex::new(Root::new()),
-        )));
+        presence_over(Arc::new(Hotplug::without_a_machine(Arc::new(Mutex::new(
+            Root::new(),
+        )))))
+    }
+
+    fn presence_over(hotplug: Arc<Hotplug>) -> Arc<Presence> {
         let gate = Arc::new(Gate::new(Wanted::Run, vec![true, true, true]));
         let (told, _) = tokio::sync::watch::channel(0);
         Arc::new(Presence::new(gate, hotplug, told))
+    }
+
+    #[test]
+    fn a_removal_the_machine_was_never_told_of_leaves_the_processor_as_it_was() {
+        let hotplug = Arc::new(Hotplug::without_a_machine(Arc::new(
+            Mutex::new(Root::new()),
+        )));
+        let presence = presence_over(hotplug.clone());
+        presence.stopped_by(Box::new(|_| false));
+        hotplug.refuse_raises();
+        assert!(
+            presence.remove(2, Duration::from_secs(10)).is_err(),
+            "the removal says it failed"
+        );
+        assert!(presence.given(2), "the processor is the machine's still");
+        assert!(!presence.removing(2), "and not being taken away");
+        assert_eq!(presence.count(), 3);
+        let off = AtomicBool::new(false);
+        presence.turned_off(2, &off);
+        assert!(
+            presence.given(2),
+            "a later stop of it by the machine gives nothing up"
+        );
     }
 
     #[test]

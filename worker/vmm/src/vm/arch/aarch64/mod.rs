@@ -45,8 +45,8 @@ mod machine {
     pub use super::psci::Psci;
     pub use super::shown::{NotShown, Shown};
     pub use super::state::{
-        Host, msrs_carried, msrs_here, processor_as, restore_chips, restore_processor, save_chips,
-        save_processor, shown_here, shown_saved,
+        Host, Still, msrs_carried, msrs_here, processor_as, restore_chips, restore_processor,
+        run_on, save_chips, save_processor, shown_here, shown_saved, still,
     };
     use super::{boot as loading, cpu, gic, gic_v2, layout, psci, v2m};
     use crate::fitting::{Boot, InterruptController};
@@ -301,7 +301,7 @@ mod machine {
         }
     }
 
-    pub use super::clock::Clock;
+    pub use super::clock::{Clock, Timer};
 
     /// Tells a machine carried on: its generation changed, and, when it was
     /// started by kernel and its guest module is there to take it (`module`),
@@ -422,7 +422,12 @@ mod machine {
         Later,
     }
 
-    pub fn firmware_devices(_ports: &mut Bus, _how: &Boot) {}
+    pub fn firmware_devices(
+        _ports: &mut Bus,
+        _how: &Boot,
+        _timer: &std::sync::Arc<std::sync::Mutex<super::clock::Timer>>,
+    ) {
+    }
 
     pub fn boot(
         memory: &GuestMemoryMmap,

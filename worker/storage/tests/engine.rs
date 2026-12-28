@@ -3301,6 +3301,68 @@ fn a_layer_of_memory_goes_into_the_pool_and_comes_back_whole() {
     ));
 }
 
+/// A save of a layer of memory cut short and asked again carries on from
+/// its record only in places the cluster still holds for the layer: where
+/// the record's places are another layer's by then, nothing is written in
+/// them, and the layer is saved again from the start in places of its own.
+#[test]
+fn a_save_carries_on_only_in_places_the_cluster_holds_for_its_layer() {
+    let place = Place::small();
+    let size = 32 * MIB;
+    let memory = pattern(41, size as usize);
+    let pages = vec![Pages {
+        from: Bytes(0),
+        size: Bytes(size),
+    }];
+    let layer = MemoryLayerName::try_from("point-1").expect("a name");
+    let any = AnyLayer::Memory(layer.clone());
+    let engine = place.worker("worker-0");
+    let failing = Source {
+        pages: pages.clone(),
+        memory: memory.clone(),
+        fail_after: Some(16 * MIB),
+        reads: AtomicU64::new(0),
+    };
+    assert!(engine.save_memory(&layer, &failing).is_err());
+    let other = AnyLayer::Memory(MemoryLayerName::try_from("other").expect("a name"));
+    let taken: Vec<u64> = {
+        let mut state = place.record.state.lock().expect("record");
+        state
+            .segments
+            .iter_mut()
+            .filter(|segment| segment.layer() == Some(&any))
+            .map(|segment| {
+                segment.usage = Use::Held {
+                    by: NodeName::from("worker-9"),
+                    layer: other.clone(),
+                };
+                segment.at
+            })
+            .collect()
+    };
+    assert!(!taken.is_empty(), "the cut save held places");
+    let marker = vec![0x5a; 4096];
+    for at in &taken {
+        place.pool_write(at + 4096, &marker);
+    }
+    let source = Source {
+        pages: pages.clone(),
+        memory: memory.clone(),
+        fail_after: None,
+        reads: AtomicU64::new(0),
+    };
+    engine.save_memory(&layer, &source).expect("save");
+    for at in &taken {
+        let mut there = vec![0; marker.len()];
+        place.pool_read(at + 4096, &mut there);
+        assert!(
+            there == marker,
+            "nothing is written in another layer's place at {at}"
+        );
+    }
+    brought_whole(&place.worker("worker-1"), &layer, &memory);
+}
+
 #[test]
 fn an_imported_file_is_a_base_layer() {
     let place = Place::small();
@@ -3349,6 +3411,41 @@ fn an_imported_file_is_a_base_layer() {
         read_before,
         "the importing worker read the pool"
     );
+}
+
+/// A file whose look for its next data fails part way (EIO, as a failing
+/// device answers) is not imported: the import fails with its words, and no
+/// layer of it is whole. A look that says no data is left (ENXIO) is the
+/// file's end, as before.
+#[test]
+fn an_import_reads_the_whole_of_its_file_or_fails() {
+    let place = Place::small();
+    let size = 16 * MIB;
+    let image = place.dir.path().join("image.ext4");
+    let mut content = vec![0u8; size as usize];
+    for at in [0u64, 8 * MIB] {
+        content[at as usize..at as usize + 4096].copy_from_slice(&pattern(at, 4096));
+    }
+    std::fs::write(&image, &content).expect("an image");
+    let engine = place.worker("worker-0");
+    virtax_storage::engine::look_for_data_fails(Some((4 * MIB, libc::EIO)));
+    let failed = engine.import(&LayerName::from("failing"), Path::new(&image));
+    virtax_storage::engine::look_for_data_fails(None);
+    let said = failed
+        .err()
+        .expect("an import whose look for data failed fails")
+        .to_string();
+    assert!(said.contains("looking for data"), "{said}");
+    assert!(
+        !place
+            .record
+            .whole(&AnyLayer::Disk(LayerName::from("failing")))
+    );
+    virtax_storage::engine::look_for_data_fails(Some((12 * MIB, libc::ENXIO)));
+    let imported = engine.import(&LayerName::from("ended"), Path::new(&image));
+    virtax_storage::engine::look_for_data_fails(None);
+    let imported = imported.expect("no data left is the file's end");
+    assert_eq!(imported.data, 2 * 4096);
 }
 
 #[test]
@@ -5191,6 +5288,12 @@ mod power_loss;
 
 #[path = "engine/warm_bench.rs"]
 mod warm_bench;
+
+#[path = "engine/claims.rs"]
+mod claims;
+
+#[path = "engine/seen_named.rs"]
+mod seen_named;
 
 struct CrashingAtFrozen {
     inner: Arc<View>,

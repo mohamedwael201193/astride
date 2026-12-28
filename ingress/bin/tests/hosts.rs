@@ -29,6 +29,9 @@ use virtax_program::testing::{Running, loopback};
 #[path = "hosts/waking.rs"]
 mod waking;
 
+#[path = "hosts/bounded.rs"]
+mod bounded;
+
 #[path = "hosts/changed.rs"]
 mod changed;
 

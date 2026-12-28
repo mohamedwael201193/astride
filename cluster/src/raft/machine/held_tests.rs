@@ -412,7 +412,11 @@ async fn a_raft_node_whose_snapshot_was_set_aside_and_its_log_purged_starts_agai
             .expect("the log purged up to the snapshot");
     }
     let name = crate::node::NodeName::from(String::from("w1"));
-    let network = || super::super::Network::new(crate::proof::NodeProof::new(None));
+    let network = || {
+        super::super::Network::new(
+            crate::proof::NodeProof::new(None).expect("a key a call can carry"),
+        )
+    };
     let (raft, shared) = super::super::start_applying(&name, &keep, network(), FIRST)
         .await
         .expect("a raft node on the build that could not follow starts again");
@@ -555,7 +559,9 @@ async fn a_replay_of_a_copy_with_a_snapshot_set_aside_says_it_starts_from_that_s
 async fn refused_and_left(keep: &std::path::Path) -> String {
     let before = files(keep);
     let name = crate::node::NodeName::from(String::from("w1"));
-    let network = super::super::Network::new(crate::proof::NodeProof::new(None));
+    let network = super::super::Network::new(
+        crate::proof::NodeProof::new(None).expect("a key a call can carry"),
+    );
     let refused = match super::super::start_applying(&name, keep, network, FIRST).await {
         Err(super::super::Unstarted::State(why)) => why.to_string(),
         Err(other) => panic!("refused for another reason: {other:?}"),

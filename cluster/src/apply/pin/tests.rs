@@ -687,7 +687,7 @@ fn need(memory: u64) -> super::super::place::Need {
 fn picked(state: &State, memory: u64, disks: &[String]) -> Option<String> {
     super::super::place::pick(
         state,
-        need(memory),
+        &need(memory),
         None,
         super::super::place::MadeFrom { point: None, disks },
     )

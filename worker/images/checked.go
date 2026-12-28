@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"hash"
 	"io"
 	"sync"
@@ -55,7 +54,7 @@ type checkedLayer struct {
 func (l *checkedLayer) Uncompressed() (io.ReadCloser, error) {
 	from, err := l.Layer.Uncompressed()
 	if err != nil {
-		return nil, fmt.Errorf("layer %d is not the tar it claims to be: %w", l.at, err)
+		return nil, oursf("layer %d is not the tar it claims to be: %w", l.at, err)
 	}
 	return &checkedReader{from: from, hash: sha256.New(), layer: l}, nil
 }
@@ -74,13 +73,13 @@ func (r *checkedReader) Read(b []byte) (n int, err error) {
 	defer caught(func(why string) {
 		n, err = 0, errors.New(why)
 		r.failed = true
-		r.layer.checks.found(fmt.Errorf("layer %d is not the tar it claims to be: %s", r.layer.at, why))
+		r.layer.checks.found(oursf("layer %d is not the tar it claims to be: %s", r.layer.at, why))
 	})
 	n, err = r.from.Read(b)
 	r.hash.Write(b[:n])
 	if err != nil && !errors.Is(err, io.EOF) {
 		r.failed = true
-		r.layer.checks.found(fmt.Errorf("layer %d is not the tar it claims to be: %w", r.layer.at, err))
+		r.layer.checks.found(oursf("layer %d is not the tar it claims to be: %w", r.layer.at, err))
 	}
 	return n, err
 }
@@ -88,19 +87,19 @@ func (r *checkedReader) Read(b []byte) (n int, err error) {
 func (r *checkedReader) Close() (err error) {
 	defer r.from.Close()
 	defer caught(func(why string) {
-		r.layer.checks.found(fmt.Errorf("layer %d is not the tar it claims to be: %s", r.layer.at, why))
+		r.layer.checks.found(oursf("layer %d is not the tar it claims to be: %s", r.layer.at, why))
 		err = nil
 	})
 	if r.failed {
 		return nil
 	}
 	if _, err := io.Copy(r.hash, r.from); err != nil {
-		r.layer.checks.found(fmt.Errorf("layer %d is not the tar it claims to be: %w", r.layer.at, err))
+		r.layer.checks.found(oursf("layer %d is not the tar it claims to be: %w", r.layer.at, err))
 		return nil
 	}
 	got := hex.EncodeToString(r.hash.Sum(nil))
 	if got != r.layer.diffID.Hex {
-		r.layer.checks.found(fmt.Errorf("layer %d unpacks to sha256:%s, not to the diff id its config names, %s", r.layer.at, got, r.layer.diffID))
+		r.layer.checks.found(oursf("layer %d unpacks to sha256:%s, not to the diff id its config names, %s", r.layer.at, got, r.layer.diffID))
 	}
 	return nil
 }
@@ -119,13 +118,13 @@ func extracted(img v1.Image) (io.ReadCloser, *checks, error) {
 	}
 	diffIDs := file.RootFS.DiffIDs
 	if len(diffIDs) != len(layers) {
-		return nil, nil, fmt.Errorf("the image has %d layers and its config names %d diff ids", len(layers), len(diffIDs))
+		return nil, nil, oursf("the image has %d layers and its config names %d diff ids", len(layers), len(diffIDs))
 	}
 	found := &checks{}
 	checked := make([]v1.Layer, len(layers))
 	for at, layer := range layers {
 		if diffIDs[at].Algorithm != "sha256" {
-			return nil, nil, fmt.Errorf("layer %d's diff id is not a sha256: %s", at, diffIDs[at])
+			return nil, nil, oursf("layer %d's diff id is not a sha256", at)
 		}
 		checked[at] = &checkedLayer{Layer: layer, at: at, diffID: diffIDs[at], checks: found}
 	}

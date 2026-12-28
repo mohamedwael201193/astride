@@ -1,6 +1,6 @@
 //! Processors that one worker lends a machine of another. The machine runs on
 //! both at once: its home has its devices, its disks and as many of its
-//! processors as it keeps, and the lender runs the rest. From the thirteenth
+//! processors as it keeps, and the lender runs the rest. From the fourteenth
 //! rules.
 //!
 //! A machine is lent processors because someone asked (`LendProcessors`), or
@@ -29,7 +29,7 @@ fn no_room(why: String) -> Refusal {
 /// machines, has as many, covers what the machine needs of a worker, and has
 /// room for all of the machine's memory, which may come to it page by page.
 /// One that lends to the machine already was given that memory before.
-fn lends(state: &State, member: &proto::Member, need: Need, cpus: u32, already: bool) -> bool {
+fn lends(state: &State, member: &proto::Member, need: &Need, cpus: u32, already: bool) -> bool {
     let covers = need.needs.is_none_or(|needs| {
         super::architecture::covers(&super::architecture::has_of(member), needs).is_empty()
     });
@@ -53,7 +53,7 @@ fn by_processors(state: &State) -> Vec<&proto::Member> {
 
 /// The worker that lends a machine on `home` this many processors: the one
 /// that does already, while it may, or the first that may.
-fn lender(state: &State, home: &str, need: Need, cpus: u32, now: Option<&str>) -> Option<String> {
+fn lender(state: &State, home: &str, need: &Need, cpus: u32, now: Option<&str>) -> Option<String> {
     let by = |name: &str| worker_at(state, name).ok();
     if let Some(now) = now.filter(|now| *now != home)
         && by(now).is_some_and(|member| lends(state, member, need, cpus, true))
@@ -72,8 +72,8 @@ fn lender(state: &State, home: &str, need: Need, cpus: u32, now: Option<&str>) -
 /// for it: on `asked`, or on the one with the most, with the rest lent by
 /// another. None when no two have enough, or when it is not processors it is
 /// short of.
-pub fn across(state: &State, asked: &str, need: Need) -> Option<(String, proto::Lent)> {
-    if !crate::rules::thirteenth(state) {
+pub fn across(state: &State, asked: &str, need: &Need) -> Option<(String, proto::Lent)> {
+    if !crate::rules::fourteenth(state) {
         return None;
     }
     by_processors(state)
@@ -88,9 +88,9 @@ pub fn across(state: &State, asked: &str, need: Need) -> Option<(String, proto::
             super::place::check(
                 state,
                 home,
-                Need {
+                &Need {
                     cpus: need.cpus - rest,
-                    ..need
+                    ..need.clone()
                 },
             )
             .ok()?;
@@ -127,7 +127,7 @@ fn wished(state: &State, machine: &proto::Placed) -> Result<Option<proto::Lent>,
         return Ok(None);
     }
     let now = machine.lent.as_ref().map(|lent| lent.by.as_str());
-    match lender(state, home, need, cpus, now) {
+    match lender(state, home, &need, cpus, now) {
         Some(by) => Ok(Some(proto::Lent {
             by,
             cpus,
@@ -147,7 +147,7 @@ fn wished(state: &State, machine: &proto::Placed) -> Result<Option<proto::Lent>,
 pub fn to_start(
     state: &State,
     asked: &str,
-    need: Need,
+    need: &Need,
     disks: &[String],
     point: Option<&str>,
     id: &str,
@@ -163,9 +163,9 @@ pub fn to_start(
     match across(
         state,
         asked,
-        Need {
+        &Need {
             cpus: whole,
-            ..need
+            ..need.clone()
         },
     ) {
         Some((on, _)) => Ok(Placing::On(on)),
@@ -177,7 +177,7 @@ pub fn to_start(
 /// large it is or who may lend. One that nobody can lend what it has more than
 /// its worker keeps what it had, and its refusal says so.
 pub fn settle(state: &mut State, id: &str) -> Result<(), Refusal> {
-    if !crate::rules::thirteenth(state) {
+    if !crate::rules::fourteenth(state) {
         return Ok(());
     }
     let machine = machine_at(state, id)?;
@@ -230,7 +230,7 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
         let now = machine.lent.as_ref().map(|lent| lent.by.as_str());
         if by.is_empty() {
             let home = machine.on.as_deref().unwrap_or_default();
-            by = lender(state, home, need, change.cpus, now).ok_or_else(|| {
+            by = lender(state, home, &need, change.cpus, now).ok_or_else(|| {
                 no_room(format!(
                     "no other worker can lend {} processors to a machine of its size",
                     change.cpus
@@ -242,7 +242,7 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
         }
         let member = worker_at(state, &by)?;
         let already = now == Some(by.as_str());
-        if !lends(state, member, need, change.cpus, already) {
+        if !lends(state, member, &need, change.cpus, already) {
             return Err(no_room(format!(
                 "{by} cannot lend {} processors to a machine of its size",
                 change.cpus

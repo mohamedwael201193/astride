@@ -169,6 +169,7 @@ async fn a_volume_is_given_up_only_once_the_storage_server_says_so() {
             }),
             why: "volume dsk_a is not released: its live layer takes writes here".into(),
             takes_writes: true,
+            no_room: false,
         })),
     )
     .await;

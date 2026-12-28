@@ -50,6 +50,8 @@ enum Refused {
     Lost(#[from] Lost),
     #[error("the TLS handshake failed")]
     Handshake(#[source] io::Error),
+    #[error("the caller did not finish its TLS handshake within {0:?}")]
+    Slow(std::time::Duration),
     #[error("the connection broke")]
     Broken(#[source] io::Error),
     #[error("the caller left while its host held it")]
@@ -64,7 +66,7 @@ enum Unusable {
     Tls(#[from] rustls::Error),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Inside {
     Http,
     Grpc,
@@ -77,8 +79,9 @@ pub async fn connection(
     learned: Learned,
     controls: Controls,
     wakes: Wakes,
+    admitted: super::bounds::Admitted,
 ) {
-    if let Err(refused) = handle(stream, ends, learned, controls, wakes).await {
+    if let Err(refused) = handle(stream, ends, learned, controls, wakes, admitted).await {
         tracing::debug!(caller = %ends.caller, error = ?anyhow::Error::from(refused), "a connection to port 443 ended");
     }
 }
@@ -89,7 +92,11 @@ async fn handle(
     learned: Learned,
     controls: Controls,
     wakes: Wakes,
+    admitted: super::bounds::Admitted,
 ) -> Result<(), Refused> {
+    // From the connection's first moment: its ClientHello and its whole
+    // handshake within the bound, or it is closed.
+    let by = tokio::time::Instant::now() + super::bounds::SHOW_WITHIN;
     let Hello { accepted, seen } = hello::read(&mut stream).await?;
     let name: DnsName = accepted
         .client_hello()
@@ -123,12 +130,15 @@ async fn handle(
                 },
             )?;
             drop(view);
-            own_name(stream, accepted, config, ends, own, learned, controls).await
+            own_name(
+                stream, accepted, config, by, ends, own, learned, controls, admitted,
+            )
+            .await
         }
         Served::Host(host) => {
             let host = host.clone();
             let res = hosted(
-                stream, accepted, seen, ends, view, host, learned, name, wakes,
+                stream, accepted, seen, by, ends, view, host, learned, name, wakes, admitted,
             )
             .await;
             crate::metered::connected(crate::metered::Kind::Host, res.is_ok());
@@ -137,21 +147,24 @@ async fn handle(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one connection's parts, passed on once"
+)]
 async fn own_name(
     stream: TcpStream,
     accepted: Accepted,
     config: Arc<ServerConfig>,
+    by: tokio::time::Instant,
     ends: Ends,
     own: OwnName,
     learned: Learned,
     controls: Controls,
+    admitted: super::bounds::Admitted,
 ) -> Result<(), Refused> {
     match own.program {
         Program::Api => {
-            let mut tls = StartHandshake::from_parts(accepted, stream)
-                .into_stream(config)
-                .await
-                .map_err(Refused::Handshake)?;
+            let mut tls = handshake(accepted, stream, config, by).await?;
             let mut control = controls.dial(control::API).await?;
             let holding = OwnStanding::new(learned, own.hostname, Program::Api, ends.caller.ip());
             tokio::select! {
@@ -164,10 +177,7 @@ async fn own_name(
             }
         }
         Program::Console => {
-            let tls = StartHandshake::from_parts(accepted, stream)
-                .into_stream(config)
-                .await
-                .map_err(Refused::Handshake)?;
+            let tls = handshake(accepted, stream, config, by).await?;
             let holding = OwnStanding::new(
                 learned.clone(),
                 own.hostname.clone(),
@@ -182,6 +192,7 @@ async fn own_name(
                     Preface::Nothing,
                     ends.caller.ip(),
                     own.hostname,
+                    admitted,
                 ),
             )
             .await;
@@ -198,12 +209,14 @@ async fn hosted(
     mut stream: TcpStream,
     accepted: Accepted,
     seen: Vec<u8>,
+    by: tokio::time::Instant,
     ends: Ends,
     view: Arc<View>,
     host: Host,
     learned: Learned,
     name: DnsName,
     wakes: Wakes,
+    admitted: super::bounds::Admitted,
 ) -> Result<(), Refused> {
     let _active = crate::metered::Active::enter(crate::metered::Kind::Host);
     let preface = Preface::of(host.proxy_protocol, ends);
@@ -229,16 +242,14 @@ async fn hosted(
                 Inside::Bytes,
             )?;
             drop(view);
+            // Its TLS first: a caller that has not finished its handshake
+            // wakes no machine and reaches none.
+            let mut tls = handshake(accepted, stream, config, by).await?;
             let standing = Standing::new(learned.clone(), name, ends.caller.ip(), &host);
             let holds = Holds::Target(host.to.clone());
-            let (mut tls, mut machine) = unless_lost(&standing, &holds, async {
-                let at = reached(&wakes, &learned, &host, &stream).await?;
-                let machine = machine::dial(at, preface).await?;
-                let tls = StartHandshake::from_parts(accepted, stream)
-                    .into_stream(config)
-                    .await
-                    .map_err(Refused::Handshake)?;
-                Ok((tls, machine))
+            let mut machine = unless_lost(&standing, &holds, async {
+                let at = reached(&wakes, &learned, &host, tls.get_ref().0).await?;
+                Ok(machine::dial(at, preface).await?)
             })
             .await?;
             standing.still(&holds)?;
@@ -248,10 +259,7 @@ async fn hosted(
             let config =
                 server_config(&view, certificate, &host.hostname.to_string(), Inside::Http)?;
             drop(view);
-            let tls = StartHandshake::from_parts(accepted, stream)
-                .into_stream(config)
-                .await
-                .map_err(Refused::Handshake)?;
+            let tls = handshake(accepted, stream, config, by).await?;
             let standing = Standing::new(learned.clone(), name.clone(), ends.caller.ip(), &host);
             forward::serve(
                 tls,
@@ -261,12 +269,32 @@ async fn hosted(
                     preface,
                     ends.caller.ip(),
                     name,
+                    admitted,
                 ),
             )
             .await;
         }
     }
     Ok(())
+}
+
+/// The caller's TLS handshake, finished `by` the connection's bound or not
+/// at all.
+async fn handshake(
+    accepted: Accepted,
+    stream: TcpStream,
+    config: Arc<ServerConfig>,
+    by: tokio::time::Instant,
+) -> Result<tokio_rustls::server::TlsStream<TcpStream>, Refused> {
+    match tokio::time::timeout_at(
+        by,
+        StartHandshake::from_parts(accepted, stream).into_stream(config),
+    )
+    .await
+    {
+        Ok(shaken) => shaken.map_err(Refused::Handshake),
+        Err(_) => Err(Refused::Slow(super::bounds::SHOW_WITHIN)),
+    }
 }
 
 /// Does what comes before a connection's bytes pass, waking its machine and
@@ -365,10 +393,53 @@ fn server_config(
             return Err(Refused::NoCertificate(id.clone()));
         }
     };
-    build(certificate, inside).map_err(|why| Refused::Unusable {
+    built(view, id, certificate, inside).map_err(|why| Refused::Unusable {
         id: id.clone(),
         why,
     })
+}
+
+/// A certificate pair as it was read, and what was built of it.
+struct Built {
+    chain: String,
+    key: String,
+    config: Arc<ServerConfig>,
+}
+
+/// What was built of each certificate's pair, for each way it is shown: read
+/// once each time the pair changes, not at each connection.
+static BUILT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(CertificateId, Inside), Built>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn built(
+    view: &View,
+    id: &CertificateId,
+    certificate: &Certificate,
+    inside: Inside,
+) -> Result<Arc<ServerConfig>, Unusable> {
+    let key = (id.clone(), inside);
+    let mut kept = BUILT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(built) = kept.get(&key)
+        && built.chain == certificate.chain
+        && built.key == certificate.key
+    {
+        return Ok(Arc::clone(&built.config));
+    }
+    let config = build(certificate, inside)?;
+    // What a certificate no longer in the view had built goes.
+    kept.retain(|(kept, _), _| view.certificate(kept).is_some());
+    kept.insert(
+        key,
+        Built {
+            chain: certificate.chain.clone(),
+            key: certificate.key.clone(),
+            config: Arc::clone(&config),
+        },
+    );
+    Ok(config)
 }
 
 fn build(certificate: &Certificate, inside: Inside) -> Result<Arc<ServerConfig>, Unusable> {

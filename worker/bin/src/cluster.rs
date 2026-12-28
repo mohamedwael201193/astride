@@ -274,6 +274,14 @@ pub trait Cluster: Send + Sync + 'static {
 
     fn decide(&self, change: Change) -> impl Future<Output = Result<(), String>> + Send;
 
+    /// Proposes a report that changes nothing and waits until this worker's
+    /// view holds it: whether it does, once the cluster has taken it. Its
+    /// view then holds everything the cluster had agreed before. Where the
+    /// view is the record's own, at once.
+    fn seen_agreed(&self) -> impl Future<Output = bool> + Send {
+        std::future::ready(true)
+    }
+
     /// Every layer and point's state the cluster's record pins to this
     /// worker: kept whole on its own disk for as long as it is pinned. None
     /// where the record says nothing of pins.

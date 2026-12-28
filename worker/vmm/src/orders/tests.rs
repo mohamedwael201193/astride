@@ -1002,3 +1002,92 @@ async fn a_state_taken_on_the_assets_before_its_tree_changed_is_not_carried_on_o
         "the tree's new assets are named"
     );
 }
+
+/// A console typing into a machine that reads none of it: each try is
+/// counted, and the bytes are given back untaken.
+fn untaken(
+    tries: Arc<std::sync::atomic::AtomicUsize>,
+) -> impl Fn(Vec<u8>) -> std::future::Ready<(usize, Vec<u8>)> {
+    move |bytes| {
+        tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::future::ready((0, bytes))
+    }
+}
+
+fn typed(bytes: &[u8]) -> Result<proto::ConsoleRequest, Status> {
+    Ok(proto::ConsoleRequest {
+        typed: Some(proto::Characters {
+            bytes: bytes.to_vec(),
+        }),
+    })
+}
+
+/// What is typed into a machine that reads none of it waits for the
+/// machine, ever longer between tries, and ends once the vmm stops.
+#[tokio::test(start_paused = true)]
+async fn typing_into_a_machine_that_reads_nothing_waits_for_it_and_ends_with_the_vmm() {
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (send, sent) = tokio::sync::mpsc::channel(4);
+    send.send(typed(&[b'x'; 4096])).await.unwrap();
+    let stopping = CancellationToken::new();
+    let typing = tokio::spawn(super::typing(
+        tokio_stream::wrappers::ReceiverStream::new(sent),
+        stopping.clone(),
+        untaken(Arc::clone(&tries)),
+    ));
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let tried = tries.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        tried <= 60,
+        "a machine that reads nothing is tried {tried} times in 10 s"
+    );
+    stopping.cancel();
+    tokio::time::timeout(Duration::from_secs(1), typing)
+        .await
+        .expect("the typing ends with the vmm")
+        .unwrap();
+    drop(send);
+}
+
+/// What is typed into a machine that reads none of it ends once its console
+/// is gone.
+#[tokio::test(start_paused = true)]
+async fn typing_into_a_machine_that_reads_nothing_ends_with_its_console() {
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (send, sent) = tokio::sync::mpsc::channel(4);
+    send.send(typed(b"ls\n")).await.unwrap();
+    let typing = tokio::spawn(super::typing(
+        tokio_stream::wrappers::ReceiverStream::new(sent),
+        CancellationToken::new(),
+        untaken(Arc::clone(&tries)),
+    ));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(send);
+    tokio::time::timeout(Duration::from_secs(1), typing)
+        .await
+        .expect("the typing ends with its console")
+        .unwrap();
+}
+
+/// What is typed into a machine that reads none of it ends once its console
+/// is cut, as a call reset by its client is.
+#[tokio::test(start_paused = true)]
+async fn typing_into_a_machine_that_reads_nothing_ends_with_its_console_cut() {
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (send, sent) = tokio::sync::mpsc::channel(4);
+    send.send(typed(b"ls\n")).await.unwrap();
+    let typing = tokio::spawn(super::typing(
+        tokio_stream::wrappers::ReceiverStream::new(sent),
+        CancellationToken::new(),
+        untaken(Arc::clone(&tries)),
+    ));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    send.send(Err(Status::cancelled("the console's call was reset")))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), typing)
+        .await
+        .expect("the typing ends with its console cut")
+        .unwrap();
+    drop(send);
+}

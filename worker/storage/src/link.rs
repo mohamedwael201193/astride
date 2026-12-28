@@ -700,7 +700,15 @@ impl Link {
     /// the order is logged only at debug.
     pub fn failed_said(&self, order: crate::Ordered, why: String) {
         tracing::debug!(?order, %why, "an order failed, as said");
-        self.tell_failed(order, why, false, Remembered::Yes);
+        self.tell_failed(order, why, false, false, Remembered::Yes);
+    }
+
+    /// As [`Self::failed`], for a bring of memory the host module has no room
+    /// to take, however long it is waited for: the worker is told so by the
+    /// answer's kind, and does not order it again until the host changes.
+    pub fn failed_for_room(&self, order: crate::Ordered, why: String) {
+        tracing::warn!(?order, %why, "a bring failed: the host module has no room for it");
+        self.tell_failed(order, why, false, true, Remembered::Yes);
     }
 
     #[cfg(test)]
@@ -719,7 +727,7 @@ impl Link {
 
     fn fail(&self, order: crate::Ordered, why: String, takes_writes: bool, remembered: Remembered) {
         tracing::warn!(?order, %why, takes_writes, "an order failed");
-        self.tell_failed(order, why, takes_writes, remembered);
+        self.tell_failed(order, why, takes_writes, false, remembered);
     }
 
     fn tell_failed(
@@ -727,12 +735,14 @@ impl Link {
         order: crate::Ordered,
         why: String,
         takes_writes: bool,
+        no_room: bool,
         remembered: Remembered,
     ) {
         let failed = crate::TellFailed {
             order: Some(order),
             why,
             takes_writes,
+            no_room,
         };
         let mut state = self.state();
         let heard = state.talk.as_ref().is_some_and(|talk| {

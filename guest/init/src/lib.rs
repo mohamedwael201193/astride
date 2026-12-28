@@ -42,6 +42,12 @@ mod way;
 use std::ffi::c_uint;
 use std::panic::AssertUnwindSafe;
 
+/// The mark [`abi::TAKES_KEPT_EXECS`] names: this library takes the kept
+/// commands handed to it.
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static virtax_init_takes_kept_execs: u8 = 1;
+
 /// # Safety
 ///
 /// `root` points to a `Root` whose descriptors, bytes and context stay valid until this returns.

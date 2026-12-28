@@ -226,7 +226,7 @@ mod among_control_nodes {
                 dns: None,
             },
             common.controls.clone(),
-            NodeProof::new(common.node_key.as_ref()),
+            NodeProof::new(Some(&common.node_key)).expect("a key a call can carry"),
             || None,
             Duration::from_millis(200),
             stop.clone(),

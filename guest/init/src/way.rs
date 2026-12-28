@@ -7,8 +7,8 @@ use std::io;
 use std::os::fd::OwnedFd;
 
 use nix::errno::Errno;
-use nix::fcntl::{OFlag, openat, readlinkat};
-use nix::sys::stat::{Mode, fstat, mkdirat};
+use nix::fcntl::{AtFlags, OFlag, openat, readlinkat};
+use nix::sys::stat::{Mode, SFlag, fstat, fstatat, mkdirat};
 
 /// How many links one way may follow.
 const MOST_LINKS: usize = 40;
@@ -16,11 +16,40 @@ const MOST_LINKS: usize = 40;
 /// The mode of a directory made on the way.
 const MADE: u32 = 0o755;
 
-/// Whether only root can change what is in the directory: it is root's and
-/// neither its group nor anyone else may write to it.
+/// Whether only root can change what is in the directory: it is root's,
+/// neither its group nor anyone else may write to it, and the kernel itself
+/// says so, not a file system whose owner and mode are whatever a server
+/// answers: FUSE (fuseblk among it), which a user can serve, and NFS and
+/// SMB, which root mounts from a server that a user may run.
 fn only_root_changes(directory: &OwnedFd) -> io::Result<bool> {
     let seen = fstat(directory)?;
-    Ok(seen.st_uid == 0 && seen.st_mode & 0o022 == 0)
+    Ok(seen.st_uid == 0 && seen.st_mode & 0o022 == 0 && kept_by_the_kernel(directory)?)
+}
+
+/// Whether the file system `directory` is on is one the kernel keeps, not
+/// one a process serves.
+fn kept_by_the_kernel(directory: &OwnedFd) -> io::Result<bool> {
+    // SAFETY: fstatfs writes into a zeroed statfs that lives across the call.
+    let mut seen: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: fstatfs with an open descriptor and an out struct of the right type.
+    if unsafe { libc::fstatfs(std::os::fd::AsRawFd::as_raw_fd(directory), &raw mut seen) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(of_the_kernel(seen.f_type))
+}
+
+/// Whether a file system of the type `kind` (statfs's f_type) is kept by the
+/// kernel: every type but those a server answers for (FUSE, NFS, SMB and
+/// CIFS).
+pub(crate) fn of_the_kernel(kind: i64) -> bool {
+    const SERVED: [i64; 5] = [
+        libc::FUSE_SUPER_MAGIC,
+        libc::NFS_SUPER_MAGIC,
+        libc::SMB_SUPER_MAGIC,
+        0xFE53_4D42, // SMB2_MAGIC_NUMBER
+        0xFF53_4D42, // CIFS_MAGIC_NUMBER
+    ];
+    !SERVED.contains(&kind)
 }
 
 fn parts(path: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
@@ -50,6 +79,66 @@ pub(crate) fn directory(root: &OwnedFd, path: &[u8]) -> io::Result<OwnedFd> {
 /// NotFound.
 pub(crate) fn existing(root: &OwnedFd, path: &[u8]) -> io::Result<OwnedFd> {
     walk(root, path, false)
+}
+
+/// Where `path` is from `root`: the directory that holds it, walked as
+/// [`directory`] walks (as [`existing`] when `make` is false), and its name
+/// there, for what is done to that name through that directory alone, as a
+/// mount made or let go. A link at the name is followed only where it sits
+/// in a directory that only root can change, as on the way; with `make`, a
+/// directory missing at the name is made. A path that names nothing below
+/// the root ("/", or one ending in "." or "..") has no place.
+pub(crate) fn place(root: &OwnedFd, path: &[u8], make: bool) -> io::Result<(OwnedFd, Vec<u8>)> {
+    let mut now = path.to_vec();
+    let mut links = 0;
+    loop {
+        let mut names: Vec<Vec<u8>> = parts(&now).collect();
+        let name = names
+            .pop()
+            .filter(|name| name != b"." && name != b"..")
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "{} names no place below /",
+                    String::from_utf8_lossy(path)
+                ))
+            })?;
+        let way = names.join(&b'/');
+        let holding = walk(root, &way, make)?;
+        let mut at = b"/".to_vec();
+        at.extend_from_slice(&way);
+        if at.len() > 1 {
+            at.push(b'/');
+        }
+        at.extend_from_slice(&name);
+        match fstatat(&holding, name.as_slice(), AtFlags::AT_SYMLINK_NOFOLLOW) {
+            Ok(seen)
+                if SFlag::from_bits_truncate(seen.st_mode) & SFlag::S_IFMT == SFlag::S_IFLNK =>
+            {
+                if !only_root_changes(&holding)? {
+                    return Err(untrusted(path, &at));
+                }
+                links += 1;
+                if links > MOST_LINKS {
+                    return Err(Errno::ELOOP.into());
+                }
+                let target = readlinkat(&holding, name.as_slice())?;
+                let target = std::os::unix::ffi::OsStrExt::as_bytes(target.as_os_str()).to_vec();
+                now = match target.first() {
+                    Some(b'/') => target,
+                    _ => [way, target].join(&b'/'),
+                };
+            }
+            Ok(_) => return Ok((holding, name)),
+            Err(Errno::ENOENT) if make => {
+                match mkdirat(&holding, name.as_slice(), Mode::from_bits_truncate(MADE)) {
+                    Ok(()) => return Ok((holding, name)),
+                    Err(Errno::EEXIST) => {}
+                    Err(errno) => return Err(errno.into()),
+                }
+            }
+            Err(errno) => return Err(errno.into()),
+        }
+    }
 }
 
 fn walk(root: &OwnedFd, path: &[u8], make: bool) -> io::Result<OwnedFd> {

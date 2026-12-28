@@ -410,6 +410,7 @@ export fn virtax_away_listed() callconv(.c) bool {
 }
 
 export fn virtax_away_read(slot: u64, into: *kernel.Page) callconv(.c) c_int {
+    if (kernel.away.failRead()) return -E.IO;
     if (kernel.away.keptCopy(slot, into)) return 0;
     beginReading();
     defer endReading();
@@ -597,6 +598,21 @@ pub fn roomWithin(need: u64, bound_ms: u64) bool {
     }
 }
 
+/// Room for NEED more pages for a layer being handed in, made as a fault
+/// makes it and waited for as long as the away thread can make it: 0, or
+/// -ENOSPC once keep is reached and the put-away file is full as well (no
+/// slot free and none being written), which waiting does not change while
+/// nothing else does; -EINTR when the module goes or the caller is killed.
+pub fn handInRoom(need: u64) c_int {
+    while (true) {
+        if (kernel.away.dying()) return -E.INTR;
+        const seen = kernel.away.seen();
+        if (makeRoom(need)) return 0;
+        if (over(need) and roomPages() == 0 and flushingPages() == 0) return -E.NOSPC;
+        if (kernel.away.wait(seen) != 0) return -E.INTR;
+    }
+}
+
 /// Room for NEED more pages now, evicting what it needs, or false with no
 /// wait.
 pub fn roomNow(need: u64) bool {
@@ -692,7 +708,7 @@ fn evictOne(patient: bool, want: u64) Evicted {
             break :blk advance() orelse return .none;
         };
         var index = hand;
-        if (@atomicLoad(bool, &layer.filling, .acquire) or @atomicLoad(u32, &layer.merging, .acquire) != 0 or !kernel.store.nextPage(layer.store, &index)) {
+        if (@atomicLoad(u32, &layer.merging, .acquire) != 0 or !kernel.store.nextPage(layer.store, &index)) {
             if (advance() == null) {
                 wrapped += 1;
                 if (wrapped > 2) return .none;
@@ -785,15 +801,26 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
     for (regions[0..count]) |region| kernel.lock.holdBucket(region.table, bucket);
     defer for (regions[0..count]) |region| kernel.lock.releaseBucket(region.table, bucket);
     const pages = &run;
+    // A layer being handed in has its pages replaced by the hand-in with no
+    // lock this holds (no region is over it): each page is held here while
+    // it is written out, and a page replaced meanwhile is not put away, its
+    // entry changed (kernel.store.putAway). It cannot begin to be handed in
+    // while this runs: the hand-in's open takes the module's lock, as this
+    // holds it.
+    const filling = @atomicLoad(bool, &layer.filling, .acquire);
     var found: u64 = 0;
     while (found < most) : (found += 1) {
         const at = index + found;
         if (found != 0 and layer.isTouched(at)) break;
-        const page = kernel.store.get(layer.store, at) orelse break;
-        if (page == kernel.page.zero()) break;
+        const page = (if (filling) kernel.store.getRef(layer.store, at) else kernel.store.get(layer.store, at)) orelse break;
+        if (page == kernel.page.zero()) {
+            if (filling) kernel.page.put(page);
+            break;
+        }
         pages[found] = page;
     }
     if (found == 0) return 0;
+    defer if (filling) for (pages[0..found]) |page| kernel.page.put(page);
     if (layer.origin == .file) {
         for (regions[0..count]) |region| region.zap(index, found);
         var dropped: u64 = 0;

@@ -725,48 +725,155 @@ pub fn arrive_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Resu
     Ok(())
 }
 
-/// KVM_SET_DEVICE_ATTR and KVM_GET_DEVICE_ATTR: kvm-ioctls has them for a
-/// processor on arm64 alone.
-const SET_ATTRIBUTE: libc::c_ulong = 0x4018_aee1;
-const GET_ATTRIBUTE: libc::c_ulong = 0x4018_aee2;
-
-fn offset_attribute(vcpu: &VcpuFd, order: libc::c_ulong, offset: &mut u64) -> std::io::Result<()> {
-    let attribute = kvm_bindings::kvm_device_attr {
-        group: kvm_bindings::KVM_VCPU_TSC_CTRL,
-        attr: u64::from(kvm_bindings::KVM_VCPU_TSC_OFFSET),
-        addr: std::ptr::from_mut(offset).addr() as u64,
-        flags: 0,
-    };
-    // SAFETY: either order reads the attribute, and reads or writes the u64 at the address given; both live through the call.
-    match unsafe {
-        libc::ioctl(
-            std::os::fd::AsRawFd::as_raw_fd(vcpu),
-            order,
-            &raw const attribute,
-        )
-    } {
-        0 => Ok(()),
-        _ => Err(std::io::Error::last_os_error()),
-    }
-}
-
 /// How far ahead of this host's count a processor counts time.
 pub fn time_offset(vcpu: &VcpuFd) -> anyhow::Result<u64> {
     let mut offset = 0;
-    offset_attribute(vcpu, GET_ATTRIBUTE, &mut offset)
+    tsc_offset(vcpu, GET_DEVICE_ATTR, &mut offset)
         .context("cannot read how a processor counts time")?;
     Ok(offset)
 }
 
 pub fn set_time_offset(vcpu: &VcpuFd, mut offset: u64) -> anyhow::Result<()> {
-    offset_attribute(vcpu, SET_ATTRIBUTE, &mut offset)
-        .context("cannot set how a processor counts time")
+    tsc_offset(vcpu, SET_DEVICE_ATTR, &mut offset).context("cannot set how a processor counts time")
 }
 
 /// This host's count of time.
 pub fn time_here() -> u64 {
     // SAFETY: every x86-64 processor has RDTSC, and Linux lets programs use it.
     unsafe { std::arch::x86_64::_rdtsc() }
+}
+
+/// What a machine counts its time by, read when its processors are held
+/// still: the clock KVM gives it (kvm-clock), and each processor's TSC, the
+/// offset KVM adds to the host's to make it, and its TSC deadline. The
+/// guest's clock and timers are made of these, whichever of kvm-clock and
+/// the TSC its kernel reads. Put back at the resume (`run_on`), they leave
+/// the time it was held out, as a restore does for a hibernation; put back
+/// before a save while held, they leave it out of the state saved too.
+pub struct Still {
+    clock: kvm_clock_data,
+    processors: Vec<Held>,
+}
+
+/// KVM_VCPU_TSC_OFFSET is in every KVM since Linux 5.16, and the host
+/// module takes no kernel before 6.17, so a host virtax runs on has it: a
+/// processor without it is an error, and the machine counts the pause.
+struct Held {
+    tsc: u64,
+    deadline: u64,
+    offset: u64,
+}
+
+/// KVM_SET_DEVICE_ATTR and KVM_GET_DEVICE_ATTR, each _IOW(KVMIO, 0xe1 and
+/// 0xe2, struct kvm_device_attr): on a vcpu they set and read its TSC offset
+/// (KVM_VCPU_TSC_CTRL, KVM_VCPU_TSC_OFFSET), which kvm-ioctls gives on arm64
+/// only. A write of the TSC itself, as a restore does, is no use on a
+/// machine that ran on: KVM takes a value within a second of the TSC it
+/// expects for the processors' own and keeps their offset.
+const SET_DEVICE_ATTR: libc::c_ulong = 0x4018_aee1;
+const GET_DEVICE_ATTR: libc::c_ulong = 0x4018_aee2;
+
+fn tsc_offset(vcpu: &VcpuFd, request: libc::c_ulong, offset: &mut u64) -> std::io::Result<()> {
+    let attr = kvm_bindings::kvm_device_attr {
+        flags: 0,
+        group: kvm_bindings::KVM_VCPU_TSC_CTRL,
+        attr: u64::from(kvm_bindings::KVM_VCPU_TSC_OFFSET),
+        addr: std::ptr::from_mut(offset) as u64,
+    };
+    // SAFETY: the attribute names a u64 that outlives the call, which KVM
+    // reads or writes and nothing else.
+    let done = unsafe {
+        libc::ioctl(
+            std::os::fd::AsRawFd::as_raw_fd(vcpu),
+            request,
+            &raw const attr,
+        )
+    };
+    if done < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn tsc_and_deadline(vcpu: &VcpuFd) -> anyhow::Result<(u64, u64)> {
+    let mut msrs = Msrs::from_entries(&[
+        kvm_msr_entry {
+            index: TSC,
+            ..Default::default()
+        },
+        kvm_msr_entry {
+            index: TSC_DEADLINE,
+            ..Default::default()
+        },
+    ])
+    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let read = vcpu
+        .get_msrs(&mut msrs)
+        .context("cannot read a processor's TSC")?;
+    anyhow::ensure!(read == 2, "a processor's TSC reads {read} of its 2 MSRs");
+    let entries = msrs.as_slice();
+    Ok((entries[0].data, entries[1].data))
+}
+
+pub fn still(vm: &VmFd, vcpus: &[&VcpuFd]) -> anyhow::Result<Still> {
+    let clock = vm.get_clock().context("cannot read the machine's clock")?;
+    let processors = vcpus
+        .iter()
+        .map(|vcpu| {
+            let mut offset = 0;
+            tsc_offset(vcpu, GET_DEVICE_ATTR, &mut offset)
+                .context("cannot read a processor's TSC offset")?;
+            let (tsc, deadline) = tsc_and_deadline(vcpu)?;
+            Ok(Held {
+                tsc,
+                deadline,
+                offset,
+            })
+        })
+        .collect::<anyhow::Result<_>>()?;
+    Ok(Still { clock, processors })
+}
+
+/// Puts the clocks `still` read back: each processor's TSC offset less what
+/// the first processor's TSC ran since (one amount for all, so that
+/// processors that were in step stay in step, as KVM's own clock asks),
+/// then each one's deadline, which KVM arms again from the TSC as it is
+/// now, then the clock KVM gives the machine, as a restore sets it.
+pub fn run_on(vm: &VmFd, vcpus: &[&VcpuFd], still: &Still) -> anyhow::Result<()> {
+    if let (Some(first), Some(held)) = (vcpus.first(), still.processors.first()) {
+        let (now, _) = tsc_and_deadline(first)?;
+        let ran = now.wrapping_sub(held.tsc);
+        for (vcpu, held) in vcpus.iter().zip(&still.processors) {
+            let mut offset = held.offset.wrapping_sub(ran);
+            tsc_offset(vcpu, SET_DEVICE_ATTR, &mut offset)
+                .context("cannot set a processor's TSC back")?;
+        }
+    }
+    // Only a TSC-deadline timer is carried so: its deadline is a TSC value,
+    // which goes back with the TSC. A guest on the local APIC's one-shot or
+    // periodic mode has its timer counted in the host's time by KVM: it runs
+    // on through the pause and fires at the resume. Our guest's kernel takes
+    // the deadline mode, which the vmm offers every machine (`cpu::place`).
+    for (vcpu, held) in vcpus.iter().zip(&still.processors) {
+        let msrs = Msrs::from_entries(&[kvm_msr_entry {
+            index: TSC_DEADLINE,
+            data: held.deadline,
+            ..Default::default()
+        }])
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let written = vcpu
+            .set_msrs(&msrs)
+            .context("cannot set a processor's TSC deadline back")?;
+        anyhow::ensure!(
+            written == 1,
+            "a processor does not take its TSC deadline back"
+        );
+    }
+    let mut clock = still.clock;
+    clock.flags = 0;
+    vm.set_clock(&clock)
+        .context("cannot set the machine's clock back")?;
+    Ok(())
 }
 
 pub fn save_chips(vm: &VmFd, _irqchip: &super::Irqchip) -> anyhow::Result<saved::Chips> {
@@ -1130,6 +1237,68 @@ mod tests {
         drop(saving);
         // SAFETY: the mapping made above, no VM using it any more.
         unsafe { libc::munmap(memory, SIZE) };
+    }
+
+    /// On KVM: the clock KVM gives a machine and its processors' TSCs, read
+    /// when it is held still and set back after a while, read as they did
+    /// then, and go on from there.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn on_kvm_the_clocks_set_back_after_a_hold_leave_the_hold_out() {
+        let kvm = Kvm::new().expect("KVM");
+        let vm = kvm.create_vm().expect("a VM");
+        super::super::create(&vm, crate::fitting::InterruptController::GicV3, 1)
+            .expect("its interrupt controllers");
+        let vcpus: Vec<VcpuFd> = (0..2u8)
+            .map(|id| {
+                let vcpu = vm.create_vcpu(u64::from(id)).expect("a processor");
+                vcpu.set_cpuid2(&cpu::cpuid(&kvm, u32::from(id), 2).expect("this host's CPUID"))
+                    .expect("KVM takes it");
+                cpu::msrs(&vcpu).expect("its MSRs");
+                vcpu
+            })
+            .collect();
+        let held: Vec<&VcpuFd> = vcpus.iter().collect();
+        let tsc = |vcpu: &VcpuFd| {
+            let mut msrs = Msrs::from_entries(&[kvm_msr_entry {
+                index: TSC,
+                ..Default::default()
+            }])
+            .expect("one MSR");
+            vcpu.get_msrs(&mut msrs).expect("the TSC reads");
+            msrs.as_slice()[0].data
+        };
+        let stable = |vm: &VmFd| {
+            vm.get_clock().expect("the clock reads").flags & kvm_bindings::KVM_CLOCK_TSC_STABLE
+        };
+        let was_stable = stable(&vm);
+        let still = still(&vm, &held).expect("read");
+        let khz = u64::from(vcpus[0].get_tsc_khz().expect("its rate"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        run_on(&vm, &held, &still).expect("set back");
+        let clock = vm.get_clock().expect("the clock reads").clock;
+        assert!(
+            clock >= still.clock.clock && clock - still.clock.clock < 10_000_000,
+            "the clock goes on from where it was held, not 300 ms later: {} then {clock} ns",
+            still.clock.clock
+        );
+        let (first, second) = (tsc(&vcpus[0]), tsc(&vcpus[1]));
+        assert!(
+            second.abs_diff(first) < khz,
+            "the processors' TSCs stay in step: {first} and {second}"
+        );
+        assert_eq!(
+            stable(&vm),
+            was_stable,
+            "KVM's clock is as stable as before"
+        );
+        for (vcpu, held) in vcpus.iter().zip(&still.processors) {
+            let (now, was) = (tsc(vcpu), held.tsc);
+            assert!(
+                now >= was && now - was < khz * 10,
+                "each TSC goes on from where it was held, not 300 ms later: {was} then {now} at {khz} kHz"
+            );
+        }
     }
 
     /// On a real vcpu: a machine saved with one processor present, on a set

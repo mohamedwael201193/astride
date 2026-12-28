@@ -159,8 +159,10 @@ impl Hosted for Answering {
     }
 }
 
-/// Answers on the socket `at` until `stop`. Only the owner of the directory it
-/// is in reaches it: the directory is the host service's own.
+/// Answers on the socket `at` until `stop`. Only the worker and the service's
+/// group reach it: the directory it is in is the worker's own, 0750, of the
+/// service's group, and no one else can change a name in it, so the socket is
+/// opened to that group by its name there.
 pub async fn serve(answering: Answering, at: PathBuf, stop: CancellationToken) {
     let opened = {
         let at = at.clone();

@@ -26,6 +26,17 @@ pub enum Outcome {
     InUse,
 }
 
+/// What the host module holds where it puts memory away, in bytes: what
+/// machines may hold in memory (the keep this worker set), what they hold
+/// there now, what is put away, and the room the file has left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PutAwayHeld {
+    pub keep: u64,
+    pub in_memory: u64,
+    pub put_away: u64,
+    pub room: u64,
+}
+
 pub trait Memory: Send + Sync + 'static {
     fn create(
         &self,
@@ -59,6 +70,14 @@ pub trait Memory: Send + Sync + 'static {
     /// nothing puts memory away: None where the host module puts memory away
     /// and makes room itself, or where it is not known.
     fn available(&self) -> Option<u64> {
+        None
+    }
+
+    /// What the host module holds where it puts memory away: what a layer it
+    /// had no room for is told against, and any change of which may have
+    /// made room for it. None where nothing is put away, or where it is not
+    /// known.
+    fn put_away_held(&self) -> Option<PutAwayHeld> {
         None
     }
 
@@ -598,6 +617,8 @@ pub struct Module {
     reader: MoveReader,
     check: bool,
     put_away: bool,
+    /// The keep this worker set the module to put memory away past.
+    keep: Option<u64>,
     /// Where each region is mapped, by the memory it is mapped into: what
     /// laying through the module goes by.
     placed: std::sync::Mutex<std::collections::HashMap<String, Vec<(u64, RegionName)>>>,
@@ -719,6 +740,13 @@ impl Module {
             put_away,
             ..Self::default()
         }
+    }
+
+    /// The module's keep as this worker set it at its start, where it puts
+    /// memory away.
+    #[must_use]
+    pub fn keeping(self, keep: Option<u64>) -> Self {
+        Self { keep, ..self }
     }
 
     /// Lays `len` bytes at `at` of the memory named `memory`, `data` or
@@ -857,6 +885,17 @@ impl Memory for Module {
             true => None,
             false => crate::measure::memory_available(),
         }
+    }
+
+    fn put_away_held(&self) -> Option<PutAwayHeld> {
+        let keep = self.keep?;
+        let held = control().ok()?.held().ok()?;
+        Some(PutAwayHeld {
+            keep,
+            in_memory: held.in_memory.0,
+            put_away: held.put_away.0,
+            room: held.room.0,
+        })
     }
 
     fn create(

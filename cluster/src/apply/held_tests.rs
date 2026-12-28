@@ -356,3 +356,6 @@ mod eleventh_tests;
 
 #[cfg(test)]
 mod lost_tests;
+
+#[cfg(test)]
+mod run_ended_tests;

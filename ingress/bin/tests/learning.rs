@@ -116,7 +116,7 @@ async fn an_ingress_node_on_an_empty_copy_serves_the_state_a_snapshot_gave_it_wi
         drop(first);
         tokio::time::sleep(Duration::from_millis(500)).await;
         std::fs::remove_dir_all(keep.path().join("ingress")).expect("the copy is wiped");
-        let proof = virtax_cluster::proof::NodeProof::new(common.node_key.as_ref());
+        let proof = virtax_cluster::proof::NodeProof::new(Some(&common.node_key)).expect("a key a call can carry");
         let channel = virtax_program::tcp_channel(&control_at.to_string(), ports::NODES)
             .expect("a channel to the control node");
         virtax_cluster::proto::nodes_client::NodesClient::with_interceptor(channel, proof.carry())

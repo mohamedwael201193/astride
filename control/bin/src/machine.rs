@@ -365,6 +365,7 @@ pub(crate) async fn resized(
                 more: memory.unwrap_or(shape.memory).saturating_sub(shape.memory),
                 named: machine.on.as_deref(),
                 not: None,
+                under: virtax_cluster::apply::Under::Nothing,
             };
             crate::no_room::said_of_named(&state, status, asked)
         })
@@ -608,7 +609,7 @@ impl Service for Api {
         }
         let asked =
             crate::no_room::Asked::of_start(&state, request.start.as_ref(), named.as_deref());
-        let (cpus, more) = (asked.cpus, asked.more);
+        let (cpus, more, under) = (asked.cpus, asked.more, asked.under.clone());
         self.propose(Change::CreateMachine(CreateMachine {
             id: new_id(Kind::Machine)?,
             made: Some(now()),
@@ -626,6 +627,7 @@ impl Service for Api {
                 more,
                 named: named.as_deref(),
                 not: None,
+                under,
             };
             match named.is_some() {
                 true => crate::no_room::said_of_named(&state, status, asked),

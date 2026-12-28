@@ -437,6 +437,10 @@ pub struct Saving {
 #[derive(Debug, Default)]
 pub struct Heard {
     pub failed: Vec<(Order, String)>,
+    /// The layers of memory whose bring the storage server said the host
+    /// module has no room for, however long it is waited for (by the
+    /// answer's kind, `no_room`): until this worker orders them again.
+    pub no_room: BTreeSet<MemoryLayerName>,
     pub warm: BTreeSet<VolumeName>,
     /// The volumes whose layer the storage server writes to it has said on
     /// this conversation, with the volume warm or frozen: a storage server
@@ -1051,6 +1055,17 @@ impl Hearing {
     pub fn forget_unwritten(&self, volume: &VolumeName) {
         self.change(|heard| {
             heard.unwritten.remove(volume);
+        });
+    }
+
+    /// Forgets that the module had no room for `layers`, as they are
+    /// ordered brought again: what the storage server says of this order is
+    /// what holds.
+    pub fn forget_no_room(&self, layers: &[MemoryLayerName]) {
+        self.change(|heard| {
+            for layer in layers {
+                heard.no_room.remove(layer);
+            }
         });
     }
 
@@ -1718,6 +1733,11 @@ async fn hear<C: Cluster>(
                             if failed.takes_writes {
                                 heard.give_up_refused.insert(volume.clone());
                             }
+                        }
+                        if let Order::Bring(layers) = &order
+                            && failed.no_room
+                        {
+                            heard.no_room.extend(layers.iter().cloned());
                         }
                         heard.failed.push((order, failed.why));
                     });

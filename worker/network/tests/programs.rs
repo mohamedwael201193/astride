@@ -2913,6 +2913,132 @@ fn ended_long_ago(kernel: &mut Kernel, machine: Address) {
         .expect("the record is there");
 }
 
+/// How long a UDP flow a node opened is answered after either side last
+/// sent on it: the programs' own `DATAGRAMS_LAST`.
+const DATAGRAMS_LAST: Duration = Duration::from_secs(120);
+
+fn udp_flow_of(machine: Address) -> FlowKey {
+    FlowKey {
+        protocol: protocol::UDP,
+        ..flow_of(machine)
+    }
+}
+
+/// As if either side of `machine`'s UDP flow last sent `ago`, waiting first
+/// for the clock to have run that long.
+fn last_sent(kernel: &mut Kernel, machine: Address, ago: Duration) {
+    let past = ago + Duration::from_secs(1);
+    if let Some(wait) = past.checked_sub(since_boot()) {
+        std::thread::sleep(wait);
+    }
+    let at = since_boot() - ago;
+    kernel
+        .hash::<FlowKey, u64>(names::BY_NODES)
+        .insert(
+            &udp_flow_of(machine),
+            &u64::try_from(at.as_nanos()).expect("a time"),
+            0,
+        )
+        .expect("the record is there");
+}
+
+/// The coarse monotonic clock, which a node's UDP records are kept by
+/// (`bpf_ktime_get_coarse_ns`): the same as [`since_boot`] to within a tick.
+fn since_boot_coarse() -> Duration {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes one timespec, which lives across the call.
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &raw mut now) };
+    assert_eq!(read, 0, "the coarse monotonic clock");
+    Duration::new(
+        u64::try_from(now.tv_sec).expect("a time"),
+        u32::try_from(now.tv_nsec).expect("nanoseconds"),
+    )
+}
+
+/// When either side of `machine`'s UDP flow last sent, as its record says.
+fn sent_at(kernel: &mut Kernel, machine: Address) -> Duration {
+    let at = kernel
+        .hash::<FlowKey, u64>(names::BY_NODES)
+        .get(&udp_flow_of(machine), 0)
+        .expect("the record is there");
+    Duration::from_nanos(at)
+}
+
+fn recorded(kernel: &mut Kernel, machine: Address) -> bool {
+    kernel
+        .hash::<FlowKey, u64>(names::BY_NODES)
+        .get(&udp_flow_of(machine), 0)
+        .is_ok()
+}
+
+#[test]
+#[ignore = "needs CAP_BPF and CAP_NET_ADMIN: ./check runs it with sudo"]
+fn a_udp_flow_a_node_opened_is_answered_until_two_minutes_after_either_side_last_sent() {
+    let mut kernel = Kernel::new();
+    let node_sends = |kernel: &mut Kernel| {
+        delivered_to_tap(&kernel.sent_by_this_host(&from_this_host(
+            THIS_HOST,
+            SENDER,
+            protocol::UDP,
+            0,
+        )));
+    };
+    let answer = |kernel: &mut Kernel| {
+        kernel.sent_by_the_machine(&back_to(SENDER, THIS_HOST, protocol::UDP, 0, b"answer"))
+    };
+    let a_little_less = DATAGRAMS_LAST - Duration::from_secs(5);
+    let a_little_more = DATAGRAMS_LAST + Duration::from_secs(5);
+
+    node_sends(&mut kernel);
+    into_the_host(&answer(&mut kernel));
+    let never_opened = from_machine(
+        SENDER,
+        THIS_HOST,
+        protocol::UDP,
+        &segment(protocol::UDP, MACHINE_PORT + 1, NODE_PORT, 0, b"opens"),
+    );
+    dropped(&kernel.sent_by_the_machine(&never_opened), reason::NODE);
+    last_sent(&mut kernel, SENDER, Duration::from_millis(500));
+    let kept = sent_at(&mut kernel, SENDER);
+    into_the_host(&answer(&mut kernel));
+    assert_eq!(
+        sent_at(&mut kernel, SENDER),
+        kept,
+        "a time kept under a second ago is not written again"
+    );
+    last_sent(
+        &mut kernel,
+        SENDER,
+        DATAGRAMS_LAST + Duration::from_millis(500),
+    );
+    into_the_host(&answer(&mut kernel));
+    last_sent(&mut kernel, SENDER, a_little_less);
+    let before = since_boot_coarse();
+    into_the_host(&answer(&mut kernel));
+    assert!(
+        sent_at(&mut kernel, SENDER) >= before,
+        "the machine's datagram keeps the flow"
+    );
+    last_sent(&mut kernel, SENDER, a_little_more);
+    dropped(&answer(&mut kernel), reason::NODE);
+    assert!(!recorded(&mut kernel, SENDER), "an idle flow's record goes");
+    dropped(&answer(&mut kernel), reason::NODE);
+
+    node_sends(&mut kernel);
+    into_the_host(&answer(&mut kernel));
+    last_sent(&mut kernel, SENDER, a_little_more);
+    let before = since_boot_coarse();
+    node_sends(&mut kernel);
+    assert!(
+        sent_at(&mut kernel, SENDER) >= before,
+        "the node's datagram keeps the flow"
+    );
+    into_the_host(&answer(&mut kernel));
+}
+
 #[test]
 #[ignore = "needs CAP_BPF and CAP_NET_ADMIN: ./check runs it with sudo"]
 fn a_connection_the_node_closes_first_ends_at_the_nodes_last_acknowledgement_and_its_tail_still_passes()
@@ -4112,8 +4238,9 @@ fn a_frame_too_short_for_an_ip_header_is_dropped_as_short() {
 
 /// What the program that takes a packet costs, in nanoseconds, the kernel's
 /// mean of RUNS runs, ROUNDS rounds: between two machines here, to the
-/// outside under a net's rules (none, two, and 32 matching at the last), and
-/// a public port's segment in and answer out. Each line also says the
+/// outside under a net's rules (none, two, and 32 matching at the last),
+/// a public port's segment in and answer out, and a machine's datagram
+/// answering a UDP flow a node opened. Each line also says the
 /// packet's action and reason, so that versions compared are seen to take the
 /// same path. Printed, for the figures before and after a change.
 #[test]
@@ -4194,6 +4321,9 @@ fn what_a_packet_costs_by_where_it_goes_and_its_nets_rules() {
         ),
     );
     let answer_out = answer(OUTSIDE, 51000, protocol::TCP);
+    // A UDP flow a node opened.
+    let _ = kernel.sent_by_this_host(&from_this_host(THIS_HOST, SENDER, protocol::UDP, 0));
+    let to_the_node = back_to(SENDER, THIS_HOST, protocol::UDP, 0, b"answer");
     for round in 0..ROUNDS {
         for (what, packet) in &between {
             let run = kernel.run(Program::AtTheMachine, packet, &at_the_machine);
@@ -4223,6 +4353,12 @@ fn what_a_packet_costs_by_where_it_goes_and_its_nets_rules() {
         let mean = kernel.timed(Program::AtTheMachine, &answer_out, &at_the_machine, RUNS);
         eprintln!(
             "COSTS {round} public, answer out: {mean} ns (action {} reason {})",
+            run.action, run.trace.reason
+        );
+        let run = kernel.run(Program::AtTheMachine, &to_the_node, &at_the_machine);
+        let mean = kernel.timed(Program::AtTheMachine, &to_the_node, &at_the_machine, RUNS);
+        eprintln!(
+            "COSTS {round} to a node, datagram answer: {mean} ns (action {} reason {})",
             run.action, run.trace.reason
         );
     }

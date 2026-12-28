@@ -151,6 +151,28 @@ bool virtax_fail_writeback(void)
 }
 
 /*
+ * For the module's tests: so many next reads of a page put away fail, as a
+ * disk that could not read the slot back would make them fail.
+ */
+static uint fail_reads;
+module_param(fail_reads, uint, 0600);
+MODULE_PARM_DESC(fail_reads, "for tests: the next so many reads of a page put away fail");
+
+bool virtax_fail_read(void)
+{
+	uint left = READ_ONCE(fail_reads);
+
+	while (left) {
+		uint was = cmpxchg(&fail_reads, left, left - 1);
+
+		if (was == left)
+			return true;
+		left = was;
+	}
+	return false;
+}
+
+/*
  * For the module's tests: set to 1, the next batch's finish waits, before it
  * looks at the write-back, until it is set to 0 again; it reads 2 while the
  * finish waits. The batch's entries stay put away meanwhile.
@@ -233,8 +255,13 @@ u32 virtax_away_steered(void)
 
 #else
 
-/* Built without the tests' hooks (VIRTAX_MODULE_TEST_HOOKS): no write-back is failed or held. */
+/* Built without the tests' hooks (VIRTAX_MODULE_TEST_HOOKS): no write-back or read is failed or held. */
 bool virtax_fail_writeback(void)
+{
+	return false;
+}
+
+bool virtax_fail_read(void)
 {
 	return false;
 }

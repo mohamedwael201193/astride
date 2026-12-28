@@ -76,6 +76,9 @@ pub struct Forwarding {
     caller: IpAddr,
     name: DnsName,
     client: Client<Connector, Incoming>,
+    /// The connection's place in the node's count, which a stream it is
+    /// upgraded to keeps.
+    admitted: super::bounds::Admitted,
 }
 
 #[derive(Clone)]
@@ -97,6 +100,7 @@ impl Forwarding {
         preface: Preface,
         caller: IpAddr,
         name: DnsName,
+        admitted: super::bounds::Admitted,
     ) -> Self {
         let controls = match &to {
             Upstream::Machine { .. } => None,
@@ -111,6 +115,7 @@ impl Forwarding {
             caller: caller.to_canonical(),
             name,
             client,
+            admitted,
         }
     }
 
@@ -139,7 +144,8 @@ impl Forwarding {
                 // host's wildcard covers, holds to that name, its stream once
                 // upgraded and its response's body alike: they end once that
                 // name is no longer this host's, or no longer lets the caller
-                // in, as the connection does for its own.
+                // in, as the connection does for its own; an upgraded stream
+                // ends too once the host is pointed elsewhere.
                 let holding = match &asking {
                     Some(asking) if asking.name != self.name => Standing::new(
                         self.learned.clone(),
@@ -237,10 +243,25 @@ impl Forwarding {
         match (downstream, response.status(), held) {
             (Some(downstream), StatusCode::SWITCHING_PROTOCOLS, held) => {
                 let upstream = hyper::upgrade::on(&mut response);
-                tokio::spawn(join(downstream, upstream, held));
+                // The stream holds the connection's place in the node's
+                // count for as long as it is open.
+                let admitted = self.admitted.clone();
+                tokio::spawn(async move {
+                    join(downstream, upstream, held).await;
+                    drop(admitted);
+                });
             }
+            // A response for another name is answered as one for the
+            // connection's own: to its end by the machine it went to, also
+            // when the host is pointed elsewhere meanwhile, and ended once
+            // that name is no longer the host's, or no longer lets the
+            // caller in.
             (_, _, Some(watch)) if for_another => {
                 strip(response.headers_mut(), Upgrading::No);
+                let watch = match watch {
+                    Watch::Host(holding, _) => Watch::Host(holding, Holds::Host),
+                    own @ Watch::Own(_) => own,
+                };
                 return response.map(|body| HeldBody::new(body, watch).boxed_unsync());
             }
             _ => strip(response.headers_mut(), Upgrading::No),
@@ -356,8 +377,13 @@ where
         Upstream::Console(_, own) => Watch::Own(own.clone()),
     };
     let forwarding = Arc::new(forwarding);
+    // A request is under way from its head until its response's last byte;
+    // the connection is closed after a while with none.
+    let under = super::bounds::UnderWay::new();
+    let counting = under.clone();
     let service = hyper::service::service_fn(move |request| {
         let forwarding = Arc::clone(&forwarding);
+        let answering = counting.begin();
         async move {
             let started = std::time::Instant::now();
             let upstream = match forwarding.to {
@@ -366,7 +392,10 @@ where
             };
             let response = forwarding.pass(request).await;
             crate::metered::http_forwarded(upstream, response.status().as_u16(), started);
-            Ok::<_, Infallible>(response)
+            Ok::<_, Infallible>(response.map(|body| Counted {
+                body,
+                answering: Some(answering),
+            }))
         }
     });
     let mut server = auto::Builder::new(TokioExecutor::new());
@@ -379,6 +408,9 @@ where
         biased;
         lost = lost(Some(&watch)) => {
             tracing::info!(reason = %lost, "ending the connection");
+        }
+        () = under.idle(super::bounds::BETWEEN_REQUESTS) => {
+            tracing::debug!("a connection with no request for a while is closed");
         }
         served = serving => if let Err(error) = served {
             tracing::debug!(error = %error, "an https connection ended");
@@ -431,6 +463,38 @@ fn upstream(at: &str, uri: &Uri) -> Uri {
 /// A response's body for a request for another name than its connection's:
 /// it ends, broken, once that name holds no longer, though the connection's
 /// own name still does.
+/// A response's body, its request counted as under way until the body ends
+/// or is given up.
+struct Counted {
+    body: Body,
+    answering: Option<super::bounds::Answering>,
+}
+
+impl hyper::body::Body for Counted {
+    type Data = Bytes;
+    type Error = Failed;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Bytes>, Failed>>> {
+        let this = self.get_mut();
+        let polled = Pin::new(&mut this.body).poll_frame(cx);
+        if matches!(polled, Poll::Ready(None | Some(Err(_)))) {
+            this.answering = None;
+        }
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
 struct HeldBody {
     body: Incoming,
     lost: Option<Pin<Box<dyn Future<Output = super::standing::Lost> + Send>>>,

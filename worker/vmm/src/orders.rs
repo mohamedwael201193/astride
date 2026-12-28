@@ -29,6 +29,52 @@ use crate::vm::{
 
 const CONSOLE_BACKLOG: usize = 4096;
 const TYPING_PAUSE: Duration = Duration::from_millis(2);
+/// The longest a typing waits between tries while the machine takes none
+/// of what is typed.
+const TYPING_WAIT: Duration = Duration::from_millis(250);
+
+/// Types what comes on `typed` into the machine by `type_in`, which is
+/// given the bytes and answers how many the machine took, with the bytes
+/// back. While the machine takes none of them (paused, or reading nothing)
+/// it waits longer between tries, up to [`TYPING_WAIT`]; what is typed
+/// ends when the vmm stops or when the stream ends, cleanly or cut, taken
+/// or not.
+async fn typing<S, T, F>(typed: S, stopping: CancellationToken, type_in: T)
+where
+    S: Stream<Item = Result<proto::ConsoleRequest, Status>> + Unpin,
+    T: Fn(Vec<u8>) -> F,
+    F: std::future::Future<Output = (usize, Vec<u8>)>,
+{
+    let mut typed = typed.peekable();
+    while let Some(Ok(request)) = tokio::select! {
+        () = stopping.cancelled() => None,
+        request = typed.next() => request,
+    } {
+        let Some(characters) = request.typed else {
+            continue;
+        };
+        let mut rest = characters.bytes;
+        let mut wait = TYPING_PAUSE;
+        while !rest.is_empty() {
+            let (taken, back) = type_in(rest).await;
+            rest = back;
+            rest.drain(..taken.min(rest.len()));
+            if rest.is_empty() {
+                break;
+            }
+            wait = match taken {
+                0 => wait.saturating_mul(2).min(TYPING_WAIT),
+                _ => TYPING_PAUSE,
+            };
+            tokio::select! {
+                () = stopping.cancelled() => return,
+                // Its end, clean or cut (a reset call yields an error).
+                None | Some(Err(_)) = typed.peek() => return,
+                () = tokio::time::sleep(wait) => {}
+            }
+        }
+    }
+}
 
 struct Held {
     machine: Machine,
@@ -1748,37 +1794,26 @@ impl vmm_server::Vmm for Orders {
         &self,
         request: Request<Streaming<proto::ConsoleRequest>>,
     ) -> Result<Response<Answers<proto::Characters>>, Status> {
-        let mut typed = request.into_inner();
+        let typed = request.into_inner();
         let shared = self.shared.clone();
         let stopping = self.stopping.clone();
-        tokio::spawn(async move {
-            while let Some(Ok(request)) = tokio::select! {
-                () = stopping.cancelled() => None,
-                request = typed.next() => request,
-            } {
-                let Some(characters) = request.typed else {
-                    continue;
-                };
-                let mut rest: Vec<u8> = characters.bytes;
-                while !rest.is_empty() {
-                    let (shared, typed_in) = (shared.clone(), rest.clone());
-                    let taken =
-                        tokio::task::spawn_blocking(move || match &*lock(&shared.holding) {
-                            Holding::Busy(held) => match &held.vm {
-                                Some(vm) => vm.type_in(&typed_in),
-                                None => typed_in.len(),
-                            },
-                            Holding::Spare | Holding::Lending(_) => typed_in.len(),
-                        })
-                        .await
-                        .unwrap_or(rest.len());
-                    rest.drain(..taken);
-                    if !rest.is_empty() {
-                        tokio::time::sleep(TYPING_PAUSE).await;
-                    }
-                }
+        tokio::spawn(typing(typed, stopping, move |bytes: Vec<u8>| {
+            let shared = shared.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let taken = match &*lock(&shared.holding) {
+                        Holding::Busy(held) => match &held.vm {
+                            Some(vm) => vm.type_in(&bytes),
+                            None => bytes.len(),
+                        },
+                        Holding::Spare | Holding::Lending(_) => bytes.len(),
+                    };
+                    (taken, bytes)
+                })
+                .await
+                .unwrap_or_default()
             }
-        });
+        }));
         let mut missed = crate::vm::serial::Missed::of(&self.shared.out);
         let stream =
             BroadcastStream::new(self.console.subscribe()).filter_map(

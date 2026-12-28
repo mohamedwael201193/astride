@@ -195,7 +195,7 @@ mod tests {
         Asking::new(
             NodeName::from("ingress-0".to_owned()),
             controls,
-            NodeProof::new(None),
+            NodeProof::default(),
             leading,
         )
     }

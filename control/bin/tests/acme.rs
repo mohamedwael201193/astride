@@ -321,7 +321,12 @@ async fn an_acme_issuer_proves_names_over_dns_and_gets_and_renews_certificates()
         .try_into()
         .unwrap();
     let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
-    let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+    let mut up = NodesClient::with_interceptor(
+        nodes_at,
+        NodeProof::new(Some(&key))
+            .expect("a key a call can carry")
+            .carry(),
+    );
     let dns = socket.local_addr().unwrap();
     tokio::spawn(async move {
         loop {

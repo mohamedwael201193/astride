@@ -202,7 +202,8 @@ async fn a_proposal_over_the_largest_size_is_refused_and_the_next_change_still_r
             );
         }
 
-        let proof = virtax_cluster::proof::NodeProof::new(common.node_key.as_ref());
+        let proof = virtax_cluster::proof::NodeProof::new(Some(&common.node_key))
+            .expect("a key a call can carry");
         let channel = virtax_program::tcp_channel(&all[18].to_string(), ports::NODES)
             .expect("a channel to the control node");
         let refused = virtax_cluster::proto::nodes_client::NodesClient::with_interceptor(
@@ -272,7 +273,7 @@ async fn a_change_whose_row_key_is_over_the_store_s_limit_is_refused_at_the_door
                 )
             );
         }
-        let proof = virtax_cluster::proof::NodeProof::new(common.node_key.as_ref());
+        let proof = virtax_cluster::proof::NodeProof::new(Some(&common.node_key)).expect("a key a call can carry");
         let channel = virtax_program::tcp_channel(&all[21].to_string(), ports::NODES)
             .expect("a channel to the control node");
         let refused = virtax_cluster::proto::nodes_client::NodesClient::with_interceptor(

@@ -19,6 +19,7 @@ service Init {
   // Whether another worker lends the machine processors from now on, and
   // which of them it runs now.
   rpc Lent(LentRequest) returns (LentAnswer);
+  rpc Forget(ForgetRequest) returns (ForgetAnswer);
 }
 
 message Chunk {
@@ -153,6 +154,18 @@ message ExecNameTaken {
 
 message NoSuchExec {
   string exec = 1;
+}
+
+// What a caller says once it has had a kept command's end: init forgets the
+// command at once, and keeps nothing of what it wrote. A command with no
+// such name is NOT_FOUND with NoSuchExec.
+message ForgetRequest {
+  string exec = 1;
+}
+
+// False when the command still runs: it is left as it is.
+message ForgetAnswer {
+  bool forgotten = 1;
 }
 
 // The last thing said to the caller that had a kept command, when a join

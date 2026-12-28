@@ -287,6 +287,12 @@ message TellFailed {
   // (a GiveUp of a layer resumed meanwhile). False for any other failure, and
   // from a storage server of a build before.
   bool takes_writes = 3;
+  // The order was a bring of memory the host module cannot take however long
+  // it is waited for: it has no room to hand it in, nor any to put memory away
+  // to make some. Only a change on the host (room freed, a keep raised) lets
+  // it be brought; ordered again before that, it is refused again. False for
+  // any other failure, and from a storage server of a build before.
+  bool no_room = 4;
 }
 
 message PoolSize {

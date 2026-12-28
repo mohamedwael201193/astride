@@ -24,7 +24,7 @@ use crate::failure;
 use crate::gate::{self, Caller, With};
 use crate::things::matches;
 
-const PAIRING_LASTS: Duration = Duration::from_secs(600);
+use virtax_control_api::PAIRING_LASTS;
 
 pub fn needs_person() -> Status {
     failure::failure(
@@ -137,6 +137,64 @@ fn too_many_waiting_now() -> Status {
 
 /// The waits for unseen pairings in flight on this node.
 static UNSEEN_WAITING: AtomicUsize = AtomicUsize::new(0);
+
+/// The pairings waited on by Paired on this node, one call each, and no
+/// more of them than may wait at once: Paired needs no proof, so this is
+/// what bounds what its callers hold open.
+static PAIRED: PairedWaits = PairedWaits::new(WAITING_AT_MOST);
+
+/// The pairings being waited on, by id, at most `most` of them.
+struct PairedWaits {
+    most: usize,
+    waited: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
+}
+
+impl PairedWaits {
+    const fn new(most: usize) -> Self {
+        Self {
+            most,
+            waited: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The one wait on pairing `id`, or TooManyWaiting when it is waited on
+    /// already, or as many pairings are as may be.
+    fn hold(&self, id: &str) -> Result<PairedWait<'_>, Status> {
+        let mut waited = self
+            .waited
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let waited = waited.get_or_insert_with(Default::default);
+        if waited.len() >= self.most || waited.contains(id) {
+            return Err(too_many_waiting_now());
+        }
+        waited.insert(id.to_owned());
+        Ok(PairedWait {
+            waits: self,
+            id: id.to_owned(),
+        })
+    }
+}
+
+/// A wait on one pairing, let go however the call ends, a dropped one
+/// included.
+struct PairedWait<'a> {
+    waits: &'a PairedWaits,
+    id: String,
+}
+
+impl Drop for PairedWait<'_> {
+    fn drop(&mut self) {
+        let mut waited = self
+            .waits
+            .waited
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(waited) = waited.as_mut() {
+            waited.remove(&self.id);
+        }
+    }
+}
 
 /// The waits for unseen sign-ins in flight on this node, bounded by
 /// [`UNSEEN_AT_ONCE`] apart from the pairings' so that neither crowds out
@@ -491,6 +549,7 @@ impl Service for Api {
     async fn paired(&self, request: Request<PairedRequest>) -> Result<Response<Session>, Status> {
         crate::given::Given::given(request.get_ref())?;
         let id = request.into_inner().pairing;
+        let _waiting = PAIRED.hold(&id)?;
         let repository = Arc::clone(self.cluster.repository());
         let deadline = tokio::time::Instant::now() + PAIRING_LASTS;
         let taken = taken_once_approved(

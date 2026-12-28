@@ -357,7 +357,12 @@ impl russh::server::Handler for Connection {
     ) -> Result<(), Self::Error> {
         let signed = self.signed()?.clone();
         reply.accept().await;
-        tokio::spawn(session::run(channel, signed, session.handle()));
+        tokio::spawn(session::run(
+            channel,
+            signed,
+            session.handle(),
+            self.ends.child_token(),
+        ));
         Ok(())
     }
 
@@ -377,7 +382,14 @@ impl russh::server::Handler for Connection {
             reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
             return Ok(());
         };
-        tokio::spawn(forward::tunnel(init, to, user, channel, reply));
+        tokio::spawn(forward::tunnel(
+            init,
+            to,
+            user,
+            channel,
+            reply,
+            self.ends.clone(),
+        ));
         Ok(())
     }
 
@@ -402,6 +414,7 @@ impl russh::server::Handler for Connection {
             signed.user.clone(),
             channel,
             reply,
+            self.ends.clone(),
         ));
         Ok(())
     }
@@ -495,6 +508,7 @@ impl russh::server::Handler for Connection {
             },
             session.handle(),
             forwarding.clone(),
+            self.ends.clone(),
         ));
         if let Some(before) = self
             .forwards
@@ -533,6 +547,7 @@ impl russh::server::Handler for Connection {
             forward::Back::Socket(socket_path.to_owned()),
             session.handle(),
             forwarding.clone(),
+            self.ends.clone(),
         ));
         if let Some(before) = self
             .socket_forwards

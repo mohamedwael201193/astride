@@ -23,14 +23,14 @@ type Nodes = NodesClient<
 
 fn nodes(config: &Path) -> anyhow::Result<Nodes> {
     let Configuration { common, own } = Configuration::load(config)?;
-    let proof = NodeProof::new(common.node_key.as_ref());
+    let proof = NodeProof::new(Some(&common.node_key))?;
     let channel = virtax_program::node_channel(own.at.as_str(), ports::NODES)?;
     Ok(NodesClient::with_interceptor(channel, proof.carry()))
 }
 
 async fn propose(config: &Path, change: change::Change) -> anyhow::Result<Outcome> {
     let Configuration { common, own } = Configuration::load(config)?;
-    let proof = NodeProof::new(common.node_key.as_ref());
+    let proof = NodeProof::new(Some(&common.node_key))?;
     let mut ats = vec![own.at.to_string()];
     ats.extend(
         common

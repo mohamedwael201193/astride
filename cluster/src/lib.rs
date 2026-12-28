@@ -1,7 +1,7 @@
 pub const BUILD: &str = env!("VIRTAX_CLUSTER_BUILD");
 
 /// The rules this build can apply changes by, oldest to newest.
-pub const APPLIES: proto::Applies = proto::Applies { from: 5, to: 13 };
+pub const APPLIES: proto::Applies = proto::Applies { from: 5, to: 14 };
 
 /// The rules `state` names; a state from before there were numbered rules
 /// names none, and is at the first.
@@ -11,6 +11,8 @@ pub fn rules_of(state: &state::State) -> u32 {
 
 pub mod agreed;
 pub mod apply;
+#[cfg(feature = "apply-held")]
+pub mod apply_held;
 pub mod configuration;
 pub mod fabric;
 pub mod figures;
@@ -35,6 +37,8 @@ mod traced;
 mod build_id_tests;
 #[cfg(test)]
 mod restore_cut_tests;
+#[cfg(test)]
+mod start_proof_tests;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -77,6 +81,8 @@ pub enum Unstarted {
     Raft(#[from] raft::Unstarted),
     #[error("this control node takes no part in the cluster: {0}")]
     Held(String),
+    #[error(transparent)]
+    Proof(#[from] proof::Unprovable),
 }
 
 /// How long a stopping node waits for its state to be kept.
@@ -208,8 +214,8 @@ impl Cluster {
         }
     }
 
-    pub fn new(node: Node, common: Common) -> Result<Self, virtax_program::Error> {
-        let proof = NodeProof::new(common.node_key.as_ref());
+    pub fn new(node: Node, common: Common) -> Result<Self, Unstarted> {
+        let proof = NodeProof::new(Some(&common.node_key))?;
         let heard = Arc::<heard::Heard>::default();
         let proposer = Proposer::new(
             node.name().clone(),
@@ -268,7 +274,7 @@ impl Cluster {
         keep: &Path,
         applies: proto::Applies,
     ) -> Result<Self, Unstarted> {
-        let proof = NodeProof::new(common.node_key.as_ref());
+        let proof = NodeProof::new(Some(&common.node_key))?;
         let network = raft::Network::new(proof.clone());
         let (raft, shared) =
             raft::start_applying(node.name(), keep, network.clone(), applies).await?;

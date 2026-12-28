@@ -3400,3 +3400,111 @@ fn a_page_brought_back_by_another_machine_while_one_looks_for_it_is_found() {
     drop(away);
     stop_putting_away(&control);
 }
+
+fn fail_reads(count: u32) {
+    std::fs::write(hook("fail_reads"), format!("{count}\n"))
+        .expect("the module takes the test's read failures");
+}
+
+/// A shared layer of one page of `tag`'s pattern, that page put away and
+/// written back: its region, mapping and layer.
+fn one_page_put_away(
+    control: &Control,
+    file: &File,
+    label: &str,
+    tag: u64,
+) -> (
+    virtax_host_module::Region,
+    Mapping,
+    virtax_host_module::MemoryLayerName,
+) {
+    let (region, mapping) = mapped(control, 1, &[], &format!("{label}-{}", std::process::id()));
+    fill(&mapping, tag, 0);
+    let frozen = freeze(control, &region);
+    let shared = frozen_layer(&frozen);
+    put_away_now(control, file, 1);
+    (frozen, mapping, shared)
+}
+
+/// A page the module cannot read back is never given out as zeros: an
+/// export of a layer whose page put away cannot be read fails (EIO), where
+/// it wrote a hole there and said it was done; once it can be read, the
+/// export holds the page.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_layer_exported_with_a_page_that_cannot_be_read_back_fails_the_export() {
+    test_hooks();
+    let run = std::process::id();
+    let control = crate::common::open().unwrap();
+    let file = File::made("export-unread", MIB);
+    let away = put_away(&control, &file, ROOMY_KEEP);
+    let (frozen, mapping, shared) = one_page_put_away(&control, &file, "export-unread", 0x2549);
+    let path = away_directory().join(format!("virtax-export-unread-{run}"));
+    let exported = HostFile::from(path.clone());
+    fail_reads(1);
+    let failed = control.export(&shared, &exported);
+    fail_reads(0);
+    println!("virtax-try: an export whose page put away cannot be read: {failed:?}");
+    assert_eq!(
+        failed.map_err(|error| match error {
+            virtax_host_module::Error::Host(error) => error.raw_os_error(),
+            virtax_host_module::Error::Failed(_) => None,
+        }),
+        Err(Some(libc::EIO)),
+        "the export fails, and writes no hole for the page"
+    );
+    assert_eq!(
+        control.export(&shared, &exported).unwrap(),
+        Ok(shared.clone())
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(
+        reads_as(&bytes[..PAGE as usize], 0x2549, 0),
+        "the export holds the page"
+    );
+    let _ = std::fs::remove_file(&path);
+    removed(&control, vec![(frozen, mapping)]);
+    forgotten(&control, [&shared]);
+    drop(away);
+}
+
+/// An export writes its layer with the module's lock released: while it is
+/// held at its read of a page put away, the module's other calls (here
+/// `held`, which takes the lock) are answered, and the export then ends.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn an_export_leaves_the_modules_other_calls_answered_while_it_reads_a_page_put_away() {
+    test_hooks();
+    let run = std::process::id();
+    let control = crate::common::open().unwrap();
+    let file = File::made("export-unlocked", MIB);
+    let away = put_away(&control, &file, ROOMY_KEEP);
+    let (frozen, mapping, shared) = one_page_put_away(&control, &file, "export-unlocked", 0x2550);
+    let path = away_directory().join(format!("virtax-export-unlocked-{run}"));
+    let exported = HostFile::from(path.clone());
+    let held_read = HeldRead::next();
+    let (answered, exported_ok) = std::thread::scope(|scope| {
+        let exporting = scope.spawn(|| control.export(&shared, &exported));
+        held_read.reached(2);
+        let (told, heard) = std::sync::mpsc::channel();
+        let asking = scope.spawn(move || {
+            let answer = crate::common::open().unwrap().held();
+            let _ = told.send(answer.is_ok());
+        });
+        let answered = heard.recv_timeout(Duration::from_secs(5));
+        drop(held_read);
+        asking.join().unwrap();
+        (answered, exporting.join().unwrap())
+    });
+    println!("virtax-try: a call while an export is held at its read: {answered:?}");
+    assert_eq!(
+        answered,
+        Ok(true),
+        "the call is answered while the export reads"
+    );
+    assert_eq!(exported_ok.unwrap(), Ok(shared.clone()));
+    let _ = std::fs::remove_file(&path);
+    removed(&control, vec![(frozen, mapping)]);
+    forgotten(&control, [&shared]);
+    drop(away);
+}

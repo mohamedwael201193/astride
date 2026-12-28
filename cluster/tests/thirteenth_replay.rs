@@ -1,5 +1,5 @@
 //! One log at the twelfth rules, then a raise to the thirteenth: applied by a
-//! build of the twelfth rules (0.1.24's) and by this one. Below the raise the
+//! build of the twelfth rules (0.1.23's) and by this one. Below the raise the
 //! two must leave the same outcome and the same state after every change,
 //! and at the raise the build of the twelfth holds, as a node of it would.
 //!
@@ -59,7 +59,8 @@ fn without_thirteenth_fields(change: proto::Change) -> proto::Change {
 
 /// The seed's log with the fields of the thirteenth set, each node it names
 /// then found alive and saying a build of the thirteenth, as a raise needs,
-/// and where its raise to the thirteenth is: its last change.
+/// and where its raise to the thirteenth is: its last change. It carries no
+/// verdicts: certificates are judged at the raise to the eleventh alone.
 fn made(seed: u64) -> (Vec<proto::Change>, usize) {
     let mut log: Vec<proto::Change> = generator::generated(seed, STEPS, 12)
         .into_iter()
@@ -246,6 +247,297 @@ fn below_the_raise_a_build_of_the_twelfth_leaves_what_this_one_leaves_and_holds_
                 marks[at],
                 proto::Change::decode(log[at].as_slice()).expect("it reads")
             );
+        }
+    }
+}
+
+/// At the thirteenth the generator's words that a machine's run ended
+/// unseen are taken by this build: one naming no point fails every point of
+/// the machine not yet taken, one naming a point fails that point, and the
+/// machine runs on.
+#[test]
+fn at_the_thirteenth_each_run_ended_unseen_fails_the_points_not_taken() {
+    use virtax_cluster::proto::reported::Reported;
+    for seed in SEEDS {
+        let mut state = adapter::hold_whole(&generator::start(13, seed));
+        let (mut said, mut named_said) = (0, 0);
+        for change in generator::generated(seed, STEPS, 13) {
+            let ended = match &change.change {
+                Some(Change::Reported(reported)) => match &reported.reported {
+                    Some(Reported::Stayed(stayed))
+                        if stayed.doing() == proto::Doing::Run
+                            && stayed.why.contains("that run ended") =>
+                    {
+                        Some((stayed.machine.clone(), stayed.point.clone()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            adapter::apply(&mut state, change);
+            let Some((machine, named)) = ended else {
+                continue;
+            };
+            said += 1;
+            if !named.is_empty() {
+                let point = state
+                    .table::<virtax_cluster::state::Points>()
+                    .get(&named)
+                    .cloned()
+                    .expect("the point named is there");
+                assert_eq!(
+                    point.failed.as_deref(),
+                    Some(
+                        "its worker never takes it: it was asked of its machine's run that ended, or agreed before the worker had seen the run that followed"
+                    ),
+                    "seed {seed}: the point named fails"
+                );
+                named_said += 1;
+                continue;
+            }
+            let open: Vec<String> = state
+                .table::<virtax_cluster::state::Points>()
+                .in_order()
+                .filter(|point| point.of == machine && !point.ready && point.failed.is_none())
+                .filter(|point| {
+                    state
+                        .table::<virtax_cluster::state::Taken>()
+                        .get(&point.id)
+                        .is_none()
+                })
+                .map(|point| point.id.clone())
+                .collect();
+            assert!(
+                open.is_empty(),
+                "seed {seed}: points of {machine} left open: {open:?}"
+            );
+            let placed = state
+                .table::<virtax_cluster::state::Machines>()
+                .get(&machine)
+                .expect("the machine is there");
+            assert_eq!(
+                placed.wanted(),
+                virtax_machine::proto::Phase::Running,
+                "seed {seed}"
+            );
+        }
+        assert!(
+            said > 0 && named_said > 0,
+            "seed {seed}: the generator says a run ended, naming a point and not"
+        );
+    }
+}
+
+/// What placement counts under the machines of each worker of the
+/// generator's state, at `rules`: for every machine counted on a worker
+/// that puts no memory away, what a second machine over what is under it
+/// would add of it there, and what the worker was given of layers.
+/// Of each machine counted on a worker with memory under it: the worker,
+/// the machine, and what a second machine over that memory adds there.
+type Forks = Vec<(String, String, u64)>;
+/// Of each worker that puts no memory away: its name, what it was given of
+/// the layers under its machines, and of its machines' own memory.
+type Given = Vec<(String, u64, u64)>;
+
+fn under_counted(rules: u32, seed: u64) -> (Forks, Given) {
+    use virtax_cluster::apply::{Under, reckon, under_machine};
+    use virtax_cluster::proto::reported::Reported;
+    use virtax_cluster::state::{Machines, Members, member_name};
+    let mut state = adapter::hold_whole(&generator::start(rules, seed));
+    for change in generator::generated(seed, STEPS, rules) {
+        adapter::apply(&mut state, change);
+    }
+    // The pool's places for every layer under a machine counted on its
+    // worker, granted by that worker as the generator grants them, past
+    // every place it drew.
+    let under: Vec<(String, String)> = state
+        .table::<Machines>()
+        .in_order()
+        .filter(|machine| {
+            matches!(
+                machine.wanted(),
+                model::Phase::Running | model::Phase::Paused
+            )
+        })
+        .filter_map(|machine| Some((machine.on.clone()?, under_machine(&state, machine))))
+        .flat_map(|(on, layers)| layers.into_iter().map(move |layer| (on.clone(), layer)))
+        .collect();
+    let mut at = 1 << 40;
+    let mut granted = 0;
+    for (on, layer) in under {
+        let places: Vec<proto::Segment> = (0..2)
+            .map(|_| {
+                at += 64 << 20;
+                proto::Segment {
+                    on: String::from("storage-1"),
+                    at,
+                    r#use: None,
+                }
+            })
+            .collect();
+        let outcome = adapter::apply(
+            &mut state,
+            proto::Change {
+                change: Some(Change::Reported(proto::Reported {
+                    reported: Some(Reported::Granted(proto::reported::Granted {
+                        granted: Some(places[0].clone()),
+                        to: Some(proto::StoredLayerName {
+                            name: Some(proto::stored_layer_name::Name::Memory(layer)),
+                        }),
+                        by: on,
+                        also: places[1..].to_vec(),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                })),
+            },
+        );
+        if matches!(outcome, virtax_cluster::apply::Outcome::Done(_)) {
+            granted += 1;
+        }
+    }
+    assert!(
+        granted > 0,
+        "seed {seed} at {rules}: places are granted under machines"
+    );
+    let mut forks = Vec::new();
+    let mut workers = Vec::new();
+    for member in state.table::<Members>().in_order() {
+        let Some(worker) = member_name(member) else {
+            continue;
+        };
+        if member.put_away_room.is_some() || member.memory_total.is_none() {
+            continue;
+        }
+        let Some(counted) = reckon(&state, worker, 0, &Under::Nothing) else {
+            continue;
+        };
+        workers.push((
+            worker.to_owned(),
+            counted.under_given,
+            counted.given - counted.under_given,
+        ));
+        for machine in state.table::<Machines>().in_order().filter(|machine| {
+            machine.on.as_deref() == Some(worker)
+                && matches!(
+                    machine.wanted(),
+                    model::Phase::Running | model::Phase::Paused
+                )
+        }) {
+            if under_machine(&state, machine).is_empty() {
+                continue;
+            }
+            let again =
+                reckon(&state, worker, 0, &Under::Machine(machine.id.clone())).expect("a worker");
+            forks.push((worker.to_owned(), machine.id.clone(), again.point_given));
+        }
+    }
+    (forks, workers)
+}
+
+/// At the thirteenth a worker that puts no memory away is given the layers
+/// under its machines, each once: a machine over what another there has
+/// under it adds nothing of it; at the twelfth nothing under a machine is
+/// counted; and the same state counts the same however often it is made.
+#[test]
+fn at_the_thirteenth_what_is_under_a_worker_s_machines_is_counted_once_and_at_the_twelfth_not_at_all()
+ {
+    for seed in SEEDS {
+        let (forks, workers) = under_counted(13, seed);
+        assert!(
+            !forks.is_empty(),
+            "seed {seed}: the generator leaves machines with memory under them"
+        );
+        assert!(
+            workers.iter().any(|(_, under, _)| *under > 0),
+            "seed {seed}: some worker is given layers under its machines: {workers:?}"
+        );
+        for (worker, machine, added) in &forks {
+            assert_eq!(
+                *added, 0,
+                "seed {seed}: {machine} on {worker}: what is under it is counted there already"
+            );
+        }
+        assert_eq!(
+            (forks.clone(), workers.clone()),
+            under_counted(13, seed),
+            "seed {seed}: the same log counts the same"
+        );
+        let (_, twelfth) = under_counted(12, seed);
+        assert!(
+            twelfth.iter().all(|(_, under, _)| *under == 0),
+            "seed {seed}: at the twelfth nothing under a machine counts: {twelfth:?}"
+        );
+    }
+}
+
+/// At the thirteenth a machine the generator's log leaves waiting for room
+/// says, in its waiting, which workers are short and of what
+/// (`short_of_whom`, from a refusal's reckoning), and a drain that cannot
+/// move a machine says the same; at the twelfth the same log says only that
+/// no worker has room.
+#[test]
+fn at_the_thirteenth_a_machine_waiting_for_room_says_what_each_worker_is_short_of() {
+    use virtax_cluster::apply::{DRAIN_STAYS, short_of_whom};
+    use virtax_cluster::state::{AskedOn, Machines};
+    for seed in SEEDS {
+        for rules in [12, 13] {
+            let mut state = adapter::hold_whole(&generator::start(rules, seed));
+            let (mut short, mut plain) = (0, 0);
+            for change in generator::generated(seed, STEPS, rules) {
+                adapter::apply(&mut state, change);
+                for machine in state.table::<Machines>().in_order() {
+                    let Some(waiting) = machine.waiting.as_deref() else {
+                        continue;
+                    };
+                    let shape = machine.shape.clone().unwrap_or_default();
+                    let draining = waiting.strip_prefix(DRAIN_STAYS);
+                    let named = state
+                        .table::<AskedOn>()
+                        .get(&machine.id)
+                        .map(|asked| asked.worker.clone());
+                    let (said, named, not) = match draining {
+                        Some(said) => (said, None, machine.on.as_deref()),
+                        None if machine.on.is_none() => (waiting, named.as_deref(), None),
+                        None => continue,
+                    };
+                    let words = short_of_whom(
+                        &state,
+                        named,
+                        not,
+                        shape.cpus,
+                        shape.memory,
+                        &virtax_cluster::apply::Under::Machine(machine.id.clone()),
+                    );
+                    let lacks = said.contains(" lack");
+                    if rules == 12 {
+                        assert!(
+                            !lacks,
+                            "seed {seed}: at the twelfth {} says {said:?}",
+                            machine.id
+                        );
+                        continue;
+                    }
+                    let of_room = said.contains("has room") || said.contains("has no room");
+                    match &words {
+                        Some(words) if of_room => {
+                            assert!(
+                                said.starts_with(words.as_str()),
+                                "seed {seed}: {} says {said:?} where the record's reckoning says {words:?}",
+                                machine.id
+                            );
+                            short += 1;
+                        }
+                        _ => plain += 1,
+                    }
+                }
+            }
+            if rules == 13 {
+                assert!(
+                    short > 0,
+                    "seed {seed}: the log leaves a machine waiting for room ({plain} other waitings)"
+                );
+            }
         }
     }
 }

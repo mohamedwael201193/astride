@@ -430,7 +430,8 @@ async fn a_learner_is_sent_a_state_whose_places_are_held_as_runs_and_holds_it_wh
 }
 
 async fn compact(common: &Common, address: Ipv4Addr) {
-    let proof = virtax_cluster::proof::NodeProof::new(common.node_key.as_ref());
+    let proof = virtax_cluster::proof::NodeProof::new(Some(&common.node_key))
+        .expect("a key a call can carry");
     let channel = virtax_program::tcp_channel(&address.to_string(), ports::NODES)
         .expect("a channel to the control node");
     let mut nodes =
@@ -1388,7 +1389,8 @@ async fn a_control_node_answers_its_volumes_in_the_order_the_state_lists_them() 
         let control = up(&common, 0, keep.path()).await;
         propose(&control.cluster, disk("dsk-b")).await;
         propose(&control.cluster, disk("dsk-a")).await;
-        let proof = virtax_cluster::proof::NodeProof::new(common.node_key.as_ref());
+        let proof = virtax_cluster::proof::NodeProof::new(Some(&common.node_key))
+            .expect("a key a call can carry");
         let channel = virtax_program::tcp_channel(&all[17].to_string(), ports::NODES)
             .expect("a channel to the control node");
         let mut nodes = virtax_cluster::proto::nodes_client::NodesClient::with_interceptor(

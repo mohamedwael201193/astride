@@ -38,7 +38,7 @@ fn why(outcome: Outcome) -> String {
 /// Workers w1, w2 and so on, with these many processors and 64 GiB each.
 fn cluster(cpus: &[u32]) -> State {
     let mut state = State::default();
-    state.set_rules(crate::rules::THIRTEENTH);
+    state.set_rules(crate::rules::FOURTEENTH);
     for (at, cpus) in cpus.iter().enumerate() {
         let name = format!("w{}", at + 1);
         done::<proto::Member>(apply_to(

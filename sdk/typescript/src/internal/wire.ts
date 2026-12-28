@@ -383,7 +383,18 @@ function certificateOf(host: string, port: number, roots: Buffer | undefined): P
 }
 
 export const flowWindow = 32 << 20;
-const channelOptions: grpc.ChannelOptions = { "grpc-node.flow_control_window": flowWindow };
+// A control node that goes silent is called no more within about six seconds: each connection is asked every 3 s
+// whether its node is still there, and one whose answer takes more than 3 s is ended, so that its calls fail and the
+// next call goes to another node. A ping is a few bytes on a connection that carries calls anyway, never a call's cost.
+const channelOptions: grpc.ChannelOptions = {
+  "grpc-node.flow_control_window": flowWindow,
+  "grpc.keepalive_time_ms": 3_000,
+  "grpc.keepalive_timeout_ms": 3_000,
+  "grpc.keepalive_permit_without_calls": 1,
+};
+// The API as the outside reaches it is never pinged: what answers there is the operator's own balancer, which may
+// count pings and end the connection for them, and there is no other node to move to.
+const outsideOptions: grpc.ChannelOptions = { "grpc-node.flow_control_window": flowWindow };
 
 function hostPort(address: string, port: number): string {
   return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`;
@@ -471,7 +482,7 @@ export class Wire {
     let client = this.#clients.get(target);
     if (client === undefined) {
       const credentials = outside.fake !== undefined ? grpc.credentials.createInsecure() : grpc.credentials.createSsl(outside.roots ?? null);
-      client = new grpc.Client(target, credentials, channelOptions);
+      client = new grpc.Client(target, credentials, outsideOptions);
       this.#clients.set(target, client);
     }
     return client;

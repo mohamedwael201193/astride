@@ -819,7 +819,7 @@ fn applied(state: &mut State, change: Change) -> Applied {
             true => pin::pinned_said(state, said),
             false => Err(unknown_below_ninth()),
         },
-        Change::LendProcessors(change) => match crate::rules::thirteenth(state) {
+        Change::LendProcessors(change) => match crate::rules::fourteenth(state) {
             true => lent::lend(state, change),
             false => Err(malformed("the change is empty")),
         },
@@ -1989,6 +1989,11 @@ fn capture_refused_in_any_words(state: &State, machine: &str) -> Option<Refusal>
     let disks: Vec<&str> = blocks(machine.shape.as_ref())
         .map(|block| block.disk.as_str())
         .collect();
+    if crate::rules::doubt_held(state)
+        && let Some(doubted) = in_doubt(state, disks.iter().copied())
+    {
+        return Some(doubted.into());
+    }
     if let Some(arriving) = &machine.arriving {
         return Some(
             model::DiskNotLetGo {
@@ -3220,6 +3225,9 @@ fn started(state: &State, start: Option<model::Start>) -> Result<Started, Refusa
 mod point_inside_tests;
 
 #[cfg(test)]
+mod doubt_held_tests;
+
+#[cfg(test)]
 mod point_secrets_tests;
 
 /// Why a machine to be made from `point`, over the boot disk `boot` and the
@@ -3325,6 +3333,9 @@ fn lines_up(point: &model::Point, ours: &[model::device::Kind]) -> Result<(), Re
 mod placement_tests;
 
 #[cfg(test)]
+mod placement_point_tests;
+
+#[cfg(test)]
 mod fifth_tests;
 
 /// From the eleventh rules: a net of a machine made from `point` that leaves
@@ -3397,6 +3408,23 @@ fn create_machine(state: &mut State, change: proto::CreateMachine) -> Applied {
             }
         })),
     )?;
+    if crate::rules::doubt_held(state) {
+        let blocks = change
+            .devices
+            .iter()
+            .filter_map(|device| match &device.kind {
+                Some(proto::new_device::Kind::Block(block)) => Some(block.disk.as_str()),
+                _ => None,
+            });
+        if let Some(doubted) = in_doubt(state, std::iter::once(start.disk.as_str()).chain(blocks)) {
+            return Err(doubted.into());
+        }
+        if let Some(point) = &start.from
+            && let Some(doubted) = point_in_doubt(state, &point.id)
+        {
+            return Err(doubted.into());
+        }
+    }
     let mut disks = HashSet::new();
     let mut addresses = HashSet::new();
     usable_disk(state, &start.disk, &change.id, &mut disks)?;
@@ -3436,6 +3464,11 @@ fn create_machine(state: &mut State, change: proto::CreateMachine) -> Applied {
         memory: start.memory,
         reach: place::Reach::of(&devices),
         needs,
+        under: match &start.from {
+            Some(point) => place::Under::Point(point.id.clone()),
+            None => place::Under::Nothing,
+        },
+        memo: None,
     };
     let unready = start
         .from
@@ -3468,12 +3501,12 @@ fn create_machine(state: &mut State, change: proto::CreateMachine) -> Applied {
         disks: &made_with,
     };
     let placed = match unready {
-        Some(theirs) if change.on.is_empty() => place::on(state, &theirs, need, None, from),
-        _ => place::near(state, &change.on, need, open, from),
+        Some(theirs) if change.on.is_empty() => place::on(state, &theirs, &need, None, from),
+        _ => place::near(state, &change.on, &need, open, from),
     };
     let (on, lent) = match placed {
         Ok(on) => (on, None),
-        Err(refusal) => match lent::across(state, &change.on, need) {
+        Err(refusal) => match lent::across(state, &change.on, &need) {
             Some((on, lent)) => (on, Some(lent)),
             None => return Err(refusal),
         },
@@ -3594,6 +3627,13 @@ fn settle_unplaced(state: &mut State) {
         .into_iter()
         .map(|machine| machine.id.clone())
         .collect();
+    // One reckoning of what every pick reads, for the whole pass: right
+    // while the pass places nothing, and reckoned again after it does.
+    let memo = std::rc::Rc::new(place::Memo::default());
+    let mut reckoned: std::collections::BTreeMap<
+        (String, u32, u64, std::collections::BTreeSet<String>),
+        Option<String>,
+    > = std::collections::BTreeMap::new();
     for machine in unsettled.iter().filter_map(|id| made.get(id)) {
         let id = machine.id.as_str();
         let stuck = machine.on.is_none()
@@ -3601,11 +3641,16 @@ fn settle_unplaced(state: &mut State) {
             || !matches!(machine.wanted(), Phase::Running | Phase::Paused);
         if machine.moving.is_some() && stuck {
             let _ = change_machine(state, id, |machine| machine.moving = None);
+            memo.placed();
+            reckoned.clear();
         }
         if machine.on.is_some() || !matches!(machine.wanted(), Phase::Running | Phase::Paused) {
             continue;
         }
-        let need = place::Need::of_machine(state, machine);
+        let need = place::Need {
+            memo: Some(std::rc::Rc::clone(&memo)),
+            ..place::Need::of_machine(state, machine)
+        };
         let disks = disks_of(machine);
         let named = state
             .table::<AskedOn>()
@@ -3621,23 +3666,53 @@ fn settle_unplaced(state: &mut State) {
                 })
         };
         let from = machine.from.clone();
-        let _ = match lent::to_start(state, &named, need, &disks, from.as_deref(), id) {
+        let _ = match lent::to_start(state, &named, &need, &disks, from.as_deref(), id) {
             Ok(place::Placing::Waits(why)) if says(state, &why) => Ok(()),
             Ok(placing) => {
                 if matches!(placing, place::Placing::On(_)) {
                     state.delete::<AskedOn>(&String::from(id));
+                    memo.placed();
+                    // What a worker is given changed: what each is short
+                    // of is reckoned again.
+                    reckoned.clear();
                 }
                 let placed = change_machine(state, id, |machine| placed(machine, placing));
                 let _ = lent::settle(state, id);
                 placed
             }
             Err(_) => {
-                let room = if named.is_empty() {
-                    String::from("no worker has room for it")
-                } else {
-                    format!("{named} has no room for it")
+                // From the thirteenth rules the machine's waiting says which
+                // workers are short and of what, from a refusal's reckoning,
+                // once for each size, worker named and the layers under the
+                // machine in this pass: machines with the same under them
+                // share one.
+                let short = match crate::rules::thirteenth(state) {
+                    true => reckoned
+                        .entry((
+                            named.clone(),
+                            need.cpus,
+                            need.memory,
+                            memo.layers_of(state, &need.under),
+                        ))
+                        .or_insert_with(|| {
+                            place::short_of_whom(
+                                state,
+                                (!named.is_empty()).then_some(named.as_str()),
+                                None,
+                                need.cpus,
+                                need.memory,
+                                &need.under,
+                            )
+                        })
+                        .clone(),
+                    false => None,
                 };
-                let fabric = place::only_the_fabric_why(state, &named, need);
+                let room = match short {
+                    Some(short) => short,
+                    None if named.is_empty() => String::from("no worker has room for it"),
+                    None => format!("{named} has no room for it"),
+                };
+                let fabric = place::only_the_fabric_why(state, &named, &need);
                 let why = match fabric {
                     Some(fabric) => format!("{room}: {fabric}"),
                     None => room,
@@ -3711,7 +3786,7 @@ fn start(state: &mut State, change: proto::StartMachine) -> Applied {
         _ => lent::to_start(
             state,
             &change.on,
-            need,
+            &need,
             &disks_of(machine),
             machine.from.as_deref(),
             &change.machine,
@@ -3821,6 +3896,8 @@ mod machine_indexes_tests;
 #[cfg(test)]
 mod machines_tests;
 #[cfg(test)]
+mod no_room_tests;
+#[cfg(test)]
 mod settled_tests;
 
 #[cfg(test)]
@@ -3878,7 +3955,7 @@ fn wake(state: &mut State, change: proto::WakeMachine) -> Applied {
     let placing = lent::to_start(
         state,
         &change.on,
-        need,
+        &need,
         &disks_of(machine),
         machine.from.as_deref(),
         &change.machine,
@@ -3942,7 +4019,7 @@ fn move_machine(state: &mut State, change: proto::MoveMachine) -> Applied {
     let to = match place::on(
         state,
         &change.to,
-        need,
+        &need,
         from.as_deref(),
         place::MadeFrom::NOTHING,
     ) {
@@ -3951,8 +4028,24 @@ fn move_machine(state: &mut State, change: proto::MoveMachine) -> Applied {
             let why: Option<model::NoRoom> = (refusal.detail_type == "virtax.machine.NoRoom")
                 .then(|| refusal.decode().ok())
                 .flatten();
+            // From the thirteenth rules a plain NoRoom says too why the
+            // machine stays: what each worker it could go to is short of.
+            let short = || {
+                crate::rules::thirteenth(state)
+                    .then(|| {
+                        place::short_of_whom(
+                            state,
+                            None,
+                            from.as_deref(),
+                            need.cpus,
+                            need.memory,
+                            &need.under,
+                        )
+                    })
+                    .flatten()
+            };
             let stays = why
-                .and_then(|why| why.why)
+                .and_then(|why| why.why.or_else(short))
                 .map(|why| format!("{DRAIN_STAYS}{why}"));
             return match stays {
                 Some(stays) => change_machine(state, &change.machine, |machine| {
@@ -4031,6 +4124,42 @@ fn stayed(state: &mut State, stayed: proto::reported::Stayed, by: &str) -> Appli
     let doing = stayed.doing();
     let machine = machine_at(state, &id)?;
     let eleventh = crate::rules::eleventh(state);
+    // From the thirteenth rules a worker that finds a machine's process gone
+    // while the cluster has it running or paused says that run ended, before
+    // it starts the machine again: every point of the machine not yet taken
+    // was asked of the run that ended, and fails. Its phase and its wanted
+    // phase stay as they are: the machine runs again.
+    // From the thirteenth rules a Run word that names a point is the
+    // worker's word that that one point was asked of a run that ended unseen
+    // before the raise: it fails that point alone, while it is the machine's,
+    // not ready, not failed and not taken, and changes nothing else.
+    if crate::rules::thirteenth(state) && doing == proto::Doing::Run && !stayed.point.is_empty() {
+        let open = state
+            .table::<Points>()
+            .get(&stayed.point)
+            .is_some_and(|point| point.of == id && !point.ready && point.failed.is_none())
+            && state.table::<Taken>().get(&stayed.point).is_none();
+        if open {
+            fail_point(state, &stayed.point, String::from(NEVER_TAKEN));
+        }
+        return Ok(Answer::of(machine_at(state, &id)?));
+    }
+    if crate::rules::thirteenth(state)
+        && doing == proto::Doing::Run
+        && matches!(machine.phase(), Phase::Running | Phase::Paused)
+    {
+        let open: Vec<String> = state
+            .table::<Points>()
+            .in_order()
+            .filter(|point| point.of == id && !point.ready && point.failed.is_none())
+            .filter(|point| state.table::<Taken>().get(&point.id).is_none())
+            .map(|point| point.id.clone())
+            .collect();
+        for point in open {
+            fail_point(state, &point, String::from(RUN_ENDED));
+        }
+        return Ok(Answer::of(machine_at(state, &id)?));
+    }
     // From the eleventh rules a worker calls off a start that keeps failing,
     // while the machine is still wanted up and has not run; and says that a
     // machine it ran ended by a fault, once it is stopped. Below them a
@@ -4132,9 +4261,9 @@ fn resize(state: &mut State, change: proto::ResizeMachine) -> Applied {
     }
     a_step(shape.memory, memory, most.memory)?;
     let more = memory.saturating_sub(shape.memory);
-    let lends = crate::rules::thirteenth(state);
+    let lends = crate::rules::fourteenth(state);
     if let Some(on) = machine.on.clone() {
-        // What it has more than its worker, from the thirteenth rules another
+        // What it has more than its worker, from the fourteenth rules another
         // may lend it: that is settled once it has its new size.
         let of_its_own = match worker_at(state, &on)?.cpus.filter(|_| lends) {
             Some(has) => cpus.min(has),
@@ -4195,6 +4324,11 @@ fn plug(state: &mut State, change: proto::PlugDevice) -> Applied {
         return Err(model::NameInUse { name }.into());
     }
     if let Some(proto::new_device::Kind::Block(block)) = &device.kind {
+        if crate::rules::doubt_held(state)
+            && let Some(doubted) = in_doubt(state, [block.disk.as_str()])
+        {
+            return Err(doubted.into());
+        }
         lost::refused(state, [block.disk.as_str()])?;
         not_held_for_another(state, &block.disk)?;
     }
@@ -5468,6 +5602,15 @@ fn read_through<'a>(capture: &'a proto::HeldCapture, layer: &'a str) -> &'a str 
     layer
 }
 
+/// From the thirteenth rules, why a point fails whose machine's run ended,
+/// unseen by its worker, before the point was taken.
+const RUN_ENDED: &str = "its machine's run ended before the point was taken";
+
+/// From the thirteenth rules, why a point fails that its worker named as
+/// never to be taken: asked of a run that ended unseen, or agreed before the
+/// worker had seen the run after it, which it may be of.
+const NEVER_TAKEN: &str = "its worker never takes it: it was asked of its machine's run that ended, or agreed before the worker had seen the run that followed";
+
 /// Why a point fails whose disk can no longer be named: a disk of its
 /// machine was unplugged, or removed after that, before the worker took it.
 const TAKEN_FROM_THE_MACHINE: &str =
@@ -5712,6 +5855,22 @@ fn in_doubt<'d>(
         .map(|disk| proto::DiskInDoubt {
             disk: String::from(disk),
         })
+}
+
+/// From the [`crate::rules::DOUBT_HELD`] rules, why no machine is made from
+/// `point`: it is doubtful, as a point is once one of its disks is in
+/// doubt. Said as [`in_doubt`] says it, naming the point's first disk in
+/// doubt, else its first disk.
+fn point_in_doubt(state: &State, point: &str) -> Option<proto::DiskInDoubt> {
+    let known = state.table::<Points>().get(&String::from(point))?;
+    let disks = || known.disks.iter().map(|disk| disk.disk.as_str());
+    if let Some(doubted) = in_doubt(state, disks()) {
+        return Some(doubted);
+    }
+    known.doubtful.as_ref()?;
+    Some(proto::DiskInDoubt {
+        disk: disks().next().map(String::from).unwrap_or_default(),
+    })
 }
 
 /// A known point's state kept, its places sealed already.
@@ -6248,7 +6407,9 @@ mod order_tests;
 mod overlap_tests;
 mod place;
 /// What a worker is short of for a machine, as placement judges it: for the words a caller is told.
-pub use place::{Short, short_of};
+pub use place::{
+    Reckoned, SHORTS_NAMED, Short, Under, reckon, short_of, short_of_whom, under_machine, why_short,
+};
 
 pub mod fabric;
 
@@ -6344,12 +6505,12 @@ pub(crate) mod unchanged;
 #[cfg(test)]
 mod unchanged_tests;
 mod waiting;
-pub use waiting::WAITING_AT_MOST;
+pub use waiting::{ATTEMPT_LASTS, WAITING_AT_MOST};
 mod whole;
 #[cfg(test)]
 mod whole_tests;
 
-pub use public::proof_name;
+pub use public::{proof_name, proving_left};
 
 pub use public::{Block, covers, dns_name, under};
 

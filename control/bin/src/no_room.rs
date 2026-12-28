@@ -48,12 +48,15 @@ pub fn said(state: &State, status: Status) -> Status {
 /// What a refused machine asked of placement: its processors, the memory
 /// it adds to a worker's, the worker it named if it named one, and the
 /// worker it is kept off (a move's own).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Asked<'a> {
     pub cpus: u32,
     pub more: u64,
     pub named: Option<&'a str>,
     pub not: Option<&'a str>,
+    /// Where the memory under the machine is found, which placement counts
+    /// from the thirteenth rules.
+    pub under: virtax_cluster::apply::Under,
 }
 
 impl<'a> Asked<'a> {
@@ -70,6 +73,7 @@ impl<'a> Asked<'a> {
             more: shape.memory,
             named: None,
             not: None,
+            under: virtax_cluster::apply::Under::Machine(machine.to_owned()),
         }
     }
 
@@ -88,11 +92,16 @@ impl<'a> Asked<'a> {
                 .map_or((0, 0), |shape| (shape.cpus, shape.memory)),
             None => (0, 0),
         };
+        let under = match start.and_then(|start| start.from.as_ref()) {
+            Some(From::Point(from)) => virtax_cluster::apply::Under::Point(from.point.clone()),
+            _ => virtax_cluster::apply::Under::Nothing,
+        };
         Self {
             cpus,
             more,
             named,
             not: None,
+            under,
         }
     }
 }
@@ -135,100 +144,18 @@ pub fn said_of_named(state: &State, status: Status, asked: Asked<'_>) -> Status 
     }
 }
 
-/// What every worker `asked` could have gone to is short of, in words; none
-/// when one of them is short of nothing placement weighs here (something
-/// else keeps the machine off), or there is none.
+/// What every worker `asked` could have gone to is short of, in words, as
+/// the record says it from the thirteenth rules; none when one of them is
+/// short of nothing placement weighs here, or there is none.
 fn room_why(state: &State, asked: Asked<'_>) -> Option<String> {
-    use virtax_cluster::apply::{Short, short_of};
-    use virtax_cluster::state::member_name;
-    let members = state.table::<Members>();
-    let workers: Vec<(&str, &virtax_cluster::proto::Member)> = match asked.named {
-        Some(named) => members
-            .in_order()
-            .filter(|member| member_name(member) == Some(named))
-            .filter_map(|member| Some((member_name(member)?, member)))
-            .collect(),
-        None => members
-            .on::<MemberTakingMachines>(&true)
-            .filter_map(|member| Some((member_name(member)?, member)))
-            .filter(|(name, _)| Some(*name) != asked.not)
-            .collect(),
-    };
-    if workers.is_empty() {
-        return None;
-    }
-    let mut shorts = Vec::with_capacity(workers.len());
-    for (name, member) in workers {
-        shorts.push((name, short_of(state, name, member, asked.cpus, asked.more)?));
-    }
-    let kind = |short: &Short| match short {
-        Short::Processors { .. } => "processors",
-        Short::Memory { .. } => "free memory",
-        Short::MayGive { .. } => "memory it may still give",
-    };
-    let mut kinds: Vec<&str> = shorts.iter().map(|(_, short)| kind(short)).collect();
-    kinds.sort_unstable();
-    kinds.dedup();
-    let clauses: Vec<String> = shorts
-        .iter()
-        .map(|(name, short)| clause(name, short))
-        .collect();
-    let who = match asked.named {
-        Some(named) => named.to_owned(),
-        None => String::from("every worker"),
-    };
-    Some(format!(
-        "{who} lacks {}: {}",
-        kinds.join(" or "),
-        clauses.join("; ")
-    ))
-}
-
-/// One worker's short, with its figures.
-fn clause(name: &str, short: &virtax_cluster::apply::Short) -> String {
-    use virtax_cluster::apply::Short;
-    match *short {
-        Short::Processors { has, needs } => {
-            format!("{name} has {has} processors and the machine needs {needs}")
-        }
-        Short::Memory { free, total, needs } => format!(
-            "{name} has {} free of {} and the machine needs {}",
-            gib(free),
-            gib(total),
-            gib(needs)
-        ),
-        Short::MayGive {
-            given,
-            total,
-            times,
-            needs,
-        } => {
-            #[expect(
-                clippy::cast_precision_loss,
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "bytes of memory are far below 2^53, and the most is never negative"
-            )]
-            let most = (total as f64 * times) as u64;
-            format!(
-                "{name} has given {} of the {} it may give ({} times {times}) and the machine needs {}",
-                gib(given),
-                gib(most),
-                gib(total),
-                gib(needs)
-            )
-        }
-    }
-}
-
-/// Bytes as GiB with one decimal.
-fn gib(bytes: u64) -> String {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "bytes of memory are far below 2^53"
-    )]
-    let gib = bytes as f64 / f64::from(1u32 << 30);
-    format!("{gib:.1} GiB")
+    virtax_cluster::apply::why_short(
+        state,
+        asked.named,
+        asked.not,
+        asked.cpus,
+        asked.more,
+        &asked.under,
+    )
 }
 
 #[cfg(test)]

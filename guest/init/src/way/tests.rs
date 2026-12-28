@@ -17,6 +17,25 @@ fn is_root() -> bool {
     std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0)
 }
 
+/// A file system that a process serves (FUSE) answers its own owner and
+/// mode: a directory on it is never one that only root can change.
+#[test]
+fn a_directory_on_a_file_system_a_process_serves_is_not_trusted() {
+    for served in [
+        libc::FUSE_SUPER_MAGIC,
+        libc::NFS_SUPER_MAGIC,
+        libc::SMB_SUPER_MAGIC,
+        0xFE53_4D42,
+        0xFF53_4D42,
+    ] {
+        assert!(!super::of_the_kernel(served), "{served:#x}");
+    }
+    assert!(super::of_the_kernel(libc::TMPFS_MAGIC));
+    assert!(super::of_the_kernel(libc::EXT4_SUPER_MAGIC));
+    let here = tempfile::tempdir().expect("a directory");
+    assert!(super::kept_by_the_kernel(&opened(here.path())).expect("fstatfs answers"));
+}
+
 #[test]
 fn a_way_that_is_missing_is_made() {
     let root = tempfile::tempdir().expect("a machine's root");

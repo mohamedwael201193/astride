@@ -242,6 +242,27 @@ async fn on_own_thread_every<C: Cluster>(
         .map_err(anyhow::Error::from)
 }
 
+/// What a worker says of the memory it puts away: nothing when its
+/// configuration puts none away; else what its host module holds, or, when
+/// the module cannot be read this time, what it last said (none read yet:
+/// nothing put away and no room), so that the cluster, which counts a worker
+/// that puts memory away apart from one that does not, never sees it flip
+/// between the two while its configuration stays as it is.
+fn put_away_said(
+    putting_away: bool,
+    held: impl FnOnce() -> Option<(u64, u64)>,
+    last: &mut Option<(u64, u64)>,
+) -> Option<(u64, u64)> {
+    if !putting_away {
+        return None;
+    }
+    let held = held();
+    if held.is_some() {
+        *last = held;
+    }
+    Some(last.unwrap_or((0, 0)))
+}
+
 async fn measure<C: Cluster>(
     cluster: Arc<C>,
     stop: CancellationToken,
@@ -260,6 +281,7 @@ async fn measure<C: Cluster>(
     let mut before_psi_io = None;
     let mut before_swap: Option<SwapPages> = None;
     let mut last_at = Instant::now();
+    let mut last_away = None;
     let mut every = tokio::time::interval(every);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -273,7 +295,7 @@ async fn measure<C: Cluster>(
 
         let after = ticks(&read("/proc/stat"));
         let meminfo = read("/proc/meminfo");
-        let away = putting_away.then(crate::away::held).flatten();
+        let away = put_away_said(putting_away, crate::away::held, &mut last_away);
         let disk = heard.disk();
         let usage = Usage {
             load: load(&read("/proc/loadavg"), cpus).unwrap_or(0.0),
@@ -342,6 +364,28 @@ mod own_thread_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker that puts memory away says so at every report, a reading of
+    /// its host module that fails included: what it last read, or none put
+    /// away and no room before it has read once. One that puts none away
+    /// says nothing of it.
+    #[test]
+    fn a_worker_that_puts_memory_away_says_so_at_every_report() {
+        let mut last = None;
+        assert_eq!(put_away_said(true, || None, &mut last), Some((0, 0)));
+        assert_eq!(
+            put_away_said(true, || Some((5, 9)), &mut last),
+            Some((5, 9))
+        );
+        assert_eq!(put_away_said(true, || None, &mut last), Some((5, 9)));
+        assert_eq!(
+            put_away_said(true, || Some((6, 8)), &mut last),
+            Some((6, 8))
+        );
+        let mut none = None;
+        assert_eq!(put_away_said(false, || Some((5, 9)), &mut none), None);
+        assert_eq!(put_away_said(false, || None, &mut none), None);
+    }
 
     /// The report says of each pinned layer what the storage server last
     /// told: whole; not yet, with no room named while it is being fetched;

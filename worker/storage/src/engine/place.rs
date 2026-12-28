@@ -605,6 +605,14 @@ impl Stream {
         self.segment - BLOCK_U64
     }
 
+    /// The most bytes a stream can have whole in `places`: each place one
+    /// segment's room.
+    pub fn held(&self, places: &BTreeMap<u32, PoolPlace>) -> u64 {
+        u64::try_from(places.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(self.room())
+    }
+
     pub fn segments_for(&self, bytes: u64) -> u32 {
         u32::try_from(bytes.div_ceil(self.room()).max(1)).unwrap_or(u32::MAX)
     }

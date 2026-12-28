@@ -527,6 +527,7 @@ async fn reaches_inside_a_machine_through_its_vmm() {
             size: Some(contents.len() as u64),
             bytes: None,
             user: None,
+            new: None,
         },
     )
     .await

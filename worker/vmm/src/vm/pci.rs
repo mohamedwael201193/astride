@@ -192,6 +192,9 @@ pub struct Root {
     /// its eject comes late. No device goes there until it does, and that
     /// eject takes nothing away.
     owed: u32,
+    /// The slots held for a device that goes in once the one it replaces
+    /// is let go of: no other device is given one meanwhile.
+    held: u32,
     /// The block the machine boots from: with its vsock, assets, memory and
     /// balloon, a device the machine never lets go of.
     boot: Option<String>,
@@ -210,6 +213,7 @@ impl Root {
             host: None,
             address: 0,
             owed: 0,
+            held: 0,
             boot: None,
         }
     }
@@ -232,7 +236,20 @@ impl Root {
     }
 
     fn open(&self, slot: usize) -> bool {
-        self.functions[slot].is_none() && self.owed & slot_bit(slot) == 0
+        self.functions[slot].is_none() && (self.owed | self.held) & slot_bit(slot) == 0
+    }
+
+    /// A free slot but `not`, held from now on for the device that is to go
+    /// in it ([`Self::let_go_of_held`] gives it back).
+    pub fn hold_free_but(&mut self, not: usize) -> Option<usize> {
+        let slot = self.free_but(not)?;
+        self.held |= slot_bit(slot);
+        Some(slot)
+    }
+
+    /// Gives back a slot [`Self::hold_free_but`] held.
+    pub fn let_go_of_held(&mut self, slot: usize) {
+        self.held &= !slot_bit(slot);
     }
 
     /// Takes away the device in `slot` though the machine has not let go of
@@ -349,6 +366,22 @@ impl Root {
                 function.label().kind == kind && function.label().name == name
             })
         })
+    }
+
+    /// Every slot whose device is `kind` named `name`, for a test that a
+    /// machine never has two.
+    #[cfg(test)]
+    pub fn slots_of(&self, kind: saved::Kind, name: &str) -> Vec<usize> {
+        self.functions
+            .iter()
+            .enumerate()
+            .filter(|(_, function)| {
+                function.as_ref().is_some_and(|function| {
+                    function.label().kind == kind && function.label().name == name
+                })
+            })
+            .map(|(slot, _)| slot)
+            .collect()
     }
 
     pub fn stale(&self) -> Vec<(usize, Label)> {

@@ -383,9 +383,29 @@ fn a_url_is_shown_by_its_scheme_host_and_path_alone() {
         crate::shown_url(
             "https://user:pw@bucket.s3.example:443/disks/a.raw?X-Amz-Signature=SECRET#part"
         ),
-        "https://bucket.s3.example:443/disks/a.raw"
+        "https://bucket.s3.example/disks/a.raw"
     );
     assert_eq!(crate::shown_url("not a url?SECRET"), "the URL");
+}
+
+#[test]
+fn a_url_s_password_is_not_shown_whatever_it_holds() {
+    for url in [
+        "https://user:pa/SECRET@host.example/p?sig=SIG",
+        "https://user:pa?SECRET@host.example/p",
+        "https://user:pa#SECRET@host.example/p",
+        "https://user:pa SECRET@host.example/p",
+    ] {
+        assert_eq!(crate::shown_url(url), "https://host.example/p", "{url}");
+    }
+    for url in [
+        "https://[SECRET/p",
+        "https://user:123/SECRET@host.example/p",
+        "https://host.example/x?email=a@b.example",
+        "https://host.example/npm/@scope/x",
+    ] {
+        assert_eq!(crate::shown_url(url), "the URL", "{url}");
+    }
 }
 
 /// A query in a URL, as a presigned URL carries its signature.
@@ -1405,4 +1425,54 @@ fn compressed_layers_are_read_by_klauspost_compress_v1_21_or_later() {
         .map(|number| number.parse().expect("a version of numbers"))
         .collect();
     assert!(numbers >= vec![1, 21, 0], "klauspost/compress v{version}");
+}
+
+/// What a fetch's reach tells the image code of where a registry's token
+/// endpoint may be: "own-domain" unless the cluster says "any".
+#[test]
+fn a_reach_tells_where_a_registry_s_token_endpoint_may_be() {
+    let told = |public: Public| -> serde_json::Value {
+        serde_json::from_str(&Reach::Public(public).told()).expect("json")
+    };
+    assert_eq!(told(Public::new([], []))["token_hosts"], "own-domain");
+    assert_eq!(
+        told(Public::new([], []).with_any_token_host(true))["token_hosts"],
+        "any"
+    );
+}
+
+/// A registry password or a URL that cannot be handed on, as it holds a NUL
+/// byte, is refused in words that name what it is and never what it holds.
+#[test]
+fn a_word_that_holds_a_nul_byte_is_named_by_what_it_is_never_by_its_value() {
+    let password = "hunter2\0secret-of-the-registry";
+    let credentials = Credentials {
+        username: String::from("someone"),
+        password: String::from(password),
+    };
+    let resolved = resolve_for(
+        &ImageName::new("registry.example/app:1"),
+        Some(&credentials),
+        &public(),
+        Architecture::X86_64,
+    );
+    let said = format!("{:?}", resolved.err());
+    assert!(
+        said.contains("the registry's password holds a NUL byte"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("secret-of-the-registry") && !said.contains("hunter2"),
+        "{said}"
+    );
+    let url = "https://bucket.example/disk.raw?X-Amz-Signature=signature-of-the-url\0";
+    let failed = from_url(url, &here(), &mut Memory(Vec::new()));
+    match failed {
+        Err(UrlError::Unreadable { reason, url: shown }) => {
+            assert!(reason.contains("the URL holds a NUL byte"), "{reason}");
+            assert!(!reason.contains("signature-of-the-url"), "{reason}");
+            assert!(!shown.contains("signature-of-the-url"), "{shown}");
+        }
+        other => panic!("{other:?}"),
+    }
 }

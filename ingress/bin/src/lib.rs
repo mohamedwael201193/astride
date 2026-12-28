@@ -52,7 +52,7 @@ pub async fn run(flags: Flags) -> anyhow::Result<()> {
         at: own.at,
     }));
     let controls = common.controls.clone();
-    let proof = NodeProof::new(common.node_key.as_ref());
+    let proof = NodeProof::new(Some(&common.node_key))?;
     let kek = common.kek.clone();
     let addresses = common.addresses.clone();
     let answered_from: Vec<String> = common

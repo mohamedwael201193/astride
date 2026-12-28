@@ -273,6 +273,7 @@ impl<B: Block> Device<B> {
             workers: self.workers.clone(),
             gate: self.gate.clone(),
             mapped: self.mapped.clone(),
+            volume: self.volume.as_str().into(),
         };
         let Some(slot) = self.slots.get_mut(index) else {
             return Err(Error::InvalidParam);

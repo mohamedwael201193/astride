@@ -200,29 +200,69 @@ fn forget_pointers(cache: &Path, removed: &[PathBuf]) {
     }
 }
 
-/// Brings the assets a build before kept in `before` into `cache`: those a
-/// process here maps, as an older vmm that runs on does, and then the most
-/// lately used while they fit in `budget`, each copied whole under its own
-/// name (one there already is left as it is). Every file in `before` that no
-/// process maps is removed after; the mapped are left for a later call, and
-/// the directory goes once nothing is left of it. Says how many were copied.
-pub fn carry_over(before: &Path, cache: &Path, mapped: &BTreeSet<PathBuf>, budget: u64) -> usize {
+/// The files under `directory` some process here holds open, as
+/// /proc/*/fd says, resolved as the kernel prints them: a vmm that opened a
+/// file it will map, or names one it has not mapped yet.
+pub fn open_under(directory: &Path) -> BTreeSet<PathBuf> {
+    let directory = resolved(directory);
+    let mut open = BTreeSet::new();
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return open;
+    };
+    for process in processes.filter_map(Result::ok) {
+        if !process
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            continue;
+        }
+        let Ok(descriptors) = std::fs::read_dir(process.path().join("fd")) else {
+            continue;
+        };
+        for descriptor in descriptors.filter_map(Result::ok) {
+            let Ok(target) = std::fs::read_link(descriptor.path()) else {
+                continue;
+            };
+            let target = PathBuf::from(
+                target
+                    .to_string_lossy()
+                    .trim_end_matches(" (deleted)")
+                    .to_owned(),
+            );
+            if target.starts_with(&directory) {
+                open.insert(target);
+            }
+        }
+    }
+    open
+}
+
+/// Brings the assets a build before kept in `before` into `cache`: those
+/// `in_use` (a process maps or holds open, or a vmm names), and then the
+/// most lately used while they fit in `budget`, each copied whole under its
+/// own name (one there already is left as it is). Nothing is removed from
+/// `before` while any of its files is in use: that is a vmm of a build
+/// before, which may name any file there next, an old one included (a vmm
+/// names the file already there when it makes the same assets again). Once
+/// none is, and every copy wanted went through, everything in `before`
+/// goes, the directory with it. Says how many were copied.
+pub fn carry_over(before: &Path, cache: &Path, in_use: &BTreeSet<PathBuf>, budget: u64) -> usize {
     let (before, cache) = (&resolved(before), &resolved(cache));
     if before == cache {
         return 0;
     }
-    let mapped: BTreeSet<PathBuf> = mapped.iter().map(|path| resolved(path)).collect();
-    let mapped = &mapped;
+    let in_use: BTreeSet<PathBuf> = in_use.iter().map(|path| resolved(path)).collect();
     let mut all = seen_in(before);
-    all.sort_by_key(|seen| (!mapped.contains(&seen.path), std::cmp::Reverse(seen.used)));
+    all.sort_by_key(|seen| (!in_use.contains(&seen.path), std::cmp::Reverse(seen.used)));
     let into = cache.join(SEEN);
-    let (mut copied, mut taken) = (0, 0u64);
+    let (mut copied, mut taken, mut failed) = (0, 0u64, false);
     for seen in all {
         let Some(name) = seen.path.file_name() else {
             continue;
         };
         let target = into.join(name);
-        let wanted = mapped.contains(&seen.path) || taken.saturating_add(seen.bytes) <= budget;
+        let wanted = in_use.contains(&seen.path) || taken.saturating_add(seen.bytes) <= budget;
         if wanted && !target.exists() {
             let making = into.join(format!(".{}.carried", name.to_string_lossy()));
             let done = std::fs::create_dir_all(&into)
@@ -233,6 +273,7 @@ pub fn carry_over(before: &Path, cache: &Path, mapped: &BTreeSet<PathBuf>, budge
                 Err(error) => {
                     let _ = std::fs::remove_file(&making);
                     tracing::warn!(file = %seen.path.display(), %error, "assets a build before kept in memory are not carried to the worker's disk: they are left where they are");
+                    failed = true;
                     continue;
                 }
             }
@@ -240,11 +281,10 @@ pub fn carry_over(before: &Path, cache: &Path, mapped: &BTreeSet<PathBuf>, budge
         if wanted {
             taken = taken.saturating_add(seen.bytes);
         }
-        if !mapped.contains(&seen.path) {
-            let _ = std::fs::remove_file(&seen.path);
-        }
     }
-    if seen_in(before).is_empty() {
+    // A copy that failed leaves everything where it is, to be tried again
+    // at the next pass: what it says stays true.
+    if in_use.is_empty() && !failed {
         let _ = std::fs::remove_dir_all(before);
     }
     copied
@@ -267,8 +307,8 @@ pub struct Named {
     /// The sockets of the vmms that listen but did not say in time: a vmm in
     /// the middle of a capture, a hibernation or a resize holds what it
     /// would say with, and the file it names may be read next. While any is
-    /// here, nothing is removed.
-    pub unanswered: BTreeSet<PathBuf>,
+    /// here, nothing is removed. Each with what it answered instead.
+    pub unanswered: std::collections::BTreeMap<PathBuf, String>,
 }
 
 /// What the vmm on `socket` says its machine sees.
@@ -276,13 +316,18 @@ enum Said {
     File(PathBuf),
     /// It answered, and names no file: a spare, or a machine with no assets.
     Nothing,
-    /// It listens and did not say in time, or failed to.
-    Unanswered,
+    /// It listens and did not say in time, or failed to: why.
+    Unanswered(String),
     /// Nothing listens there: what is left of a vmm that ended.
     Gone,
 }
 
 async fn ask(socket: PathBuf) -> (PathBuf, Said) {
+    #[cfg(test)]
+    assert!(
+        !socket.ends_with("vmm.panics.sock"),
+        "an ask that panics, for a test"
+    );
     let mut orders = crate::vmm::orders(&socket);
     let said = match tokio::time::timeout(ASKING, orders.seen(virtax_vmm::SeenRequest {})).await {
         Ok(Ok(seen)) => {
@@ -293,7 +338,14 @@ async fn ask(socket: PathBuf) -> (PathBuf, Said) {
             }
         }
         Ok(Err(status)) if status.code() == tonic::Code::FailedPrecondition => Said::Nothing,
-        _ if crate::vmm::listened(&socket) => Said::Unanswered,
+        Ok(Err(status)) if crate::vmm::listened(&socket) => Said::Unanswered(format!(
+            "it answered {:?}: {}",
+            status.code(),
+            status.message()
+        )),
+        Err(_) if crate::vmm::listened(&socket) => {
+            Said::Unanswered(format!("it did not answer within {} s", ASKING.as_secs()))
+        }
         _ => Said::Gone,
     };
     (socket, said)
@@ -319,26 +371,37 @@ pub async fn named_by_vmms(vmms: &Path) -> Named {
         })
         .collect();
     let mut asking = tokio::task::JoinSet::new();
+    // Which socket each ask is of: one whose task panicked is unanswered,
+    // as one that did not say in time is.
+    let mut asked_of = std::collections::HashMap::new();
     let mut sockets = sockets.into_iter();
     loop {
         while asking.len() < ASKED_AT_ONCE {
             let Some(socket) = sockets.next() else {
                 break;
             };
-            asking.spawn(ask(socket));
+            let task = asking.spawn(ask(socket.clone()));
+            asked_of.insert(task.id(), socket);
         }
-        let Some(asked) = asking.join_next().await else {
+        let Some(asked) = asking.join_next_with_id().await else {
             break;
         };
-        let Ok((socket, said)) = asked else {
-            continue;
+        let (socket, said) = match asked {
+            Ok((_, asked)) => asked,
+            Err(failed) => match asked_of.remove(&failed.id()) {
+                Some(socket) => (
+                    socket,
+                    Said::Unanswered(format!("asking it failed: {failed}")),
+                ),
+                None => continue,
+            },
         };
         match said {
             Said::File(file) => {
                 named.files.insert(file);
             }
-            Said::Unanswered => {
-                named.unanswered.insert(socket);
+            Said::Unanswered(why) => {
+                named.unanswered.insert(socket, why);
             }
             Said::Nothing | Said::Gone => {}
         }
@@ -366,6 +429,7 @@ pub fn pass(
     let named = &named.files;
     let before = Path::new(BEFORE);
     let mut mapped_before = mapped_under(&before.join(SEEN));
+    mapped_before.extend(open_under(&before.join(SEEN)));
     mapped_before.extend(
         named
             .iter()
@@ -414,10 +478,12 @@ pub async fn keep(
     let mut said_unanswered: BTreeSet<PathBuf> = BTreeSet::new();
     loop {
         let named = named_by_vmms(&vmms).await;
-        for socket in named.unanswered.difference(&said_unanswered) {
-            tracing::warn!(socket = %socket.display(), "a vmm here did not say what assets its machine sees: no assets seen here are removed until it does");
+        for (socket, why) in &named.unanswered {
+            if !said_unanswered.contains(socket) {
+                tracing::warn!(socket = %socket.display(), why, "a vmm here did not say what assets its machine sees ({why}): no assets seen here are removed until it does");
+            }
         }
-        said_unanswered.clone_from(&named.unanswered);
+        said_unanswered = named.unanswered.keys().cloned().collect();
         let (cache, guest) = (cache.clone(), guest.clone());
         let passed = tokio::task::spawn_blocking(move || {
             pass(&cache, guest.as_deref(), &named, BUDGET, &|| {

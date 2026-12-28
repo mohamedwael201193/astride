@@ -146,7 +146,8 @@ say "packages from Ubuntu$([ "$release" = no ] || echo ", what a release's build
 as_root apt-get update -qq
 packages=(bc bison build-essential ca-certificates cpio curl e2fsprogs erofs-utils flex git gnupg libelf-dev
     libssl-dev rpm unzip xz-utils zstd iproute2 util-linux busybox-static file "${other[@]}")
-[ "$release" = yes ] || packages+=(linux-headers-generic "$qemu" nftables python3-venv)
+# qemu-utils for qemu-storage-daemon, which serves the disk of the vmm's tests that save a whole machine (./check).
+[ "$release" = yes ] || packages+=(linux-headers-generic "$qemu" qemu-utils nftables python3-venv)
 apt_install "${packages[@]}"
 
 say "clang, lld and llvm $llvm_major from apt.llvm.org"

@@ -127,6 +127,9 @@ impl Runs {
 #[cfg(test)]
 mod once_tests;
 
+#[cfg(test)]
+mod answer_tests;
+
 pub struct Answer {
     pub written: u32,
     /// The request was given up unwritten (see `engine::serving`): it is not
@@ -300,16 +303,20 @@ fn serve<B: Block>(
         data_in,
     } = asking;
     match kind {
+        // What a failed request wrote is never said written.
         Kind::In => {
-            let len = data_in.len();
-            (read(memory, disk, sector, data_in), len)
+            let read = read(memory, disk, sector, data_in);
+            let len = if read.is_ok() { data_in.len() } else { 0 };
+            (read, len)
         }
         Kind::Out => (write(memory, mapped, disk, sector, data_out), 0),
-        Kind::Flush => (disk.flush().map_err(|error| failed(&error)), 0),
+        Kind::Flush => (disk.flush().map_err(|error| changed_not::<B>(&error)), 0),
         Kind::Id => {
             let len = data_in.len().min(ID_BYTES as u64);
             let (target, _) = data_in.split_at(len);
-            (target.scatter(memory, &id[..len as usize]), len)
+            let scattered = target.scatter(memory, &id[..len as usize]);
+            let len = if scattered.is_ok() { len } else { 0 };
+            (scattered, len)
         }
         Kind::Discard => (ranges(memory, mapped, disk, data_out, Kind::Discard), 0),
         Kind::WriteZeroes => (ranges(memory, mapped, disk, data_out, Kind::WriteZeroes), 0),

@@ -499,14 +499,29 @@ pub fn forget_worker(state: &mut State, worker: &str) {
 /// reads: the layers placement looks for whole on a worker. None below the
 /// ninth rules.
 pub fn pinned_read_by(state: &State, point: Option<&str>, disks: &[String]) -> BTreeSet<LayerKey> {
+    read_of(state, &pinned_all(state), point, disks)
+}
+
+/// Every layer pinned, of every disk and point pinned: none below the ninth
+/// rules.
+pub fn pinned_all(state: &State) -> BTreeSet<LayerKey> {
     if !crate::rules::ninth(state) {
         return BTreeSet::new();
     }
-    let pinned: BTreeSet<LayerKey> = pinned_things(state)
+    pinned_things(state)
         .flat_map(|(thing, _)| layers_of(state, thing))
-        .collect();
+        .collect()
+}
+
+/// [`pinned_read_by`], with every layer pinned already reckoned.
+pub fn read_of(
+    state: &State,
+    pinned: &BTreeSet<LayerKey>,
+    point: Option<&str>,
+    disks: &[String],
+) -> BTreeSet<LayerKey> {
     if pinned.is_empty() {
-        return pinned;
+        return BTreeSet::new();
     }
     let mut reads: BTreeSet<LayerKey> = disks
         .iter()
@@ -515,7 +530,7 @@ pub fn pinned_read_by(state: &State, point: Option<&str>, disks: &[String]) -> B
     if let Some(point) = point {
         reads.extend(layers_of(state, Thing::Point(point)));
     }
-    reads.intersection(&pinned).cloned().collect()
+    reads.intersection(pinned).cloned().collect()
 }
 
 /// Whether the worker `member` said it has every one of `layers` whole,

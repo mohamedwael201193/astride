@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -18,10 +18,21 @@ use virtax_cluster::configuration::{HostService, Variable};
 use super::guest::{Fetch, Says};
 use super::said;
 
+mod held;
+use held::{Held, Links};
+
 const FILES: &str = "files";
 const CONFIG: &str = "config.json";
 const LOG: &str = "log";
 pub const WORKER_SOCKET: &str = "worker.sock";
+/// The directory, the worker's own and of the service's group, that holds the
+/// socket the worker answers the service on.
+const HOSTED: &str = "hosted";
+/// The worker's own directory, 0700 from the moment it is made, in which a
+/// new image's files are unpacked (as `MAKING/files`) and given to the
+/// service's user before they are renamed into place: no one else can reach
+/// any of them while that goes on, whatever modes the image gives them.
+const MAKING: &str = ".files.making";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const WATCH: Duration = Duration::from_secs(1);
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -37,7 +48,7 @@ const RECHECK: Duration = Duration::from_secs(5);
 const STARTED: &str = ".started";
 const KEY: &str = ".key";
 
-/// The user a host service runs as, and making it own its directory.
+/// The user a host service runs as, which owns the service's files alone.
 pub trait Users: Send + Sync + 'static {
     /// The user and group of `service`, made when they are not there yet;
     /// `None` runs it as the worker's own user.
@@ -49,16 +60,7 @@ pub struct System;
 
 impl System {
     fn name(service: &str) -> String {
-        let mut name: String = format!("virtax-{service}")
-            .chars()
-            .map(|character| match character {
-                'a'..='z' | '0'..='9' | '-' | '_' => character,
-                'A'..='Z' => character.to_ascii_lowercase(),
-                _ => '-',
-            })
-            .collect();
-        name.truncate(32);
-        name
+        virtax_cluster::configuration::host_service_user(service)
     }
 
     fn id(flag: &str, user: &str) -> anyhow::Result<u32> {
@@ -131,6 +133,61 @@ impl Place {
     fn files(&self) -> PathBuf {
         self.directory.join(FILES)
     }
+
+    fn socket(&self) -> PathBuf {
+        self.directory.join(HOSTED).join(WORKER_SOCKET)
+    }
+}
+
+/// The service's directory brought to what only the worker may change: the
+/// directory itself, its config, its log, its socket's directory and what
+/// the worker keeps there are the worker's own; the service's user owns its
+/// files alone. A directory of a layout before, given whole to that user, is
+/// taken back by the directory itself first, so that from then on no name
+/// in it can change but by the worker, whatever that user's process does;
+/// then each name the worker keeps there is taken back by the file itself,
+/// or removed when it is anything else.
+fn layout(place: &Place, group: u32) -> anyhow::Result<Held> {
+    match fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(&place.directory)
+    {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            return Err(error)
+                .with_context(|| format!("{} cannot be made", place.directory.display()));
+        }
+        _ => {}
+    }
+    let directory = Held::open(&place.directory)?;
+    let (uid, gid) = held::own();
+    let was = directory.found()?;
+    if was.uid != uid {
+        tracing::info!(
+            directory = %place.directory.display(),
+            "a host service's directory of a layout before is taken back by the worker: only its files stay the service's"
+        );
+    }
+    directory.give(uid, gid)?;
+    directory.mode(0o755)?;
+    for entry in [CONFIG, LOG, SAYS, DIGEST, DIGEST_BEFORE] {
+        directory.take_back_file(entry)?;
+    }
+    directory.remove(WORKER_SOCKET)?;
+    if directory
+        .found_at(MAKING.as_ref())?
+        .is_some_and(|found| !(found.is_dir() && found.uid == uid))
+    {
+        directory.remove(MAKING)?;
+    }
+    directory.own_directory(HOSTED, 0o750, group)?;
+    Ok(directory)
+}
+
+/// The group a service's own files and socket are of: its user's, or the
+/// worker's own when it runs as the worker's user.
+fn group_of(user: Option<(u32, u32)>) -> u32 {
+    user.map_or_else(|| held::own().1, |(_, gid)| gid)
 }
 
 enum Process {
@@ -442,18 +499,29 @@ impl Hosts {
         let place = self.place(&service);
         let mut pause = FIRST_PAUSE;
         if let Some(answering) = &self.answering {
-            match fs::create_dir_all(&place.directory) {
-                Ok(()) => {
+            // The socket's directory is the worker's own and of the service's
+            // group before anything listens there.
+            let laid = {
+                let (hosts, service) = (Arc::clone(&self), service.clone());
+                tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                    let user = hosts.users.user(service.name.as_str())?;
+                    layout(&hosts.place(&service), group_of(user)).map(drop)
+                })
+                .await
+            };
+            match laid {
+                Ok(Ok(())) => {
                     tokio::spawn(super::hosted::serve(
                         answering.clone(),
-                        place.directory.join(WORKER_SOCKET),
+                        place.socket(),
                         stop.clone(),
                     ));
                 }
-                Err(error) => said::host_service_waits(
+                Ok(Err(error)) => said::host_service_waits(
                     &name,
-                    &format!("its directory cannot be made: {error}"),
+                    &format!("its directory cannot be made: {error:#}"),
                 ),
+                Err(error) => tracing::error!(service = name, "{error}"),
             }
         }
         loop {
@@ -550,8 +618,9 @@ impl Hosts {
     fn prepare(&self, service: &HostService) -> anyhow::Result<Running> {
         let name = service.name.as_str();
         let place = self.place(service);
-        fs::create_dir_all(&place.directory)?;
-        fs::set_permissions(&place.directory, fs::Permissions::from_mode(0o700))?;
+        let user = self.users.user(name)?;
+        let group = group_of(user);
+        let directory = layout(&place, group)?;
         private_directory(&self.pids)?;
         private_directory(&self.pids.join(STARTED))?;
         let mut replacing = None;
@@ -593,20 +662,27 @@ impl Hosts {
             }
         }
         on_this_worker(service)?;
-        let (image, says, how) = keep_files(&place, service, &*self.fetch, &durable::Disk)?;
-        let user = self.users.user(name)?;
+        let fresh = match (user, directory.found_at(FILES.as_ref())?) {
+            (Some((uid, _)), Some(found)) if found.uid != uid => Fresh::Always,
+            _ => Fresh::IfChanged,
+        };
+        let (image, says, how) =
+            keep_files(&place, service, &*self.fetch, &durable::Disk, user, fresh)?;
         let (variables, kept) = variables(service, &*self.secret, &self.key()?)?;
-        let config = place.directory.join(CONFIG);
         let text = config_text(service);
-        fs::write(&config, &text)?;
-        fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
-        let log = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(place.directory.join(LOG))?;
+        // The service reads its config, of its group; only the worker writes
+        // it, and its log, which the service writes through what it is
+        // handed.
+        directory.write(CONFIG, text.as_bytes(), 0o640, group)?;
+        let log = directory.append(LOG)?;
+        let files = directory.sub(FILES)?;
         if let Some((uid, gid)) = user {
-            own(&place.directory, uid, gid)?;
+            // Files given to another user (one made again since), or left the
+            // worker's by a power loss before they were given, are given now.
+            if files.found()?.uid != uid {
+                files.give_below(uid, gid, Links::None)?;
+                files.give(uid, gid)?;
+            }
         }
         let started_with = Started {
             image,
@@ -618,11 +694,16 @@ impl Hosts {
         let (program, _) = argv
             .split_first()
             .context("neither the configuration nor the image says what to run")?;
-        let files = place.files();
-        let path = inside(&files, program);
-        if user.is_some() {
-            may_listen_on_low_ports(&files, &path)?;
+        let path = inside(&place.files(), program);
+        let low_ports = match user {
+            Some((uid, _)) => may_listen_on_low_ports(&files, program, uid)?,
+            None => LowPorts::AsTheWorker,
+        };
+        match &low_ports {
+            LowPorts::Not(why) => said::host_service_without(name, "low ports", why),
+            LowPorts::Given | LowPorts::AsTheWorker => said::host_service_has(name, "low ports"),
         }
+        let files = place.files();
         let mut command = Command::new(&path);
         command
             .args(&started_with.argv[1..])
@@ -675,7 +756,7 @@ impl Hosts {
         let started = started_at(pid).context("the host service ended at once")?;
         write_private(&place.record, &serde_json::to_vec(&started_with)?)?;
         write_private(&place.pid, format!("{pid} {started}").as_bytes())?;
-        tracing::info!(service = name, pid, at = %service.at, "a host service runs");
+        tracing::info!(service = name, pid, at = %service.at, low_ports = %low_ports, "a host service runs");
         Ok(Running {
             process: Process::Child(child),
             // Run on files from before, it is held against its registry again
@@ -707,31 +788,57 @@ fn low_ports() -> Vec<u8> {
 /// Lets the service's program, which lies inside its files, listen on a port
 /// below 1024, its address's own ports being the service's to serve; the
 /// capability goes with the file, so it is set again after the files change
-/// hands.
-fn may_listen_on_low_ports(files: &Path, program: &Path) -> anyhow::Result<()> {
-    let real = fs::canonicalize(program)
-        .with_context(|| format!("{} cannot be found", program.display()))?;
-    if !real.starts_with(fs::canonicalize(files)?) {
-        bail!("{} leads outside the service's files", program.display());
+/// hands. The file is opened beneath the service's files as the kernel
+/// resolves it, a link leading outside refused, and the capability is set on
+/// what was opened, never by its name: only on a file the service's user
+/// owns, so never on a file of the host's that a link inside the files
+/// names.
+fn may_listen_on_low_ports(files: &Held, program: &str, uid: u32) -> anyhow::Result<LowPorts> {
+    let relative = inside(Path::new(""), program);
+    let opened = files
+        .open_beneath(&relative)
+        .with_context(|| format!("{program} cannot be found inside the service's files"))?;
+    let found = opened.found()?;
+    if !found.is_file() {
+        bail!("{program} is no file inside the service's files");
     }
-    let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(real.as_os_str()))?;
-    let value = low_ports();
-    // SAFETY: the path and the name are NUL-terminated and live across the call,
-    // and the value is a live buffer of the length given.
-    let set = unsafe {
-        libc::setxattr(
-            path.as_ptr(),
-            c"security.capability".as_ptr(),
-            value.as_ptr().cast(),
-            value.len(),
-            0,
-        )
-    };
-    if set != 0 {
-        return Err(std::io::Error::last_os_error())
-            .with_context(|| format!("{} cannot be let listen on a low port", real.display()));
+    if found.uid != uid {
+        bail!(
+            "{program} is not the service's own file: it is linked from a file of another user's, and is not let listen on a low port"
+        );
     }
-    Ok(())
+    // Setting the capability replaces the file's own: a file with another
+    // link (an image's applets are often one file under many names) keeps
+    // what it has, and the service starts without the low ports.
+    if found.links != 1 {
+        return Ok(LowPorts::Not(format!(
+            "its program {program} has {} links: it is not let listen on a port below 1024, as setting that would replace what each of them is let",
+            found.links
+        )));
+    }
+    opened
+        .set_attribute(c"security.capability", &low_ports())
+        .with_context(|| format!("{program} cannot be let listen on a low port"))?;
+    Ok(LowPorts::Given)
+}
+
+/// Whether a service's program may listen on a port below 1024.
+#[derive(Debug)]
+enum LowPorts {
+    Given,
+    /// It runs as the worker's own user, whose rights it has.
+    AsTheWorker,
+    Not(String),
+}
+
+impl std::fmt::Display for LowPorts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Given => f.write_str("given"),
+            Self::AsTheWorker => f.write_str("as the worker's user"),
+            Self::Not(why) => write!(f, "not given: {why}"),
+        }
+    }
 }
 
 /// Whether the service's address is one of this worker's, so that it can
@@ -817,6 +924,17 @@ fn kept_digest(place: &Place) -> Option<(String, FilesKept)> {
     }
 }
 
+/// Whether a service's kept files are used again when its image has not
+/// changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fresh {
+    IfChanged,
+    /// Files that are not the service's user's are unpacked anew, so that
+    /// nothing of another user's is left in them; kept and given only while
+    /// the image cannot be had.
+    Always,
+}
+
 /// What is said while a service runs on files a build before kept.
 const FROM_BEFORE: &str = "its files were kept by a build before and not made safe: they are used as they are, and fetched again as soon as its registry answers";
 
@@ -830,6 +948,8 @@ fn keep_files(
     service: &HostService,
     fetch: &dyn Fetch,
     steps: &dyn durable::Steps,
+    user: Option<(u32, u32)>,
+    fresh: Fresh,
 ) -> anyhow::Result<(String, Says, FilesKept)> {
     let digest = fetch
         .resolve(service.image.as_str())
@@ -840,7 +960,9 @@ fn keep_files(
     let kept = kept_digest(place);
     let kept_says = || -> anyhow::Result<Says> { Ok(serde_json::from_slice(&fs::read(&said)?)?) };
     let digest = match (digest, &kept) {
-        (Ok(digest), Some((was, FilesKept::Safe))) if *was == digest => {
+        (Ok(digest), Some((was, FilesKept::Safe)))
+            if *was == digest && fresh == Fresh::IfChanged =>
+        {
             return Ok((digest, kept_says()?, FilesKept::Safe));
         }
         (Ok(digest), _) => digest,
@@ -857,10 +979,13 @@ fn keep_files(
         }
         (Err(error), None) => return Err(error),
     };
-    let making = place.directory.join(".files.making");
-    if making.exists() {
-        fs::remove_dir_all(&making)?;
+    let aside = place.directory.join(MAKING);
+    if aside.exists() {
+        fs::remove_dir_all(&aside)?;
     }
+    // 0700 from the moment it is made: the umask can only take from it.
+    fs::DirBuilder::new().mode(0o700).create(&aside)?;
+    let making = aside.join(FILES);
     let says = match fetch
         .unpack(service.image.as_str(), &digest, &making)
         .with_context(|| format!("its image {} cannot be had", service.image))
@@ -871,14 +996,28 @@ fn keep_files(
                 tracing::warn!(service = %service.name, "{error:#}; {FROM_BEFORE}");
                 return Ok((was.clone(), kept_says()?, FilesKept::Before));
             }
+            Some((was, FilesKept::Safe)) if fresh == Fresh::Always => {
+                tracing::warn!(service = %service.name, "{error:#}; the files kept before are used, and given to the service's user");
+                return Ok((was.clone(), kept_says()?, FilesKept::Safe));
+            }
             _ => return Err(error),
         },
     };
+    // Unpacked where only the worker can reach, the files are given to the
+    // service's user there and synced, and only then renamed into place: no
+    // name in the tree can change meanwhile but by the worker.
+    if let Some((uid, gid)) = user {
+        let made = Held::open(&making)?;
+        made.give_below(uid, gid, Links::Inside)?;
+        made.give(uid, gid)?;
+    }
     durable::sync_tree(steps, &making)?;
     if files.exists() {
         fs::remove_dir_all(&files)?;
     }
     durable::rename_kept(steps, &making, &files)?;
+    // Empty now; one left by a stop here is removed at the next unpack.
+    let _ = fs::remove_dir(&aside);
     durable::replace(
         steps,
         &said,
@@ -915,7 +1054,7 @@ fn command_line(service: &HostService, says: &Says, place: &Place) -> Vec<String
     line.extend([
         format!("--listen={}", service.at),
         format!("--config={}", place.directory.join(CONFIG).display()),
-        format!("--worker={}", place.directory.join(WORKER_SOCKET).display()),
+        format!("--worker={}", place.socket().display()),
     ]);
     line
 }
@@ -1005,20 +1144,6 @@ fn inside(files: &Path, program: &str) -> PathBuf {
         .filter(|part| matches!(part, std::path::Component::Normal(_)))
         .collect();
     files.join(relative)
-}
-
-fn own(directory: &Path, uid: u32, gid: u32) -> anyhow::Result<()> {
-    let mut pending = vec![directory.to_path_buf()];
-    while let Some(path) = pending.pop() {
-        std::os::unix::fs::lchown(&path, Some(uid), Some(gid))
-            .with_context(|| format!("{} cannot be given to the service's user", path.display()))?;
-        if fs::symlink_metadata(&path)?.is_dir() {
-            for entry in fs::read_dir(&path)? {
-                pending.push(entry?.path());
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

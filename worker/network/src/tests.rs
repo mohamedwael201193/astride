@@ -692,6 +692,10 @@ fn routes(first: &TapName) -> Routes {
             protocol: Transport::Tcp,
             port: 8080,
             ingress: INGRESS,
+            public: Some(std::net::SocketAddrV4::new(
+                Ipv4Addr::new(203, 0, 113, 10),
+                443,
+            )),
         }],
         public: vec![],
         connected: Vec::new(),
@@ -2317,6 +2321,9 @@ fn a_public_flow_carried_keeps_its_answers_leaving_from_the_worker_when_they_are
         };
         let ours = SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 10), 443);
         let theirs = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 443);
+        for under in [ours, theirs] {
+            in_the_view(&mut network, (machine, 80), under, Transport::Tcp);
+        }
         let given = Connections {
             public: vec![
                 public(40000, Some(ours)),
@@ -2364,6 +2371,199 @@ fn a_public_flow_carried_keeps_its_answers_leaving_from_the_worker_when_they_are
     });
 }
 
+/// Has the worker's view of the ports, where its programs read it, have
+/// the public port `under` point at `machine`, as an apply that follows
+/// the cluster writes it.
+pub(super) fn in_the_view(
+    network: &mut Network,
+    machine: (Ipv4Addr, u16),
+    under: std::net::SocketAddrV4,
+    transport: Transport,
+) {
+    table::<maps::Pointed, u8>(&mut network.ebpf, names::POINTED)
+        .expect("the worker's view of the ports")
+        .insert(
+            &maps::Pointed {
+                machine: machine.0.octets(),
+                public: under.ip().octets(),
+                machine_port: machine.1.to_be_bytes(),
+                public_port: under.port().to_be_bytes(),
+                protocol: crate::entries::protocol(transport),
+                _pad: [0; 3],
+            },
+            &1,
+            0,
+        )
+        .expect("a port in the view");
+}
+
+/// The answers kept under a public port go once the port no longer points
+/// at their machine's port: the port moved to another machine here, or
+/// taken away. Those of a machine it points at stay, and so do none of
+/// another protocol's.
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn a_public_port_no_longer_a_machines_keeps_none_of_its_answers() {
+    use std::net::SocketAddrV4;
+    isolated("pointed", |mut settings| {
+        settings.answered_from = vec!["203.0.113.0/24".parse().expect("a block")];
+        let mut network = Network::open(settings).expect("the network opens");
+        let first = tap("vx-pointed-a");
+        let second = tap("vx-pointed-b");
+        let a = Ipv4Addr::new(10, 1, 2, 3);
+        let b = Ipv4Addr::new(10, 1, 2, 5);
+        network
+            .tap(&first, crate::Scope::Cluster, a)
+            .expect("the first tap");
+        network
+            .tap(&second, crate::Scope::Cluster, b)
+            .expect("the second tap");
+        let port = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 10), 443);
+        let mut given = routes(&first);
+        given.nets[0].owner = "mch_a".to_owned();
+        given.nets.push(NetRoute {
+            scope: crate::Scope::Cluster,
+            owner: "mch_b".to_owned(),
+            name: String::new(),
+            address: b,
+            network: NetworkId::new("network-a"),
+            place: Place::Here {
+                tap: second.clone(),
+            },
+            egress: Egress::Everything,
+            at: Position(5),
+        });
+        let pointing = |machine: Ipv4Addr| ReplyRoute {
+            address: machine,
+            protocol: Transport::Tcp,
+            port: 8080,
+            ingress: INGRESS,
+            public: Some(port),
+        };
+        let flow = |machine: Ipv4Addr, caller_port: u16, protocol: u8| maps::FlowKey {
+            machine: machine.octets(),
+            caller: [198, 51, 100, 7],
+            machine_port: 8080u16.to_be_bytes(),
+            caller_port: caller_port.to_be_bytes(),
+            protocol,
+            _pad: [0; 3],
+        };
+        let under = maps::Back {
+            address: port.ip().octets(),
+            port: port.port().to_be_bytes(),
+            _pad: [0; 2],
+        };
+        let answer = |network: &mut Network, key: &maps::FlowKey| {
+            table::<maps::FlowKey, maps::Back>(&mut network.ebpf, names::ANSWERS)
+                .expect("the answers")
+                .insert(key, &under, 0)
+                .expect("an answer kept");
+        };
+        let kept = |network: &mut Network| {
+            let mut kept: Vec<(Address, u16, u8)> =
+                table::<maps::FlowKey, maps::Back>(&mut network.ebpf, names::ANSWERS)
+                    .expect("the answers")
+                    .keys()
+                    .map(|key| {
+                        let key = key.expect("a key");
+                        (
+                            key.machine,
+                            u16::from_be_bytes(key.caller_port),
+                            key.protocol,
+                        )
+                    })
+                    .collect();
+            kept.sort_unstable();
+            kept
+        };
+        let tcp = maps::protocol::TCP;
+        let udp = maps::protocol::UDP;
+
+        answer(&mut network, &flow(a, 40000, tcp));
+        answer(&mut network, &flow(a, 40001, udp));
+        answer(&mut network, &flow(b, 40002, tcp));
+        given.replies = vec![pointing(a)];
+        let _ = network.apply(&given);
+        assert_eq!(
+            kept(&mut network).len(),
+            3,
+            "nothing is judged before the worker's view names every port"
+        );
+        network.may_sweep();
+        let _ = network.apply(&given);
+        assert_eq!(
+            kept(&mut network),
+            [(a.octets(), 40000, tcp)],
+            "what the map kept from before is looked at once"
+        );
+
+        given.replies = vec![pointing(b)];
+        let _ = network.apply(&given);
+        assert_eq!(
+            kept(&mut network),
+            [],
+            "a port moved to another machine here leaves nothing of the first"
+        );
+        answer(&mut network, &flow(b, 40003, tcp));
+        let _ = network.apply(&given);
+        assert_eq!(
+            kept(&mut network),
+            [(b.octets(), 40003, tcp)],
+            "the machine the port now points at keeps its answers"
+        );
+        let carried = |machine: Ipv4Addr, other_port: u16| crate::Connections {
+            public: vec![crate::PublicFlow {
+                flow: crate::Flow {
+                    machine,
+                    machine_port: 8080,
+                    other: Ipv4Addr::new(198, 51, 100, 7),
+                    other_port,
+                    transport: Transport::Tcp,
+                },
+                ingress: INGRESS,
+                answers: Some(port),
+            }],
+            outside: Vec::new(),
+        };
+        network
+            .carry(&carried(a, 40009), Duration::from_secs(3600))
+            .expect("carried");
+        network
+            .carry(&carried(b, 40010), Duration::from_secs(3600))
+            .expect("carried");
+        assert_eq!(
+            kept(&mut network),
+            [(b.octets(), 40003, tcp), (b.octets(), 40010, tcp)],
+            "a carry that brings the first machine's answers under the port gives it none"
+        );
+
+        given.replies = Vec::new();
+        let _ = network.apply(&given);
+        assert_eq!(kept(&mut network), [], "a port taken away keeps none");
+        answer(&mut network, &flow(b, 40012, tcp));
+        assert!(
+            network.again.load(std::sync::atomic::Ordering::SeqCst),
+            "a removal has the next pass apply again"
+        );
+        let _ = network.apply(&given);
+        assert_eq!(
+            kept(&mut network),
+            [],
+            "what a program wrote under an entry the last apply removed goes at the next"
+        );
+        network
+            .carry(&carried(b, 40011), Duration::from_secs(3600))
+            .expect("carried");
+        let _ = network.apply(&given);
+        let _ = network.apply(&given);
+        assert_eq!(
+            kept(&mut network),
+            [],
+            "nor does a carry under a port taken away, at any apply after"
+        );
+    });
+}
+
 /// A worker that opens again with fewer ranges whose answers leave from it
 /// forgets the answers it kept under the addresses no longer among them:
 /// the map outlives the program, and nothing of those flows leaves under a
@@ -2393,6 +2593,9 @@ fn opening_with_fewer_ranges_forgets_the_answers_under_the_addresses_taken_out()
         let stays = SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 10), 443);
         let goes = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 443);
         let mut network = Network::open(settings.clone()).expect("the network opens");
+        for under in [stays, goes] {
+            in_the_view(&mut network, (machine, 80), under, Transport::Udp);
+        }
         network
             .carry(
                 &Connections {
@@ -2888,6 +3091,197 @@ fn whatever_the_local_table_delivers_here_a_machine_reaches_not() {
             b"out",
         );
         assert_ne!(decided(&mut network, ifindex, &freed), SHOT);
+    });
+}
+
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn whatever_any_table_delivers_here_a_machine_reaches_not() {
+    isolated("tables", |settings| {
+        sh("ip route add local 100.65.0.9 dev lo table main
+            ip route add local 100.66.0.0/24 dev lo table 1000
+            ip rule add to 100.66.0.0/24 lookup 1000");
+        let mut network = Network::open(settings).expect("the network opens");
+        let name = tap("vx-tables");
+        let address = Ipv4Addr::new(10, 1, 2, 3);
+        network
+            .tap(&name, crate::Scope::Cluster, address)
+            .expect("the tap");
+        network.apply(&routes(&name)).expect("apply");
+        let ifindex = system::index(name.as_str()).expect("the tap's index");
+        let added = Ipv4Addr::new(100, 67, 0, 1);
+        sh("ip route add local 100.67.0.1 dev lo table main");
+        assert!(
+            comes_to(&mut network, |here| here.contains(&added)),
+            "a local route added later to a table but local is kept within {COMES_WITHIN:?}"
+        );
+        for to in [
+            Ipv4Addr::new(100, 65, 0, 9),
+            Ipv4Addr::new(100, 66, 0, 0),
+            Ipv4Addr::new(100, 66, 0, 77),
+            Ipv4Addr::new(100, 66, 0, 255),
+            added,
+        ] {
+            for (what, frame) in [
+                (
+                    "udp",
+                    udp_frame((address, 4444), (to, 9999), b"to the host"),
+                ),
+                ("tcp syn", tcp_frame((address, 4444), (to, 22), 0x02)),
+                ("tcp ack", tcp_frame((address, 4444), (to, 22), 0x10)),
+                ("tcp rst", tcp_frame((address, 4444), (to, 22), 0x04)),
+            ] {
+                assert_eq!(
+                    decided(&mut network, ifindex, &frame),
+                    SHOT,
+                    "{what} to {to}"
+                );
+            }
+        }
+        let outside = udp_frame(
+            (address, 4444),
+            (Ipv4Addr::new(100, 66, 1, 1), 9999),
+            b"out",
+        );
+        assert_ne!(decided(&mut network, ifindex, &outside), SHOT);
+    });
+}
+
+/// `ip` commands for local ranges `from..to` of table main, one /24 each.
+fn local_ranges(verb: &str, from: u32, to: u32) -> String {
+    (from..to)
+        .map(|at| {
+            format!(
+                "route {verb} local 100.{}.{}.0/24 dev lo table main\n",
+                64 + at / 256,
+                at % 256
+            )
+        })
+        .collect()
+}
+
+fn ip_batch(commands: &str) {
+    let mut ip = std::process::Command::new("ip")
+        .args(["-batch", "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("ip runs");
+    std::io::Write::write_all(ip.stdin.as_mut().expect("its input"), commands.as_bytes())
+        .expect("written");
+    assert!(ip.wait().expect("ip ends").success(), "ip -batch");
+}
+
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn more_ranges_than_the_programs_keep_are_refused_and_the_last_ones_kept() {
+    let most = virtax_network_maps::most::WIDE;
+    isolated("too-many", |settings| {
+        ip_batch(&local_ranges("add", 0, most + 1));
+        match Network::open(settings.clone()) {
+            Err(crate::Error::TooManyRanges { held, most: told }) => {
+                assert_eq!((held, told), (most as usize + 1, most));
+            }
+            Err(error) => panic!("refused for something else: {error}"),
+            Ok(_) => panic!("a network opened that keeps a range from the machines not"),
+        }
+        ip_batch(&local_ranges("del", most, most + 1));
+        let mut network = Network::open(settings).expect("the network opens at the cap");
+        assert_eq!(wide_held(&mut network), most);
+        ip_batch(&local_ranges("add", most, most + 1));
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(
+            wide_held(&mut network),
+            most,
+            "a new set that does not fit leaves the last one kept"
+        );
+        ip_batch(&local_ranges("del", 0, 2));
+        let started = std::time::Instant::now();
+        while wide_held(&mut network) != most - 1 && started.elapsed() < COMES_WITHIN {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            wide_held(&mut network),
+            most - 1,
+            "one that fits again is taken"
+        );
+    });
+}
+
+fn wide_ranges(network: &mut Network) -> BTreeSet<(Address, u32)> {
+    aya::maps::LpmTrie::<_, Address, u8>::try_from(
+        network.ebpf.map_mut(names::WIDE).expect("the wide ranges"),
+    )
+    .expect("a trie")
+    .keys()
+    .map(|key| {
+        let key = key.expect("a key");
+        (key.data(), key.prefix_len())
+    })
+    .collect()
+}
+
+/// Waits until the wide ranges held are as `wanted` says, or for as long
+/// as anything that comes takes; says whether they came to be.
+fn wide_comes_to(
+    network: &mut Network,
+    wanted: impl Fn(&BTreeSet<(Address, u32)>) -> bool,
+) -> bool {
+    let started = std::time::Instant::now();
+    while started.elapsed() < COMES_WITHIN {
+        if wanted(&wide_ranges(network)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn at_the_cap_a_range_the_host_still_delivers_goes_only_once_what_replaces_it_is_in() {
+    let most = virtax_network_maps::most::WIDE;
+    let eight = ([198, 0, 0, 0], 8);
+    let sixteen = ([198, 18, 0, 0], 16);
+    let low = ([198, 0, 0, 0], 9);
+    let high = ([198, 128, 0, 0], 9);
+    isolated("cap-first", |settings| {
+        ip_batch(&local_ranges("add", 0, most - 1));
+        sh("ip route add local 198.18.0.0/16 dev lo table main");
+        let mut network = Network::open(settings).expect("the network opens at the cap");
+        assert_eq!(wide_held(&mut network), most);
+
+        sh("ip route add local 198.0.0.0/8 dev lo table main
+            ip route del local 198.18.0.0/16 dev lo table main");
+        assert!(
+            wide_comes_to(&mut network, |held| held.contains(&eight)
+                && !held.contains(&sixteen)),
+            "a range the new one covers goes first, and the new one is taken"
+        );
+        assert_eq!(wide_held(&mut network), most);
+
+        ip_batch(&local_ranges("del", 0, 1));
+        assert!(wide_comes_to(&mut network, |held| held.len() == most as usize - 1));
+        sh("ip route add local 198.0.0.0/9 dev lo table main
+            ip route add local 198.128.0.0/9 dev lo table main
+            ip route del local 198.0.0.0/8 dev lo table main");
+        std::thread::sleep(Duration::from_secs(1));
+        let held = wide_ranges(&mut network);
+        assert!(
+            held.contains(&eight) && !(held.contains(&low) && held.contains(&high)),
+            "with no room for both halves, the range that covers them stays: {:?}",
+            held.iter()
+                .filter(|(first, _)| first[0] == 198)
+                .collect::<Vec<_>>()
+        );
+
+        ip_batch(&local_ranges("del", 1, 2));
+        assert!(
+            wide_comes_to(&mut network, |held| held.contains(&low)
+                && held.contains(&high)
+                && !held.contains(&eight)),
+            "once a range nothing new needs goes, both halves are taken and the whole let go"
+        );
+        assert_eq!(wide_held(&mut network), most - 1);
     });
 }
 

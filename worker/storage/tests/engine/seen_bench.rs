@@ -16,10 +16,12 @@ fn seen_file(dir: &std::path::Path, data: u64, len: u64) -> SeenFile {
         out.write_all_at(&pattern(index + 1, MIB as usize), index * stride)
             .expect("written");
     }
-    SeenFile {
-        assets: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
-        file,
-    }
+    use sha2::Digest as _;
+    let assets = sha2::Sha256::digest(std::fs::read(&file).expect("the assets"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    SeenFile { assets, file }
 }
 
 #[test]

@@ -155,9 +155,20 @@ pub fn twelfth_number(rules: u32) -> bool {
     rules >= TWELFTH
 }
 
-/// The number of the thirteenth rules: one worker lends processors to a machine
-/// of another, so that a machine may have more than any worker has. The raise
-/// to them repairs nothing.
+/// The number of the thirteenth rules: a worker's word that a machine's run
+/// ended before the worker saw it end, said before it starts the machine
+/// again, fails every point of the machine not yet taken, and changes
+/// neither its phase nor its wanted phase. A machine that waits because no
+/// worker can take it says, in its waiting, which workers are short and of
+/// what (`apply::short_of_whom`, from the reckoning a refusal's figures come
+/// from), and a drain says the same of a machine it cannot move. On a worker
+/// that puts no memory away, placement gives a machine its own memory and
+/// every layer of memory under it, a layer several machines there have under
+/// them once (`apply::place`). A disk in doubt is put to no new use
+/// ([`DOUBT_HELD`]): no machine is made with it, it is plugged into none, and
+/// no machine that has it is captured. The raise to them repairs nothing, and
+/// moves, stops or touches nothing already placed: a machine over a disk in
+/// doubt runs on.
 pub const THIRTEENTH: u32 = 13;
 
 /// Whether `state` applies changes by the thirteenth rules or newer.
@@ -168,6 +179,40 @@ pub fn thirteenth(state: &crate::state::State) -> bool {
 /// [`thirteenth`] for a number of rules that no state holds yet.
 pub fn thirteenth_number(rules: u32) -> bool {
     rules >= THIRTEENTH
+}
+
+/// The number of the rules from which a disk in doubt is put to no new use:
+/// no machine is made with it, nor from a point that is doubtful or one of
+/// whose disks is; it is plugged into none; and no machine that has it is
+/// captured; as a copy and a start were refused from the fifth. A machine
+/// that has such a disk already is not touched: it runs on, moves, and is
+/// hibernated and woken as before, so that the raise takes no running
+/// machine away.
+pub const DOUBT_HELD: u32 = THIRTEENTH;
+
+/// Whether `state` applies changes by the [`DOUBT_HELD`] rules or newer.
+pub fn doubt_held(state: &crate::state::State) -> bool {
+    doubt_held_number(crate::rules_of(state))
+}
+
+/// [`doubt_held`] for a number of rules that no state holds yet.
+pub fn doubt_held_number(rules: u32) -> bool {
+    rules >= DOUBT_HELD
+}
+
+/// The number of the fourteenth rules: one worker lends processors to a machine
+/// of another, so that a machine may have more than any worker has. The raise
+/// to them repairs nothing.
+pub const FOURTEENTH: u32 = 14;
+
+/// Whether `state` applies changes by the fourteenth rules or newer.
+pub fn fourteenth(state: &crate::state::State) -> bool {
+    fourteenth_number(crate::rules_of(state))
+}
+
+/// [`fourteenth`] for a number of rules that no state holds yet.
+pub fn fourteenth_number(rules: u32) -> bool {
+    rules >= FOURTEENTH
 }
 
 /// Whether a node whose build said `applies` can apply `rules`: one that

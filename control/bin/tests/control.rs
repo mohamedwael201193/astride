@@ -127,7 +127,7 @@ async fn networks_disks_and_machines_are_kept_by_the_cluster_and_refused_as_the_
             .unwrap();
         let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
         let mut up =
-            NodesClient::with_interceptor(nodes_at.clone(), NodeProof::new(Some(&key)).carry());
+            NodesClient::with_interceptor(nodes_at.clone(), NodeProof::new(Some(&key)).expect("a key a call can carry").carry());
         let refused = NodesClient::new(nodes_at)
             .usage(virtax_cluster::proto::UsageRequest::default())
             .await
@@ -763,7 +763,12 @@ async fn every_control_node_says_when_the_raise_is_due_and_one_that_cannot_ask_t
             SocketAddr::new(addresses[0].into(), ports::NODES),
         )
         .await;
-        let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+        let mut up = NodesClient::with_interceptor(
+            nodes_at,
+            NodeProof::new(Some(&key))
+                .expect("a key a call can carry")
+                .carry(),
+        );
         let clusters: Vec<_> = apis
             .iter()
             .map(|api| ClusterClient::with_interceptor(api.clone(), proof.clone()))
@@ -916,7 +921,12 @@ async fn a_nets_rules_counted_by_their_ports_and_its_names_are_limited_where_eve
             .try_into()
             .unwrap();
         let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
-        let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+        let mut up = NodesClient::with_interceptor(
+            nodes_at,
+            NodeProof::new(Some(&key))
+                .expect("a key a call can carry")
+                .carry(),
+        );
 
         let network = NetworkClient::with_interceptor(api.clone(), proof.clone())
             .create(network::CreateRequest {
@@ -1556,7 +1566,12 @@ async fn a_most_that_gives_one_half_lets_that_half_grow_and_keeps_the_other_at_i
             .try_into()
             .unwrap();
         let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
-        let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+        let mut up = NodesClient::with_interceptor(
+            nodes_at,
+            NodeProof::new(Some(&key))
+                .expect("a key a call can carry")
+                .carry(),
+        );
         ClusterClient::with_interceptor(api.clone(), proof.clone())
             .join(cluster::JoinRequest {
                 node: Some(Learner {
@@ -1797,8 +1812,12 @@ async fn the_disk_service_answers_from_the_disks_the_cluster_holds_in_the_order_
             .try_into()
             .unwrap();
         let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
-        let mut up =
-            NodesClient::with_interceptor(nodes_at.clone(), NodeProof::new(Some(&key)).carry());
+        let mut up = NodesClient::with_interceptor(
+            nodes_at.clone(),
+            NodeProof::new(Some(&key))
+                .expect("a key a call can carry")
+                .carry(),
+        );
         ClusterClient::with_interceptor(api.clone(), proof.clone())
             .join(cluster::JoinRequest {
                 node: Some(Learner {
@@ -1902,7 +1921,12 @@ async fn machines_are_answered_through_the_services_in_the_order_they_were_made(
             .try_into()
             .unwrap();
         let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
-        let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+        let mut up = NodesClient::with_interceptor(
+            nodes_at,
+            NodeProof::new(Some(&key))
+                .expect("a key a call can carry")
+                .carry(),
+        );
         let mut cluster = ClusterClient::with_interceptor(api.clone(), proof.clone());
         cluster
             .join(cluster::JoinRequest {

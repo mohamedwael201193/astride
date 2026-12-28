@@ -62,7 +62,7 @@ impl Takes {
     }
 }
 
-fn gib(bytes: u64) -> String {
+pub(crate) fn gib(bytes: u64) -> String {
     #[expect(
         clippy::cast_precision_loss,
         reason = "bytes of memory are far below 2^53"

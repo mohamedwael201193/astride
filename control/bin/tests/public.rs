@@ -119,7 +119,12 @@ async fn machine(
         .try_into()
         .expect("the machine is made");
     let nodes_at = tcp(running, SocketAddr::new(address.into(), ports::NODES)).await;
-    let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+    let mut up = NodesClient::with_interceptor(
+        nodes_at,
+        NodeProof::new(Some(&key))
+            .expect("a key a call can carry")
+            .carry(),
+    );
     up.usage(worker_says::first_report("worker-0"))
         .await
         .expect("the worker's first report is taken");
@@ -886,25 +891,30 @@ async fn every_operation_that_takes_a_name_or_blocks_of_addresses_refuses_what_i
             .try_into()
             .unwrap();
         let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
-        NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry())
-            .propose(ProposeRequest {
-                from: "worker-0".to_owned(),
-                change: Some(Change {
-                    change: Some(change::Change::Reported(Reported {
-                        reported: Some(reported::Reported::Transition(
-                            virtax_cluster::proto::Transition {
-                                machine: app.clone(),
-                                to: virtax_machine::proto::Phase::Running as i32,
-                                on: String::new(),
-                            },
-                        )),
-                        ..Default::default()
-                    })),
-                }),
-                trace: None,
-            })
-            .await
-            .unwrap();
+        NodesClient::with_interceptor(
+            nodes_at,
+            NodeProof::new(Some(&key))
+                .expect("a key a call can carry")
+                .carry(),
+        )
+        .propose(ProposeRequest {
+            from: "worker-0".to_owned(),
+            change: Some(Change {
+                change: Some(change::Change::Reported(Reported {
+                    reported: Some(reported::Reported::Transition(
+                        virtax_cluster::proto::Transition {
+                            machine: app.clone(),
+                            to: virtax_machine::proto::Phase::Running as i32,
+                            on: String::new(),
+                        },
+                    )),
+                    ..Default::default()
+                })),
+            }),
+            trace: None,
+        })
+        .await
+        .unwrap();
         let point = machines
             .capture(machine::CaptureRequest {
                 machine: app.clone(),
@@ -2482,7 +2492,12 @@ async fn ready_disk(
         .try_into()
         .expect("the disk is made");
     let nodes_at = tcp(running, SocketAddr::new(address.into(), ports::NODES)).await;
-    let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+    let mut up = NodesClient::with_interceptor(
+        nodes_at,
+        NodeProof::new(Some(&key))
+            .expect("a key a call can carry")
+            .carry(),
+    );
     let mut disks = DiskClient::with_interceptor(api.clone(), proof.clone());
     let made = disks
         .create(disk::CreateRequest {
@@ -2644,7 +2659,12 @@ async fn networks_ranges_ports_and_gateways_are_answered_from_the_state_held() {
             .try_into()
             .expect("the node key");
         let nodes_at = tcp(&mut running, SocketAddr::new(address.into(), ports::NODES)).await;
-        let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+        let mut up = NodesClient::with_interceptor(
+            nodes_at,
+            NodeProof::new(Some(&key))
+                .expect("a key a call can carry")
+                .carry(),
+        );
         up.propose(ProposeRequest {
             from: "ctl-0".to_owned(),
             trace: None,

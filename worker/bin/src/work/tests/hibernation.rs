@@ -24,8 +24,10 @@ use super::*;
 
 mod fits;
 mod named;
+mod no_room;
 mod order;
 mod run;
+mod seen;
 mod store;
 use crate::real::{Fitted, Real};
 
@@ -105,6 +107,8 @@ struct Kept {
     saved: Vec<MemoryLayerName>,
     wrong: Vec<String>,
     merged: usize,
+    /// The layers let go while they were being brought, in order.
+    let_go_bringing: Vec<MemoryLayerName>,
 }
 
 /// The host's memory module, as the worker and the storage server see it: a
@@ -125,6 +129,11 @@ pub(super) struct Memories {
     saves_begun: Arc<AtomicUsize>,
     holding_brings: Arc<AtomicBool>,
     brings_begun: Arc<AtomicUsize>,
+    /// The errno every hand-in of memory is answered with, as a module that
+    /// refuses it does: none, it takes it.
+    pub(super) refusing_brings: Arc<Mutex<Option<i32>>>,
+    /// What the module says it holds where it puts memory away.
+    pub(super) put_away_held: Arc<Mutex<Option<crate::memory::PutAwayHeld>>>,
     /// What the host has available for machines' memory, as a host whose
     /// module puts nothing away says it: none, as one that puts memory away.
     pub(super) available: Arc<Mutex<Option<u64>>>,
@@ -138,9 +147,17 @@ impl Memories {
     fn brought(&self) -> Vec<MemoryLayerName> {
         self.kept.lock().unwrap().brought.clone()
     }
+
+    pub(super) fn let_go_bringing(&self) -> Vec<MemoryLayerName> {
+        self.kept.lock().unwrap().let_go_bringing.clone()
+    }
 }
 
 impl Memory for Memories {
+    fn put_away_held(&self) -> Option<crate::memory::PutAwayHeld> {
+        *self.put_away_held.lock().unwrap()
+    }
+
     fn available(&self) -> Option<u64> {
         *self.available.lock().unwrap()
     }
@@ -282,6 +299,10 @@ impl Memory for Memories {
         {
             return Ok(Outcome::InUse);
         }
+        if kept.bringing.remove(layer).is_some() {
+            kept.let_go_bringing.push(layer.clone());
+            return Ok(Outcome::Done);
+        }
         Ok(match kept.here.remove(layer) {
             Some(_) => Outcome::Done,
             None => Outcome::Missing,
@@ -335,6 +356,10 @@ impl PageSink for Incoming {
     fn write(&self, from: u64, data: &[u8]) -> std::io::Result<()> {
         while self.memories.holding_brings.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(20));
+        }
+        let refused = *self.memories.refusing_brings.lock().unwrap();
+        if let Some(errno) = refused {
+            return Err(std::io::Error::from_raw_os_error(errno));
         }
         let mut wanted = vec![0u8; data.len()];
         content(seed(&self.layer.0), from, &mut wanted);

@@ -224,6 +224,23 @@ for tests in $(printf '%s\n' "$built" | sed -n 's/.*"executable":"\([^"]*\)".*/\
     sudo -n env VIRTAX_WORKER="$worker" VIRTAX_CHECK_SKIPPED="${VIRTAX_CHECK_SKIPPED:-}" "$tests" --ignored as_root
 done
 [ ! -s "${VIRTAX_CHECK_SKIPPED:-/dev/null}" ] || cat "$VIRTAX_CHECK_SKIPPED"
+# The vmm's tests that save a whole machine and carry it on (a pause and a save, a restore, a vmm built ahead
+# restored with its disk as a move's last step does), as root on KVM, over the try guest's own kernel and root
+# (worker/vmm/try/guest: Ubuntu's kernel and Alpine's root, fetched by their digests): a save that never returns
+# fails here, not on a worker. Each runs alone: they share a volume's name. x86-64 only, as the try guest is.
+if [ "$native" = x86-64 ]; then
+    guest=$(worker/vmm/try/guest target/virtax-try/guest | tail -n 1)
+    for suite in carry carried_differing rejoin; do
+        built=$(cargo test --package virtax-vmm --test "$suite" --no-run --message-format=json)
+        found=$(printf '%s\n' "$built" | grep '"kind":\["test"\]' | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')
+        test -n "$found"
+        # rejoin's helper is run by its own test; one of its tests waits on a command the try guest's root lacks.
+        for name in $("$found" --ignored --list | sed -n 's/: test$//p' | grep -vx 'helper_link_to_kill' |
+            grep -vx 'untold::answers_the_machine_was_not_told_of_and_requests_it_still_waits_on_are_both_seen_to_when_its_block_is_joined_again'); do
+            sudo -n env VIRTAX_TRY_KERNEL="${guest% *}" VIRTAX_TRY_ROOT="${guest#* }" timeout 300 "$found" --ignored --exact "$name"
+        done
+    done
+fi
 cargo test --release --package virtax-console
 for mib in 128 512 2048; do
     VIRTAX_BOUND_MIB=$mib cargo test --release --package virtax-storage --test engine -- --exact bound::a_volume_rewritten_over_and_over_at_full_speed_holds_its_bound_in_the_pool_at_every_instant

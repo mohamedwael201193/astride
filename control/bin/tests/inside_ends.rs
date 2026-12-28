@@ -235,7 +235,12 @@ async fn reached(last: u8) -> Reached {
         .try_into()
         .expect("a node key");
     let nodes_at = tcp(&mut running, SocketAddr::new(control.into(), ports::NODES)).await;
-    let mut up = NodesClient::with_interceptor(nodes_at, NodeProof::new(Some(&key)).carry());
+    let mut up = NodesClient::with_interceptor(
+        nodes_at,
+        NodeProof::new(Some(&key))
+            .expect("a key a call can carry")
+            .carry(),
+    );
     up.usage(worker_says::first_report("worker-0"))
         .await
         .expect("the worker's first report is taken");

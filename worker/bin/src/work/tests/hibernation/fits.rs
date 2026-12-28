@@ -27,7 +27,12 @@ async fn until_worker_says(machine: &str, words: &str) -> String {
 
 /// A point of a machine hibernated, the machine itself gone, and a disk
 /// copied from the point's for a machine to start from it.
-async fn a_point_of_a_machine_gone(staged: &Staged, source: &str, point: &str, disk: &str) {
+pub(super) async fn a_point_of_a_machine_gone(
+    staged: &Staged,
+    source: &str,
+    point: &str,
+    disk: &str,
+) {
     staged.machine(source, SMALL).await;
     staged.hibernate(source).await;
     staged.until_phase(source, model::Phase::Hibernated).await;

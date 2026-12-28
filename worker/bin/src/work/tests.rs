@@ -1117,11 +1117,36 @@ struct FakeAssets {
     cache: Mutex<Option<PathBuf>>,
 }
 
+/// What the fakes' assets named by `tag` hold.
+fn fake_assets_of(tag: char) -> String {
+    format!("the assets {tag}\n").repeat(100)
+}
+
+/// The name of the fakes' assets `tag`: the SHA-256 of what they hold.
+fn fake_assets_name(tag: char) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(fake_assets_of(tag).as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// What the fakes write for the assets `name`: what a name of theirs holds.
+fn fake_assets_content(name: &str) -> String {
+    ['a', 'b']
+        .into_iter()
+        .find(|tag| fake_assets_name(*tag) == name)
+        .map_or_else(
+            || format!("the assets {name}\n").repeat(100),
+            fake_assets_of,
+        )
+}
+
 impl FakeAssets {
     fn own(&self) -> String {
         let own = self.own.lock().unwrap();
         match own.is_empty() {
-            true => "a".repeat(64),
+            true => fake_assets_name('a'),
             false => own.clone(),
         }
     }
@@ -1736,7 +1761,7 @@ impl Vmm for FakeVmm {
         if !file.exists() {
             std::fs::create_dir_all(&directory)
                 .map_err(|error| Status::internal(error.to_string()))?;
-            std::fs::write(&file, format!("the assets {assets}\n").repeat(100))
+            std::fs::write(&file, fake_assets_content(&assets))
                 .map_err(|error| Status::internal(error.to_string()))?;
         }
         Ok(Response::new(vmm::Seen {
@@ -2718,6 +2743,7 @@ impl FakeStorage {
                         }),
                         why: String::from("an order of no kind"),
                         takes_writes: false,
+                        no_room: false,
                     }))],
                     false => Vec::new(),
                 }
@@ -2824,9 +2850,10 @@ impl FakeStorage {
                 }))]
             }
             O::Freeze(freeze)
-                if freeze.if_written
-                    && !self.here.lock().unwrap().freezes_whatever
-                    && !self.here.lock().unwrap().written.contains(&freeze.volume) =>
+                if freeze.if_written && {
+                    let here = self.here.lock().unwrap();
+                    !here.freezes_whatever && !here.written.contains(&freeze.volume)
+                } =>
             {
                 let live = self
                     .lives
@@ -7609,7 +7636,7 @@ async fn a_machine_woken_where_its_assets_come_out_other_is_carried_on_over_its_
         );
         assert_eq!(here.fetched_seen, 0);
     }
-    *bench.processes.assets.own.lock().unwrap() = "b".repeat(64);
+    *bench.processes.assets.own.lock().unwrap() = fake_assets_name('b');
     want(
         &bench.local,
         Want::Want {

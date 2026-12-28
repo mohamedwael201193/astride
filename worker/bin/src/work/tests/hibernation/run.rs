@@ -8,7 +8,7 @@ use super::*;
 
 /// Ends the vmm that holds `machine`, as a kill of its process does: it is
 /// gone, and its socket with it.
-async fn kill_vmm(staged: &Staged, machine: &str) {
+pub(super) async fn kill_vmm(staged: &Staged, machine: &str) {
     let socket = {
         let mut running = staged.processes.running.lock().unwrap();
         let socket = running
@@ -36,7 +36,7 @@ async fn kill_vmm(staged: &Staged, machine: &str) {
     .expect("the vmm's socket is gone");
 }
 
-fn point_of(staged: &Staged, point: &str) -> Option<model::Point> {
+pub(super) fn point_of(staged: &Staged, point: &str) -> Option<model::Point> {
     staged
         .control
         .repository()
@@ -50,8 +50,9 @@ fn point_of(staged: &Staged, point: &str) -> Option<model::Point> {
 /// Waits until the worker's own node holds what `holds` looks for in its
 /// view: what the cluster agreed while the worker was down. A worker whose
 /// node applies such a change only after it has started the machine again
-/// cannot tell it from one of the run that follows (the late case the
-/// release after 0.1.24 mends), and these tests are of the case it can.
+/// cannot tell it from one of the run that follows: that late case holds the
+/// machine's captures until the worker has seen it (hibernation/seen.rs),
+/// and these tests are of the case it sees at once.
 async fn until_its_node_holds(
     staged: &Staged,
     what: &str,
@@ -78,7 +79,7 @@ fn waiting_of(_: &Staged, machine: &str) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_capture_asked_of_a_run_that_ended_unseen_is_never_taken_of_the_next() {
-    let mut staged = Staged::up(60).await;
+    let mut staged = Staged::up_applying(60, cluster::Applies { from: 5, to: 12 }).await;
     staged.machine("mch-run", SMALL).await;
     staged.stop_worker().await;
     kill_vmm(&staged, "mch-run").await;
@@ -160,6 +161,82 @@ async fn a_hibernation_asked_of_a_run_that_ended_unseen_stops_the_machine_saying
         "no hibernation's state was saved for it"
     );
     staged.down().await;
+}
+
+/// From the thirteenth rules the worker says the run ended before it starts
+/// the machine again, and the cluster fails the point in those words; the
+/// machine runs on.
+#[tokio::test(flavor = "multi_thread")]
+async fn from_the_thirteenth_rules_a_capture_asked_of_a_run_that_ended_unseen_fails() {
+    let mut staged = Staged::up(62).await;
+    staged.machine("mch-run-13", SMALL).await;
+    staged.stop_worker().await;
+    kill_vmm(&staged, "mch-run-13").await;
+    staged
+        .propose(cluster::change::Change::CaptureMachine(
+            cluster::CaptureMachine {
+                machine: "mch-run-13".into(),
+                point: "pnt-run-13".into(),
+                made: None,
+                described: None,
+                disks: vec![cluster::CapturedDisk {
+                    name: "boot".into(),
+                    disk: "dsk-pnt-run-13".into(),
+                    live: "lyr-pnt-run-13".into(),
+                }],
+            },
+        ))
+        .await;
+    staged.start_worker();
+    let failed = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(why) = point_of(&staged, "pnt-run-13").and_then(|point| point.failed) {
+                return why;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the point fails");
+    assert_eq!(failed, "its machine's run ended before the point was taken");
+    assert!(!point_of(&staged, "pnt-run-13").expect("there").ready);
+    staged
+        .until_phase("mch-run-13", model::Phase::Running)
+        .await;
+    assert_eq!(
+        staged.placed("mch-run-13").map(|placed| placed.wanted()),
+        Some(model::Phase::Running)
+    );
+    // A capture agreed before the worker's marker may be of the run that
+    // ended, and is never taken: the late case (hibernation/seen.rs). This
+    // one is asked once the worker has seen its marker and let the
+    // machine's captures go, so it is of the new run.
+    until_captures_let_go(&staged, "mch-run-13").await;
+    staged.capture("mch-run-13", "pnt-run-13-again").await;
+    staged.down().await;
+}
+
+/// Until the worker has seen its marker and lets `machine`'s captures be
+/// taken again: its kept file of held captures no longer names the machine.
+async fn until_captures_let_go(staged: &Staged, machine: &str) {
+    let kept = staged.directory.path().join("captures_held.json");
+    let let_go = tokio::time::timeout(PATIENCE, async {
+        loop {
+            let held = std::fs::read(&kept)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_none_or(|kept| kept["held"].get(machine).is_some());
+            if !held {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(
+        let_go.is_ok(),
+        "the worker lets {machine}'s captures go once it has seen its marker"
+    );
 }
 
 /// Only what was open when the run's end was found is never taken: a

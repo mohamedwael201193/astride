@@ -414,6 +414,53 @@ fn what_its_machines_are_given_may_be_more_than_the_worker_has_up_to_the_ratio()
     no_room(make(&mut state, 1).remove(0));
 }
 
+/// A worker that says a lower ratio than it said before, as one without
+/// `put_away` that runs a build whose ratio is 1 unless given: no machine it
+/// was given is moved or stopped, and a new one is refused, its short naming
+/// what it has given and what it may give.
+#[test]
+fn a_worker_whose_ratio_falls_keeps_its_machines_and_takes_no_new_one() {
+    let mut state = one_worker(Some(proto::overcommit::Most::Times(2.0)));
+    let made = make(&mut state, 20);
+    assert!(
+        made.iter()
+            .all(|outcome| matches!(outcome, Outcome::Done(_))),
+        "20 GiB given on 10 GiB, at the ratio of 2"
+    );
+    let placed = |state: &State| -> Vec<(String, Option<String>, i32)> {
+        state
+            .table::<Machines>()
+            .in_order()
+            .map(|machine| (machine.id.clone(), machine.on.clone(), machine.phase))
+            .collect()
+    };
+    let before = placed(&state);
+    overcommit(&mut state, "w", proto::overcommit::Most::Times(1.0));
+    assert_eq!(
+        placed(&state),
+        before,
+        "every machine stays where it is, as it is"
+    );
+    assert_eq!(super::place::given_to(&state, "w"), 20 << 30);
+    no_room(make(&mut state, 1).remove(0));
+    let member = state
+        .table::<Members>()
+        .get(&String::from("w"))
+        .cloned()
+        .expect("the worker");
+    assert_eq!(
+        super::place::short_of(&state, "w", &member, 1, 1 << 30, &place::Under::Nothing),
+        Some(super::place::Short::MayGive {
+            given: 20 << 30,
+            total: 10 << 30,
+            times: 1.0,
+            needs: 1 << 30,
+            point: 0,
+            under: 0,
+        })
+    );
+}
+
 #[test]
 fn with_the_ratio_disabled_only_the_memory_in_use_keeps_a_machine_out() {
     let mut state = one_worker(Some(proto::overcommit::Most::Disabled(true)));
@@ -592,16 +639,18 @@ fn of_workers_with_the_same_room_the_pick_is_the_one_that_joined_first_and_a_rej
         cpus: 1,
         memory: 1 << 30,
         reach: place::Reach::Anywhere,
+        under: place::Under::Nothing,
+        memo: None,
     };
     assert_eq!(
-        place::pick(&state, need, None, place::MadeFrom::NOTHING)
+        place::pick(&state, &need, None, place::MadeFrom::NOTHING)
             .ok()
             .as_deref(),
         Some("wb"),
         "the first joined, not the lowest name"
     );
     assert_eq!(
-        place::pick(&state, need, Some("wb"), place::MadeFrom::NOTHING)
+        place::pick(&state, &need, Some("wb"), place::MadeFrom::NOTHING)
             .ok()
             .as_deref(),
         Some("wc")
@@ -618,7 +667,7 @@ fn of_workers_with_the_same_room_the_pick_is_the_one_that_joined_first_and_a_rej
     }
     worker(&mut state, "wb", 8, 16 << 30);
     assert_eq!(
-        place::pick(&state, need, None, place::MadeFrom::NOTHING)
+        place::pick(&state, &need, None, place::MadeFrom::NOTHING)
             .ok()
             .as_deref(),
         Some("wc"),
@@ -807,9 +856,11 @@ fn what_a_worker_is_short_of_is_what_keeps_placement_off_it() {
                 memory: more,
                 reach: place::Reach::default(),
                 needs: None,
+                under: place::Under::Nothing,
+                memo: None,
             };
-            let takes = place::check(&state, "w2", need).is_ok();
-            let short = place::short_of(&state, "w2", &member, cpus, more);
+            let takes = place::check(&state, "w2", &need).is_ok();
+            let short = place::short_of(&state, "w2", &member, cpus, more, &place::Under::Nothing);
             assert_eq!(
                 short.is_none(),
                 takes,
@@ -821,7 +872,9 @@ fn what_a_worker_is_short_of_is_what_keeps_placement_off_it() {
                         assert_eq!((has, needs), (4, cpus));
                         "processors"
                     }
-                    place::Short::Memory { free, total, needs } => {
+                    place::Short::Memory {
+                        free, total, needs, ..
+                    } => {
                         assert_eq!((free, total, needs), (7 * GIB, 8 * GIB, more));
                         "memory"
                     }
@@ -830,6 +883,7 @@ fn what_a_worker_is_short_of_is_what_keeps_placement_off_it() {
                         total,
                         times,
                         needs,
+                        ..
                     } => {
                         assert_eq!((so_far, total, needs), (given, 8 * GIB, more));
                         assert!((times - 2.0).abs() < f64::EPSILON, "the default overcommit");
@@ -863,9 +917,11 @@ fn short_agrees_with_check(
                 memory: more,
                 reach: place::Reach::default(),
                 needs: None,
+                under: place::Under::Nothing,
+                memo: None,
             };
-            let takes = place::check(state, worker, need).is_ok();
-            let short = place::short_of(state, worker, &member, cpus, more);
+            let takes = place::check(state, worker, &need).is_ok();
+            let short = place::short_of(state, worker, &member, cpus, more, &place::Under::Nothing);
             assert_eq!(
                 short.is_none(),
                 takes,

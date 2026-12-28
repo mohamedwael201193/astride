@@ -347,6 +347,7 @@ async fn a_person_signs_in_makes_a_key_pairs_a_program_and_nothing_is_open_witho
             .into_inner();
         assert_eq!(waiting.what.as_deref(), Some("vx on build-7"));
         let mut paired = open.clone();
+        let waited = pairing.pairing.clone();
         let paired = tokio::spawn(async move {
             paired
                 .paired(access::PairedRequest {
@@ -354,6 +355,18 @@ async fn a_person_signs_in_makes_a_key_pairs_a_program_and_nothing_is_open_witho
                 })
                 .await
         });
+        // A pairing is waited on by one call at a time: a second, while the
+        // first waits, is refused at once as too many waiting.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let second = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            open.clone()
+                .paired(access::PairedRequest { pairing: waited }),
+        )
+        .await
+        .expect("a second wait on one pairing is answered at once")
+        .unwrap_err();
+        assert_eq!(second.code(), Code::ResourceExhausted, "{second:?}");
         signed_in
             .approve(access::ApproveRequest { code: pairing.code })
             .await

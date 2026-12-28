@@ -29,7 +29,12 @@ pub async fn connection(stream: TcpStream, ends: Ends, learned: Learned) {
         let view = learned.borrow().clone();
         async move { Ok::<_, Infallible>(respond(answer(&view, caller, &request))) }
     });
+    // A request's whole head within the bound, the first and each after:
+    // hyper times a head from when it waits for one, so a connection with
+    // no request is closed after that while too.
     if let Err(error) = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(super::bounds::SHOW_WITHIN)
         .serve_connection(TokioIo::new(stream), service)
         .await
     {

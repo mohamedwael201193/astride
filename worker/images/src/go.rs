@@ -182,11 +182,14 @@ fn run(sink: &mut dyn Sink, go: impl FnOnce(*mut c_void, &mut Out) -> c_int) -> 
     }
 }
 
-fn words<const N: usize>(words: [&str; N]) -> Result<[CString; N], String> {
-    if let Some(word) = words.iter().find(|word| word.contains('\0')) {
-        return Err(format!("{word:?} holds a NUL byte"));
+/// Each word as the C string Go is given, or why not: a word that holds a
+/// NUL byte is named by what it is, never by its value, which may be a
+/// password or a URL's signature.
+fn words<const N: usize>(words: [(&str, &str); N]) -> Result<[CString; N], String> {
+    if let Some((what, _)) = words.iter().find(|(_, word)| word.contains('\0')) {
+        return Err(format!("{what} holds a NUL byte"));
     }
-    Ok(words.map(|word| CString::new(word).expect("a word without a NUL byte")))
+    Ok(words.map(|(_, word)| CString::new(word).expect("a word without a NUL byte")))
 }
 
 fn secret(credentials: Option<&Credentials>) -> (&str, &str) {
@@ -208,11 +211,16 @@ pub(crate) fn resolve(
     architecture: Architecture,
 ) -> Resolved {
     let (username, password) = secret(credentials);
-    let [image, username, password, reach, architecture] =
-        match words([image, username, password, reach, architecture.oci()]) {
-            Ok(words) => words,
-            Err(reason) => return Resolved::Unusable(reason),
-        };
+    let [image, username, password, reach, architecture] = match words([
+        ("the image's name", image),
+        ("the registry's user name", username),
+        ("the registry's password", password),
+        ("the reach", reach),
+        ("the architecture", architecture.oci()),
+    ]) {
+        Ok(words) => words,
+        Err(reason) => return Resolved::Unusable(reason),
+    };
     let mut digest = GoText(ptr::null_mut());
     let mut reason = GoText(ptr::null_mut());
     // SAFETY: every pointer is alive for the call; Go reads the strings and writes
@@ -242,14 +250,21 @@ pub(crate) fn from_image(
     credentials: Option<&Credentials>,
     reach: &str,
     architecture: Architecture,
+    stall: std::time::Duration,
     sink: &mut dyn Sink,
 ) -> Outcome {
     let (username, password) = secret(credentials);
-    let [image, digest, username, password, reach, architecture] =
-        match words([image, digest, username, password, reach, architecture.oci()]) {
-            Ok(words) => words,
-            Err(reason) => return Outcome::Unusable(reason),
-        };
+    let [image, digest, username, password, reach, architecture] = match words([
+        ("the image's name", image),
+        ("the image's digest", digest),
+        ("the registry's user name", username),
+        ("the registry's password", password),
+        ("the reach", reach),
+        ("the architecture", architecture.oci()),
+    ]) {
+        Ok(words) => words,
+        Err(reason) => return Outcome::Unusable(reason),
+    };
     run(sink, |context, out| {
         // SAFETY: every pointer is alive for the call; Go reads the strings, writes
         // the outputs and calls `write` only before it returns.
@@ -261,7 +276,7 @@ pub(crate) fn from_image(
                 password.as_ptr(),
                 reach.as_ptr(),
                 architecture.as_ptr(),
-                millis(STALL),
+                millis(stall),
                 write,
                 context,
                 &raw mut out.bytes,
@@ -278,14 +293,21 @@ pub(crate) fn files(
     credentials: Option<&Credentials>,
     reach: &str,
     architecture: Architecture,
+    stall: std::time::Duration,
     sink: &mut dyn Sink,
 ) -> Outcome {
     let (username, password) = secret(credentials);
-    let [image, digest, username, password, reach, architecture] =
-        match words([image, digest, username, password, reach, architecture.oci()]) {
-            Ok(words) => words,
-            Err(reason) => return Outcome::Unusable(reason),
-        };
+    let [image, digest, username, password, reach, architecture] = match words([
+        ("the image's name", image),
+        ("the image's digest", digest),
+        ("the registry's user name", username),
+        ("the registry's password", password),
+        ("the reach", reach),
+        ("the architecture", architecture.oci()),
+    ]) {
+        Ok(words) => words,
+        Err(reason) => return Outcome::Unusable(reason),
+    };
     run(sink, |context, out| {
         // SAFETY: every pointer is alive for the call; Go reads the strings, writes
         // the outputs and calls `write` only before it returns.
@@ -297,7 +319,7 @@ pub(crate) fn files(
                 password.as_ptr(),
                 reach.as_ptr(),
                 architecture.as_ptr(),
-                millis(STALL),
+                millis(stall),
                 write,
                 context,
                 &raw mut out.bytes,
@@ -326,7 +348,7 @@ pub(crate) fn from_url_stalling(
     stall: std::time::Duration,
     sink: &mut dyn Sink,
 ) -> Outcome {
-    let [url, reach] = match words([url, reach]) {
+    let [url, reach] = match words([("the URL", url), ("the reach", reach)]) {
         Ok(words) => words,
         Err(reason) => return Outcome::Unusable(reason),
     };

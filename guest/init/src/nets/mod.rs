@@ -227,11 +227,20 @@ impl Known {
                 })
                 .collect()
         };
+        // Every field is named: one added is handed, or said here not to be.
+        let Self {
+            interfaces,
+            set,
+            first,
+            masters,
+            drivers: _,
+            patience: _,
+        } = self;
         crate::handoff::Nets {
-            interfaces: pairs(&self.interfaces),
-            set: self.set.values().map(Wanted::settings).collect(),
-            first: self.first.clone(),
-            masters: pairs(&self.masters),
+            interfaces: pairs(interfaces),
+            set: set.values().map(Wanted::settings).collect(),
+            first: first.clone(),
+            masters: pairs(masters),
         }
     }
 
@@ -274,11 +283,13 @@ impl Known {
                         .values()
                         .any(|index| *index == interface.index)
             });
+            // The first net told is the first, found or not, as the library
+            // before took it.
+            if self.first.is_none() {
+                self.first = Some(wanted.net.clone());
+            }
             if let Some(interface) = interface {
                 self.interfaces.insert(wanted.net.clone(), interface.index);
-                if self.first.is_none() {
-                    self.first = Some(wanted.net.clone());
-                }
                 self.set.insert(wanted.net.clone(), wanted);
             }
         }
@@ -1946,6 +1957,13 @@ mod tests {
         the_machine_s_nets(Duration::from_secs(10))
             .set(&told)
             .expect("the library before sets its nets");
+        let mut lost = the_machine_s_nets(Duration::from_secs(10));
+        lost.rebuild(&[net("gone", "10.64.9.2", &[]), side_net()]);
+        assert_eq!(
+            lost.first.as_deref(),
+            Some("gone"),
+            "the first told stays the first, its device found or not"
+        );
         let mut known = the_machine_s_nets(Duration::from_secs(10));
         known.rebuild(&told);
         let started = Instant::now();

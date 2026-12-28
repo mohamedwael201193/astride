@@ -495,7 +495,7 @@ impl Real {
         fitted: Fitted,
     ) -> anyhow::Result<Arc<Self>> {
         let name = NodeName::from(node.name().as_str());
-        let proof = virtax_cluster::proof::NodeProof::new(common.node_key.as_ref());
+        let proof = virtax_cluster::proof::NodeProof::new(Some(&common.node_key))?;
         if common.controls.is_empty() {
             anyhow::bail!("the configuration names no control node");
         }
@@ -2125,6 +2125,25 @@ impl Cluster for Real {
             return Err(format!("the cluster has no change for {change:?}"));
         };
         self.report_and_wait(self.said(reported)).await
+    }
+
+    async fn seen_agreed(&self) -> bool {
+        // What the storage keeps, said as changed with nothing it no longer
+        // keeps: the cluster lets nothing go of it. Never `said`, which would
+        // name every layer held here as no longer kept.
+        let nothing = cluster::Reported {
+            reported: Some(cluster::reported::Reported::Local(
+                cluster::reported::Local {
+                    changed: true,
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        };
+        // Seen only when decided well: one the cluster took while this
+        // worker's view is held up is not in its view.
+        let (decided, outcome) = self.report_and_wait_answered(nothing).await;
+        outcome.is_some() && decided.is_ok()
     }
 
     fn pinned_here(&self) -> std::collections::BTreeSet<AnyLayer> {
@@ -5326,7 +5345,8 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_says_the_overcommit_ratio_its_own_configuration_gives_and_two_unless_given() {
+    fn a_worker_says_the_overcommit_ratio_its_own_configuration_gives_and_by_its_put_away_unless_given()
+     {
         let own = |line: &str| -> anyhow::Result<virtax_cluster::Overcommit> {
             let configuration: virtax_cluster::Configuration = toml::from_str(&format!(
                 r#"
@@ -5341,7 +5361,7 @@ mod tests {
                 {line}
                 "#
             ))?;
-            Ok(configuration.own.overcommit)
+            Ok(configuration.own.overcommit())
         };
         let said = |overcommit| {
             usage_request(
@@ -5376,7 +5396,22 @@ mod tests {
             Some(Most::Times(4.0))
         );
         assert_eq!(said(own("overcommit = 4").unwrap()), Some(Most::Times(4.0)));
-        assert_eq!(said(own("").unwrap()), Some(Most::Times(2.0)));
+        const AWAY: &str = r#"put_away = { file = "/var/lib/virtax/away", size = 1073741824 }"#;
+        assert_eq!(
+            said(own("").unwrap()),
+            Some(Most::Times(1.0)),
+            "a worker that puts nothing away promises no more than its memory"
+        );
+        assert_eq!(said(own(AWAY).unwrap()), Some(Most::Times(2.0)));
+        assert_eq!(
+            said(own(&format!("overcommit = 3\n{AWAY}")).unwrap()),
+            Some(Most::Times(3.0))
+        );
+        assert_eq!(
+            said(own("overcommit = 2.5").unwrap()),
+            Some(Most::Times(2.5)),
+            "a ratio given is kept, put_away or not"
+        );
         assert_eq!(
             said(own("overcommit = \"disabled\"").unwrap()),
             Some(Most::Disabled(true))

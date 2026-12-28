@@ -185,9 +185,19 @@ pub async fn read_exact<T: AsRawFd>(from: &AsyncFd<T>, buffer: &mut [u8]) -> io:
 }
 
 pub async fn write_all<T: AsRawFd>(to: &AsyncFd<T>, bytes: &[u8]) -> io::Result<()> {
+    write_counting(to, bytes, &std::sync::atomic::AtomicU64::new(0)).await
+}
+
+/// Writes all of `bytes`, adding to `counted` what each write took, so that
+/// a write cut half way has counted what reached `to`, and no more.
+pub async fn write_counting<T: AsRawFd>(
+    to: &AsyncFd<T>,
+    bytes: &[u8],
+    counted: &std::sync::atomic::AtomicU64,
+) -> io::Result<()> {
     let mut sent = 0;
     while let Some(rest) = bytes.get(sent..).filter(|rest| !rest.is_empty()) {
-        sent += to
+        let written = to
             .async_io(Interest::WRITABLE, |inner| {
                 // SAFETY: writing from a buffer that lives across the call.
                 let written =
@@ -195,6 +205,8 @@ pub async fn write_all<T: AsRawFd>(to: &AsyncFd<T>, bytes: &[u8]) -> io::Result<
                 usize::try_from(written).map_err(|_| io::Error::last_os_error())
             })
             .await?;
+        sent += written;
+        counted.fetch_add(written as u64, std::sync::atomic::Ordering::Relaxed);
     }
     Ok(())
 }

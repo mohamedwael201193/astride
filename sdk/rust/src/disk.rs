@@ -112,7 +112,9 @@ pub struct Disk {
     pub says: Option<ImageSays>,
     /// Why what the disk holds cannot be vouched for: a layer it shares was told whole naming a place in the pool that
     /// another layer holds. Such a disk is not copied and no machine is started from it
-    /// ([`Conflict::DiskInDoubt`](crate::Conflict::DiskInDoubt)).
+    /// ([`Conflict::DiskInDoubt`](crate::Conflict::DiskInDoubt)), from rules 5. From the rules that hold it, it is put
+    /// to no new use either: no machine is made with it, it is plugged into none, and no machine that has it is
+    /// captured. A machine that has it runs on.
     pub doubtful: Option<String>,
     /// The worker whose local store does not have the disk's newest writes, as it said: such a disk can be removed
     /// and is not used ([`Conflict::DiskLost`](crate::Conflict::DiskLost)) unless that worker's store comes back with

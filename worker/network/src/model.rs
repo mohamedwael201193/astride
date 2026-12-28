@@ -424,6 +424,9 @@ pub struct ReplyRoute {
     pub protocol: Transport,
     pub port: u16,
     pub ingress: Ipv4Addr,
+    /// The public port that points at the machine's port; none when its
+    /// address is IPv6, which no answer leaves under from a worker.
+    pub public: Option<std::net::SocketAddrV4>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

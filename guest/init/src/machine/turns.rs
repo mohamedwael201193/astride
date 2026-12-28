@@ -118,7 +118,7 @@ async fn ends_a_wait(machine: &Arc<Machine>, word: &str) {
     tokio::time::sleep(Duration::from_millis(200)).await;
     match word {
         "stop" => assert!(machine.stop(1.0).await.stopped),
-        _ => drop(machine.hand_off().await),
+        _ => drop(machine.hand_off(true).await),
     }
     assert_eq!(
         *seen.lock().unwrap(),

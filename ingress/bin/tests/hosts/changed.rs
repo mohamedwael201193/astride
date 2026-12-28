@@ -486,7 +486,12 @@ async fn a_host_removed_while_its_machine_wakes_never_reaches_the_machine() {
     )
     .await;
     let pass = tokio::spawn(async move { tls(at, "p.example.test", &[]).await });
-    let tls_host = tokio::spawn(async move { tls(at, "t.example.test", &[]).await });
+    // A tls host's caller is held once its handshake is done.
+    let mut shaken = tls(at, "t.example.test", &[]).await.unwrap();
+    let tls_host = tokio::spawn(async move {
+        let mut byte = [0u8; 1];
+        shaken.read(&mut byte).await
+    });
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(
         !pass.is_finished(),
@@ -498,9 +503,15 @@ async fn a_host_removed_while_its_machine_wakes_never_reaches_the_machine() {
     );
 
     ingress.change(&[hibernated(at, "running"), certificate_entry(&made)].concat());
-    for held in [pass, tls_host] {
-        refused(tokio::time::timeout(ENDING, held).await.unwrap().unwrap()).await;
-    }
+    refused(tokio::time::timeout(ENDING, pass).await.unwrap().unwrap()).await;
+    let read = tokio::time::timeout(ENDING, tls_host)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(read, Ok(0) | Err(_)),
+        "the tls connection ends: {read:?}"
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
         passed.load(std::sync::atomic::Ordering::SeqCst),

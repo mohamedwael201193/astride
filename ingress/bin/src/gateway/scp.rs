@@ -560,7 +560,7 @@ where
             Ok::<(), Broken>(())
         };
         let (written, read) = tokio::join!(
-            self.init.write(path, Some(mode), Some(size), arrive),
+            self.init.write(path, Some(mode), Some(size), false, arrive),
             reading
         );
         read?;

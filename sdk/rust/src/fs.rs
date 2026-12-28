@@ -271,13 +271,13 @@ impl Fs {
         Ok(Entry::from_wire(entry.into_inner()))
     }
 
-    /// Removes a file or a symlink, never what the symlink points to; a directory only when `recursive`, with
-    /// everything in it. Answers the path removed.
+    /// Removes a file or a symlink, never what the symlink points to; an empty directory without `recursive`, and
+    /// with `recursive` a directory with everything in it. Answers the path removed.
     ///
     /// # Errors
     ///
-    /// [`Conflict::IsDirectory`](crate::Conflict::IsDirectory) for a directory without `recursive`, and what else
-    /// the machine answers.
+    /// [`Conflict::NotEmpty`](crate::Conflict::NotEmpty) for a directory with anything in it without `recursive`,
+    /// and what else the machine answers.
     pub async fn remove(
         &self,
         path: impl Into<Vec<u8>>,
