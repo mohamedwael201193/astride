@@ -44,10 +44,7 @@ pub(super) enum Lender {
 
 /// None from the vmm of a build that has no halves: a machine keeps the vmm it
 /// runs in when its worker is replaced by a newer one.
-async fn halves(
-    orders: &mut Orders,
-    order: Order,
-) -> anyhow::Result<Option<orders::HalvesAnswer>> {
+async fn halves(orders: &mut Orders, order: Order) -> anyhow::Result<Option<orders::HalvesAnswer>> {
     let asked = orders.halves(orders::HalvesRequest { order: Some(order) });
     let answer = tokio::time::timeout(PATIENCE, asked)
         .await
@@ -120,7 +117,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             return running.together(id).await;
         };
         if now.is_none() {
-            bail!("its vmm is of a build that lends none: it is once it has moved or started again");
+            bail!(
+                "its vmm is of a build that lends none: it is once it has moved or started again"
+            );
         }
         // After a restart of this worker it is not known who lends: the
         // machine is brought together, and lent its processors anew.
