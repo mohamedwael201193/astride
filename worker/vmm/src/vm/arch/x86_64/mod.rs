@@ -358,7 +358,11 @@ pub fn boot(
 }
 
 pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {
-    vcpu.set_cpuid2(&cpu::cpuid(kvm, u32::from(id), u32::from(count))?)?;
+    let mut shown = cpu::cpuid(kvm, u32::from(id), u32::from(count))?;
+    if usize::from(count) > std::thread::available_parallelism()?.get() {
+        cpu::apart(shown.as_mut_slice());
+    }
+    vcpu.set_cpuid2(&shown)?;
     cpu::msrs(vcpu)?;
     match entry {
         Entry::Kernel(entry) => cpu::registers(vcpu, entry)?,

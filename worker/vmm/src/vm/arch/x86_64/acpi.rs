@@ -476,7 +476,10 @@ pub struct Far {
 
 /// The sections Linux keeps its memory in: none is of two nodes.
 const SECTION: u64 = 128 << 20;
-/// How far the other node is, where 10 is one's own.
+/// How far the other node is, where 10 is one's own. Past 30 Linux starts each
+/// program in the node of the one that starts it, and has the other's take
+/// over what goes on for longer: a start is a great deal of the kernel's work
+/// for a program that may be over in a moment.
 const APART: u8 = 40;
 
 impl Far {

@@ -329,8 +329,15 @@ impl Here {
 }
 
 /// How often the scheduler shares out the work while processors are lent, in
-/// milliseconds.
+/// milliseconds: among all of them, or between the two nodes of a machine
+/// whose lent processors are one, where the rest of its looks cross nothing.
 const SELDOM: &str = "500";
+const BETWEEN: &str = "100";
+/// What the scheduler believes a look for work in the other node costs, in
+/// nanoseconds: a processor with nothing to do makes that look each time it is
+/// about to sleep, unless it sleeps for less. The kernel lowers it by a
+/// hundredth a second.
+const DEAR: &str = "10000000000";
 /// How long the kernel leaves its processors to say by themselves that they
 /// are through with what it is about to free, before it looks at each, in its
 /// ticks. It looks at what each keeps for itself, and an away one says so at
@@ -389,12 +396,22 @@ impl Here {
         // The settings of each processor are shown only once this is set.
         std::fs::write(sched.join("verbose"), "Y")?;
         for processor in std::fs::read_dir(sched.join("domains"))?.flatten() {
-            for domain in std::fs::read_dir(processor.path())?.flatten() {
+            let domains: Vec<(PathBuf, bool)> = std::fs::read_dir(processor.path())?
+                .flatten()
+                .map(|domain| {
+                    let name = std::fs::read_to_string(domain.path().join("name"))?;
+                    Ok((domain.path(), name.trim() == "NUMA"))
+                })
+                .collect::<std::io::Result<_>>()?;
+            let nodes = domains.iter().any(|(_, between)| *between);
+            for (domain, between) in domains.iter().filter(|(_, between)| *between || !nodes) {
+                let every = if *between { BETWEEN } else { SELDOM };
+                let dear = between.then_some(("max_newidle_lb_cost", DEAR));
                 // The longest first: it is never below the shortest.
-                for name in ["max_interval", "min_interval"] {
-                    let file = domain.path().join(name);
+                for (name, now) in [("max_interval", every), ("min_interval", every)].into_iter().chain(dear) {
+                    let file = domain.join(name);
                     let was = std::fs::read_to_string(&file)?;
-                    std::fs::write(&file, SELDOM)?;
+                    std::fs::write(&file, now)?;
                     self.were.push((file, was));
                 }
             }

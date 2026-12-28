@@ -98,6 +98,24 @@ pub fn cpuid(kvm: &Kvm, id: u32, count: u32) -> anyhow::Result<CpuId> {
         .map_err(|error| anyhow::anyhow!("{error:?}"))
 }
 
+/// KVM's own features (the leaf that says them): the time stolen of a
+/// processor, a flush of its translations that is left to KVM while it does
+/// not run, and a yield to one that does not.
+const KVM_FEATURES: u32 = 0x4000_0001;
+const STEAL_TIME: u32 = 1 << 5;
+const PV_TLB_FLUSH: u32 = 1 << 9;
+const PV_SCHED_YIELD: u32 = 1 << 13;
+
+/// For a machine larger than its worker. With these the machine's kernel looks
+/// into a page of each other processor, which KVM writes there, to see whether
+/// it runs just now, and writes there for a flush. On two workers each such
+/// look is a page that crosses, for something that saves less than that.
+pub fn apart(entries: &mut [kvm_cpuid_entry2]) {
+    for entry in entries.iter_mut().filter(|entry| entry.function == KVM_FEATURES) {
+        entry.eax &= !(STEAL_TIME | PV_TLB_FLUSH | PV_SCHED_YIELD);
+    }
+}
+
 /// What processor `id` of `count` is shown of a host whose KVM supports
 /// `supported`, as [`cpuid`] gives it.
 pub(super) fn shown(supported: &[kvm_cpuid_entry2], id: u32, count: u32) -> Vec<kvm_cpuid_entry2> {
