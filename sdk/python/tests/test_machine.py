@@ -129,6 +129,9 @@ def test_move_moving_resize(control: str) -> None:
         assert client.machine.remove_cpu(machine, 2).shape.cpus == 1
         assert client.machine.add_memory(machine, virtax.GiB).shape.memory == 2 * virtax.GiB
         assert client.machine.remove_memory(machine, virtax.GiB).shape.memory == virtax.GiB
+        lent = client.machine.lend(machine, 1, from_="worker-1").lent
+        assert lent == virtax.Lent(by=virtax.NodeName("worker-1"), cpus=1, asked=True) if lent else False
+        assert client.machine.lend(machine, 0).lent is None
         with pytest.raises(ValueError, match="cpus"):
             client.machine.remove_cpu(machine, 5)
         try:

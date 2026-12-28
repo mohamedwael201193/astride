@@ -1372,6 +1372,19 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
       Object.assign(m["shape"], { cpus, memory });
       return m;
     },
+    "Machine.Lend": ({ request }) => {
+      const m = machine(request["machine"]);
+      const cpus = request["cpus"] ?? 0;
+      if (cpus === 0) {
+        delete m["lent"];
+        return m;
+      }
+      if (cpus >= m["shape"]["cpus"]) throw new Failed("invalid", "a machine keeps one of its processors at home", { machine: m["id"] });
+      const by = request["from"] ?? ["worker-1", "worker-2"].find((worker) => worker !== m["on"]);
+      if (by === m["on"]) throw new Failed("conflict", "the machine is on that worker itself", { machine: m["id"], node: by });
+      m["lent"] = { by, cpus, asked: true };
+      return m;
+    },
     "Machine.Plug": ({ request }) => {
       devicesWithin([request["device"]], () => "device");
       givenAddressesFit([request["device"]]);

@@ -70,6 +70,7 @@ CAPTURE = Method(_MACHINE, "Capture", machine_pb2.CaptureRequest, model_pb2.Poin
 MOVE = Method(_MACHINE, "Move", machine_pb2.MoveRequest, cluster_pb2.Placed)
 BACK = Method(_MACHINE, "Back", machine_pb2.BackRequest, cluster_pb2.Placed)
 RESIZE = Method(_MACHINE, "Resize", machine_pb2.ResizeRequest, cluster_pb2.Placed)
+LEND = Method(_MACHINE, "Lend", machine_pb2.LendRequest, cluster_pb2.Placed)
 PLUG = Method(_MACHINE, "Plug", machine_pb2.PlugRequest, cluster_pb2.Placed)
 UNPLUG = Method(_MACHINE, "Unplug", machine_pb2.UnplugRequest, cluster_pb2.Placed)
 EGRESS = Method(_MACHINE, "Egress", machine_pb2.EgressRequest, cluster_pb2.Placed)
@@ -758,6 +759,16 @@ class AsyncMachines:
         if memory is not None:
             request.memory = _given.uint64("memory", memory)
         return placed_of(await self._wire.unary(RESIZE, request))
+
+    async def lend(self, machine: MachineRef, cpus: int, *, from_: str | None = None) -> Placed:
+        """Has another worker run up to this many of the machine's processors, while the rest of it stays where it is:
+        the worker the cluster picks, unless from_ names it. They go there when the machine has more to compute than
+        its own worker has room for, and come back by themselves. A machine whose processors are there ends when that
+        worker is lost. 0 brings them back for good."""
+        request = machine_pb2.LendRequest(machine=ref(machine, "machine"), cpus=_given.uint32("cpus", cpus))
+        if from_ is not None:
+            setattr(request, "from", _given.text("from_", from_))
+        return placed_of(await self._wire.unary(LEND, request))
 
     async def plug(self, machine: MachineRef, device: Device) -> Placed:
         """Gives the machine one more block or net, under the name the device has; a running machine sees it appear."""

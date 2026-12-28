@@ -133,6 +133,8 @@ interface MachineCommon extends Described {
   readonly moving?: NodeName;
   /** There from the change that moved the machine to the worker it is on until that worker says it runs, or is paused, there: the worker it came from still holds it still, whole, and it may still be brought back (`back`). */
   readonly arriving?: { readonly from: NodeName };
+  /** The processors another worker runs for it (`lend`): `asked` when someone asked for it, else the machine has more processors than the worker it is on. */
+  readonly lent?: { readonly by: NodeName; readonly cpus: number; readonly asked: boolean };
   /** While it is moving, when the move asked for a span of its own: the longest it may be held still for the switch, in milliseconds. */
   readonly heldStillAtMost?: number;
 }
@@ -369,6 +371,13 @@ export interface Machines {
   removeDevice(machine: Ref<Machine>, name: string): Promise<Machine>;
   /** Gives a running machine this many processors, this much memory or both, with the one call `resize`: memory changes in steps of 128 MiB from what it started with, and never past what the machine may be grown to (`over-most`). */
   resize(machine: Ref<Machine>, size: { cpus?: number; memory?: Bytes }): Promise<Machine>;
+  /**
+   * Has another worker run up to this many of a machine's processors, while the rest of it stays where it is: the
+   * worker the cluster picks, unless `from` names it. They go there when the machine has more to compute than its own
+   * worker has room for, and come back by themselves. A machine whose processors are there ends when that worker is
+   * lost. 0 brings them back for good.
+   */
+  lend(machine: Ref<Machine>, cpus: number, options?: { from?: NodeName }): Promise<Machine>;
   addCpu(machine: Ref<Machine>, count?: number): Promise<Machine>;
   addMemory(machine: Ref<Machine>, amount: Bytes): Promise<Machine>;
   removeCpu(machine: Ref<Machine>, count?: number): Promise<Machine>;
