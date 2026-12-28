@@ -37,6 +37,8 @@ pub mod far;
 mod follows;
 mod hears;
 mod home;
+#[cfg(test)]
+mod kept_model;
 mod lost;
 mod memory;
 pub mod need;
