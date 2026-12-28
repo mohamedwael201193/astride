@@ -92,6 +92,12 @@ unsafe impl Sync for Address {}
 unsafe impl Send for Address {}
 
 impl Address {
+    /// Where the page begins, for a call that takes its bytes.
+    pub(crate) fn at(&self, index: u64) -> *mut u8 {
+        let offset = usize::try_from(index * PAGE).expect("the test machine can do this");
+        self.0.wrapping_add(offset)
+    }
+
     pub(crate) fn read(&self, index: u64) -> u8 {
         let offset = usize::try_from(index * PAGE).expect("the test machine can do this");
         // SAFETY: the page lies inside the live mapping.
