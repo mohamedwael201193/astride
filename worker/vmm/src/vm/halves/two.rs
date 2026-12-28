@@ -124,6 +124,7 @@ fn half(
         map,
         time_offset: 0,
         rooms,
+        is_larger: false,
     };
     let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
     let half = Arc::new(Half::new(begun, fallen).expect("a half"));

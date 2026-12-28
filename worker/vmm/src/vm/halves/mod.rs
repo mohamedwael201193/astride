@@ -312,6 +312,8 @@ pub struct Half {
     /// all of it; and there are nearly too many pages of the others here.
     rooms: Option<rooms::Rooms>,
     crowded: Condvar,
+    /// The machine has more processors than its own worker.
+    is_larger: bool,
     ended: Mutex<Option<String>>,
     over: AtomicBool,
     falling: AtomicBool,
@@ -366,6 +368,7 @@ struct Begun<'a> {
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
     rooms: Option<rooms::Rooms>,
+    is_larger: bool,
 }
 
 impl Half {
@@ -381,6 +384,7 @@ impl Half {
             map,
             time_offset,
             rooms,
+            is_larger,
         } = begun;
         let slot = standin::Slot::new(&vm)?;
         let each = match side {
@@ -405,6 +409,7 @@ impl Half {
             all_came: Condvar::new(),
             rooms,
             crowded: Condvar::new(),
+            is_larger,
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
             falling: AtomicBool::new(false),
