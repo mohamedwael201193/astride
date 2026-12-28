@@ -270,3 +270,21 @@ fn a_lost_half_ends_every_wait() {
     memory.join().expect("a parted memory may be joined");
     removed(&control, vec![(region, mapping)]);
 }
+
+/// The vmm is gone and one of KVM's own threads waits for a page still, which no signal ends: nobody would ever bring
+/// it, and the vmm's last thread waits for that one.
+#[test]
+#[ignore = "needs the host module"]
+fn a_wait_ends_when_nobody_asks_what_is_wanted_any_more() {
+    let control = open().expect("the test machine can do this");
+    let (region, mapping) = mapped(&control, PAGES, &[], "parted-unasked");
+    let memory = &mapping.memory;
+    memory.part(false).expect("a memory may be parted");
+    let (address, since) = (mapping.address(), Instant::now());
+    let refused = written_by_the_kernel(&address, 9).expect_err("nobody brings the page");
+    assert_eq!(refused.raw_os_error(), Some(libc::EFAULT));
+    let took = since.elapsed();
+    assert!(took > Duration::from_secs(9) && took < AN_AGE, "took {took:?}");
+    memory.join().expect("a parted memory may be joined");
+    removed(&control, vec![(region, mapping)]);
+}

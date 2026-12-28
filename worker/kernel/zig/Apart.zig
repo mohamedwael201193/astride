@@ -229,7 +229,8 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
     if (laid) |new| {
         const own = @atomicLoad(*Chain, &region.chain, .acquire).top();
         failed = kernel.store.set(own.store, index, new);
-        region.zap(index, 1);
+        // What is not here is mapped nowhere here (virtax_memory_lend).
+        if (has(apart.here, page)) region.zap(index, 1);
         region.markWritten(index);
     }
     if (failed == 0) {

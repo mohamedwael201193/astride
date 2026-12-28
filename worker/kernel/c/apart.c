@@ -16,6 +16,11 @@
  */
 #define VIRTAX_WANTS 4096
 #define VIRTAX_CAME 64
+/*
+ * The vmm asks what is wanted many times a second. One that has not for this
+ * long is gone, or as good as: the other side heard nothing of it either.
+ */
+#define VIRTAX_UNASKED (10 * HZ)
 
 struct virtax_apart {
 	spinlock_t lock;
@@ -23,6 +28,8 @@ struct virtax_apart {
 	u32 count;
 	bool ended;
 	bool lost;
+	/* When the vmm last asked what is wanted, in jiffies. */
+	unsigned long asked;
 	/* How often it was, since the memory was made: never less again. */
 	atomic_t losses;
 	wait_queue_head_t wants;
@@ -39,6 +46,7 @@ void *virtax_apart_new(void)
 	if (!apart)
 		return NULL;
 	spin_lock_init(&apart->lock);
+	apart->asked = jiffies;
 	init_waitqueue_head(&apart->wants);
 	for (at = 0; at < VIRTAX_CAME; at++)
 		init_waitqueue_head(&apart->came[at]);
@@ -104,6 +112,7 @@ void virtax_apart_again(struct virtax_apart *apart)
 	apart->first = 0;
 	apart->count = 0;
 	spin_unlock(&apart->lock);
+	WRITE_ONCE(apart->asked, jiffies);
 	smp_store_release(&apart->ended, false);
 }
 
@@ -133,6 +142,19 @@ u32 virtax_apart_seen(struct virtax_apart *apart, u64 page)
 }
 
 /*
+ * A vmm that ended while the machine was in two halves leaves nobody to bring
+ * a page. What it left behind may wait for one still: KVM's own threads do,
+ * which no signal ends and the last of the vmm's threads waits for, so that
+ * neither would ever go. The other side counts as lost then.
+ */
+static void virtax_apart_unasked(struct virtax_apart *apart)
+{
+	if (time_after(jiffies, READ_ONCE(apart->asked) + VIRTAX_UNASKED) && !virtax_apart_ended(apart) &&
+	    !virtax_apart_lost(apart))
+		virtax_apart_lose(apart);
+}
+
+/*
  * Waits until a page of this page's queue came since `seen` was read, under
  * the page's bucket, or a second passed: the fault is then taken again. A
  * signal ends the wait, so that a processor's thread is stopped as ever.
@@ -154,8 +176,11 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
 		virtax_apart_wait_briefly(apart, page, seen);
 		return;
 	}
-	wait_event_interruptible_timeout(apart->came[at],
-					 atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) || READ_ONCE(apart->lost), HZ);
+	if (!wait_event_interruptible_timeout(apart->came[at],
+					      atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) ||
+						      READ_ONCE(apart->lost),
+					      HZ))
+		virtax_apart_unasked(apart);
 }
 
 /*
@@ -169,11 +194,14 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
 bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen)
 {
 	u32 at = page % VIRTAX_CAME;
+	long left = wait_event_killable_timeout(apart->came[at],
+						atomic_read(&apart->arrivals[at]) != seen ||
+							READ_ONCE(apart->ended) || READ_ONCE(apart->lost),
+						msecs_to_jiffies(4));
 
-	return wait_event_killable_timeout(apart->came[at],
-					   atomic_read(&apart->arrivals[at]) != seen ||
-						   READ_ONCE(apart->ended) || READ_ONCE(apart->lost),
-					   msecs_to_jiffies(4)) > 0;
+	if (!left)
+		virtax_apart_unasked(apart);
+	return left > 0;
 }
 
 /* The pages asked for, oldest first: waits up to `wait_ms` for the first. */
@@ -184,6 +212,7 @@ long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants)
 	u64 until;
 	long left;
 
+	WRITE_ONCE(apart->asked, jiffies);
 	/* Asks come in quick succession: it looks for the next a moment before it sleeps. */
 	until = ktime_get_ns() + (u64)min_t(u32, wants->awake_us, 1000) * NSEC_PER_USEC;
 	while (!READ_ONCE(apart->count) && !READ_ONCE(apart->ended) && ktime_get_ns() < until) {

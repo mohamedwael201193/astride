@@ -121,6 +121,26 @@ fn around(memory: *Memory, region: *Region, offset: u64, index: u64, fault: *ker
     }
 }
 
+/// The page is mapped here to be read, as the other half has it too, and is to
+/// be written: the right to is asked for and waited for where the fault is, a
+/// moment at most, and the page stays mapped meanwhile. Unmapping it to fault
+/// again, as `elsewhere` does, has every processor of the machine called out
+/// of it. Whether it may be written now, its bucket held again.
+fn awaited(halves: *Apart, region: *Region, bucket: u32, page: u64) bool {
+    var tries: u32 = 0;
+    while (tries < 4) : (tries += 1) {
+        const seen = kernel.apart.seen(halves.waits, page);
+        halves.ask(page, true);
+        kernel.lock.releaseBucket(region.table, bucket);
+        const came = kernel.apart.waitBriefly(halves.waits, page, seen);
+        kernel.lock.holdBucket(region.table, bucket);
+        if (halves.allows(page, true)) return true;
+        // Another page of its queue came, or this one went on.
+        if (!came) return false;
+    }
+    return false;
+}
+
 /// The page is with the other half of the machine, or may not be written
 /// here yet: it is asked for, and the fault waits for it with no lock held
 /// and is taken again. page_mkwrite can do neither: the page is unmapped, so
@@ -173,7 +193,9 @@ export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, wri
     const bucket = Region.bucketOf(index);
     kernel.lock.holdBucket(region.table, bucket);
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire);
-    if (apart) |halves| if (!halves.allows(offset, write) and !halves.isGiven(offset, fault)) return elsewhere(halves, region, bucket, index, offset, fault, write, current);
+    if (apart) |halves| if (!halves.allows(offset, write) and !halves.isGiven(offset, fault)) {
+        if (current == null or !awaited(halves, region, bucket, offset)) return elsewhere(halves, region, bucket, index, offset, fault, write, current);
+    };
     if (Away.limited()) {
         const need = needed(region, index, write);
         if (need != 0) {
