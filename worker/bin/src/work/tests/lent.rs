@@ -360,6 +360,14 @@ async fn a_machine_that_is_here_only_in_part_runs_once_all_of_it_is_somewhere() 
     let asked = one.asked.lock().unwrap().last().cloned().unwrap();
     assert_eq!((asked.memory, asked.room), (96 * MIB, 40 * MIB));
 
+    // Nor does it wait for a change of its devices: it was given what it has.
+    let changes = || bench.local.change(|_| ()).unwrap();
+    for _ in 0..5 {
+        changes();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(why(Source::Devices), "");
+    }
+
     // Nothing brings it together: neither an order, were the record to allow
     // it, nor the loss of a lender.
     want(
