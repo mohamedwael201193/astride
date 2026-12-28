@@ -2,8 +2,10 @@
  * litmus SECONDS CPU CPU CPU CPU: whether four processors of a machine see each
  * other's writes in an order that x86 allows, wherever each of them is.
  *
- * In each turn the four take the parts of one small program, all at once, on
- * words of two different pages, and what each has read is held against what the
+ * The four meet, and then take the parts of a small program 32 times without
+ * meeting again, each time on other words of the same two pages: to meet takes
+ * them far longer than the program, and pages go to and fro meanwhile. Each of
+ * these is a turn: all at once, on words of two different pages, and what each has read is held against what the
  * architecture forbids (Intel SDM 3A 9.2, AMD APM 2 7.2). The parts go round,
  * so that each processor takes each. A word goes up by one a turn: "new" is this
  * turn's, "old" any before.
@@ -34,6 +36,7 @@
 #define PAGES 24
 #define WORDS 512
 #define CPUS 4
+#define AT_ONCE 32
 
 enum shape {
 	MESSAGE, /* one writes a, then b: who finds b new finds a new */
@@ -54,7 +57,7 @@ static const char *const names[SHAPES] = {
 
 static _Atomic uint64_t (*memory)[WORDS];
 static int cpus[CPUS];
-static uint64_t found[CPUS][2];
+static uint64_t all_found[AT_ONCE][CPUS][2];
 static uint64_t turns[SHAPES], forbidden[SHAPES], outcomes[SHAPES][16];
 static _Atomic int over;
 static double until;
@@ -105,7 +108,7 @@ static const char *outcome(enum shape shape, int which)
 	return said;
 }
 
-static void judge(enum shape shape, uint64_t turn)
+static void judge(enum shape shape, uint64_t turn, uint64_t found[CPUS][2])
 {
 	int bad = 0;
 
@@ -153,67 +156,72 @@ static void *run(void *which)
 		/* All of them roll the same here. */
 		enum shape shape = roll(&same, SHAPES);
 		uint64_t one = roll(&same, PAGES), other = (one + 1 + roll(&same, PAGES - 1)) % PAGES;
-		uint64_t at = roll(&same, WORDS);
+		uint64_t first = roll(&same, WORDS);
 		int part = (id + roll(&same, CPUS)) % CPUS;
-		_Atomic uint64_t *a = &memory[one][at], *b = &memory[other][at];
-		_Atomic uint64_t *mine = part ? b : a, *others = part ? a : b;
-		uint64_t saw[2] = { 0, 0 };
 
 #define NEW(word) (atomic_load_explicit(word, memory_order_relaxed) == turn << 8)
 #define WRITE(word) atomic_store_explicit(word, turn << 8, memory_order_relaxed)
 #define IN_ORDER() atomic_signal_fence(memory_order_seq_cst)
-		if (shape == ADDS && part == 0)
-			WRITE(a);
+		for (int more = 0; shape == ADDS && part == 0 && more < AT_ONCE; more++)
+			WRITE(&memory[one][(first + more) % WORDS]);
 		meet(&times);
 		for (uint64_t wait = roll(&own, 3000); wait; wait--)
 			__builtin_ia32_pause();
-		switch (shape) {
-		case MESSAGE:
-		case WRONGLY:
-			if (part == 0) {
-				WRITE(shape == WRONGLY ? b : a);
-				IN_ORDER();
-				WRITE(shape == WRONGLY ? a : b);
-			} else {
-				saw[0] = NEW(b);
-				IN_ORDER();
-				saw[1] = NEW(a);
-			}
-			break;
-		case FENCED:
-		case UNFENCED:
-			if (part > 1)
+		for (int more = 0; more < AT_ONCE; more++) {
+			uint64_t at = (first + more) % WORDS;
+			_Atomic uint64_t *a = &memory[one][at], *b = &memory[other][at];
+			_Atomic uint64_t *mine = part ? b : a, *others = part ? a : b;
+			uint64_t saw[2] = { 0, 0 };
+
+			switch (shape) {
+			case MESSAGE:
+			case WRONGLY:
+				if (part == 0) {
+					WRITE(shape == WRONGLY ? b : a);
+					IN_ORDER();
+					WRITE(shape == WRONGLY ? a : b);
+				} else {
+					saw[0] = NEW(b);
+					IN_ORDER();
+					saw[1] = NEW(a);
+				}
 				break;
-			WRITE(mine);
-			IN_ORDER();
-			if (shape == FENCED)
-				__builtin_ia32_mfence();
-			saw[0] = NEW(others);
-			break;
-		case LOADS:
-			if (part > 1)
+			case FENCED:
+			case UNFENCED:
+				if (part > 1)
+					break;
+				WRITE(mine);
+				IN_ORDER();
+				if (shape == FENCED)
+					__builtin_ia32_mfence();
+				saw[0] = NEW(others);
 				break;
-			saw[0] = NEW(others);
-			IN_ORDER();
-			WRITE(mine);
-			break;
-		case APART:
-			if (part < 2) {
+			case LOADS:
+				if (part > 1)
+					break;
+				saw[0] = NEW(others);
+				IN_ORDER();
 				WRITE(mine);
 				break;
+			case APART:
+				if (part < 2) {
+					WRITE(mine);
+					break;
+				}
+				saw[0] = NEW(part == 2 ? a : b);
+				IN_ORDER();
+				saw[1] = NEW(part == 2 ? b : a);
+				break;
+			default:
+				saw[0] = atomic_fetch_add(a, 1);
 			}
-			saw[0] = NEW(part == 2 ? a : b);
-			IN_ORDER();
-			saw[1] = NEW(part == 2 ? b : a);
-			break;
-		default:
-			saw[0] = atomic_fetch_add(a, 1);
+			all_found[more][part][0] = saw[0];
+			all_found[more][part][1] = saw[1];
 		}
-		found[part][0] = saw[0];
-		found[part][1] = saw[1];
 		meet(&times);
 		if (id == 0) {
-			judge(shape, turn);
+			for (int more = 0; more < AT_ONCE; more++)
+				judge(shape, turn, all_found[more]);
 			atomic_store(&over, now() > until);
 		}
 		meet(&times);
