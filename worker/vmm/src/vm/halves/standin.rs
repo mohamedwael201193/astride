@@ -86,12 +86,13 @@ fn program(memory: &mut [u8]) {
     for vector in 0..=255u8 {
         let at = STUBS + u32::from(vector) * 8;
         let jump = COMMON.wrapping_sub(at + 7).to_le_bytes();
-        put(at, &[0xb0, vector, 0xe9, jump[0], jump[1], jump[2], jump[3]]);
+        put(
+            at,
+            &[0xb0, vector, 0xe9, jump[0], jump[1], jump[2], jump[3]],
+        );
         let handler = AT + at;
-        let gate = u64::from(handler & 0xffff)
-            | 8 << 16
-            | 0x8e00 << 32
-            | u64::from(handler >> 16) << 48;
+        let gate =
+            u64::from(handler & 0xffff) | 8 << 16 | 0x8e00 << 32 | u64::from(handler >> 16) << 48;
         put(IDT + u32::from(vector) * 8, &gate.to_le_bytes());
     }
     for (at, entry) in [0, 0x00cf_9b00_0000_ffffu64, 0x00cf_9300_0000_ffff]
@@ -223,7 +224,10 @@ mod tests {
             let high = u16::from_le_bytes([memory[gate + 6], memory[gate + 7]]);
             let handler = (u32::from(high) << 16 | u32::from(low)) - AT;
             let stub = &memory[handler as usize..handler as usize + 7];
-            assert_eq!((stub[0], usize::from(stub[1]), stub[2]), (0xb0, vector, 0xe9));
+            assert_eq!(
+                (stub[0], usize::from(stub[1]), stub[2]),
+                (0xb0, vector, 0xe9)
+            );
             let jump = i32::from_le_bytes([stub[3], stub[4], stub[5], stub[6]]);
             assert_eq!(handler as i32 + 7 + jump, COMMON as i32);
         }
@@ -235,7 +239,10 @@ mod tests {
         let (thread, (done, waits)) = (crate::vm::vcpu::task(), std::sync::mpsc::channel::<()>());
         std::thread::scope(|scope| {
             scope.spawn(move || {
-                if waits.recv_timeout(std::time::Duration::from_secs(1)).is_err() {
+                if waits
+                    .recv_timeout(std::time::Duration::from_secs(1))
+                    .is_err()
+                {
                     crate::vm::vcpu::kick_task(thread);
                 }
             });
@@ -261,7 +268,9 @@ mod tests {
         vm.create_irq_chip().expect("its interrupt controllers");
         let slot = Slot::new(&vm).expect("the slot");
         let vcpu = vm.create_vcpu(0).expect("a processor");
-        let cpuid = kvm.get_supported_cpuid(kvm_bindings::KVM_MAX_CPUID_ENTRIES).expect("a CPUID");
+        let cpuid = kvm
+            .get_supported_cpuid(kvm_bindings::KVM_MAX_CPUID_ENTRIES)
+            .expect("a CPUID");
         vcpu.set_cpuid2(&cpuid).expect("the CPUID");
         let mut sregs = vcpu.get_sregs().expect("registers");
         for bit in [1 << 11, 1 << 10] {
@@ -276,7 +285,9 @@ mod tests {
 
     /// Whether the processor's local APIC took the vector.
     fn takes(vm: &VmFd, vector: u8) -> bool {
-        vm.signal_msi(super::super::processors::message(vector, 0)).expect("sent") == 1
+        vm.signal_msi(super::super::processors::message(vector, 0))
+            .expect("sent")
+            == 1
     }
 
     /// The machine was parted before it had started this processor.
@@ -296,7 +307,9 @@ mod tests {
     fn a_processor_takes_interrupts_where_it_was_not_started_when_the_machine_was_parted() {
         let host = arch::Host::new(&kvm_ioctls::Kvm::new().expect("/dev/kvm")).expect("the host");
         let (_home, there, _slot) = machine(true);
-        let state = arch::leave_processor(&there, &host).expect("its state").expect("it may leave");
+        let state = arch::leave_processor(&there, &host)
+            .expect("its state")
+            .expect("it may leave");
         let (vm, here, _other) = machine(false);
         assert!(!takes(&vm, 0x31), "it is off");
         arch::arrive_processor(&here, &state).expect("it arrives");
@@ -307,14 +320,21 @@ mod tests {
     #[ignore = "needs /dev/kvm"]
     fn a_stand_in_says_what_was_sent_before_it_came_and_what_is_sent_after() {
         let (vm, mut vcpu, _slot) = machine(true);
-        let send = |vector| vm.signal_msi(super::super::processors::message(vector, 0)).expect("sent");
+        let send = |vector| {
+            vm.signal_msi(super::super::processors::message(vector, 0))
+                .expect("sent")
+        };
         send(0x31);
         stand_in(&vcpu, 0).expect("it takes the place");
         assert_eq!(says(&mut vcpu), Some((VECTOR, 0x31)));
         assert_eq!(says(&mut vcpu), None, "it sleeps");
         send(0xec);
         send(0x41);
-        assert_eq!(says(&mut vcpu), Some((VECTOR, 0xec)), "the more urgent one first");
+        assert_eq!(
+            says(&mut vcpu),
+            Some((VECTOR, 0xec)),
+            "the more urgent one first"
+        );
         assert_eq!(says(&mut vcpu), Some((VECTOR, 0x41)));
         send(KICK);
         assert_eq!(says(&mut vcpu).map(|(port, _)| port), Some(KICKED));
@@ -333,7 +353,13 @@ mod tests {
         // sti; nop; mov al, [0x5000]; hlt. KVM has only one that takes interrupts sleep so.
         let program = [0xfb, 0x90, 0xa0, 0x00, 0x50, 0x00, 0x00, 0xf4];
         // SAFETY: the region is this test's own, and nothing else has it yet.
-        unsafe { std::ptr::copy_nonoverlapping(program.as_ptr(), memory.as_ptr().add(0x1000), program.len()) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                program.as_ptr(),
+                memory.as_ptr().add(0x1000),
+                program.len(),
+            )
+        };
         let page = memory.as_ptr().addr() as u64 + 0x5000;
         let faults = missing(page);
         let slot = kvm_userspace_memory_region {
@@ -346,7 +372,12 @@ mod tests {
         // SAFETY: the memory outlives the machine's last run.
         unsafe { vm.set_user_memory_region(slot) }.expect("the machine's memory");
         stand_in(&vcpu, 0).expect("the registers of a flat machine");
-        vcpu.set_regs(&kvm_regs { rip: 0x1000, rflags: 2, ..Default::default() }).expect("the program");
+        vcpu.set_regs(&kvm_regs {
+            rip: 0x1000,
+            rflags: 2,
+            ..Default::default()
+        })
+        .expect("the program");
         assert_eq!(says(&mut vcpu), None, "it waits for the page");
         assert!(takes(&vm, 0x31), "sent as it leaves");
         std::thread::scope(|scope| {
@@ -358,14 +389,24 @@ mod tests {
             stand_in(&vcpu, 0).expect("it takes the place");
         });
         wake(&vm, 0).expect("and is woken");
-        assert_eq!(says(&mut vcpu), Some((VECTOR, 0x31)), "what was sent is said");
+        assert_eq!(
+            says(&mut vcpu),
+            Some((VECTOR, 0x31)),
+            "what was sent is said"
+        );
     }
 
     /// Brings the page at `at`, all zeros.
     fn brought(faults: &std::fs::File, at: u64) {
         let mut zeros = [at, 0x1000, 0, 0];
         // SAFETY: UFFDIO_ZEROPAGE reads and writes the whole of the array.
-        let done = unsafe { libc::ioctl(std::os::fd::AsRawFd::as_raw_fd(faults), 0xc020_aa04, zeros.as_mut_ptr()) };
+        let done = unsafe {
+            libc::ioctl(
+                std::os::fd::AsRawFd::as_raw_fd(faults),
+                0xc020_aa04,
+                zeros.as_mut_ptr(),
+            )
+        };
         assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
     }
 

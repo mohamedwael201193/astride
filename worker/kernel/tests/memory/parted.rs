@@ -143,7 +143,11 @@ fn a_shared_page_is_read_here_and_asked_for_again_to_be_written() {
         sent(memory, 3, Holds::Shared);
         assert_eq!(reads.join().expect("the read ends"), base_page(3)[0]);
         let writes = scope.spawn(|| page.write(3, 9));
-        assert_eq!(asked(memory), (3, true), "to be written, it must be here alone");
+        assert_eq!(
+            asked(memory),
+            (3, true),
+            "to be written, it must be here alone"
+        );
         memory
             .come(3, Holds::Sole, &Came::AsItIs)
             .expect("the right to write a page may come");
@@ -284,7 +288,10 @@ fn a_wait_ends_when_nobody_asks_what_is_wanted_any_more() {
     let refused = written_by_the_kernel(&address, 9).expect_err("nobody brings the page");
     assert_eq!(refused.raw_os_error(), Some(libc::EFAULT));
     let took = since.elapsed();
-    assert!(took > Duration::from_secs(9) && took < AN_AGE, "took {took:?}");
+    assert!(
+        took > Duration::from_secs(9) && took < AN_AGE,
+        "took {took:?}"
+    );
     memory.join().expect("a parted memory may be joined");
     removed(&control, vec![(region, mapping)]);
 }

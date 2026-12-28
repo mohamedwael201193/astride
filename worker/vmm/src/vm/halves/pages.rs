@@ -66,11 +66,16 @@ pub struct Page {
 pub enum Says {
     Ask(Need),
     /// The answer: from now on the other half may do this with it.
-    Give { need: Need, bytes: bool },
+    Give {
+        need: Need,
+        bytes: bool,
+    },
     /// The answer: it went the other way already.
     Gone,
     /// Put back unasked: it is home's alone.
-    Back { bytes: bool },
+    Back {
+        bytes: bool,
+    },
     /// Sent along with a processor, unasked and with its bytes: far may do this
     /// with it.
     Along(Need),
@@ -280,7 +285,12 @@ impl Olds {
 
     /// Far heard this many in all.
     pub fn heard(&mut self, many: u64) {
-        while let Some((number, page)) = self.left.front().copied().filter(|(number, _)| *number <= many) {
+        while let Some((number, page)) = self
+            .left
+            .front()
+            .copied()
+            .filter(|(number, _)| *number <= many)
+        {
             self.left.pop_front();
             // It may have been said of the page again since.
             if self.last.get(&page) == Some(&number) {
@@ -363,7 +373,10 @@ impl Pages {
             (true, false) => self.asked -= 1,
             _ => {}
         }
-        if let Some(byte) = usize::try_from(page).ok().and_then(|at| self.each.get_mut(at)) {
+        if let Some(byte) = usize::try_from(page)
+            .ok()
+            .and_then(|at| self.each.get_mut(at))
+        {
             *byte = packed(kept);
         }
         Ok(done)
@@ -441,7 +454,9 @@ mod tests {
         fn check(&self) {
             let has = [self.pages[0].has, self.pages[1].has];
             // Far reads on what it has until it hears that it is old.
-            let unheard = self.wires[0].iter().any(|(says, _)| *says == Some(Says::Old));
+            let unheard = self.wires[0]
+                .iter()
+                .any(|(says, _)| *says == Some(Says::Old));
             assert!(
                 match has {
                     [Has::Write, Has::Read] => unheard,
@@ -458,11 +473,20 @@ mod tests {
             let coming = self.wires.iter().flatten().any(|(says, _)| {
                 matches!(
                     says,
-                    Some(Says::Give { need: Need::Write, .. } | Says::Back { .. } | Says::Along(Need::Write))
+                    Some(
+                        Says::Give {
+                            need: Need::Write,
+                            ..
+                        } | Says::Back { .. }
+                            | Says::Along(Need::Write)
+                    )
                 )
             });
             assert!(has != [Has::Nothing; 2] || coming, "in no hand: {self:?}");
-            assert!(self.wires.iter().all(|wire| wire.len() <= 6), "words pile up: {self:?}");
+            assert!(
+                self.wires.iter().all(|wire| wire.len() <= 6),
+                "words pile up: {self:?}"
+            );
         }
 
         /// Everything that can happen next, each by itself.
@@ -522,8 +546,15 @@ mod tests {
                         continue;
                     };
                     world.heard += u8::from(says == Says::Old);
-                    let does = world.pages[side].hears(says, side == 0).expect("by the rules");
-                    if matches!(says, Says::Give { bytes: true, .. } | Says::Back { bytes: true } | Says::Along(_)) {
+                    let does = world.pages[side]
+                        .hears(says, side == 0)
+                        .expect("by the rules");
+                    if matches!(
+                        says,
+                        Says::Give { bytes: true, .. }
+                            | Says::Back { bytes: true }
+                            | Says::Along(_)
+                    ) {
                         world.bytes[side] = bytes;
                     }
                     world.told[side] &= !does.came;
@@ -604,7 +635,10 @@ mod tests {
                     at = how[at].0;
                 }
                 steps.reverse();
-                panic!("{side} may wait for ever once {}: {end:?}", steps.join(", "));
+                panic!(
+                    "{side} may wait for ever once {}: {end:?}",
+                    steps.join(", ")
+                );
             }
         }
         println!("{} states, every one gone through", worlds.len());
@@ -617,7 +651,10 @@ mod tests {
         olds.says(8);
         olds.says(7);
         olds.heard(2);
-        assert_eq!((olds.crossed(7), olds.crossed(8), olds.crossed(9)), (true, false, false));
+        assert_eq!(
+            (olds.crossed(7), olds.crossed(8), olds.crossed(9)),
+            (true, false, false)
+        );
         olds.heard(2);
         olds.heard(3);
         assert!(!olds.crossed(7) && olds.left.is_empty() && olds.last.is_empty());
@@ -632,7 +669,12 @@ mod tests {
             for asked in needs {
                 for again in needs {
                     for owes in needs {
-                        let page = Page { has, asked, again, owes };
+                        let page = Page {
+                            has,
+                            asked,
+                            again,
+                            owes,
+                        };
                         pages.change(2, |kept| *kept = page).expect("a page");
                         assert_eq!(pages.get(2).expect("a page"), page);
                         assert_eq!(pages.asked(), usize::from(asked.is_some()));
@@ -738,8 +780,15 @@ mod tests {
                         continue;
                     };
                     world.heard[page] += u8::from(says == Says::Old);
-                    let does = world.pages[page][side].hears(says, side == 0).expect("by the rules");
-                    if matches!(says, Says::Give { bytes: true, .. } | Says::Back { bytes: true } | Says::Along(_)) {
+                    let does = world.pages[page][side]
+                        .hears(says, side == 0)
+                        .expect("by the rules");
+                    if matches!(
+                        says,
+                        Says::Give { bytes: true, .. }
+                            | Says::Back { bytes: true }
+                            | Says::Along(_)
+                    ) {
                         world.holds[page][side] = holds;
                     }
                     if let Some(says) = does.says {
@@ -877,7 +926,11 @@ mod tests {
             assert!(page.need(Need::Write, side == 0).is_some());
             page.has
         };
-        assert_eq!((both(0), both(1)), (Has::Write, Has::Read), "home may, far asks");
+        assert_eq!(
+            (both(0), both(1)),
+            (Has::Write, Has::Read),
+            "home may, far asks"
+        );
     }
 
     #[test]
@@ -891,7 +944,13 @@ mod tests {
         far.hears(Says::Old, false).expect("a word");
         assert_eq!((far.has, far.asked), (Has::Nothing, Some(Need::Write)));
         let given = home.answer().expect("owed");
-        assert_eq!(given, Says::Give { need: Need::Write, bytes: true });
+        assert_eq!(
+            given,
+            Says::Give {
+                need: Need::Write,
+                bytes: true
+            }
+        );
         far.hears(given, false).expect("an answer");
         assert_eq!((home.has, far.has), (Has::Nothing, Has::Write));
     }

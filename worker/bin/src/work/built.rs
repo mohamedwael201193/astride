@@ -54,7 +54,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         self.asked_built(false).await
     }
 
-    pub(super) async fn asked_built(&mut self, msrs: bool) -> (Option<virtax_vmm::AsBuilt>, Vec<String>) {
+    pub(super) async fn asked_built(
+        &mut self,
+        msrs: bool,
+    ) -> (Option<virtax_vmm::AsBuilt>, Vec<String>) {
         let Some(running) = self.running.as_mut() else {
             return (None, Vec::new());
         };
@@ -66,7 +69,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     (busy.built.map(|built| *built), busy.lost)
                 }
                 Some(
-                    vmm::holding_answer::Holding::Spare(_) | vmm::holding_answer::Holding::Lending(_),
+                    vmm::holding_answer::Holding::Spare(_)
+                    | vmm::holding_answer::Holding::Lending(_),
                 )
                 | None => (None, Vec::new()),
             },

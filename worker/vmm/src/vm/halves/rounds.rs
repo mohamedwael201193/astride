@@ -147,8 +147,17 @@ impl Half {
             let mut due = false;
             let timers = self.next_timers(&mut room)?;
             let count = self.time.count();
-            for (id, ((seat, halted), pace)) in self.seats.iter().zip(&mut halted).zip(&mut paces).enumerate() {
-                let Some(seat) = seat.as_ref().filter(|seat| seat.here.load(Ordering::Acquire)) else {
+            for (id, ((seat, halted), pace)) in self
+                .seats
+                .iter()
+                .zip(&mut halted)
+                .zip(&mut paces)
+                .enumerate()
+            {
+                let Some(seat) = seat
+                    .as_ref()
+                    .filter(|seat| seat.here.load(Ordering::Acquire))
+                else {
                     *pace = None;
                     continue;
                 };
@@ -159,7 +168,11 @@ impl Half {
                 // A timer of the machine's own, said by its count of time. One
                 // that is said still after the tick it was due with is not
                 // waited for again.
-                if let Some(at) = timers.get(id).copied().filter(|at| *at != 0 && *at != told[id]) {
+                if let Some(at) = timers
+                    .get(id)
+                    .copied()
+                    .filter(|at| *at != 0 && *at != told[id])
+                {
                     let ahead = at.saturating_sub(count) / per_us.max(1);
                     pace.said(now + Duration::from_micros(ahead));
                     if ahead == 0 {
@@ -185,13 +198,43 @@ impl Half {
                 }
                 false => {}
             }
-            { // DEBUG
-                static LAST: Mutex<Vec<(Instant, u64, u64, String)>> = Mutex::new(Vec::new()); let mut last = lock(&LAST);
-                if last.is_empty() { last.extend((0..64).map(|_| (Instant::now(), 0, 0, String::new()))); }
-                for (id, pace) in paces.iter().enumerate() { if id < 64 && let Some(pace) = pace {
-                    let at = timers.get(id).copied().unwrap_or(1);
-                    if last[id].1 != at || (last[id].0.elapsed() > Duration::from_millis(40)) { let e = last[id].0.elapsed(); let n = pace.next.saturating_duration_since(now); if e > Duration::from_millis(20) { eprintln!("D{id} {:?} said {} told {} ahead {} us, next tick in {n:?} every {:?} asleep {} round {}", e, at, told[id], at.saturating_sub(count) / per_us, pace.every, self.seats[id].as_ref().unwrap().clock.is_asleep(), self.seats[id].as_ref().unwrap().clock.round.load(Ordering::Acquire)); } last[id] = (Instant::now(), at, 0, String::new()); }
-                } } }
+            {
+                // DEBUG
+                static LAST: Mutex<Vec<(Instant, u64, u64, String)>> = Mutex::new(Vec::new());
+                let mut last = lock(&LAST);
+                if last.is_empty() {
+                    last.extend((0..64).map(|_| (Instant::now(), 0, 0, String::new())));
+                }
+                for (id, pace) in paces.iter().enumerate() {
+                    if id < 64
+                        && let Some(pace) = pace
+                    {
+                        let at = timers.get(id).copied().unwrap_or(1);
+                        if last[id].1 != at || (last[id].0.elapsed() > Duration::from_millis(40)) {
+                            let e = last[id].0.elapsed();
+                            let n = pace.next.saturating_duration_since(now);
+                            if e > Duration::from_millis(20) {
+                                eprintln!(
+                                    "D{id} {:?} said {} told {} ahead {} us, next tick in {n:?} every {:?} asleep {} round {}",
+                                    e,
+                                    at,
+                                    told[id],
+                                    at.saturating_sub(count) / per_us,
+                                    pace.every,
+                                    self.seats[id].as_ref().unwrap().clock.is_asleep(),
+                                    self.seats[id]
+                                        .as_ref()
+                                        .unwrap()
+                                        .clock
+                                        .round
+                                        .load(Ordering::Acquire)
+                                );
+                            }
+                            last[id] = (Instant::now(), at, 0, String::new());
+                        }
+                    }
+                }
+            }
             if due {
                 let ticks: Vec<(&Seat, &mut Pace)> = self
                     .seats
@@ -229,7 +272,14 @@ impl Half {
             self.line.step(|talk| self.need(talk, page, Need::Read))?;
             return Ok(Vec::new());
         }
-        Ok(room.goes.0.as_chunks().0.iter().map(|at| u64::from_le_bytes(*at)).collect())
+        Ok(room
+            .goes
+            .0
+            .as_chunks()
+            .0
+            .iter()
+            .map(|at| u64::from_le_bytes(*at))
+            .collect())
     }
 
     /// No processor is here: what this half alone has of the memory goes home
@@ -399,7 +449,10 @@ mod tests {
             pace.ticked(now, changed);
             (pace.next - now).as_millis()
         };
-        assert_eq!([false; 9].map(&mut ticks), [40, 80, 160, 320, 640, 1280, 2560, 4000, 4000]);
+        assert_eq!(
+            [false; 9].map(&mut ticks),
+            [40, 80, 160, 320, 640, 1280, 2560, 4000, 4000]
+        );
         assert_eq!([true; 2].map(ticks), [20, 20]);
     }
 
@@ -421,6 +474,10 @@ mod tests {
         pace.said(after(400));
         assert_eq!(pace.next, after(400));
         pace.ticked(after(400), false);
-        assert_eq!(pace.next, after(4400), "the machine says when another is due");
+        assert_eq!(
+            pace.next,
+            after(4400),
+            "the machine says when another is due"
+        );
     }
 }

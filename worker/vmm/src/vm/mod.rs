@@ -1807,7 +1807,10 @@ impl Vm {
         let assets = self.assets_at.as_ref().map(|(at, mapping)| {
             // SAFETY: the mapping lives as long as the machine, and is never written while it is shown read-only.
             let bytes = unsafe {
-                std::slice::from_raw_parts(mapping.address(), usize::try_from(mapping.bytes()).unwrap_or(0))
+                std::slice::from_raw_parts(
+                    mapping.address(),
+                    usize::try_from(mapping.bytes()).unwrap_or(0),
+                )
             };
             (*at, bytes)
         });
@@ -1906,7 +1909,11 @@ impl Vm {
             anyhow::bail!("the machine is ending");
         }
         let mut told = held.into_iter().try_for_each(|(id, late)| {
-            let vcpu = self.processors.vcpus().get(id).context("a processor less")?;
+            let vcpu = self
+                .processors
+                .vcpus()
+                .get(id)
+                .context("a processor less")?;
             arch::tell_late_pages(&lock(vcpu), late)
         });
         for vcpu in self.processors.vcpus() {

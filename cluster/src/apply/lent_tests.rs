@@ -220,14 +220,25 @@ fn a_machine_that_fits_is_lent_nothing_until_someone_asks() {
     done::<proto::Placed>(lend(&mut state, "m", "", 0));
     assert_eq!((lent(&state, "m"), given_to(&state, "w2")), (None, 0));
     done::<proto::Placed>(lend(&mut state, "m", "", 1));
-    assert_eq!(lent(&state, "m"), by("w2", 1, true), "the one that can is picked");
+    assert_eq!(
+        lent(&state, "m"),
+        by("w2", 1, true),
+        "the one that can is picked"
+    );
 }
 
 #[test]
 fn what_makes_no_sense_or_does_not_fit_is_refused_and_changes_nothing() {
     let mut state = cluster(&[8, 8, 2]);
     done::<proto::Placed>(create(&mut state, "m", 4, 2 * GIB, "w1"));
-    for (to, cpus) in [("w1", 1), ("w2", 4), ("w2", 9), ("w3", 3), ("nowhere", 1), ("", 4)] {
+    for (to, cpus) in [
+        ("w1", 1),
+        ("w2", 4),
+        ("w2", 9),
+        ("w3", 3),
+        ("nowhere", 1),
+        ("", 4),
+    ] {
         refused(lend(&mut state, "m", to, cpus));
         assert_eq!(lent(&state, "m"), None, "{cpus} of {to}");
     }

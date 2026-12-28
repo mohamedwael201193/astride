@@ -35,7 +35,8 @@ impl Half {
         fallen: Box<dyn Fn(&str) + Send + Sync>,
     ) -> anyhow::Result<Arc<Self>> {
         use vm_memory::{GuestMemoryBackend, GuestMemoryRegion};
-        let mut stream = TcpStream::connect(with).with_context(|| format!("cannot reach {with}"))?;
+        let mut stream =
+            TcpStream::connect(with).with_context(|| format!("cannot reach {with}"))?;
         watch(&stream)?;
         stream.set_read_timeout(Some(PATIENCE))?;
         let map = twins::Map(
@@ -96,7 +97,11 @@ impl Half {
             assets_bytes: home.assets.map_or(0, |(_, bytes)| bytes.len() as u64),
         };
         wire::send(&mut stream, Head::new(Kind::Hello), key.as_bytes())?;
-        wire::send(&mut stream, Head::new(Kind::Machine), &setup.encode_to_vec())?;
+        wire::send(
+            &mut stream,
+            Head::new(Kind::Machine),
+            &setup.encode_to_vec(),
+        )?;
         if let Some((_, bytes)) = home.assets {
             use std::io::Write;
             stream.write_all(bytes)?;
@@ -116,7 +121,10 @@ impl Half {
                 Kind::Welcome => break,
                 Kind::End => {
                     let why = wire::body(&mut stream, &head)?;
-                    anyhow::bail!("the other worker refuses: {}", String::from_utf8_lossy(&why));
+                    anyhow::bail!(
+                        "the other worker refuses: {}",
+                        String::from_utf8_lossy(&why)
+                    );
                 }
                 other => anyhow::bail!("{other:?} before a welcome"),
             }
@@ -173,7 +181,11 @@ impl Half {
         };
         let mut talk = self.line.lock();
         let many = self.memory.size().0 >> 12;
-        let has = |page| talk.pages.get(page).is_ok_and(|page| page.has != Has::Nothing);
+        let has = |page| {
+            talk.pages
+                .get(page)
+                .is_ok_and(|page| page.has != Has::Nothing)
+        };
         if self.is_done() || !self.away().is_empty() || !(0..many).all(has) {
             return false;
         }
@@ -181,7 +193,10 @@ impl Half {
         // From here on nothing that is said goes anywhere.
         talk.leave();
         drop((talk, moving));
-        tracing::warn!(why, "the other half is gone and had nothing of the machine: it goes on here");
+        tracing::warn!(
+            why,
+            "the other half is gone and had nothing of the machine: it goes on here"
+        );
         let half = self.clone();
         let joins = move || {
             if let Err(error) = half.join_alone() {
@@ -190,7 +205,10 @@ impl Half {
                 half.fall(&format!("{error:#}"));
             }
         };
-        if let Err(error) = std::thread::Builder::new().name("virtax-alone".into()).spawn(joins) {
+        if let Err(error) = std::thread::Builder::new()
+            .name("virtax-alone".into())
+            .spawn(joins)
+        {
             tracing::error!(%error, "no thread to make the memory whole on");
             self.alone.store(false, Ordering::Release);
             return false;
@@ -212,7 +230,8 @@ impl Half {
                 from = page + 1;
                 left = true;
                 self.line.step(|talk| {
-                    talk.pages.change(page, |page| *page = pages::Page::home())?;
+                    talk.pages
+                        .change(page, |page| *page = pages::Page::home())?;
                     self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
                     Ok(())
                 })?;
@@ -234,7 +253,11 @@ impl Half {
             return Ok(0);
         }
         let _moving = lock(&self.moving);
-        let back: Vec<_> = self.away().into_iter().map(|cpu| need::Move::Fetch(cpu as usize)).collect();
+        let back: Vec<_> = self
+            .away()
+            .into_iter()
+            .map(|cpu| need::Move::Fetch(cpu as usize))
+            .collect();
         for (_, made) in self.moved(&back) {
             made?;
         }

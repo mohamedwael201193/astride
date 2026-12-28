@@ -559,8 +559,17 @@ impl Half {
     /// processor near by, among those that are shown to share a cache, and
     /// these lie together.
     pub fn may_go(&self) -> Vec<u32> {
-        let there = self.seats.iter().enumerate().skip(1).filter(|(_, seat)| seat.is_some());
-        let last: Vec<u32> = there.rev().take(self.most()).map(|(id, _)| id as u32).collect();
+        let there = self
+            .seats
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, seat)| seat.is_some());
+        let last: Vec<u32> = there
+            .rev()
+            .take(self.most())
+            .map(|(id, _)| id as u32)
+            .collect();
         last.into_iter().rev().collect()
     }
 

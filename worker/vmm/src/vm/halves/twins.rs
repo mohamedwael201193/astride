@@ -73,7 +73,8 @@ impl Map {
 
     /// The byte at the machine's address `at`, as [`Map::word`].
     pub fn byte(&self, at: u64) -> Option<u8> {
-        self.word(at).map(|word| word.to_le_bytes()[usize::from(at as u8 % 8)])
+        self.word(at)
+            .map(|word| word.to_le_bytes()[usize::from(at as u8 % 8)])
     }
 
     /// The word at the machine's address `at`: on a processor's own thread
@@ -87,7 +88,11 @@ impl Map {
     pub fn entries(&self, page: u64, some: std::ops::Range<usize>) -> Vec<Entry> {
         self.table(page)
             .and_then(|table| table.get(some))
-            .map(|some| some.iter().map(|entry| Entry(entry.load(Ordering::Acquire))).collect())
+            .map(|some| {
+                some.iter()
+                    .map(|entry| Entry(entry.load(Ordering::Acquire)))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -412,7 +417,8 @@ impl Twins {
             word.copy_from_slice(&bytes[at * 8..at * 8 + 8]);
             u64::from_le_bytes(word)
         };
-        if (entry(ENTRIES - 1) ^ tops.kernel[HALF - 1]) & !MARKS != 0 || tops.kernel[HALF - 1] == 0 {
+        if (entry(ENTRIES - 1) ^ tops.kernel[HALF - 1]) & !MARKS != 0 || tops.kernel[HALF - 1] == 0
+        {
             // No top now, whatever it was.
             if self.tables.get(&page).is_some_and(Table::is_top) {
                 self.tables.remove(&page);
@@ -440,14 +446,24 @@ impl Twins {
             // The processors here walk it and write it meanwhile.
             let mut entry = entries[at].load(Ordering::Acquire);
             while let Some(marked) = marked(&table, entry) {
-                match entries[at].compare_exchange(entry, marked, Ordering::AcqRel, Ordering::Acquire) {
+                match entries[at].compare_exchange(
+                    entry,
+                    marked,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
                     Ok(_) => entry = marked,
                     Err(other) => entry = other,
                 }
             }
             entry
         }));
-        if table.is_top() && !self.tops.as_ref().is_some_and(|tops| tops.is_top(&self.map, page, &agreed)) {
+        if table.is_top()
+            && !self
+                .tops
+                .as_ref()
+                .is_some_and(|tops| tops.is_top(&self.map, page, &agreed))
+        {
             self.tables.remove(&page);
             self.asks.remove(&page);
             return None;
@@ -504,8 +520,9 @@ impl Twins {
         let (Some(tops), Some(entries)) = (&self.tops, self.map.table(page)) else {
             return false;
         };
-        let entries: Box<[u64; ENTRIES]> =
-            Box::new(std::array::from_fn(|at| entries[at].load(Ordering::Acquire)));
+        let entries: Box<[u64; ENTRIES]> = Box::new(std::array::from_fn(|at| {
+            entries[at].load(Ordering::Acquire)
+        }));
         tops.is_top(&self.map, page, &entries)
             && entries[..HALF].iter().all(|entry| {
                 *entry == 0
@@ -566,7 +583,8 @@ impl Twins {
                         Err(other) => now = other,
                     }
                 }
-                if (now ^ *agreed) & !USED != 0 && (table.program || (now ^ *agreed) & !MARKS != 0) {
+                if (now ^ *agreed) & !USED != 0 && (table.program || (now ^ *agreed) & !MARKS != 0)
+                {
                     told.push((at, *agreed, now));
                 }
                 *agreed = now;
@@ -592,7 +610,9 @@ impl Twins {
             self.learn(page, &table, told.iter().map(|(at, _, now)| (*at, *now)));
             news.push(News::Changed(
                 page,
-                told.into_iter().map(|(at, _, now)| (at as u16, now)).collect(),
+                told.into_iter()
+                    .map(|(at, _, now)| (at as u16, now))
+                    .collect(),
             ));
         }
         news
@@ -622,7 +642,10 @@ impl Twins {
         let mut gone = Vec::new();
         for (place, new) in entries {
             let place = usize::from(*place) % ENTRIES;
-            let (was, now) = (below(known.level, twin.agreed[place]), below(known.level, *new));
+            let (was, now) = (
+                below(known.level, twin.agreed[place]),
+                below(known.level, *new),
+            );
             if was != now {
                 gone.extend(was.and_then(|at| self.map.page(at)));
             }
@@ -655,7 +678,9 @@ impl Twins {
         self.learn(
             page,
             &known,
-            entries.iter().map(|(at, new)| (usize::from(*at) % ENTRIES, *new)),
+            entries
+                .iter()
+                .map(|(at, new)| (usize::from(*at) % ENTRIES, *new)),
         );
         Ok(())
     }
@@ -740,10 +765,18 @@ mod tests {
         let (tops, mut found) = kernel_tables(&a, 12 << 12, 4);
         assert_eq!(tops.expect("a top").levels, 4);
         found.sort_by_key(|(page, _)| *page);
-        let table = |level, above| Table { level, above, program: false };
+        let table = |level, above| Table {
+            level,
+            above,
+            program: false,
+        };
         assert_eq!(
             found,
-            [(2, table(3, None)), (3, table(2, Some(2))), (4, table(1, Some(3)))]
+            [
+                (2, table(3, None)),
+                (3, table(2, Some(2))),
+                (4, table(1, Some(3)))
+            ]
         );
     }
 
@@ -765,10 +798,16 @@ mod tests {
         set(&a, 2, 0, get(&a, 2, 0) | MARKS);
         assert!(ta.news().is_empty());
         set(&a, 2, 9, 6 << 12 | 3);
-        assert_eq!(pass(&mut ta, &mut tb), [News::Changed(2, vec![(9, 6 << 12 | 3)])]);
+        assert_eq!(
+            pass(&mut ta, &mut tb),
+            [News::Changed(2, vec![(9, 6 << 12 | 3)])]
+        );
         assert_eq!(get(&b, 2, 9), 6 << 12 | 3);
         assert!(ta.news().is_empty() && tb.news().is_empty());
-        assert!(tb.tables.contains_key(&6), "the new table under it is known there too");
+        assert!(
+            tb.tables.contains_key(&6),
+            "the new table under it is known there too"
+        );
     }
 
     #[test]
@@ -804,7 +843,10 @@ mod tests {
         pass(&mut ta, &mut tb);
         pass(&mut tb, &mut ta);
         for map in [&a, &b] {
-            assert_eq!((get(map, 2, 20), get(map, 2, 21)), (0x7000 | LEAF | 3, 0x8000 | LEAF | 3));
+            assert_eq!(
+                (get(map, 2, 20), get(map, 2, 21)),
+                (0x7000 | LEAF | 3, 0x8000 | LEAF | 3)
+            );
         }
         assert_eq!((ta.crossed, tb.crossed), (0, 0));
     }
@@ -867,7 +909,11 @@ mod tests {
         let (a, mut ta, b, mut tb) = program();
         assert_eq!(get(&a, 11, 0) & WRITTEN, WRITTEN);
         assert_eq!(get(&b, 11, 0) & WRITTEN, WRITTEN);
-        assert_eq!(get(&b, 11, 1) & WRITTEN, 0, "read only: written and not writable means another thing");
+        assert_eq!(
+            get(&b, 11, 1) & WRITTEN,
+            0,
+            "read only: written and not writable means another thing"
+        );
         // The kernel makes it clean and leaves it writable (MADV_FREE).
         set(&a, 11, 0, 0x5000 | 7);
         set(&a, 11, 2, 0x7000 | 7);
@@ -886,7 +932,10 @@ mod tests {
         set(&a, 12, 5, 0x1234_5678_9abc_def1);
         set(&a, 9, 3, 0xffff_ffff_ffff_ffff);
         let news = pass(&mut ta, &mut tb);
-        assert!(news.iter().all(|news| matches!(news, News::Untwinned(_))), "{news:?}");
+        assert!(
+            news.iter().all(|news| matches!(news, News::Untwinned(_))),
+            "{news:?}"
+        );
         for page in [12, 9, 10, 11] {
             assert!(!ta.is_twin(page) && !tb.is_twin(page));
         }
@@ -924,7 +973,11 @@ mod tests {
         pass(&mut ta, &mut tb);
         pass(&mut tb, &mut ta);
         assert!(ta.is_twin(12) && ta.is_twin(11) && tb.is_twin(11));
-        assert_eq!(get(&a, 11, 9), 0xa000 | 5, "nothing it had not said is lost");
+        assert_eq!(
+            get(&a, 11, 9),
+            0xa000 | 5,
+            "nothing it had not said is lost"
+        );
     }
 
     #[test]
@@ -942,7 +995,14 @@ mod tests {
         pass(&mut tb, &mut ta);
         assert!((0..HOT * 2).all(|_| !ta.is_hot(10)));
         // Known from before and never told of: what the table above names now decides.
-        ta.tables.insert(11, Table { level: 2, above: Some(9), program: true });
+        ta.tables.insert(
+            11,
+            Table {
+                level: 2,
+                above: Some(9),
+                program: true,
+            },
+        );
         assert!((0..HOT * 2).all(|_| !ta.is_hot(11)));
     }
 }

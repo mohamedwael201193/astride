@@ -2,8 +2,8 @@
 //! worker's own, and the timer of each processor that is here.
 
 use std::fs::File;
-use std::sync::{LazyLock, OnceLock};
 use std::sync::atomic::AtomicU8;
+use std::sync::{LazyLock, OnceLock};
 
 use super::*;
 
@@ -76,12 +76,15 @@ const FAR_OFF: u64 = 1 << 42;
 /// Whether KVM has the local APIC done by the processor itself (AVIC, APICv).
 fn is_accelerated() -> bool {
     static IS: LazyLock<bool> = LazyLock::new(|| {
-        ["kvm_amd/parameters/avic", "kvm_intel/parameters/enable_apicv"]
-            .iter()
-            .any(|which| {
-                std::fs::read(format!("/sys/module/{which}"))
-                    .is_ok_and(|says| matches!(says.first(), Some(b'Y' | b'1')))
-            })
+        [
+            "kvm_amd/parameters/avic",
+            "kvm_intel/parameters/enable_apicv",
+        ]
+        .iter()
+        .any(|which| {
+            std::fs::read(format!("/sys/module/{which}"))
+                .is_ok_and(|says| matches!(says.first(), Some(b'Y' | b'1')))
+        })
     });
     *IS
 }
@@ -119,7 +122,9 @@ fn due(at: u64, now: u64, asleep: bool, sleeps: bool, round: bool, per_ms: u64) 
         _ if at == 0 => Due::WithTheRest,
         None | Some(0) if sleeps || round => Due::Now,
         Some(_) if round && !asleep => Due::Now,
-        Some(ahead) if sleeps => Due::In(Duration::from_micros(ahead.saturating_mul(1000) / per_ms.max(1))),
+        Some(ahead) if sleeps => Due::In(Duration::from_micros(
+            ahead.saturating_mul(1000) / per_ms.max(1),
+        )),
         _ => Due::WithTheRest,
     }
 }
@@ -153,9 +158,21 @@ impl Timer {
         self.halted = halted;
         let vector = arch::hush_timer(vcpu)?;
         let now = arch::time_here().wrapping_add(clock.offset.load(Ordering::Acquire));
-        let at = goes_off(arch::deadline(vcpu)?, clock.never.load(Ordering::Acquire), now, self.drops);
+        let at = goes_off(
+            arch::deadline(vcpu)?,
+            clock.never.load(Ordering::Acquire),
+            now,
+            self.drops,
+        );
         let due = due(at, now, asleep, sleeps, round == TICK, self.per_ms);
-        if id == 3 { eprintln!("L3 {:.3} {due:?} round {round} raw {} at {at} now {now} ahead {} us asleep {asleep} mp", now as f64 / self.per_ms as f64, arch::deadline(vcpu)?, at.wrapping_sub(now).cast_signed() * 1000 / self.per_ms as i64); } // DEBUG
+        if id == 3 {
+            eprintln!(
+                "L3 {:.3} {due:?} round {round} raw {} at {at} now {now} ahead {} us asleep {asleep} mp",
+                now as f64 / self.per_ms as f64,
+                arch::deadline(vcpu)?,
+                at.wrapping_sub(now).cast_signed() * 1000 / self.per_ms as i64
+            );
+        } // DEBUG
         *lock(&clock.next) = match due {
             Due::Now => {
                 if round == TICK {
@@ -188,7 +205,6 @@ impl Timer {
         Ok(())
     }
 }
-
 
 /// How far ahead of this host's count of time the machine's is, by what home
 /// answers. It is known exactly but for the way: the quickest answer is the
@@ -297,7 +313,11 @@ impl Half {
     pub(super) fn keeps_time_together(&self) {
         let to = self.time.offset.load(Ordering::Acquire);
         let off = |seat: &&Seat| seat.clock.offset.load(Ordering::Acquire) != to;
-        self.seats.iter().flatten().filter(off).for_each(Seat::nudge);
+        self.seats
+            .iter()
+            .flatten()
+            .filter(off)
+            .for_each(Seat::nudge);
     }
 
     /// Says that this half is there. The far one asks for the time.
@@ -352,7 +372,9 @@ impl Half {
         }
         if let Some((way, found)) = asks.best.take() {
             let offset = self.time.offset.load(Ordering::Acquire);
-            self.time.offset.store(followed(offset, found, way), Ordering::Release);
+            self.time
+                .offset
+                .store(followed(offset, found, way), Ordering::Release);
         }
         Ok(())
     }
@@ -373,22 +395,35 @@ impl Halts {
         const GET_STATS: libc::c_ulong = 0xaece;
         // SAFETY: the order takes no argument and answers with a new descriptor.
         let fd = unsafe { libc::ioctl(vcpu.as_raw_fd(), GET_STATS, 0) };
-        anyhow::ensure!(fd >= 0, "KVM gives no counts: {}", std::io::Error::last_os_error());
+        anyhow::ensure!(
+            fd >= 0,
+            "KVM gives no counts: {}",
+            std::io::Error::last_os_error()
+        );
         // SAFETY: the descriptor is new and nothing else owns it.
         let counts = unsafe { File::from_raw_fd(fd) };
         // The head: flags, length of a name, how many, and where the names,
         // their descriptions and the counts are (struct kvm_stats_header).
         let mut head = [0; 24];
         counts.read_exact_at(&mut head, 0)?;
-        let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+        let word =
+            |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
         let (named, many, described, counted) = (word(4), word(8), word(16), word(20));
         let each = 16 + named as usize;
         let (mut at, mut now) = (None, None);
         for one in 0..many as usize {
             let mut description = vec![0; each];
             counts.read_exact_at(&mut description, u64::from(described) + (one * each) as u64)?;
-            let name = description[16..].split(|byte| *byte == 0).next().unwrap_or(&[]);
-            let offset = u32::from_le_bytes([description[8], description[9], description[10], description[11]]);
+            let name = description[16..]
+                .split(|byte| *byte == 0)
+                .next()
+                .unwrap_or(&[]);
+            let offset = u32::from_le_bytes([
+                description[8],
+                description[9],
+                description[10],
+                description[11],
+            ]);
             let offset = u64::from(counted) + u64::from(offset);
             match name {
                 b"halt_exits" => at = Some(offset),
@@ -431,9 +466,19 @@ mod tests {
         assert_eq!(due(now - 1, true, false), Due::Now);
         assert_eq!(due(now - 1, false, true), Due::Now);
         assert_eq!(due(now - 1, false, false), Due::WithTheRest);
-        assert_eq!(due(now + 2 * ms, true, false), Due::In(Duration::from_millis(2)));
-        assert_eq!(due(now + 2 * ms, true, true), Due::In(Duration::from_millis(2)));
-        assert_eq!(due(now + 2 * ms, false, true), Due::Now, "the kernel put it off");
+        assert_eq!(
+            due(now + 2 * ms, true, false),
+            Due::In(Duration::from_millis(2))
+        );
+        assert_eq!(
+            due(now + 2 * ms, true, true),
+            Due::In(Duration::from_millis(2))
+        );
+        assert_eq!(
+            due(now + 2 * ms, false, true),
+            Due::Now,
+            "the kernel put it off"
+        );
         assert_eq!(due(now + 2 * ms, false, false), Due::WithTheRest);
         assert_eq!(due(0, true, true), Due::WithTheRest, "the timer is stopped");
     }
@@ -445,7 +490,11 @@ mod tests {
         let never = 700 + FAR_OFF;
         assert_eq!(goes_off(0, never, 700, true), 700, "it went off unseen");
         assert_eq!(goes_off(0, 0, 700, true), 700, "before any was set here");
-        assert_eq!(goes_off(never, never, 700, true), 0, "nothing was set since");
+        assert_eq!(
+            goes_off(never, never, 700, true),
+            0,
+            "nothing was set since"
+        );
         assert_eq!(goes_off(0, 0, 700, false), 0, "the machine stopped it");
         for drops in [false, true] {
             assert_eq!(goes_off(900, never, 700, drops), 900);
@@ -476,7 +525,15 @@ mod tests {
             }
             assert!(changes < 2200, "{changes}");
         }
-        assert_eq!(followed(100, 90, WAY), 100, "two that do not drift are left alone");
-        assert_eq!(moved(5, u64::MAX - 4), 5u64.wrapping_sub(10), "past nothing");
+        assert_eq!(
+            followed(100, 90, WAY),
+            100,
+            "two that do not drift are left alone"
+        );
+        assert_eq!(
+            moved(5, u64::MAX - 4),
+            5u64.wrapping_sub(10),
+            "past nothing"
+        );
     }
 }

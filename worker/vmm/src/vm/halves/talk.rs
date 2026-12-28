@@ -80,7 +80,6 @@ impl Talk {
         }
     }
 
-
     /// Says something the other half learns nothing of the machine by.
     pub fn say(&mut self, head: Head, body: &[u8]) {
         wire::put(&mut self.said, head, body);
@@ -105,7 +104,14 @@ impl Talk {
             for news in self.twins.news() {
                 match news {
                     News::Untwinned(page) => {
-                        wire::put(&mut self.queue, Head { at: page, ..Head::new(Kind::Untwin) }, &[]);
+                        wire::put(
+                            &mut self.queue,
+                            Head {
+                                at: page,
+                                ..Head::new(Kind::Untwin)
+                            },
+                            &[],
+                        );
                     }
                     News::Changed(page, entries) => {
                         let body: Vec<u8> = entries
@@ -117,7 +123,14 @@ impl Talk {
                                 bytes
                             })
                             .collect();
-                        wire::put(&mut self.queue, Head { at: page, ..Head::new(Kind::Changed) }, &body);
+                        wire::put(
+                            &mut self.queue,
+                            Head {
+                                at: page,
+                                ..Head::new(Kind::Changed)
+                            },
+                            &body,
+                        );
                     }
                 }
             }
@@ -243,7 +256,8 @@ impl Line {
                 continue;
             }
             std::mem::swap(&mut bytes, &mut talk.queue);
-            let Some(mut stream) = talk.stream.as_ref().map(TcpStream::try_clone).transpose()? else {
+            let Some(mut stream) = talk.stream.as_ref().map(TcpStream::try_clone).transpose()?
+            else {
                 return Ok(());
             };
             drop(talk);
@@ -267,7 +281,8 @@ mod tests {
 
     fn pair() -> (TcpStream, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let one = TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
+        let one =
+            TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
         let (other, _) = listener.accept().expect("its other end");
         (one, other)
     }
@@ -275,7 +290,11 @@ mod tests {
     #[test]
     fn a_half_that_does_not_read_holds_up_no_step_and_reads_all_in_order() {
         let (one, mut other) = pair();
-        let line = Arc::new(Line::new(Talk::new(one, Pages::new(1, Page::home()), Twins::default())));
+        let line = Arc::new(Line::new(Talk::new(
+            one,
+            Pages::new(1, Page::home()),
+            Twins::default(),
+        )));
         let writer = line.clone();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let over = done.clone();
@@ -286,12 +305,21 @@ mod tests {
         let began = Instant::now();
         for at in 0..SAID {
             line.step(|talk| {
-                talk.say(Head { at, ..Head::new(Kind::Give) }, &[at as u8; 4096]);
+                talk.say(
+                    Head {
+                        at,
+                        ..Head::new(Kind::Give)
+                    },
+                    &[at as u8; 4096],
+                );
                 Ok(())
             })
             .expect("a step");
         }
-        assert!(began.elapsed() < Duration::from_secs(5), "a step waited for the other half");
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "a step waited for the other half"
+        );
         for at in 0..SAID {
             let head = wire::receive(&mut other).expect("a head");
             assert_eq!(head.at, at);

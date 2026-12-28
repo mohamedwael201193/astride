@@ -174,7 +174,9 @@ impl Judge {
             let kept = &mut self.away[at];
             let here = now.saturating_sub(kept.since);
             let slept = kept.sleeps.for_how_long(now, did.wants() < 0.1);
-            let lost = kept.loses.for_how_long(now, here >= WARMS && did.paged > 0.4);
+            let lost = kept
+                .loses
+                .for_how_long(now, here >= WARMS && did.paged > 0.4);
             if did.ran > 0.7 {
                 kept.gained += now.saturating_sub(kept.looked.max(kept.since));
             }
@@ -252,7 +254,13 @@ impl Judge {
 
     /// The processors to send, `most` of them: as many as wait for one all the
     /// time, those first that compute the most.
-    fn sent(&mut self, now: Duration, most: usize, may_go: &[u32], home: &[(usize, Did)]) -> Vec<usize> {
+    fn sent(
+        &mut self,
+        now: Duration,
+        most: usize,
+        may_go: &[u32],
+        home: &[(usize, Did)],
+    ) -> Vec<usize> {
         self.avoided.retain(|(_, until)| *until > now);
         let mut busy: Vec<(usize, Did)> = home
             .iter()
@@ -269,10 +277,13 @@ impl Judge {
         let avoided = |cpu: usize| self.avoided.iter().any(|(avoided, _)| *avoided == cpu);
         busy.retain(|(cpu, did)| {
             may_go.iter().any(|may| *may as usize == *cpu)
-                && did.kernel <= KERNEL && did.switches <= SWITCHES && !avoided(*cpu)
+                && did.kernel <= KERNEL
+                && did.switches <= SWITCHES
+                && !avoided(*cpu)
         });
         busy.sort_by(|(a, one), (b, other)| {
-            let wants = |did: &Did| did.ran + did.waited - did.paged - did.kernel - did.switches / SWITCHES;
+            let wants =
+                |did: &Did| did.ran + did.waited - did.paged - did.kernel - did.switches / SWITCHES;
             wants(other).total_cmp(&wants(one)).then(b.cmp(a))
         });
         busy.into_iter()
@@ -286,13 +297,43 @@ impl Judge {
 mod tests {
     use super::*;
 
-    const COMPUTES: Did = Did { ran: 1.0, waited: 0.0, paged: 0.0, kernel: 0.02, switches: 2.0 };
-    const SLEEPS: Did = Did { ran: 0.01, waited: 0.0, paged: 0.0, kernel: 0.5, switches: 5.0 };
-    const LOSES: Did = Did { ran: 0.2, waited: 0.0, paged: 0.8, kernel: 0.02, switches: 2.0 };
+    const COMPUTES: Did = Did {
+        ran: 1.0,
+        waited: 0.0,
+        paged: 0.0,
+        kernel: 0.02,
+        switches: 2.0,
+    };
+    const SLEEPS: Did = Did {
+        ran: 0.01,
+        waited: 0.0,
+        paged: 0.0,
+        kernel: 0.5,
+        switches: 5.0,
+    };
+    const LOSES: Did = Did {
+        ran: 0.2,
+        waited: 0.0,
+        paged: 0.8,
+        kernel: 0.02,
+        switches: 2.0,
+    };
     /// It starts programs, or reads and writes files.
-    const IN_THE_KERNEL: Did = Did { ran: 1.0, waited: 0.0, paged: 0.0, kernel: 0.6, switches: 40.0 };
+    const IN_THE_KERNEL: Did = Did {
+        ran: 1.0,
+        waited: 0.0,
+        paged: 0.0,
+        kernel: 0.6,
+        switches: 40.0,
+    };
     /// Several programs take turns on it, or one sleeps and wakes all along.
-    const TAKES_TURNS: Did = Did { ran: 1.0, waited: 0.0, paged: 0.0, kernel: 0.05, switches: 300.0 };
+    const TAKES_TURNS: Did = Did {
+        ran: 1.0,
+        waited: 0.0,
+        paged: 0.0,
+        kernel: 0.05,
+        switches: 300.0,
+    };
     const TICK: Duration = Duration::from_millis(100);
 
     /// A worker of `cpus` processors and a machine that may have `most` of its
@@ -332,22 +373,41 @@ mod tests {
                 .collect();
             let wants: f64 = at_home
                 .iter()
-                .map(|cpu| if self.programs[*cpu] == SLEEPS { 0.0 } else { 1.0 })
+                .map(|cpu| {
+                    if self.programs[*cpu] == SLEEPS {
+                        0.0
+                    } else {
+                        1.0
+                    }
+                })
                 .sum();
             let share = (self.cpus / wants.max(1.0)).min(1.0);
             let home: Vec<(usize, Did)> = at_home
                 .iter()
                 .map(|cpu| {
-                    (*cpu, match self.programs[*cpu] == SLEEPS {
-                        true => SLEEPS,
-                        false => Did { ran: share, waited: 1.0 - share, paged: 0.0, ..self.programs[*cpu] },
-                    })
+                    (
+                        *cpu,
+                        match self.programs[*cpu] == SLEEPS {
+                            true => SLEEPS,
+                            false => Did {
+                                ran: share,
+                                waited: 1.0 - share,
+                                paged: 0.0,
+                                ..self.programs[*cpu]
+                            },
+                        },
+                    )
                 })
                 .collect();
-            let away: Vec<(usize, Did)> =
-                self.away.iter().map(|cpu| (*cpu, self.programs[*cpu])).collect();
+            let away: Vec<(usize, Did)> = self
+                .away
+                .iter()
+                .map(|cpu| (*cpu, self.programs[*cpu]))
+                .collect();
             let room = (self.cpus - wants).max(0.0);
-            let moves = self.judge.look(self.now, self.most, &self.may_go, &home, &away, room);
+            let moves = self
+                .judge
+                .look(self.now, self.most, &self.may_go, &home, &away, room);
             for step in moves {
                 self.moves += 1;
                 match step {
@@ -480,7 +540,10 @@ mod tests {
         let ran = world.looks(600);
         assert!(ran > 0.985 * 2.0, "{ran}");
         let a_minute = world.moves / 10;
-        assert!(a_minute * 2 <= first_minute, "{a_minute} after {first_minute}");
+        assert!(
+            a_minute * 2 <= first_minute,
+            "{a_minute} after {first_minute}"
+        );
     }
 
     /// Each stretch of computing ends in the kernel: files are closed, memory
@@ -541,7 +604,13 @@ mod tests {
     /// A program that waits for a page now and then, as any does, stays.
     #[test]
     fn one_that_loses_a_little_stays() {
-        let little = Did { ran: 0.8, waited: 0.0, paged: 0.2, kernel: 0.02, switches: 2.0 };
+        let little = Did {
+            ran: 0.8,
+            waited: 0.0,
+            paged: 0.2,
+            kernel: 0.02,
+            switches: 2.0,
+        };
         let mut programs = vec![COMPUTES; 4];
         programs[2] = little;
         programs[3] = little;

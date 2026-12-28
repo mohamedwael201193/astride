@@ -81,8 +81,19 @@ pub fn across(state: &State, asked: &str, need: Need) -> Option<(String, proto::
         .filter_map(|member| Some((member_name(member)?, member)))
         .filter(|(name, _)| asked.is_empty() || *name == asked)
         .find_map(|(home, member)| {
-            let rest = need.cpus.checked_sub(member.cpus?).filter(|rest| *rest > 0)?;
-            super::place::check(state, home, Need { cpus: need.cpus - rest, ..need }).ok()?;
+            let rest = need
+                .cpus
+                .checked_sub(member.cpus?)
+                .filter(|rest| *rest > 0)?;
+            super::place::check(
+                state,
+                home,
+                Need {
+                    cpus: need.cpus - rest,
+                    ..need
+                },
+            )
+            .ok()?;
             let by = lender(state, home, need, rest, None)?;
             Some((
                 String::from(home),
@@ -149,7 +160,14 @@ pub fn to_start(
         .shape
         .as_ref()
         .map_or(0, |shape| shape.cpus);
-    match across(state, asked, Need { cpus: whole, ..need }) {
+    match across(
+        state,
+        asked,
+        Need {
+            cpus: whole,
+            ..need
+        },
+    ) {
         Some((on, _)) => Ok(Placing::On(on)),
         None => Err(refusal),
     }

@@ -54,7 +54,14 @@ fn used(
     most: usize,
     here: &dyn Fn(u64) -> bool,
 ) -> Vec<(u64, Need)> {
-    let mut walk = Walk { map, here, most, tables: TABLES, seen: HashSet::new(), found: Vec::new() };
+    let mut walk = Walk {
+        map,
+        here,
+        most,
+        tables: TABLES,
+        seen: HashSet::new(),
+        found: Vec::new(),
+    };
     walk.table(top, levels, 0..256, &|entry| {
         (entry.is_used() && entry.is_programs()).then(|| match entry.is_written() {
             true => Need::Write,
@@ -66,7 +73,14 @@ fn used(
 
 /// The pages of the kernel's that are never written.
 fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64, Need)> {
-    let mut walk = Walk { map, here, most: MOST_CODE, tables: TABLES, seen: HashSet::new(), found: Vec::new() };
+    let mut walk = Walk {
+        map,
+        here,
+        most: MOST_CODE,
+        tables: TABLES,
+        seen: HashSet::new(),
+        found: Vec::new(),
+    };
     walk.table(top, levels, 256..512, &|entry| {
         (entry.is_used() && !entry.may_be_written()).then_some(Need::Read)
     });
@@ -101,8 +115,18 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     /// Goes through these entries of the table at `at`, last to first.
-    fn table(&mut self, at: u64, level: u8, entries: std::ops::Range<usize>, needs: &dyn Fn(Entry) -> Option<Need>) {
-        let Some(page) = self.map.page(at & twins::FRAME).filter(|page| (self.here)(*page)) else {
+    fn table(
+        &mut self,
+        at: u64,
+        level: u8,
+        entries: std::ops::Range<usize>,
+        needs: &dyn Fn(Entry) -> Option<Need>,
+    ) {
+        let Some(page) = self
+            .map
+            .page(at & twins::FRAME)
+            .filter(|page| (self.here)(*page))
+        else {
             return;
         };
         if self.tables == 0 {
@@ -150,13 +174,26 @@ impl Half {
             }
         }
         let since = Instant::now();
-        while here.iter().any(|seat| seat.says_top.load(Ordering::Acquire)) && since.elapsed() < SAID_WITHIN {
+        while here
+            .iter()
+            .any(|seat| seat.says_top.load(Ordering::Acquire))
+            && since.elapsed() < SAID_WITHIN
+        {
             std::thread::sleep(Duration::from_micros(50));
         }
-        let mut own: Vec<u64> = here.iter().map(|seat| seat.own.load(Ordering::Acquire)).filter(|own| *own != 0).collect();
+        let mut own: Vec<u64> = here
+            .iter()
+            .map(|seat| seat.own.load(Ordering::Acquire))
+            .filter(|own| *own != 0)
+            .collect();
         own.sort_unstable();
         // The kernel lays them out one after the other, all as large.
-        if let Some(apart) = own.windows(2).map(|two| (two[1] - two[0]) >> 12).filter(|apart| *apart != 0).min() {
+        if let Some(apart) = own
+            .windows(2)
+            .map(|two| (two[1] - two[0]) >> 12)
+            .filter(|apart| *apart != 0)
+            .min()
+        {
             self.own.store(apart, Ordering::Release);
         }
     }
@@ -166,9 +203,9 @@ impl Half {
     fn runs_elsewhere(&self, id: usize, top: u64) -> bool {
         self.seats.iter().enumerate().any(|(other, seat)| {
             other != id
-                && seat
-                    .as_ref()
-                    .is_some_and(|seat| (seat.top.load(Ordering::Acquire) ^ top) & twins::FRAME == 0)
+                && seat.as_ref().is_some_and(|seat| {
+                    (seat.top.load(Ordering::Acquire) ^ top) & twins::FRAME == 0
+                })
         })
     }
 
@@ -177,7 +214,9 @@ impl Half {
     pub(super) fn sends_code(&self) -> anyhow::Result<bool> {
         self.learns_tops(true);
         let seats = self.seats.iter().flatten();
-        let top = seats.map(|seat| seat.top.load(Ordering::Acquire)).find(|top| *top != 0);
+        let top = seats
+            .map(|seat| seat.top.load(Ordering::Acquire))
+            .find(|top| *top != 0);
         let mut pages = Vec::new();
         self.line.step(|talk| {
             if let Some((top, levels)) = top.zip(talk.twins.levels()) {
@@ -199,7 +238,9 @@ impl Half {
     /// alone.
     fn own(&self, talk: &Talk, state: &saved::Processor, top: u64, levels: u8) -> Vec<(u64, Need)> {
         let many = self.own.load(Ordering::Acquire);
-        let Some(from) = arch::own_area(state).filter(|_| many <= MOST_OWN) else { return Vec::new() };
+        let Some(from) = arch::own_area(state).filter(|_| many <= MOST_OWN) else {
+            return Vec::new();
+        };
         let here = |page: u64| is_here(talk, page);
         (0..many)
             .filter_map(|page| page_at(talk.twins.map(), top, levels, from + (page << 12), &here))
@@ -214,7 +255,9 @@ impl Half {
         let shares = self.runs_elsewhere(id, top);
         let mut pages = Vec::new();
         self.line.step(|talk| {
-            pages = used(talk.twins.map(), top, levels, MOST, &|page| is_here(talk, page));
+            pages = used(talk.twins.map(), top, levels, MOST, &|page| {
+                is_here(talk, page)
+            });
             if shares {
                 // Those that stay use them on: far keeps what it has, and home
                 // sends copies.
@@ -248,9 +291,20 @@ impl Half {
     }
 
     /// Sends the page unasked, if this half alone has it.
-    fn sends(&self, talk: &mut Talk, page: u64, need: Need, room: &mut PageBuffer) -> anyhow::Result<()> {
+    fn sends(
+        &self,
+        talk: &mut Talk,
+        page: u64,
+        need: Need,
+        room: &mut PageBuffer,
+    ) -> anyhow::Result<()> {
         let crossed = talk.olds.crossed(page);
-        if talk.twins.is_twin(page) || talk.pages.change(page, |page| page.goes_along(need, crossed))?.is_none() {
+        if talk.twins.is_twin(page)
+            || talk
+                .pages
+                .change(page, |page| page.goes_along(need, crossed))?
+                .is_none()
+        {
             return Ok(());
         }
         let lent = self
@@ -260,7 +314,9 @@ impl Half {
         let body: &[u8] = match lent {
             Lent::Bytes => &room.0,
             Lent::Zeros => &[],
-            other => anyhow::bail!("page {page:#x} is here by the rules and not in the host module ({other:?})"),
+            other => anyhow::bail!(
+                "page {page:#x} is here by the rules and not in the host module ({other:?})"
+            ),
         };
         if need == Need::Write && lent == Lent::Bytes {
             talk.twins.seen(page, &room.0);
@@ -278,7 +334,11 @@ impl Half {
 
 /// Whether the page, a table's perhaps, can be read here.
 fn is_here(talk: &Talk, page: u64) -> bool {
-    talk.twins.is_twin(page) || talk.pages.get(page).is_ok_and(|page| page.has != Has::Nothing)
+    talk.twins.is_twin(page)
+        || talk
+            .pages
+            .get(page)
+            .is_ok_and(|page| page.has != Has::Nothing)
 }
 
 #[cfg(test)]
@@ -306,7 +366,12 @@ mod tests {
         }
         let size = (pages.len() as u64) << 12;
         let here = pages.leak().as_ptr().expose_provenance();
-        Map(vec![twins::Stretch { at: 0, size, offset: 0, here }])
+        Map(vec![twins::Stretch {
+            at: 0,
+            size,
+            offset: 0,
+            here,
+        }])
     }
 
     /// Of four levels, the top at page 1: a stack at the end of the program's
@@ -362,7 +427,11 @@ mod tests {
     fn what_the_kernel_never_writes_goes_and_nothing_else() {
         let found = code(&machine(), 1 << 12, 4, &|_| true);
         assert_eq!(found.len(), 1024);
-        assert!(found.iter().all(|(page, need)| (512..1536).contains(page) && *need == Need::Read));
+        assert!(
+            found
+                .iter()
+                .all(|(page, need)| (512..1536).contains(page) && *need == Need::Read)
+        );
     }
 
     #[test]
@@ -379,7 +448,10 @@ mod tests {
         let table = PRESENT | WRITABLE | USER;
         let round: Vec<_> = (0..256).map(|entry| (1, entry, 1 << 12 | table)).collect();
         assert!(used(&memory(&round), 1 << 12, 5, MOST, &|_| true).is_empty());
-        let wild = [(1, 0, 0x000f_ffff_ffff_f000 | table), (1, 1, 2 << 12 | PROGRAM | LARGE)];
+        let wild = [
+            (1, 0, 0x000f_ffff_ffff_f000 | table),
+            (1, 1, 2 << 12 | PROGRAM | LARGE),
+        ];
         assert!(used(&memory(&wild), 1 << 12, 4, MOST, &|_| true).is_empty());
     }
 }

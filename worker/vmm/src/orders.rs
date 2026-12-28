@@ -1409,8 +1409,11 @@ impl vmm_server::Vmm for Orders {
                     vm.part(&part.with, &part.key).map_err(refused)?;
                     if let Some(half) = vm.half() {
                         half.may_lend(part.most as usize);
-                        tokio::runtime::Handle::current()
-                            .spawn(lent::keeps(shared.clone(), held.run, half));
+                        tokio::runtime::Handle::current().spawn(lent::keeps(
+                            shared.clone(),
+                            held.run,
+                            half,
+                        ));
                     }
                 }
                 Order::Most(most) => half()?.may_lend(most as usize),
@@ -1434,7 +1437,8 @@ impl vmm_server::Vmm for Orders {
                 Order::Look(_) => {}
             }
             let took = took.unwrap_or_else(|| began.elapsed());
-            let count = |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);
+            let count =
+                |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);
             let half = vm.half();
             Ok(Response::new(proto::HalvesAnswer {
                 parted: half.is_some(),
@@ -1442,7 +1446,9 @@ impl vmm_server::Vmm for Orders {
                 away: half.as_ref().map_or_else(Vec::new, |half| half.away()),
                 asked: half.as_ref().map_or(0, |half| count(&half.counts.asked)),
                 lent: half.as_ref().map_or(0, |half| count(&half.counts.lent)),
-                interrupts: half.as_ref().map_or(0, |half| count(&half.counts.interrupts)),
+                interrupts: half
+                    .as_ref()
+                    .map_or(0, |half| count(&half.counts.interrupts)),
                 accesses: half.as_ref().map_or(0, |half| count(&half.counts.accesses)),
                 twins: half.as_ref().map_or(0, |half| count(&half.counts.twins)),
             }))
@@ -1467,10 +1473,9 @@ impl vmm_server::Vmm for Orders {
     ) -> Result<Response<proto::LendAnswer>, Status> {
         use crate::vm::halves::far;
         let request = request.into_inner();
-        let at = request
-            .at
-            .parse::<std::net::IpAddr>()
-            .map_err(|_| Status::invalid_argument("the other worker reaches this one at an address"))?;
+        let at = request.at.parse::<std::net::IpAddr>().map_err(|_| {
+            Status::invalid_argument("the other worker reaches this one at an address")
+        })?;
         self.blocking(move |shared| {
             let cannot = |error: std::io::Error| {
                 Status::unavailable(format!("the machine's other half cannot be waited for: {error}"))

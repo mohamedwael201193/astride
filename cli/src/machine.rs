@@ -1007,7 +1007,10 @@ impl Lend {
                 "{} runs {} of the processors of machine {}.",
                 lent.by, lent.cpus, machine.id
             ),
-            None => format!("The machine {} has all its processors to itself.", machine.id),
+            None => format!(
+                "The machine {} has all its processors to itself.",
+                machine.id
+            ),
         });
         placed_answer(cx, &machine, view)
     }

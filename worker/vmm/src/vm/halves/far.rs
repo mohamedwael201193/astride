@@ -69,7 +69,9 @@ impl Drop for Held {
         self.memory = None;
         match self.control.remove(&self.region) {
             Ok(Ok(_)) => {}
-            other => tracing::warn!(?other, region = %self.region, "this half's memory stays in the host module"),
+            other => {
+                tracing::warn!(?other, region = %self.region, "this half's memory stays in the host module")
+            }
         }
     }
 }
@@ -111,7 +113,11 @@ fn time(stream: &mut TcpStream) -> anyhow::Result<(u64, u64)> {
         wire::send(stream, Head::new(Kind::Time), &[])?;
         let head = wire::receive(stream)?;
         let came = arch::time_here();
-        anyhow::ensure!(head.kind == Kind::Time, "{:?} for an answer of time", head.kind);
+        anyhow::ensure!(
+            head.kind == Kind::Time,
+            "{:?} for an answer of time",
+            head.kind
+        );
         let way = came.wrapping_sub(asked);
         if way < best.0 {
             best = (way, head.at.wrapping_sub(asked.wrapping_add(way / 2)));
@@ -120,7 +126,9 @@ fn time(stream: &mut TcpStream) -> anyhow::Result<(u64, u64)> {
     Ok((best.1, best.0))
 }
 
-struct Mapped(#[expect(dead_code, reason = "kept for as long as the machine's slots name it")] MmapRegion);
+struct Mapped(
+    #[expect(dead_code, reason = "kept for as long as the machine's slots name it")] MmapRegion,
+);
 
 fn slot(vm: &VmFd, number: usize, region: &MmapRegion, at: u64, flags: u32) -> anyhow::Result<()> {
     // SAFETY: the mapping is kept for as long as the VM is.
@@ -182,7 +190,11 @@ pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
         let mut refuse = stream.try_clone()?;
         let hosted = hosted(&mut stream, setup);
         if let Err(error) = &hosted {
-            let _ = wire::send(&mut refuse, Head::new(Kind::End), format!("{error:#}").as_bytes());
+            let _ = wire::send(
+                &mut refuse,
+                Head::new(Kind::End),
+                format!("{error:#}").as_bytes(),
+            );
         }
         return hosted;
     }
@@ -270,7 +282,10 @@ fn fits(setup: &proto::HalvesSetup, memory: u64) -> anyhow::Result<()> {
             && !setup.present.is_empty()
             && setup.present.len() == setup.processors.len()
             && setup.present.iter().all(|id| *id < setup.possible)
-            && setup.present.windows(2).all(|pair| matches!(pair, [one, next] if one < next)),
+            && setup
+                .present
+                .windows(2)
+                .all(|pair| matches!(pair, [one, next] if one < next)),
         "processors that no machine has"
     );
     anyhow::ensure!(
@@ -527,19 +542,27 @@ mod tests {
         let spoil: [(&str, Spoil); 14] = [
             ("more memory than agreed", |setup| setup.memory *= 2),
             ("no memory", |setup| setup.stretches.clear()),
-            ("past the memory's end", |setup| setup.stretches[0].offset = 4096),
-            ("past every address", |setup| setup.stretches[0].at = u64::MAX - 4095),
+            ("past the memory's end", |setup| {
+                setup.stretches[0].offset = 4096
+            }),
+            ("past every address", |setup| {
+                setup.stretches[0].at = u64::MAX - 4095
+            }),
             ("no whole page", |setup| setup.stretches[0].at = 100),
             ("over the assets", |setup| setup.assets_at = 4096),
             ("over the stand-ins", |setup| setup.assets_at = 0xfd00_0000),
-            ("endless assets", |setup| setup.assets_bytes = u64::MAX - 4095),
+            ("endless assets", |setup| {
+                setup.assets_bytes = u64::MAX - 4095
+            }),
             ("a processor less", |setup| {
                 setup.processors.pop();
             }),
             ("a processor twice", |setup| setup.present[1] = 0),
             ("a processor too many", |setup| setup.present[2] = 8),
             ("more than any machine has", |setup| setup.possible = 300),
-            ("a table outside", |setup| setup.tables[0].page = MEMORY / 4096),
+            ("a table outside", |setup| {
+                setup.tables[0].page = MEMORY / 4096
+            }),
             ("a table of no level", |setup| setup.tables[0].level = 4),
         ];
         for (what, spoil) in spoil {

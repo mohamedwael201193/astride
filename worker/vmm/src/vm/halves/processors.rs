@@ -82,10 +82,15 @@ impl Half {
         let Ok(seat) = self.seat(id) else { return };
         let at = seat.breakpoint.swap(0, Ordering::AcqRel);
         if at != 0
-            && self.map.byte(at).is_some_and(|byte| !arch::is_breakpoint(byte))
+            && self
+                .map
+                .byte(at)
+                .is_some_and(|byte| !arch::is_breakpoint(byte))
             && let Err(error) = arch::forgets_breakpoint(vcpu)
         {
-            self.stops(&format!("processor {id} does not forget a breakpoint: {error:#}"));
+            self.stops(&format!(
+                "processor {id} does not forget a breakpoint: {error:#}"
+            ));
         }
     }
 
@@ -134,7 +139,9 @@ impl Half {
                     }
                     // It meets it once more, where it goes on.
                     seat.breakpoint.store(0, Ordering::Release);
-                    if let Err(error) = standin::stand_in(vcpu, id).and_then(|()| standin::wake(&self.vm, id)) {
+                    if let Err(error) =
+                        standin::stand_in(vcpu, id).and_then(|()| standin::wake(&self.vm, id))
+                    {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
                     seat.here.store(false, Ordering::Release);
@@ -201,7 +208,11 @@ impl Half {
     /// The stand-in of processor `id` said this.
     pub fn said(self: &Arc<Self>, id: usize, port: u16, value: u8) {
         let Ok(seat) = self.seat(id) else { return };
-        let vector = if port == standin::KICKED { standin::KICK } else { value };
+        let vector = if port == standin::KICKED {
+            standin::KICK
+        } else {
+            value
+        };
         self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
         let mut turn = lock(&seat.turn);
         if turn.arriving {
@@ -276,13 +287,18 @@ impl Half {
                 if turn.ask.is_none() {
                     continue;
                 }
-                if matches!(turn.ask, Some(Ask::Leave)) && turn.until.is_some_and(|until| Instant::now() > until) {
+                if matches!(turn.ask, Some(Ask::Leave))
+                    && turn.until.is_some_and(|until| Instant::now() > until)
+                {
                     // It was in the middle of something at each look. It stays,
                     // and whoever asked learns that it did.
                     turn.ask = None;
                     turn.stayed = true;
                     seat.stays.store(true, Ordering::Release);
-                    tracing::warn!(id, "a processor was never between two instructions it could leave at");
+                    tracing::warn!(
+                        id,
+                        "a processor was never between two instructions it could leave at"
+                    );
                     continue;
                 }
                 drop(turn);
@@ -305,13 +321,19 @@ impl Half {
 
     /// At home: makes these moves, all at once: what each took, or why it was
     /// not made.
-    pub fn moves(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
+    pub fn moves(
+        self: &Arc<Self>,
+        moves: &[need::Move],
+    ) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         let _moving = lock(&self.moving);
         self.moved(moves)
     }
 
     /// As [`Half::moves`], for one who holds [`Half::moving`].
-    pub(super) fn moved(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
+    pub(super) fn moved(
+        self: &Arc<Self>,
+        moves: &[need::Move],
+    ) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         if moves.iter().any(|step| matches!(step, need::Move::Send(_))) {
             self.learns_tops(false);
         }
@@ -333,7 +355,12 @@ impl Half {
             std::thread::sleep(NUDGE);
         }
         made.into_iter()
-            .map(|(step, done)| (step, done.unwrap_or_else(|| Err(anyhow::anyhow!("it was not made")))))
+            .map(|(step, done)| {
+                (
+                    step,
+                    done.unwrap_or_else(|| Err(anyhow::anyhow!("it was not made"))),
+                )
+            })
             .collect()
     }
 
@@ -341,14 +368,20 @@ impl Half {
         match step {
             need::Move::Send(cpu) => {
                 anyhow::ensure!(!self.is_done(), "the machine is on one worker");
-                anyhow::ensure!(cpu != 0, "the first processor stays: what interrupts it is here");
+                anyhow::ensure!(
+                    cpu != 0,
+                    "the first processor stays: what interrupts it is here"
+                );
                 anyhow::ensure!(!self.is_away(cpu), "processor {cpu} is away already");
                 *lock(&self.seat(cpu)?.answer) = None;
                 self.leaves(cpu)?;
             }
             need::Move::Fetch(cpu) => {
                 anyhow::ensure!(self.is_away(cpu), "processor {cpu} is at home");
-                let head = Head { cpu: cpu as u32, ..Head::new(Kind::Recall) };
+                let head = Head {
+                    cpu: cpu as u32,
+                    ..Head::new(Kind::Recall)
+                };
                 self.say(head, &[]);
             }
         }
@@ -372,7 +405,10 @@ impl Half {
         if matches!(step, need::Move::Send(_)) {
             anyhow::ensure!(!lock(&seat.turn).stayed, "processor {cpu} could not leave");
         }
-        anyhow::ensure!(began.elapsed() < 2 * PATIENCE, "processor {cpu} did not arrive");
+        anyhow::ensure!(
+            began.elapsed() < 2 * PATIENCE,
+            "processor {cpu} did not arrive"
+        );
         Ok(false)
     }
 }

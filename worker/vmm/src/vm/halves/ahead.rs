@@ -52,12 +52,27 @@ impl Runs {
                     .map(|at| {
                         let run = self.known[at];
                         let down = page < run.next;
-                        let in_a_row = if run.in_a_row > 0 && run.down == down { run.in_a_row + 1 } else { 1 };
-                        (at, Run { next: page, down, ahead: 0, in_a_row })
+                        let in_a_row = if run.in_a_row > 0 && run.down == down {
+                            run.in_a_row + 1
+                        } else {
+                            1
+                        };
+                        (
+                            at,
+                            Run {
+                                next: page,
+                                down,
+                                ahead: 0,
+                                in_a_row,
+                            },
+                        )
                     })
             });
         let Some((at, run)) = found else {
-            self.known[self.oldest] = Run { next: page, ..Run::default() };
+            self.known[self.oldest] = Run {
+                next: page,
+                ..Run::default()
+            };
             self.oldest = (self.oldest + 1) % Self::MANY;
             return Vec::new();
         };
@@ -179,13 +194,13 @@ impl Habit {
             .is_some_and(|round| self.round - round < Self::RECENT)
     }
 
-
     /// A round begins.
     pub fn next(&mut self) {
         self.round += 1;
         if self.round.is_multiple_of(Self::RECENT) {
             let round = self.round;
-            self.wanted.retain(|_, wanted| round - *wanted < Self::RECENT);
+            self.wanted
+                .retain(|_, wanted| round - *wanted < Self::RECENT);
             self.known.retain(|page, _| self.wanted.contains_key(page));
             if self.stayed.len() > 16 * Self::MANY {
                 self.stayed.clear();
@@ -224,7 +239,8 @@ impl Habit {
     /// The page was here for a tick, which used it or did not.
     pub fn was(&mut self, page: u64, used: bool) {
         if let Some(known) = self.known.get_mut(&page) {
-            known.sure = (known.sure + if used { Self::USED } else { -Self::UNUSED }).min(Self::MOST);
+            known.sure =
+                (known.sure + if used { Self::USED } else { -Self::UNUSED }).min(Self::MOST);
             if known.sure <= 0 {
                 self.known.remove(&page);
             }
@@ -241,7 +257,6 @@ impl Habit {
             }
         }
     }
-
 }
 
 #[cfg(test)]
@@ -288,11 +303,17 @@ mod tests {
     #[test]
     fn what_lies_beside_a_page_comes_with_its_first_look_and_each_once() {
         let mut around = Around::default();
-        assert!(around.after(35, Need::Write, 100).is_empty(), "one writes its own");
+        assert!(
+            around.after(35, Need::Write, 100).is_empty(),
+            "one writes its own"
+        );
         let beside: Vec<u64> = (32..48).filter(|page| ![33, 35].contains(page)).collect();
         assert_eq!(around.after(33, Need::Read, 100), beside);
         assert!(around.after(33, Need::Read, 100).is_empty());
-        assert!(around.after(40, Need::Read, 100).is_empty(), "it came with 33");
+        assert!(
+            around.after(40, Need::Read, 100).is_empty(),
+            "it came with 33"
+        );
         assert_eq!(around.after(98, Need::Read, 100), [96, 97, 99]);
     }
 

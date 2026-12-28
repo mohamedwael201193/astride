@@ -48,7 +48,9 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
             let away = says.borrow_and_update().clone();
             let next = match tell(&shared, run, away, Some(goes.may_go())).await {
                 true => says.changed().await,
-                false => tokio::time::timeout(TOLD_AGAIN, says.changed()).await.unwrap_or(Ok(())),
+                false => tokio::time::timeout(TOLD_AGAIN, says.changed())
+                    .await
+                    .unwrap_or(Ok(())),
             };
             if next.is_err() {
                 break;
@@ -121,7 +123,12 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
 
 /// Whether init heard it, or never will. `may_go`: the processors that may go
 /// over, while the machine is on two workers.
-async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, may_go: Option<Vec<u32>>) -> bool {
+async fn tell(
+    shared: &Arc<Shared>,
+    run: u64,
+    processors: Vec<u32>,
+    may_go: Option<Vec<u32>>,
+) -> bool {
     // What holds it may wait for this very runtime: a machine that starts
     // again does, for its disks.
     let (asked, runtime) = (Arc::clone(shared), tokio::runtime::Handle::current());
@@ -160,7 +167,10 @@ async fn tell(shared: &Arc<Shared>, run: u64, processors: Vec<u32>, may_go: Opti
     match tokio::time::timeout(TOLD_WITHIN, told).await {
         Ok(Ok(())) => true,
         Ok(Err(status)) => {
-            tracing::debug!(why = status.message(), "init keeps nothing off the lent processors");
+            tracing::debug!(
+                why = status.message(),
+                "init keeps nothing off the lent processors"
+            );
             // One from before this was asked never does.
             status.code() == tonic::Code::Unimplemented
         }

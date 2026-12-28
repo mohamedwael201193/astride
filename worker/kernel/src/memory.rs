@@ -153,7 +153,12 @@ impl Memory {
 
     /// The pages this half's faults wait for, each with whether it is to be
     /// written: waits up to `wait` for the first, awake for `awake` of it.
-    pub fn wants(&self, into: &mut [u64], wait: std::time::Duration, awake: std::time::Duration) -> io::Result<usize> {
+    pub fn wants(
+        &self,
+        into: &mut [u64],
+        wait: std::time::Duration,
+        awake: std::time::Duration,
+    ) -> io::Result<usize> {
         let mut argument = abi::Wants {
             pages: into.as_mut_ptr().addr() as u64,
             capacity: u32::try_from(into.len()).unwrap_or(u32::MAX),

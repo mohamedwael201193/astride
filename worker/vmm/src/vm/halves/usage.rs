@@ -47,7 +47,9 @@ const HEARD_WITHIN: Duration = Duration::from_millis(500);
 /// The first two numbers of a thread's schedstat: how long it ran, and how long
 /// it waited to.
 fn times(line: &str) -> Option<(u64, u64)> {
-    let mut numbers = line.split_ascii_whitespace().map(|number| number.parse().ok());
+    let mut numbers = line
+        .split_ascii_whitespace()
+        .map(|number| number.parse().ok());
     Some((numbers.next()??, numbers.next()??))
 }
 
@@ -69,7 +71,11 @@ fn did(ran: u64, waited: u64, halts: u64, time: u64) -> Did {
     Did {
         ran,
         waited,
-        paged: if halts == 0 { (1.0 - ran - waited).max(0.0) } else { 0.0 },
+        paged: if halts == 0 {
+            (1.0 - ran - waited).max(0.0)
+        } else {
+            0.0
+        },
         ..Did::default()
     }
 }
@@ -95,7 +101,10 @@ impl Half {
         let time = usage.looked.replace(now).map(|looked| now - looked);
         let mut after = HashMap::new();
         for (id, seat) in self.seats.iter().enumerate() {
-            let Some(seat) = seat.as_ref().filter(|seat| seat.here.load(Ordering::Acquire)) else {
+            let Some(seat) = seat
+                .as_ref()
+                .filter(|seat| seat.here.load(Ordering::Acquire))
+            else {
                 continue;
             };
             let thread = seat.task.load(Ordering::Acquire);
@@ -114,10 +123,16 @@ impl Half {
                 if let Some(before) = usage.before.get(id) {
                     // One that slept all along halted no more often than before.
                     let sleeps = |seat: &Seat| seat.clock.is_asleep() || seat.clock.is_halted();
-                    let halts = halts.wrapping_sub(before.2) + u64::from(self.seat(*id).is_ok_and(sleeps));
+                    let halts =
+                        halts.wrapping_sub(before.2) + u64::from(self.seat(*id).is_ok_and(sleeps));
                     all.push((
                         *id,
-                        did(ran.wrapping_sub(before.0), waited.wrapping_sub(before.1), halts, time),
+                        did(
+                            ran.wrapping_sub(before.0),
+                            waited.wrapping_sub(before.1),
+                            halts,
+                            time,
+                        ),
                     ));
                 }
             }
@@ -144,7 +159,10 @@ impl Half {
             .flatten()
             .collect();
         self.line.step(|talk| {
-            let head = Head { more: talk.heard_olds, ..Head::new(Kind::Beat) };
+            let head = Head {
+                more: talk.heard_olds,
+                ..Head::new(Kind::Beat)
+            };
             talk.say(head, &body);
             Ok(())
         })
@@ -176,11 +194,19 @@ impl Half {
     /// processors' next timers: none where its module does neither.
     fn counted(&self) -> (Vec<Counted>, u64) {
         let mut page = Box::new(PageBuffer([0; wire::PAGE]));
-        let looked = self.map.page(arch::COMEBACK).map(|at| self.memory.look(at, &mut page));
+        let looked = self
+            .map
+            .page(arch::COMEBACK)
+            .map(|at| self.memory.look(at, &mut page));
         if !matches!(looked, Some(Ok(_))) {
             return (Vec::new(), 0);
         }
-        let word = |bytes: &[u8]| bytes.iter().rev().fold(0, |word, byte| word << 8 | u64::from(*byte));
+        let word = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .rev()
+                .fold(0, |word, byte| word << 8 | u64::from(*byte))
+        };
         let counts = page.0[TICKS_AT..]
             .as_chunks::<8>()
             .0
@@ -205,20 +231,32 @@ impl Half {
         let (counts, timers) = self.counted();
         let mut usage = lock(&self.usage);
         if std::mem::replace(&mut usage.timers, timers) != timers {
-            self.say(Head { at: timers, ..Head::new(Kind::Timers) }, &[]);
+            self.say(
+                Head {
+                    at: timers,
+                    ..Head::new(Kind::Timers)
+                },
+                &[],
+            );
         }
         for (cpu, did) in &mut home {
             if let (Some(now), Some(was)) = (counts.get(*cpu), usage.counts.get(*cpu)) {
                 did.kernel = now.kernel(*was);
                 did.switches = f64::from(now.switches.wrapping_sub(was.switches)) / took;
             }
-            if self.seat(*cpu).is_ok_and(|seat| seat.stays.load(Ordering::Acquire)) {
+            if self
+                .seat(*cpu)
+                .is_ok_and(|seat| seat.stays.load(Ordering::Acquire))
+            {
                 // One that is all the kernel's is not sent.
                 did.kernel = 1.0;
             }
         }
         usage.counts = counts;
-        let now = std::fs::read_to_string("/proc/stat").ok().as_deref().and_then(idle);
+        let now = std::fs::read_to_string("/proc/stat")
+            .ok()
+            .as_deref()
+            .and_then(idle);
         let was = std::mem::replace(&mut usage.idle, now.unwrap_or(0));
         let room = match (now, looked) {
             (Some(now), Some(looked)) if was > 0 => {
@@ -246,7 +284,13 @@ impl Half {
             .collect();
         for cpu in gone.into_iter().map(|cpu| cpu as usize) {
             if !away.iter().any(|(known, _)| *known == cpu) {
-                away.push((cpu, Did { ran: 1.0, ..Did::default() }));
+                away.push((
+                    cpu,
+                    Did {
+                        ran: 1.0,
+                        ..Did::default()
+                    },
+                ));
             }
         }
         // What each did, in hundredths: ran, waited for a processor, waited for
@@ -267,7 +311,12 @@ impl Half {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        tracing::trace!(room, home = said(&home), away = said(&away), "what the processors did");
+        tracing::trace!(
+            room,
+            home = said(&home),
+            away = said(&away),
+            "what the processors did"
+        );
         if !self.by_itself.load(Ordering::Acquire) {
             return Vec::new();
         }
@@ -284,7 +333,10 @@ impl Half {
 fn kept_in(map: &twins::Map, frame: u64) -> u64 {
     match frame {
         0 => 0,
-        frame => frame.checked_mul(wire::PAGE as u64).and_then(|at| map.page(at)).unwrap_or(0),
+        frame => frame
+            .checked_mul(wire::PAGE as u64)
+            .and_then(|at| map.page(at))
+            .unwrap_or(0),
     }
 }
 
@@ -294,8 +346,16 @@ mod tests {
 
     #[test]
     fn what_the_machine_keeps_above_its_hole_is_found_in_its_memory() {
-        let stretch = |at, size, offset| twins::Stretch { at, size, offset, here: 0 };
-        let map = twins::Map(vec![stretch(0, 3 << 30, 0), stretch(4 << 30, 1 << 30, 3 << 30)]);
+        let stretch = |at, size, offset| twins::Stretch {
+            at,
+            size,
+            offset,
+            here: 0,
+        };
+        let map = twins::Map(vec![
+            stretch(0, 3 << 30, 0),
+            stretch(4 << 30, 1 << 30, 3 << 30),
+        ]);
         assert_eq!(kept_in(&map, 77), 77);
         assert_eq!(kept_in(&map, (4 << 18) + 77), (3 << 18) + 77);
         assert_eq!(kept_in(&map, (3 << 18) + 77), 0, "nothing is in the hole");
@@ -315,10 +375,22 @@ mod tests {
 
     #[test]
     fn a_processor_is_as_much_in_the_kernel_as_its_ticks_find_it() {
-        let counted = |program, kernel| Counted { program, kernel, switches: 0 };
+        let counted = |program, kernel| Counted {
+            program,
+            kernel,
+            switches: 0,
+        };
         assert_eq!(counted(175, 32).kernel(counted(100, 7)), 0.25);
-        assert_eq!(counted(1, 0).kernel(counted(u32::MAX, 0)), 0.0, "the count goes round");
-        assert_eq!(counted(5, 5).kernel(counted(5, 5)), 0.0, "it did not tick, or nobody counts");
+        assert_eq!(
+            counted(1, 0).kernel(counted(u32::MAX, 0)),
+            0.0,
+            "the count goes round"
+        );
+        assert_eq!(
+            counted(5, 5).kernel(counted(5, 5)),
+            0.0,
+            "it did not tick, or nobody counts"
+        );
     }
 
     #[test]

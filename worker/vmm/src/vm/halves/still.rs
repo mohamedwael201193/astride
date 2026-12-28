@@ -119,7 +119,9 @@ impl Half {
             seat.nudge();
         }
         let since = Instant::now();
-        while called.iter().any(|seat| seat.inside.load(Ordering::SeqCst)) && since.elapsed() < OUT_WITHIN {
+        while called.iter().any(|seat| seat.inside.load(Ordering::SeqCst))
+            && since.elapsed() < OUT_WITHIN
+        {
             std::hint::spin_loop();
         }
         held

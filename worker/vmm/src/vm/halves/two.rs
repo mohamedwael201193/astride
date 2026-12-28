@@ -40,7 +40,8 @@ impl Whose {
 /// A memory of `pages` pages in two halves, all of it at home at first.
 fn halves(pages: usize) -> [Whose; 2] {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let home = TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
+    let home =
+        TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
     let far = listener.accept().expect("a connection").0;
     [(Side::Home, home), (Side::Far, far)].map(|(side, stream)| {
         watch(&stream).expect("watched");
@@ -51,14 +52,17 @@ fn halves(pages: usize) -> [Whose; 2] {
             memory.part(false).expect("parted");
         }
         let file = Arc::new(memory.file().try_clone().expect("its file"));
-        let region = MmapRegion::from_file(vm_memory::FileOffset::from_arc(file, 0), size).expect("mapped");
+        let region =
+            MmapRegion::from_file(vm_memory::FileOffset::from_arc(file, 0), size).expect("mapped");
         let map = Map(vec![Stretch {
             at: 0,
             size: size as u64,
             offset: 0,
             here: region.as_ptr().expose_provenance(),
         }]);
-        let vm = kvm_ioctls::Kvm::new().and_then(|kvm| kvm.create_vm()).expect("a VM");
+        let vm = kvm_ioctls::Kvm::new()
+            .and_then(|kvm| kvm.create_vm())
+            .expect("a VM");
         let mut kernel = [0; ENTRIES / 2];
         kernel[ENTRIES / 2 - 1] = (TABLE as u64) << 12 | 7;
         let table = twins::Table {
@@ -72,7 +76,11 @@ fn halves(pages: usize) -> [Whose; 2] {
             memory: memory.clone(),
             present: &[],
             stream: stream.try_clone().expect("its other end"),
-            twins: twins::Twins::new(map, Some(twins::Tops { levels: 4, kernel }), [(TABLE as u64, table)]),
+            twins: twins::Twins::new(
+                map,
+                Some(twins::Tops { levels: 4, kernel }),
+                [(TABLE as u64, table)],
+            ),
             time_offset: 0,
         };
         let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
@@ -125,7 +133,11 @@ fn ends(sides: &[Whose; 2]) {
     }
     assert!(sides.iter().all(|side| side.half.fallen().is_none()));
     for side in sides {
-        assert_eq!(side.half.line.lock().twins.crossed, 0, "both changed one entry");
+        assert_eq!(
+            side.half.line.lock().twins.crossed,
+            0,
+            "both changed one entry"
+        );
     }
 }
 
@@ -133,7 +145,10 @@ struct Dice(u64);
 
 impl Dice {
     fn roll(&mut self, sides: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
         (self.0 >> 33) as usize % sides
     }
 }
@@ -148,7 +163,9 @@ fn what_threads_of_both_halves_do_to_one_memory_is_all_there() {
     const WORDS: usize = 4;
     let _in_time = InTime::new();
     let sides = halves(DATA + PAGES);
-    let added: Vec<[AtomicU64; WORDS]> = std::iter::repeat_with(Default::default).take(PAGES).collect();
+    let added: Vec<[AtomicU64; WORDS]> = std::iter::repeat_with(Default::default)
+        .take(PAGES)
+        .collect();
     let (changes, until) = (AtomicU64::new(0), Instant::now() + FOR);
     std::thread::scope(|threads| {
         for (id, side) in (0..ON_EACH_SIDE).flat_map(|_| &sides).enumerate() {
@@ -171,7 +188,11 @@ fn what_threads_of_both_halves_do_to_one_memory_is_all_there() {
                             at.fetch_add(1, Ordering::SeqCst) + 1
                         }
                     };
-                    assert!(found >= seen[page][word], "{found} after {}", seen[page][word]);
+                    assert!(
+                        found >= seen[page][word],
+                        "{found} after {}",
+                        seen[page][word]
+                    );
                     seen[page][word] = found;
                 }
             });
@@ -184,12 +205,19 @@ fn what_threads_of_both_halves_do_to_one_memory_is_all_there() {
     for (page, added) in added.iter().enumerate() {
         for (word, added) in added.iter().enumerate() {
             let added = added.load(Ordering::Relaxed);
-            assert_eq!(home.words(DATA + page)[word * 100].load(Ordering::SeqCst), added, "of page {page}");
+            assert_eq!(
+                home.words(DATA + page)[word * 100].load(Ordering::SeqCst),
+                added,
+                "of page {page}"
+            );
             all += added;
         }
     }
     for at in 0..TURNS {
-        assert_eq!(home.words(TABLE)[at].load(Ordering::SeqCst), home.words(SHADOW)[at].load(Ordering::SeqCst));
+        assert_eq!(
+            home.words(TABLE)[at].load(Ordering::SeqCst),
+            home.words(SHADOW)[at].load(Ordering::SeqCst)
+        );
     }
     let count = |of: &AtomicU64| of.load(Ordering::Relaxed);
     println!(
@@ -208,13 +236,20 @@ const TURNS: usize = 8;
 /// lock that is on another page.
 fn changes_the_table(side: &Whose, dice: &mut Dice) {
     let lock = &side.words(LOCK)[0];
-    while lock.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    while lock
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         std::thread::yield_now();
     }
     let at = dice.roll(TURNS);
     let (entry, shadow) = (&side.words(TABLE)[at], &side.words(SHADOW)[at]);
     let was = shadow.load(Ordering::SeqCst);
-    assert_eq!(entry.load(Ordering::SeqCst), was, "a table is not as it was left");
+    assert_eq!(
+        entry.load(Ordering::SeqCst),
+        was,
+        "a table is not as it was left"
+    );
     let next = (dice.roll(1 << 20) as u64) << 12 | MAPS;
     entry.store(next, Ordering::SeqCst);
     shadow.store(next, Ordering::SeqCst);
@@ -241,8 +276,13 @@ enum Shape {
     Independent,
 }
 
-const SHAPES: [Shape; 5] =
-    [Shape::Message, Shape::MessageOfATable, Shape::Stores, Shape::Loads, Shape::Independent];
+const SHAPES: [Shape; 5] = [
+    Shape::Message,
+    Shape::MessageOfATable,
+    Shape::Stores,
+    Shape::Loads,
+    Shape::Independent,
+];
 
 /// Four threads, two on each side, take the parts of a shape in turn, all at
 /// once each time.
@@ -277,7 +317,8 @@ fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
                         _ => &side.words(DATA + one)[7],
                     };
                     let b = &side.words(DATA + other)[7];
-                    let new = |word: &AtomicU64| u64::from(word.load(Ordering::SeqCst) >> 12 == turn);
+                    let new =
+                        |word: &AtomicU64| u64::from(word.load(Ordering::SeqCst) >> 12 == turn);
                     let write = |word: &AtomicU64| word.store(turn << 12, Ordering::Release);
                     begins.wait();
                     for _ in 0..dice.roll(4000) {
@@ -318,19 +359,29 @@ fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
                         found.store(saw, Ordering::SeqCst);
                     }
                     if begins.wait().is_leader() {
-                        let saw = |part: usize, at: usize| found[part][at].load(Ordering::SeqCst) == 1;
+                        let saw =
+                            |part: usize, at: usize| found[part][at].load(Ordering::SeqCst) == 1;
                         let forbidden = match shape {
-                            Shape::Message | Shape::MessageOfATable => (1..4).any(|part| saw(part, 0) && !saw(part, 1)),
+                            Shape::Message | Shape::MessageOfATable => {
+                                (1..4).any(|part| saw(part, 0) && !saw(part, 1))
+                            }
                             Shape::Stores => !saw(0, 0) && !saw(1, 0),
                             Shape::Loads => saw(0, 0) && saw(1, 0),
-                            Shape::Independent => saw(2, 0) && !saw(2, 1) && saw(3, 0) && !saw(3, 1),
+                            Shape::Independent => {
+                                saw(2, 0) && !saw(2, 1) && saw(3, 0) && !saw(3, 1)
+                            }
                         };
                         if forbidden {
                             over.store(true, Ordering::SeqCst);
-                            panic!("turn {turn}: {shape:?} in an order x86 does not allow: {found:?}");
+                            panic!(
+                                "turn {turn}: {shape:?} in an order x86 does not allow: {found:?}"
+                            );
                         }
-                        turns[SHAPES.iter().position(|known| *known == shape).expect("a shape")]
-                            .fetch_add(1, Ordering::Relaxed);
+                        turns[SHAPES
+                            .iter()
+                            .position(|known| *known == shape)
+                            .expect("a shape")]
+                        .fetch_add(1, Ordering::Relaxed);
                         over.store(Instant::now() > until, Ordering::SeqCst);
                     }
                     begins.wait();

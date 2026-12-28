@@ -4,18 +4,18 @@ use std::pin::Pin;
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Code, Request, Response, Status, Streaming};
 use virtax_cluster::proto::{
-    CaptureMachine, CapturedDisk, CreateMachine, HibernateMachine, MoveMachine, NewDevice, NewNet,
-    LendProcessors, PauseMachine, Placed, PlugDevice, RemoveMachine, Removed, ResizeMachine, ResumeMachine,
-    SetEgress, SetNames, StartMachine, StopMachine, UnplugDevice, UpdateMachine, WakeMachine,
-    Wanted, change::Change, new_device,
+    CaptureMachine, CapturedDisk, CreateMachine, HibernateMachine, LendProcessors, MoveMachine,
+    NewDevice, NewNet, PauseMachine, Placed, PlugDevice, RemoveMachine, Removed, ResizeMachine,
+    ResumeMachine, SetEgress, SetNames, StartMachine, StopMachine, UnplugDevice, UpdateMachine,
+    WakeMachine, Wanted, change::Change, new_device,
 };
 use virtax_control_api::machine::machine_server::Machine as Service;
 use virtax_control_api::machine::{
     BackRequest, CaptureRequest, Chunk, ConsoleRequest, CreateRequest, EgressRequest, GetRequest,
-    HibernateRequest, ListAnswer, ListRequest, MoveRequest, MovingRequest, NamesRequest,
-    NotArriving, NotHeard, NotSettled, PauseRequest, PlugRequest, RemoveAnswer, RemoveRequest,
-    LendRequest, ResizeRequest, ResumeRequest, StartRequest, StopRequest, UnplugRequest, UpdateRequest,
-    WakeRequest, console_request,
+    HibernateRequest, LendRequest, ListAnswer, ListRequest, MoveRequest, MovingRequest,
+    NamesRequest, NotArriving, NotHeard, NotSettled, PauseRequest, PlugRequest, RemoveAnswer,
+    RemoveRequest, ResizeRequest, ResumeRequest, StartRequest, StopRequest, UnplugRequest,
+    UpdateRequest, WakeRequest, console_request,
 };
 use virtax_machine::proto::{
     Device, NoSuchMachine, NotOfTheNetwork, Point, Size, Start, device, start,

@@ -144,7 +144,11 @@ impl<K: Kernel> Keeper<K> {
             (self.split, self.lent) = (split, lent);
             self.kernel.say(split, lent);
         }
-        self.keeps_off(if split { may_go.and(lent) } else { Processors::NONE });
+        self.keeps_off(if split {
+            may_go.and(lent)
+        } else {
+            Processors::NONE
+        });
     }
 
     /// Has what the kernel does for the machine be off these from now on. It
@@ -259,10 +263,11 @@ impl Lent {
                 let (number, word) = says.borrow_and_update().clone();
                 let keeper = Arc::clone(&keeper);
                 let _ = tokio::task::spawn_blocking(move || {
-                    keeper
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .lent(word.split, Processors::of(word.lent), Processors::of(word.may_go));
+                    keeper.lock().unwrap_or_else(PoisonError::into_inner).lent(
+                        word.split,
+                        Processors::of(word.lent),
+                        Processors::of(word.may_go),
+                    );
                 })
                 .await;
                 let _ = does.send(number);
@@ -331,7 +336,10 @@ const SELDOM: &str = "500";
 /// ticks. It looks at what each keeps for itself, and an away one says so at
 /// its next tick.
 const LOOKS: [(&str, &str); 2] = [
-    ("/sys/module/rcutree/parameters/jiffies_till_first_fqs", "50"),
+    (
+        "/sys/module/rcutree/parameters/jiffies_till_first_fqs",
+        "50",
+    ),
     ("/sys/module/rcutree/parameters/jiffies_till_next_fqs", "50"),
 ];
 
@@ -453,7 +461,8 @@ impl Kernel for Here {
     fn runs_on(&self, id: i32) -> Option<Processors> {
         let mut on = Processors::NONE;
         // SAFETY: the set is as large as the call is told, and lives through it.
-        let read = unsafe { libc::sched_getaffinity(id, size_of::<Processors>(), (&raw mut on).cast()) };
+        let read =
+            unsafe { libc::sched_getaffinity(id, size_of::<Processors>(), (&raw mut on).cast()) };
         (read == 0).then_some(on)
     }
 
@@ -494,7 +503,10 @@ impl Kernel for Here {
         let interrupts = self.proc.join("irq");
         for number in numbers(&interrupts) {
             // One that is a processor's own refuses, and stays.
-            let _ = std::fs::write(interrupts.join(format!("{number}/smp_affinity_list")), on.list());
+            let _ = std::fs::write(
+                interrupts.join(format!("{number}/smp_affinity_list")),
+                on.list(),
+            );
         }
         for (file, what) in [
             (interrupts.join("default_smp_affinity"), on.mask()),
@@ -621,7 +633,10 @@ mod tests {
         keeper.kernel.threads.borrow_mut().insert(1, set([1]));
         for lent in [set([3]), may_go, Processors::NONE] {
             keeper.lent(true, lent, may_go);
-            assert_eq!(*keeper.kernel.said.borrow(), format!("true {}", lent.list()));
+            assert_eq!(
+                *keeper.kernel.said.borrow(),
+                format!("true {}", lent.list())
+            );
             assert_eq!(runs(&keeper), ["1", "0-1", "0-3", "2", "0-1"]);
         }
         keeper.lent(false, Processors::NONE, may_go);
@@ -657,7 +672,9 @@ mod tests {
 
     #[test]
     fn the_kernels_threads_are_told_from_programs_of_any_name() {
-        assert!(is_the_kernels("16 (rcu_preempt) I 2 0 0 0 -1 2129984 0 0 0"));
+        assert!(is_the_kernels(
+            "16 (rcu_preempt) I 2 0 0 0 -1 2129984 0 0 0"
+        ));
         assert!(!is_the_kernels("77 (a b) c) S 5 77 77 0 -1 4194560 321 0"));
         assert!(!is_the_kernels("nothing of the kind"));
     }

@@ -121,7 +121,12 @@ impl Half {
     /// Waits until the other half says something, answering meanwhile what
     /// was left for a moment: false once the machine is not in two halves any
     /// more.
-    fn wait_to_hear(&self, quick: &TcpStream, left: &mut Left, room: &mut Room) -> anyhow::Result<bool> {
+    fn wait_to_hear(
+        &self,
+        quick: &TcpStream,
+        left: &mut Left,
+        room: &mut Room,
+    ) -> anyhow::Result<bool> {
         let silent = Instant::now();
         while !left.is_empty() {
             self.line.step(|talk| self.answer_left(talk, left, room))?;
@@ -148,7 +153,11 @@ impl Half {
     }
 
     /// What is not of a page: false when the machine is whole again.
-    fn hear_of_the_rest(self: &Arc<Self>, head: &Head, from: &mut impl Read) -> anyhow::Result<bool> {
+    fn hear_of_the_rest(
+        self: &Arc<Self>,
+        head: &Head,
+        from: &mut impl Read,
+    ) -> anyhow::Result<bool> {
         match head.kind {
             Kind::Beat => {
                 let said = wire::body(from, head)?;
@@ -177,7 +186,10 @@ impl Half {
                 seat.answered.notify_all();
             }
             Kind::Recall => {
-                anyhow::ensure!(self.side == Side::Far, "home was asked for a processor back");
+                anyhow::ensure!(
+                    self.side == Side::Far,
+                    "home was asked for a processor back"
+                );
                 self.goes_home(head.cpu as usize)?;
             }
             Kind::End => {
@@ -245,13 +257,17 @@ mod tests {
     #[test]
     fn a_message_is_heard_once_all_of_it_is_here() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let mut says = TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
+        let mut says =
+            TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
         let mut from = Heard::new(listener.accept().expect("accepted").0);
         let size = |at: u64| (at * 613 % 5000) as usize;
         let speaks = std::thread::spawn(move || {
             let mut all = Vec::new();
             for at in 0..400 {
-                let head = Head { at, ..Head::new(Kind::Give) };
+                let head = Head {
+                    at,
+                    ..Head::new(Kind::Give)
+                };
                 wire::put(&mut all, head, &vec![at as u8; size(at)]);
             }
             for (at, piece) in all.chunks(4099).enumerate() {
@@ -270,9 +286,16 @@ mod tests {
             let body = wire::body(&mut from, &head).expect("its body");
             assert_eq!((head.at, body.len()), (at, size(at)));
             assert!(body.iter().all(|byte| *byte == at as u8));
-            assert_eq!(from.buffer().len(), here - wire::HEAD - body.len(), "none was waited for");
+            assert_eq!(
+                from.buffer().len(),
+                here - wire::HEAD - body.len(),
+                "none was waited for"
+            );
         }
         speaks.join().expect("all said");
-        assert_eq!(from.fill().expect_err("it is over").kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(
+            from.fill().expect_err("it is over").kind(),
+            io::ErrorKind::UnexpectedEof
+        );
     }
 }

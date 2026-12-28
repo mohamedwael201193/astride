@@ -179,7 +179,7 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
     const bucket = Region.bucketOf(index);
     kernel.lock.holdBucket(region.table, bucket);
     defer kernel.lock.releaseBucket(region.table, bucket);
-    if (how == @intFromEnum(State.there)) {
+    if (how == @backingInt(State.there)) {
         // Only looked at: how it is held, asked for, fresh and waited for.
         const chain = @atomicLoad(*Chain, &region.chain, .acquire);
         if (chain.below(index, chain.depth) catch null) |which| {
@@ -203,7 +203,7 @@ export fn virtax_memory_lend(memory: *Memory, page: u64, how: u32, patient: bool
     }
     put(apart.sole, page, false);
     put(apart.fresh, page, false);
-    if (how == @intFromEnum(State.sole)) {
+    if (how == @backingInt(State.sole)) {
         put(apart.here, page, false);
         region.zap(index, 1);
         if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);
@@ -235,7 +235,7 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
     }
     if (failed == 0) {
         put(apart.here, page, true);
-        put(apart.sole, page, how == @intFromEnum(State.sole));
+        put(apart.sole, page, how == @backingInt(State.sole));
         put(apart.fresh, page, true);
         put(apart.awaited, page, has(apart.asked, page));
     }

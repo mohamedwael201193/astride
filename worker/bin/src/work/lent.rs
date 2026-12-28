@@ -150,8 +150,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             })
             .await
             .map_err(|status| {
-                let why = super::cannot_run_there(&status)
-                    .unwrap_or_else(|| status.message().to_owned());
+                let why =
+                    super::cannot_run_there(&status).unwrap_or_else(|| status.message().to_owned());
                 anyhow!("{} does not lend it processors: {why}", lent.by)
             })?
             .into_inner();

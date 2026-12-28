@@ -122,11 +122,15 @@ impl Head {
     }
 
     pub fn decode(head: &[u8; HEAD]) -> io::Result<Self> {
-        let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+        let word =
+            |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
         let long = |at: usize| u64::from(word(at)) | u64::from(word(at + 4)) << 32;
         Ok(Self {
             kind: Kind::of(word(0)).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("a message of kind {}", word(0)))
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("a message of kind {}", word(0)),
+                )
             })?,
             cpu: word(4),
             how: word(8),

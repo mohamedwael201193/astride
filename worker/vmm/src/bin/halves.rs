@@ -96,7 +96,10 @@ async fn tell(vmm: &mut VmmClient<tonic::transport::Channel>, processors: Vec<u3
     }
 }
 
-async fn asked(vmm: &mut VmmClient<tonic::transport::Channel>, order: Order) -> anyhow::Result<proto::HalvesAnswer> {
+async fn asked(
+    vmm: &mut VmmClient<tonic::transport::Channel>,
+    order: Order,
+) -> anyhow::Result<proto::HalvesAnswer> {
     Ok(vmm
         .halves(proto::HalvesRequest { order: Some(order) })
         .await
@@ -113,7 +116,13 @@ async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
     if !sends.is_empty() {
         let look = Order::Look(proto::HalvesLook {});
         let mut lent = asked(&mut vmm, look).await?.away;
-        lent.extend(sends.iter().filter(|cpu| !lent.contains(cpu)).copied().collect::<Vec<_>>());
+        lent.extend(
+            sends
+                .iter()
+                .filter(|cpu| !lent.contains(cpu))
+                .copied()
+                .collect::<Vec<_>>(),
+        );
         tell(&mut vmm, lent).await;
     }
     let back = sends.is_empty() && matches!(order, Order::Moves(_) | Order::Gather(_));
@@ -123,7 +132,14 @@ async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
     }
     println!(
         "{{\"parted\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{}}}",
-        answer.parted, answer.away, answer.took_us, answer.asked, answer.lent, answer.interrupts, answer.accesses, answer.twins
+        answer.parted,
+        answer.away,
+        answer.took_us,
+        answer.asked,
+        answer.lent,
+        answer.interrupts,
+        answer.accesses,
+        answer.twins
     );
     Ok(())
 }
@@ -157,7 +173,11 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                 }
             }
         }
-        What::Part { machine, with, most } => (
+        What::Part {
+            machine,
+            with,
+            most,
+        } => (
             machine,
             Order::Part(proto::HalvesPart {
                 with,

@@ -474,7 +474,12 @@ impl LatePages {
 /// none when the kernel does not ask for it.
 pub fn hold_late_pages(vcpu: &VcpuFd) -> anyhow::Result<Option<LatePages>> {
     let found = read_msrs(vcpu, &[LATE_PAGES, LATE_PAGES_VECTOR])?;
-    let value = |index: u32| found.iter().find(|msr| msr.index == index).map_or(0, |msr| msr.data);
+    let value = |index: u32| {
+        found
+            .iter()
+            .find(|msr| msr.index == index)
+            .map_or(0, |msr| msr.data)
+    };
     let at = value(LATE_PAGES);
     if at & 1 == 0 {
         return Ok(None);
@@ -558,7 +563,8 @@ pub fn is_breakpoint(byte: u8) -> bool {
 /// Readies a processor of the other half's machine: what it shows and its
 /// local APIC as `saved` has them, with nothing pending.
 pub fn seat_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
-    let cpuid = CpuId::from_entries(&entries(saved)?).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let cpuid =
+        CpuId::from_entries(&entries(saved)?).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     vcpu.set_cpuid2(&cpuid)
         .context("this host does not take the machine's CPUID")?;
     count_as(vcpu, saved)?;
@@ -618,7 +624,11 @@ pub fn let_timer(state: &mut saved::Processor, goes_off: impl Fn(u64) -> u64) {
     {
         *byte &= !1;
     }
-    for msr in state.msrs.iter_mut().filter(|msr| msr.index == TSC_DEADLINE) {
+    for msr in state
+        .msrs
+        .iter_mut()
+        .filter(|msr| msr.index == TSC_DEADLINE)
+    {
         msr.data = goes_off(msr.data);
     }
 }
@@ -639,7 +649,11 @@ fn kernel_gs(sregs: &kvm_bindings::kvm_sregs, kept: Option<u64>) -> Option<u64> 
 /// The same for a processor that has left.
 pub fn own_area(saved: &saved::Processor) -> Option<u64> {
     let sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers").ok()?;
-    let kept = saved.msrs.iter().find(|msr| msr.index == KERNEL_GS).map(|msr| msr.data);
+    let kept = saved
+        .msrs
+        .iter()
+        .find(|msr| msr.index == KERNEL_GS)
+        .map(|msr| msr.data);
     kernel_gs(&sregs, kept)
 }
 
@@ -686,7 +700,9 @@ pub fn arrive_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Resu
     let mut msrs: Vec<_> = saved
         .msrs
         .iter()
-        .filter(|msr| msr.index != TSC && !X2APIC.contains(&msr.index) && !CLOCKS.contains(&msr.index))
+        .filter(|msr| {
+            msr.index != TSC && !X2APIC.contains(&msr.index) && !CLOCKS.contains(&msr.index)
+        })
         .map(|msr| kvm_msr_entry {
             index: msr.index,
             data: msr.data,
@@ -698,7 +714,10 @@ pub fn arrive_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Resu
         let wrapped = Msrs::from_entries(chunk).map_err(|error| anyhow::anyhow!("{error:?}"))?;
         let written = vcpu.set_msrs(&wrapped)?;
         if let Some(refused) = chunk.get(written) {
-            anyhow::bail!("this host does not take the machine's MSR {:#x}", refused.index);
+            anyhow::bail!(
+                "this host does not take the machine's MSR {:#x}",
+                refused.index
+            );
         }
     }
     vcpu.set_vcpu_events(&read(&saved.events, "pending events")?)?;

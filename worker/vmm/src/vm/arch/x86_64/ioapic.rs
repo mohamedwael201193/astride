@@ -69,7 +69,11 @@ fn write(state: &mut kvm_ioapic_state, at: u64, value: u32) -> bool {
                     true => *bits & 0xffff_ffff | value << 32,
                     false => {
                         // A line that is an edge has nothing to acknowledge.
-                        let keeps = if value & LEVEL != 0 { ITS_OWN } else { ITS_OWN & !(1 << 14) };
+                        let keeps = if value & LEVEL != 0 {
+                            ITS_OWN
+                        } else {
+                            ITS_OWN & !(1 << 14)
+                        };
                         *bits & (0xffff_ffff << 32 | keeps) | value & !ITS_OWN
                     }
                 };
@@ -137,7 +141,11 @@ mod tests {
         assert!(write(&mut state, AT + WINDOW, (LEVEL | 0x31) as u32));
         assert_eq!(bits(&state, 9), LEVEL | 1 << 14 | 1 << 12 | 0x31);
         assert!(write(&mut state, AT + WINDOW, 0x1_4031));
-        assert_eq!(bits(&state, 9), 1 << 12 | 0x1_0031, "an edge is never unacknowledged");
+        assert_eq!(
+            bits(&state, 9),
+            1 << 12 | 0x1_0031,
+            "an edge is never unacknowledged"
+        );
     }
 
     #[test]

@@ -59,7 +59,11 @@ impl Half {
     }
 
     /// At home: a processor that is away reads or writes a device.
-    pub(super) fn hear_of_access(&self, head: &Head, from: &mut impl std::io::Read) -> anyhow::Result<()> {
+    pub(super) fn hear_of_access(
+        &self,
+        head: &Head,
+        from: &mut impl std::io::Read,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(self.side == Side::Home, "the devices are at home");
         let what = match head.how >> 1 {
             0 => Ok(wire::body(from, head)?),
@@ -87,7 +91,10 @@ impl Half {
 
     /// At home: `run` makes the accesses the far processors ask for, in
     /// order, on a thread of its own.
-    pub(super) fn serve(self: &Arc<Self>, run: impl Fn(&Access) -> Vec<u8> + Send + 'static) -> std::io::Result<()> {
+    pub(super) fn serve(
+        self: &Arc<Self>,
+        run: impl Fn(&Access) -> Vec<u8> + Send + 'static,
+    ) -> std::io::Result<()> {
         let (sender, accesses) = std::sync::mpsc::channel::<Access>();
         *lock(&self.accesses) = Some(sender);
         let half = self.clone();
