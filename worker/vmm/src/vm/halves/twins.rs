@@ -333,27 +333,6 @@ impl Twins {
         &self.map
     }
 
-    /// Each twin, in words for a log.
-    pub fn said(&self) -> String {
-        self.twins
-            .iter()
-            .map(|twin| {
-                format!(
-                    "{:x}:{}{}{}",
-                    twin.page,
-                    twin.table.level,
-                    if twin.table.program { "p" } else { "k" },
-                    twin.table.above.map_or_else(String::new, |above| format!("<{above:x}"))
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
-    pub fn count(&self) -> usize {
-        self.twins.len()
-    }
-
     /// How many levels the machine's tables have, once that is known.
     pub fn levels(&self) -> Option<u8> {
         self.tops.as_ref().map(|tops| tops.levels)

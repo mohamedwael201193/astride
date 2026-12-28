@@ -164,7 +164,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             Order::Part(orders::HalvesPart {
                 with: format!("{}:{}", answer.at, answer.port),
                 key: answer.key,
-                most: Some(lent.cpus),
+                most: lent.cpus,
             }),
         )
         .await

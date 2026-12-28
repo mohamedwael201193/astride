@@ -67,7 +67,15 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
             break;
         };
         judge = back;
+        // Some may have been moved by order meanwhile.
+        let is_so = |away: &mut Vec<u32>| {
+            let now = half.away();
+            let changed = *away != now;
+            *away = now;
+            changed
+        };
         if moves.is_empty() {
+            said.send_if_modified(is_so);
             continue;
         }
         // The kernel's own work is to leave a processor that goes, and may come
@@ -93,12 +101,7 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
                 Err(error) => tracing::debug!(cpu, "no processor {what}: {error:#}"),
             }
         }
-        said.send_if_modified(|away| {
-            let now = half.away();
-            let changed = *away != now;
-            *away = now;
-            changed
-        });
+        said.send_if_modified(is_so);
     }
     drop(said);
     if half.is_alone() {

@@ -1407,15 +1407,24 @@ impl vmm_server::Vmm for Orders {
             match order {
                 Order::Part(part) => {
                     vm.part(&part.with, &part.key).map_err(refused)?;
-                    if let (Some(most), Some(half)) = (part.most, vm.half()) {
-                        half.may_lend(most as usize);
+                    if let Some(half) = vm.half() {
+                        half.may_lend(part.most as usize);
                         tokio::runtime::Handle::current()
                             .spawn(lent::keeps(shared.clone(), held.run, half));
                     }
                 }
                 Order::Most(most) => half()?.may_lend(most as usize),
-                Order::Send(cpu) => took = Some(half()?.send(cpu as usize).map_err(refused)?),
-                Order::Fetch(cpu) => took = Some(half()?.fetch(cpu as usize).map_err(refused)?),
+                Order::Moves(moves) => {
+                    use crate::vm::halves::need::Move;
+                    let half = half()?;
+                    half.is_ordered();
+                    let send = moves.send.iter().map(|cpu| Move::Send(*cpu as usize));
+                    let fetch = moves.fetch.iter().map(|cpu| Move::Fetch(*cpu as usize));
+                    let moves: Vec<Move> = send.chain(fetch).collect();
+                    for (_, made) in half.moves(&moves) {
+                        took = took.max(Some(made.map_err(refused)?));
+                    }
+                }
                 Order::Gather(_) if vm.half().is_some() => {
                     let pages = vm.gather().map_err(refused)?;
                     tracing::info!(pages, "the machine is on one worker again");

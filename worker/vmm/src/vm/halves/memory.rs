@@ -76,12 +76,8 @@ impl Half {
         let mut wants = [0u64; 64];
         let mut runs = Runs::default();
         let mut around = Around::default();
-        let mut dumped = false; // DEBUG
         let (mut beat, mut said) = (Instant::now(), Instant::now());
-        let mut seen: std::collections::HashMap<u64, [u32; 3]> = Default::default(); let mut told = Instant::now(); // DEBUG
         while !self.is_done() {
-            if told.elapsed() > Duration::from_secs(2) { told = Instant::now(); let mut all: Vec<_> = seen.drain().collect(); all.sort_by_key(|(_, n)| std::cmp::Reverse(n.iter().sum::<u32>())); let sum = |at: usize| all.iter().map(|(_, n)| n[at]).sum::<u32>(); let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed); let (came, us) = (take(&self.counts.came), take(&self.counts.came_us)); let why = rounds::WHY.swap(0, Ordering::Relaxed); eprintln!("CLOCK {:?} flags {:x}", self.side, self.vm.get_clock().map_or(99, |clock| clock.flags)); eprintln!("HOT {:?} [timers {} changed {} call {} resched {}] pages {} read {} write {} in ticks {} | came {came} each {} us rounds {} missed {} old {} habit {} | {}", self.side, rounds::BYTIMER.swap(0, Ordering::Relaxed), why >> 40, why & 0xfffff, why >> 20 & 0xfffff, all.len(), sum(0), sum(1), sum(2), us / came.max(1), take(&self.counts.rounds), take(&self.counts.missed), take(&self.counts.old), self.line.lock().habit.pages().len(), all.iter().take(30).map(|(page, n)| format!("{page:x}:{}r{}w{}t", n[0], n[1], n[2])).collect::<Vec<_>>().join(" ")); } // DEBUG
-            if !flag("dump") { dumped = false; } if flag("dump") && !std::mem::replace(&mut dumped, true) { for seat in self.seats.iter().flatten() { seat.dump.store(true, Ordering::Release); seat.nudge(); } for (id, seat) in self.seats.iter().enumerate().filter_map(|(id, seat)| Some((id, seat.as_ref()?))) { let turn = { let turn = lock(&seat.turn); (turn.arriving, turn.held.clone()) }; let ring = lock(&seat.ring); eprintln!("RING {:?} {id} here {} arriving {} held {:?}: {}", self.side, seat.here.load(Ordering::Acquire), turn.0, turn.1, ring.iter().map(|(at, what, of)| format!("-{:.3} {what} {of:x}", at.elapsed().as_secs_f64())).collect::<Vec<_>>().join("; ")); } } // DEBUG
             if self.side == Side::Far && said.elapsed() >= SAYS {
                 said = Instant::now();
                 self.say_did()?;
@@ -102,21 +98,17 @@ impl Half {
                 for want in &wants[..count] {
                     let (page, need) = (want >> 1, if want & 1 == 1 { Need::Write } else { Need::Read });
                     self.need(talk, page, need)?;
-                    seen.entry(page).or_default()[if talk.during.is_some() { 2 } else { usize::from(need == Need::Write) }] += 1; // DEBUG
                     match &mut talk.during {
                         Some(during) => during.push((page, need)),
-                        None => {
-                            if self.side == Side::Far && flag("where") { for seat in self.seats.iter().flatten() { seat.asked_where.store(page as u32, Ordering::Release); seat.nudge(); } } // DEBUG
-                            talk.habit.stays(page)
-                        }
+                        None => talk.habit.stays(page),
                     }
                 }
                 // What is waited for is asked for first.
                 for want in &wants[..count] {
                     let (page, need) = (want >> 1, if want & 1 == 1 { Need::Write } else { Need::Read });
                     let many = self.memory.size().0 >> 12;
-                    let mut next = if flag("noruns") { Vec::new() } else { runs.after(page, need, many) };
-                    if self.side == Side::Far && !flag("noaround") {
+                    let mut next = runs.after(page, need, many);
+                    if self.side == Side::Far {
                         next.extend(around.after(page, need, many));
                     }
                     for ahead in next {
@@ -423,6 +415,14 @@ impl Half {
             }
             Kind::Changed => {
                 let body = wire::body(from, head)?;
+                if !talk.twins.is_twin(page) {
+                    // This half let go of it, and the other had not heard so.
+                    // Either the other has the page alone, with this in it, or
+                    // it was this half's to let go of, and then the machine's
+                    // kernel had taken the table out of use before: all that
+                    // counts was heard before that.
+                    return Ok(());
+                }
                 let entries: Vec<(u16, u64)> = body
                     .as_chunks::<10>()
                     .0

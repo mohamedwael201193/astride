@@ -34,12 +34,14 @@ enum What {
         with: String,
         /// How many of its processors may go there, as the vmm judges; none
         /// goes but by `send`, unless given.
-        most: Option<u32>,
+        #[arg(default_value_t = 0)]
+        most: u32,
     },
-    /// Send one of its processors over, while the others run.
-    Send { machine: String, cpu: u32 },
-    /// Fetch one of its processors back.
-    Fetch { machine: String, cpu: u32 },
+    /// Send these of its processors over, while the others run. From now on
+    /// none is moved but by such an order.
+    Send { machine: String, cpus: Vec<u32> },
+    /// Fetch these of its processors back.
+    Fetch { machine: String, cpus: Vec<u32> },
     /// Bring all of it back to this worker.
     Gather { machine: String },
     /// Say where its processors are, and what has crossed.
@@ -104,15 +106,17 @@ async fn asked(vmm: &mut VmmClient<tonic::transport::Channel>, order: Order) -> 
 
 async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
     let mut vmm = find(vmms, machine).await?;
-    if let Order::Send(cpu) = order {
+    let sends = match &order {
+        Order::Moves(moves) => moves.send.clone(),
+        _ => Vec::new(),
+    };
+    if !sends.is_empty() {
         let look = Order::Look(proto::HalvesLook {});
         let mut lent = asked(&mut vmm, look).await?.away;
-        if !lent.contains(&cpu) {
-            lent.push(cpu);
-        }
+        lent.extend(sends.iter().filter(|cpu| !lent.contains(cpu)).copied().collect::<Vec<_>>());
         tell(&mut vmm, lent).await;
     }
-    let back = matches!(order, Order::Fetch(_) | Order::Gather(_));
+    let back = sends.is_empty() && matches!(order, Order::Moves(_) | Order::Gather(_));
     let answer = asked(&mut vmm, order).await?;
     if back {
         tell(&mut vmm, answer.away.clone()).await;
@@ -161,8 +165,20 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                 most,
             }),
         ),
-        What::Send { machine, cpu } => (machine, Order::Send(cpu)),
-        What::Fetch { machine, cpu } => (machine, Order::Fetch(cpu)),
+        What::Send { machine, cpus } => (
+            machine,
+            Order::Moves(proto::HalvesMoves {
+                send: cpus,
+                fetch: Vec::new(),
+            }),
+        ),
+        What::Fetch { machine, cpus } => (
+            machine,
+            Order::Moves(proto::HalvesMoves {
+                send: Vec::new(),
+                fetch: cpus,
+            }),
+        ),
         What::Gather { machine } => (machine, Order::Gather(proto::HalvesGather {})),
         What::Look { machine } => (machine, Order::Look(proto::HalvesLook {})),
     };

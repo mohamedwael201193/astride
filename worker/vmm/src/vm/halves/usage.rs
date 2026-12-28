@@ -245,24 +245,27 @@ impl Half {
                 away.push((cpu, Did { ran: 1.0, ..Did::default() }));
             }
         }
+        // What each did, in hundredths: ran, waited for a processor, waited for
+        // pages, was in the kernel; and how often it changed threads.
         let said = |all: &[(usize, Did)]| {
             all.iter()
-                .map(|(cpu, did)| format!("{cpu}:{:.0}r{:.0}w{:.0}p{:.0}k{:.0}s", did.ran * 100.0, did.waited * 100.0, did.paged * 100.0, did.kernel * 100.0, did.switches))
+                .map(|(cpu, did)| {
+                    let hundredths = |share: f64| (share * 100.0).round();
+                    format!(
+                        "{cpu}:{}r{}w{}p{}k{:.0}s",
+                        hundredths(did.ran),
+                        hundredths(did.waited),
+                        hundredths(did.paged),
+                        hundredths(did.kernel),
+                        did.switches
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        tracing::info!(room, "LOOK home {} | away {}", said(&home), said(&away));
-        if flag("out") { let n = most.saturating_sub(away.len()); return home.iter().filter(|(cpu, _)| *cpu != 0).take(n).map(|(cpu, _)| Move::Send(*cpu)).collect(); } // DEBUG
-        if flag("swing") { // DEBUG: all there, all back, twice a second
-            let there = since.elapsed().as_millis() / 250 % 2 == 0;
-            return if there { home.iter().filter(|(cpu, _)| *cpu != 0).take(most.saturating_sub(away.len())).map(|(cpu, _)| Move::Send(*cpu)).collect() } else { away.iter().map(|(cpu, _)| Move::Fetch(*cpu)).collect() };
-        }
-        if flag("shake") { // DEBUG
-            let mut x = since.elapsed().as_nanos() as u64 | 1; let mut next = |n: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as usize % n.max(1) };
-            let mut moves = Vec::new();
-            for _ in 0..1 + next(3) { let (h, a): (Vec<usize>, Vec<usize>) = (home.iter().map(|(cpu, _)| *cpu).filter(|cpu| *cpu != 0).collect(), away.iter().map(|(cpu, _)| *cpu).collect());
-                let step = if !a.is_empty() && (a.len() >= most || next(2) == 0) { Move::Fetch(a[next(a.len())]) } else if !h.is_empty() && a.len() < most { Move::Send(h[next(h.len())]) } else { continue }; if !moves.contains(&step) { moves.push(step); } }
-            return moves;
+        tracing::trace!(room, home = said(&home), away = said(&away), "what the processors did");
+        if !self.by_itself.load(Ordering::Acquire) {
+            return Vec::new();
         }
         let mut moves = judge.look(since.elapsed(), most, &self.may_go(), &home, &away, room);
         // None goes to a half that has fallen silent: it may be gone, and what

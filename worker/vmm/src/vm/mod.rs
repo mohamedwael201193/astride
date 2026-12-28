@@ -1857,7 +1857,11 @@ impl Vm {
             .halves
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(half);
-        self.hold_late_pages()?;
+        if let Err(error) = self.hold_late_pages() {
+            // It is not left in two halves that nobody looks after.
+            self.gather()?;
+            return Err(error);
+        }
         Ok(())
     }
 
