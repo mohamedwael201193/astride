@@ -108,7 +108,11 @@ def servers():
     """The workers of the cluster, this one first: a machine's home is where
     this runs."""
     here = run(["hostname", "-I"])[0].split()
-    members = [one for one in asked("node", "list")["members"] if one["kind"] == "worker" and one["health"] == "alive"]
+    members = [one for one in asked("node", "list")["members"] if one["kind"] == "worker"]
+    down = [one["name"] for one in members if one["health"] != "alive"]
+    if down:
+        # On fewer servers it would be another measurement.
+        raise Stops(f"not every worker of the cluster is there: {', '.join(down)}")
     every = [Server(one, one["at"] in here) for one in members]
     if sum(one.is_here for one in every) != 1:
         raise Stops("this is run on a worker of the cluster, the one that is to be the machine's home")
