@@ -1,0 +1,127 @@
+#!/bin/sh
+# programs NAME THREADS: does one fixed piece of work inside a machine and says
+# how many seconds it took. Each program is as Debian ships it.
+#
+# The list was fixed on 28 December 2026 at 08:30 UTC, before any of them but
+# openssl and 7-Zip had been run on a machine in two halves, with what was
+# expected of each: "gains" for programs whose threads compute on memory of
+# their own, "loses" for those whose threads share what they write, sleep and
+# wake each other all along, or start other programs. None is left out of the
+# results, whatever comes of it.
+set -eu
+
+all="openssl:gains primesieve:gains john:gains povray:gains x265:gains 7zip:gains xz:gains zstd:gains openblas:gains
+    stockfish:loses gcc:loses sysbench-threads:loses redis:loses"
+
+if [ "${1:-}" = list ]; then
+    for each in $all; do echo "$each"; done
+    exit
+fi
+
+what=$1
+threads=$2
+kept=/var/tmp/programs
+mkdir -p "$kept"
+
+# Text like that of logs, the same each time it is made.
+text() {
+    [ -s "$kept/text" ] || awk 'BEGIN { srand(7); for (i = 0; i < 3500000; i++)
+        printf "%d %s request %x took %d us of %s\n", i, (i % 7 ? "info" : "warn"), int(rand() * 4e9), rand() * 90000,
+            substr("abcdefghijklmnopqrstuvwxyz", int(rand() * 20) + 1, 6) }' >"$kept/text"
+}
+
+scene() {
+    cat >"$kept/scene.pov" <<'POV'
+#version 3.7;
+global_settings { assumed_gamma 1 max_trace_level 8 }
+camera { location <0, 6, -14> look_at <0, 1, 0> }
+light_source { <20, 30, -20> rgb 1 area_light <4, 0, 0>, <0, 0, 4>, 5, 5 adaptive 1 jitter }
+plane { y, 0 pigment { checker rgb 0.9 rgb 0.3 } finish { reflection 0.2 } }
+#declare R = seed(3);
+#for (I, 1, 400)
+  sphere { <10 * rand(R) - 5, 4 * rand(R), 10 * rand(R) - 5>, 0.35
+    pigment { rgb <rand(R), rand(R), rand(R)> } finish { reflection 0.3 specular 0.5 } }
+#end
+POV
+}
+
+sources() {
+    mkdir -p "$kept/sources"
+    for at in $(seq 48); do
+        cat >"$kept/sources/$at.cc" <<CC
+#include <algorithm>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <regex>
+#include <string>
+#include <vector>
+int main() {
+    std::map<std::string, std::vector<std::function<int(int)>>> made;
+    std::regex number("([0-9]+)-$at");
+    for (std::string line; std::getline(std::cin, line);)
+        if (std::smatch found; std::regex_search(line, found, number))
+            made[found[1]].push_back([](int more) { return more + $at; });
+    std::vector<std::string> names;
+    for (auto &[name, all] : made) names.push_back(name + std::to_string(all.size()));
+    std::sort(names.begin(), names.end(), std::greater<>());
+    for (auto &name : names) std::cout << name << "\n";
+}
+CC
+    done
+}
+
+case $what in
+xz | zstd) text ;;
+povray) scene ;;
+gcc) sources ;;
+redis)
+    redis-server --save "" --appendonly no --daemonize yes >/dev/null
+    sleep 1
+    ;;
+esac
+sync
+
+began=$(date +%s%N)
+case $what in
+# 16 KiB pieces hashed for a time by a process on each processor: the work is
+# what was hashed, and the seconds said are those for 400 GB of it.
+openssl) said=$(openssl speed -elapsed -multi "$threads" -seconds 15 -bytes 16384 -evp sha256 2>/dev/null | tail -1) ;;
+# Every prime below 2 * 10^12.
+primesieve) primesieve 2e12 --threads="$threads" --quiet ;;
+# How many passwords are tried in a time, OpenMP.
+john) said=$(OMP_NUM_THREADS=$threads john --test=15 --format=sha512crypt 2>&1 | grep -m1 "Raw\|Many") ;;
+povray) povray +I"$kept/scene.pov" +O/dev/null +FN +W2560 +H1440 +A0.1 +R3 +WT"$threads" -D >/dev/null 2>&1 ;;
+# 240 frames of 1080p made up by ffmpeg.
+x265)
+    ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -frames:v 240 -c:v libx265 \
+        -x265-params "pools=$threads:log-level=error" -f null - 2>/dev/null
+    ;;
+7zip) said=$(7zz b -mmt"$threads" 3 | grep "^Tot") ;;
+xz) xz -T"$threads" --block-size=8MiB -6 -k -c "$kept/text" >/dev/null ;;
+zstd) zstd -q -T"$threads" -17 -c "$kept/text" >/dev/null ;;
+# Two matrices of 9,000 by 9,000 multiplied.
+openblas)
+    OPENBLAS_NUM_THREADS=$threads python3 -c '
+import numpy
+one = numpy.random.default_rng(1).random((9000, 9000))
+print((one @ one.T).trace())' >/dev/null
+    ;;
+stockfish) stockfish bench 256 "$threads" 21 >/dev/null 2>&1 ;;
+gcc) seq 48 | xargs -P "$threads" -I @ g++ -std=c++20 -O2 -c "$kept/sources/@.cc" -o "$kept/sources/@.o" ;;
+sysbench-threads) sysbench threads --threads="$threads" --events=60000 --time=0 --thread-yields=100 --thread-locks=4 run >/dev/null ;;
+redis) redis-benchmark -q -n 1000000 -c 50 --threads "$threads" -t set,get >/dev/null ;;
+*)
+    echo "programs: no program $what" >&2
+    exit 2
+    ;;
+esac
+took=$((($(date +%s%N) - began) / 1000000))
+
+case $what in
+openssl) echo "$said" | awk '{ sub("k", "", $NF); printf "%.3f\n", 400 / ($NF / 1e6) }' ;;
+john) echo "$said" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+K?$/) { n = $i; if (sub("K", "", n)) n *= 1000; break }; printf "%.3f\n", 100000 / n }' ;;
+7zip) echo "$said" | awk '{ printf "%.3f\n", 1000000 / $NF }' ;;
+*) echo "$took" | awk '{ printf "%.3f\n", $1 / 1000 }' ;;
+esac
+[ "$what" != redis ] || redis-cli shutdown nosave >/dev/null 2>&1 || true
