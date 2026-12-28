@@ -117,7 +117,9 @@ def main():
     environment = dict(os.environ, CARGO_TARGET_DIR=str(tree / "target"), CARGO_PROFILE_DEV_DEBUG="0")
     chosen = [one for one in MISTAKES if (one[0] in named or not named or "modules" in named) and (named or not one[0].startswith("module-"))
               and (one[0] in named or "modules" not in named or one[0].startswith("module-"))]
-    fresh = lambda: subprocess.run(["rsync", "-a", "--delete", "--exclude=/target", "--exclude=.git", f"{root}/", f"{tree}/"], check=True)
+    # A file that is put back has the time of now: with its old one cargo would
+    # take what it built with the mistake for what is there.
+    fresh = lambda: subprocess.run(["rsync", "-rlp", "--checksum", "--delete", "--exclude=/target", "--exclude=.git", f"{root}/", f"{tree}/"], check=True)
     unseen, before = [], {}
     for tests in dict.fromkeys(one[5] for one in chosen):
         fresh()
