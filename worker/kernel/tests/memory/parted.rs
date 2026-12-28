@@ -118,9 +118,15 @@ fn a_page_of_the_other_half_is_waited_for_and_asked_for_once() {
     let over = AtomicBool::new(false);
     let came = std::thread::scope(|scope| {
         let other = scope.spawn(|| answers(memory, Duration::ZERO, &over));
+        let began = Instant::now();
         for page in 0..PAGES {
             assert_eq!(mapping.page(page), base_page(page), "page {page}");
         }
+        let took = began.elapsed();
+        assert!(
+            took < Duration::from_millis(20) * PAGES as u32,
+            "{PAGES} pages in {took:?}: who waits is told that a page came, and need not look for it"
+        );
         over.store(true, Ordering::Relaxed);
         other.join().expect("the other half ends")
     });
