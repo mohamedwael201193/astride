@@ -6,6 +6,7 @@ confirmed, what a connection to it got back and when, what it wrote to its
 serial port, and what each program said. From that follows what the loss cost:
 nothing, some programs, or the machine."""
 
+import itertools
 import random
 import re
 import socket
@@ -19,6 +20,7 @@ PORT = 7007
 # How long the programs run in each try, and the spans after their beginning out
 # of which the moment of the loss is drawn, each in its turn: in the first
 # second nothing of them has settled yet.
+PORTS = itertools.cycle(range(PORT + 1, PORT + 400))
 RUNS, MOMENTS = 16, ((0, 1), (1, 9))
 KINDS = {
     "compute": "each program computes on memory of its own and says nothing until its end",
@@ -355,7 +357,7 @@ class Try:
         # The rest runs on a processor of each server, that of the lost one too.
         places = away if self.beside == "everywhere" else home
         self.on = {"echo at home": home[0], **{f"echo on {name}": cpus[0] for name, cpus in self.lent.items() if self.beside == "everywhere"}}
-        self.echoes = {name: answers(machine, PORT + at, cpu, RUNS + 20) for at, (name, cpu) in enumerate(self.on.items())}
+        self.echoes = {name: answers(machine, next(PORTS), cpu, RUNS + 20) for name, cpu in self.on.items()}
         self.on |= {"files": self.draw.choice(places), "serial port": self.draw.choice(places)}
         self.serial = Serial(machine, f"try{self.number}")
         self.files = Lines(machine.start("/lives", "files", directory, self.on["files"], RUNS))
@@ -405,7 +407,7 @@ class Try:
     def known(self):
         """What is known of a try that came to no end."""
         if not hasattr(self, "at"):
-            return " (before anything was lost)"
+            return ""
         said = f"\n    before that: {self.victim.name} was lost {self.at - self.began:.2f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}"
         state = self.machine.state()
         ended = (state.get("calledOff") or {}).get("why")
@@ -527,6 +529,9 @@ def tries(given, say, every, resets):
                 try:
                     say("  " + one.run())
                 except Stops as why:
+                    if not hasattr(one, "at"):
+                        # Nothing was lost yet: it is no try, and what is measured with does not work.
+                        raise Stops(f"try {number}, before anything was lost: {why}") from why
                     # What stands still is as bad as can be: it counts, and the next try has a new machine.
                     say(f"  {number}, {kind}: NOT AS IT SHOULD BE: {why}{one.known()}")
                     one.bad.append(str(why))
