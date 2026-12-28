@@ -96,13 +96,19 @@ const LONGEST_REST: Duration = Duration::from_secs(60);
 /// One that computed for this long before it began to lose was worth sending:
 /// its program is done with computing, and may begin again.
 const WORTH: Duration = Duration::from_secs(1);
+/// A machine that had room for all it did for this long is through with what
+/// lost: what it does next is something else.
+const OVER_AFTER: Duration = Duration::from_millis(900);
 /// A processor that was away for this long and lost nothing shows that the
 /// machine gains by it: the next rest is a short one again.
 const GAINS_AFTER: Duration = Duration::from_secs(20);
 
 /// The machine has to get this much more done with some away than whole.
 const GAIN: f64 = 1.05;
-/// Over how many looks that is measured.
+/// How long after the last one went that is measured: while what they use goes
+/// over, those at home are held up by it.
+const ALL_WARM: Duration = Duration::from_millis(2500);
+/// Over how many looks.
 const LOOKS: u32 = 10;
 
 /// What is measured at some looks one after the other.
@@ -165,6 +171,7 @@ pub struct Judge {
     /// processors.
     roomy: So,
     short: So,
+    at_ease: So,
     /// How much the machine got done while it was whole and short of
     /// processors, and by how many busy ones; and how much it does now.
     whole: Mean,
@@ -182,6 +189,7 @@ impl Default for Judge {
             avoided: Vec::new(),
             roomy: So::default(),
             short: So::default(),
+            at_ease: So::default(),
             whole: Mean::default(),
             busy: 0,
             split: Mean::default(),
@@ -295,7 +303,7 @@ impl Judge {
             self.busy = busy;
             return false;
         }
-        let warm = |kept: &Away| now.saturating_sub(kept.since) >= WARMS;
+        let warm = |kept: &Away| now.saturating_sub(kept.since) >= ALL_WARM;
         if busy < self.busy || !self.away.iter().all(warm) {
             self.split = Mean::default();
             return false;
@@ -355,6 +363,11 @@ impl Judge {
         // they wait for this many.
         let waits: f64 = busy.iter().map(|(_, did)| did.waited).sum();
         let enough = SHORT_BY.max(busy.len() as f64 * SHORT_OF);
+        let at_ease = waits < enough && self.away.is_empty();
+        if self.at_ease.for_how_long(now, at_ease) >= OVER_AFTER {
+            (self.until, self.rest) = (now, REST);
+            self.avoided.clear();
+        }
         if self.short.for_how_long(now, waits >= enough) < SHORT_FOR {
             return Vec::new();
         }
@@ -664,6 +677,19 @@ mod tests {
             }
         }
         assert!((5300..5990).contains(&whole), "{whole}");
+    }
+
+    /// What lost is no reason to leave what comes after it at home.
+    #[test]
+    fn a_program_that_begins_after_one_that_lost_is_sent_at_once() {
+        let mut world = World::new(2, 2, vec![LOSES; 4]);
+        world.looks(120);
+        assert!(world.judge.rest > REST);
+        world.programs.fill(SLEEPS);
+        world.looks(1);
+        world.programs.fill(COMPUTES);
+        world.looks(1);
+        assert_eq!(world.away.len(), 2);
     }
 
     /// Each stretch of computing ends in the kernel: files are closed, memory

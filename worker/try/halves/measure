@@ -94,7 +94,7 @@ def said(text):
 
 
 def named(kind, name):
-    for one in json.loads(vx(kind, "list", "--json")):
+    for one in json.loads(vx(kind, "list", "--json"))[f"{kind}s"]:
         if name in (one.get("name"), one.get("id")):
             return one["id"]
     sys.exit(f"measure: no {kind} is named {name}")
@@ -193,8 +193,8 @@ def where():
 
 
 def refused(given):
-    nodes = json.loads(vx("node", "list", "--json"))
-    said("workers: " + ", ".join(f"{one.get('name') or one['id']}" for one in nodes))
+    nodes = json.loads(vx("node", "list", "--json"))["members"]
+    said("workers: " + ", ".join(f"{one['name']} with {one['cpus']} processors" for one in nodes if one["kind"] == "worker"))
     out = subprocess.run(["vx", "machine", "create", named("disk", os.environ["DISK"]), "--name", "too-large", "--cpus", str(given.processors),
                           "--memory", "2G", "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--", "sleep", "infinity"], capture_output=True, text=True)
     said(f"$ vx machine create DISK --cpus {given.processors} --memory 2G ...\n{(out.stdout + out.stderr).strip()}\nexit {out.returncode}")
