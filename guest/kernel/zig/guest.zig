@@ -100,11 +100,72 @@ export fn virtax_guest_puts_off(now: u64, next: *u64, second: u64) callconv(.c) 
 // two words for each processor. The vmm reads them (its halves/usage.rs).
 const ticks_at = 2048;
 const ticks_most = 256;
+// And how often each went from one thread to another: a word for each before
+// them.
+const switches_at = 1024;
 
 export fn virtax_guest_ticked(page: *volatile Page, cpu: u32, user: bool) callconv(.c) void {
     if (cpu >= ticks_most) return;
     const ticks: *volatile [ticks_most][2]u32 = @ptrFromInt(@intFromPtr(page) + ticks_at);
     ticks[cpu][@intFromBool(!user)] +%= 1;
+}
+
+export fn virtax_guest_switched(page: *volatile Page, cpu: u32) callconv(.c) void {
+    if (cpu >= ticks_most) return;
+    const switches: *volatile [ticks_most]u32 = @ptrFromInt(@intFromPtr(page) + switches_at);
+    switches[cpu] +%= 1;
+}
+
+// Where the vmm finds when each processor's next timer is due: the frame of a
+// page of the module's, a word for each processor. 0 for none.
+const timers_at = 512;
+
+export fn virtax_guest_timers_at(page: *volatile Page, frame: u64) callconv(.c) void {
+    const at: *volatile u64 = @ptrFromInt(@intFromPtr(page) + timers_at);
+    at.* = frame;
+}
+
+// The timers of one processor that the kernel keeps in its wheel, by when they
+// are due: the next ones of those started since the processor was lent. One
+// that was taken back is still here, and costs a tick for nothing.
+const Wheel = extern struct {
+    due: [16]u64,
+    many: u32,
+};
+
+export fn virtax_guest_wheel_adds(wheel: *Wheel, expiry: u64) callconv(.c) void {
+    const at = if (expiry == 0) 1 else expiry;
+    const due = wheel.due[0..wheel.many];
+    var latest: usize = 0;
+    for (due, 0..) |other, place| {
+        if (other == at) return;
+        if (before(due[latest], other)) latest = place;
+    }
+    if (wheel.many < wheel.due.len) {
+        wheel.due[wheel.many] = at;
+        wheel.many += 1;
+    } else if (before(at, due[latest])) {
+        due[latest] = at;
+    }
+}
+
+// The next one that is due after `now`: 0 for none. Those due by now go.
+export fn virtax_guest_wheel_next(wheel: *Wheel, now: u64) callconv(.c) u64 {
+    var next: u64 = 0;
+    var kept: u32 = 0;
+    for (wheel.due[0..wheel.many]) |at| {
+        if (!before(now, at)) continue;
+        wheel.due[kept] = at;
+        kept += 1;
+        if (next == 0 or before(at, next)) next = at;
+    }
+    wheel.many = kept;
+    return next;
+}
+
+// The kernel's ticks go round.
+fn before(one: u64, other: u64) bool {
+    return @as(i64, @bitCast(one -% other)) < 0;
 }
 
 // The processors the machine is to run, one bit each (the device tree's cpu n
@@ -171,6 +232,22 @@ test "slots are known and forgotten beside resumes, which stay known" {
     try std.testing.expectEqual(knows_resumes, page.knows);
 }
 
+test "a processor's timers are known in order, the next sixteen of them" {
+    const std = @import("std");
+    var wheel = std.mem.zeroes(Wheel);
+    const begin: u64 = std.math.maxInt(u64) - 19;
+    for (0..40) |more| virtax_guest_wheel_adds(&wheel, begin +% (40 - more) * 3);
+    virtax_guest_wheel_adds(&wheel, begin +% 3);
+    try std.testing.expectEqual(@as(u32, 16), wheel.many);
+    var now = begin;
+    for (1..17) |at| {
+        const next = virtax_guest_wheel_next(&wheel, now);
+        try std.testing.expectEqual(begin +% at * 3, next);
+        now = next;
+    }
+    try std.testing.expectEqual(@as(u64, 0), virtax_guest_wheel_next(&wheel, now));
+}
+
 test "ticks are counted past the page's fields and within the page" {
     const std = @import("std");
     var bytes: [4096]u8 align(8) = @splat(0);
@@ -178,9 +255,16 @@ test "ticks are counted past the page's fields and within the page" {
     virtax_guest_ticked(@ptrCast(&bytes), 255, false);
     virtax_guest_ticked(@ptrCast(&bytes), 255, false);
     virtax_guest_ticked(@ptrCast(&bytes), 256, false);
+    virtax_guest_switched(@ptrCast(&bytes), 0);
+    virtax_guest_switched(@ptrCast(&bytes), 255);
+    virtax_guest_switched(@ptrCast(&bytes), 256);
+    virtax_guest_timers_at(@ptrCast(&bytes), 7);
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2048..2052], .little));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4092..4096], .little));
-    for (bytes[0..2048]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+    try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[1024..1028], .little));
+    try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2044..2048], .little));
+    try std.testing.expectEqual(@as(u64, 7), std.mem.readInt(u64, bytes[512..520], .little));
+    for (bytes[0..512]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
 }
 
 test "a scan is put off once in some seconds, whatever the time is" {

@@ -15,11 +15,9 @@
 #include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 #ifdef CONFIG_X86
-#include <linux/cpumask.h>
-#include <trace/events/sched.h>
-#include <asm/irq_regs.h>
 #include <asm/nmi.h>
-#include <asm/ptrace.h>
+
+#include "split.h"
 
 #define VIRTAX_PAGE 0xd0000UL
 #else
@@ -55,8 +53,6 @@ void virtax_guest_forget_slots(struct virtax_page *page);
 void virtax_guest_take(struct virtax_page *page, struct virtax_taken *taken);
 const char *virtax_guest_why(u32 why);
 void virtax_guest_forget(struct virtax_taken *taken);
-bool virtax_guest_puts_off(u64 now, u64 *next, u64 second);
-void virtax_guest_ticked(struct virtax_page *page, u32 cpu, bool user);
 
 static struct virtax_page *page;
 static atomic64_t seen;
@@ -166,118 +162,6 @@ static struct kobj_attribute restored = __ATTR_RO_MODE(restored, 0444);
 
 #ifdef CONFIG_X86
 
-/*
- * A machine on two workers, as init says in /sys/kernel/virtax: "split" while
- * it is on two, and "lent", its processors that are on the other one now.
- *
- * On a tick, ten times a second for each program, the kernel has the program's
- * thread look at every processor the machine has, for the numbers it gives the
- * program's threads by processor (task_mm_cid_work): for each processor a
- * page or two of that processor's own. On one worker that is nothing. Of a
- * machine on two, half of these pages are on the other one, and a program that
- * does nothing but compute waits for them for most of its time. The scan only
- * packs the numbers closer together, so it is put off for as long as the
- * machine is split.
- *
- * And each tick is counted, by whether it found the processor in a program or
- * in the kernel, where the vmm reads it: a program that computes gains by
- * running on the other worker, and one that keeps the kernel busy, whose
- * memory all processors share, loses.
- *
- * Both hang on what the scheduler says of a thread's load (pelt_se), which it
- * does on each tick before it looks whether a scan is due.
- */
-static DEFINE_MUTEX(splitting);
-static bool split;
-static struct cpumask lent;
-
-static void on_load(void *data, struct sched_entity *entity)
-{
-	unsigned int cpu = smp_processor_id();
-	struct pt_regs *regs;
-
-#ifdef CONFIG_SCHED_MM_CID
-	struct mm_struct *mm = current->mm;
-
-	if (mm && !(current->flags & PF_KTHREAD)) {
-		u64 next = READ_ONCE(mm->mm_cid_next_scan);
-
-		if (virtax_guest_puts_off(jiffies, &next, HZ))
-			WRITE_ONCE(mm->mm_cid_next_scan, next);
-	}
-#endif
-	/* What a lent processor does its own worker sees, and this page is not there. */
-	if (!in_hardirq() || cpumask_test_cpu(cpu, &lent))
-		return;
-	regs = get_irq_regs();
-	if (regs)
-		virtax_guest_ticked(page, cpu, user_mode(regs));
-}
-
-static int set_split(bool now)
-{
-	int error = 0;
-
-	mutex_lock(&splitting);
-	if (now && !split) {
-		error = register_trace_pelt_se_tp(on_load, NULL);
-	} else if (!now && split) {
-		unregister_trace_pelt_se_tp(on_load, NULL);
-		tracepoint_synchronize_unregister();
-	}
-	if (!error)
-		split = now;
-	mutex_unlock(&splitting);
-	return error;
-}
-
-static ssize_t split_show(struct kobject *object, struct kobj_attribute *attribute, char *buffer)
-{
-	return sysfs_emit(buffer, "%d\n", READ_ONCE(split));
-}
-
-static ssize_t split_store(struct kobject *object, struct kobj_attribute *attribute,
-			   const char *buffer, size_t count)
-{
-	bool now;
-	int error = kstrtobool(buffer, &now);
-
-	if (!error)
-		error = set_split(now);
-	return error ? error : count;
-}
-
-static ssize_t lent_show(struct kobject *object, struct kobj_attribute *attribute, char *buffer)
-{
-	ssize_t length;
-
-	mutex_lock(&splitting);
-	length = sysfs_emit(buffer, "%*pbl\n", cpumask_pr_args(&lent));
-	mutex_unlock(&splitting);
-	return length;
-}
-
-static ssize_t lent_store(struct kobject *object, struct kobj_attribute *attribute,
-			  const char *buffer, size_t count)
-{
-	cpumask_var_t now;
-	int error;
-
-	if (!zalloc_cpumask_var(&now, GFP_KERNEL))
-		return -ENOMEM;
-	error = cpulist_parse(buffer, now);
-	if (!error) {
-		mutex_lock(&splitting);
-		cpumask_copy(&lent, now);
-		mutex_unlock(&splitting);
-	}
-	free_cpumask_var(now);
-	return error ? error : count;
-}
-
-static struct kobj_attribute split_attribute = __ATTR(split, 0600, split_show, split_store);
-static struct kobj_attribute lent_attribute = __ATTR(lent, 0600, lent_show, lent_store);
-
 static int __init virtax_guest_init(void)
 {
 	int error;
@@ -301,18 +185,17 @@ static int __init virtax_guest_init(void)
 	error = sysfs_create_file(directory, &restored.attr);
 	if (error)
 		goto remove;
-	error = sysfs_create_file(directory, &split_attribute.attr);
-	if (error)
-		goto remove;
-	error = sysfs_create_file(directory, &lent_attribute.attr);
+	error = virtax_split_init(directory, page);
 	if (error)
 		goto remove;
 	error = register_nmi_handler(NMI_LOCAL, nmi, 0, "virtax");
 	if (error)
-		goto remove;
+		goto unsplit;
 	virtax_guest_know_resumes(page);
 	pr_info("ready at sequence %llu\n", last_sequence);
 	return 0;
+unsplit:
+	virtax_split_exit();
 remove:
 	kobject_put(directory);
 unmap:
@@ -326,7 +209,7 @@ static void __exit virtax_guest_exit(void)
 	irq_work_sync(&queueing);
 	cancel_work_sync(&restoring);
 	kobject_put(directory);
-	set_split(false);
+	virtax_split_exit();
 	memunmap(page);
 }
 

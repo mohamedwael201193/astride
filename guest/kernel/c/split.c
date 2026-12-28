@@ -1,0 +1,332 @@
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+
+#include <linux/cpumask.h>
+#include <linux/gfp.h>
+#include <linux/hrtimer.h>
+#include <linux/jiffies.h>
+#include <linux/kallsyms.h>
+#include <linux/kobject.h>
+#include <linux/math64.h>
+#include <linux/mutex.h>
+#include <linux/percpu.h>
+#include <linux/sched.h>
+#include <linux/sysfs.h>
+#include <linux/timekeeping.h>
+#include <linux/timer.h>
+#include <linux/tracepoint.h>
+#include <asm/io.h>
+#include <asm/irq_regs.h>
+#include <asm/ptrace.h>
+#include <asm/tsc.h>
+
+#include "split.h"
+
+/*
+ * A machine on two workers, as init says in /sys/kernel/virtax: "split" while
+ * it is on two, and "lent", its processors that are on the other one now.
+ * Whatever processors have in common crosses between the workers then, a page
+ * at a time, and the kernel has a great deal in common on every tick. The vmm
+ * has the processors that are away tick seldom, and this has it lose nothing
+ * by that:
+ *
+ * - On a tick, ten times a second for each program, the kernel has the
+ *   program's thread look at every processor the machine has, for the numbers
+ *   it gives the program's threads by processor (task_mm_cid_work). On one
+ *   worker that is nothing; on two a program that does nothing but compute
+ *   waits for these pages for most of its time. The scan only packs the
+ *   numbers closer together, so it is put off while the machine is split.
+ * - A processor that ticks seldom finds its other timers due late. So this
+ *   says when the next one is, and the vmm has the processor tick then.
+ * - Each tick of a processor at home is counted, by whether it found it in a
+ *   program or in the kernel, and each time it goes from one thread to
+ *   another. A program that computes gains by running on the other worker; one
+ *   that keeps the kernel busy, whose memory all processors share, or that
+ *   sleeps and wakes all along, loses. The vmm judges by that whom to send.
+ *
+ * All of it hangs on tracepoints: what the scheduler says of a thread's load
+ * (pelt_se), which it does on each tick before it looks whether a scan is due,
+ * the setting of timers, and the switches. On none while the machine is whole.
+ */
+
+struct virtax_wheel {
+	u64 due[16];
+	u32 many;
+};
+
+bool virtax_guest_puts_off(u64 now, u64 *next, u64 second);
+void virtax_guest_ticked(struct virtax_page *page, u32 cpu, bool user);
+void virtax_guest_switched(struct virtax_page *page, u32 cpu);
+void virtax_guest_timers_at(struct virtax_page *page, u64 frame);
+void virtax_guest_wheel_adds(struct virtax_wheel *wheel, u64 at);
+u64 virtax_guest_wheel_next(struct virtax_wheel *wheel, u64 now);
+
+static DEFINE_MUTEX(splitting);
+static bool split;
+static struct cpumask lent;
+static struct virtax_page *page;
+
+/* When each processor's next timer is due, by its count of time: 0 for none. */
+static u64 *due;
+#define VIRTAX_DUES (PAGE_SIZE / sizeof(u64))
+
+static DEFINE_PER_CPU(struct virtax_wheel, wheels);
+static DEFINE_PER_CPU(raw_spinlock_t, wheel_locks);
+
+/* The kernel's own tick, told from the other timers. */
+static void *tick;
+
+static bool is_tick(const struct hrtimer *timer)
+{
+	void *function = (void *)ACCESS_PRIVATE(timer, function);
+	char name[KSYM_SYMBOL_LEN];
+
+	if (tick)
+		return function == tick;
+	sprint_symbol(name, (unsigned long)function);
+	if (strncmp(name, "tick_nohz_handler+", 18) && strncmp(name, "tick_sched_timer+", 17))
+		return false;
+	tick = function;
+	return true;
+}
+
+/* The count of time `ns` from now: a minute from now for any later. */
+static u64 count_in(s64 ns)
+{
+	ns = clamp_t(s64, ns, 0, 60 * (s64)NSEC_PER_SEC);
+	return rdtsc() + mul_u64_u32_div(ns, tsc_khz, NSEC_PER_MSEC);
+}
+
+/* A timer was set: one that was said and is past says nothing of those after it. */
+static void is_due(unsigned int cpu, u64 at)
+{
+	u64 known;
+
+	if (cpu >= VIRTAX_DUES)
+		return;
+	known = READ_ONCE(due[cpu]);
+	if (!known || at < known || known < rdtsc())
+		WRITE_ONCE(due[cpu], at);
+}
+
+/*
+ * A lent processor's tick is about to be set again: its queue of timers, whose
+ * lock is held, has all the others.
+ */
+static void say_next(struct hrtimer_cpu_base *base)
+{
+	unsigned int cpu = base->cpu;
+	s64 now = ktime_get_ns(), next = S64_MAX;
+	unsigned long flags;
+	u64 wheel;
+	int at;
+
+	if (cpu >= VIRTAX_DUES)
+		return;
+	for (at = 0; at < HRTIMER_MAX_CLOCK_BASES; at++) {
+		struct timerqueue_node *node = timerqueue_getnext(&base->clock_base[at].active);
+
+		if (node)
+			next = min(next, ktime_to_ns(ktime_sub(node->expires,
+							       base->clock_base[at].offset)));
+	}
+	raw_spin_lock_irqsave(per_cpu_ptr(&wheel_locks, cpu), flags);
+	wheel = virtax_guest_wheel_next(per_cpu_ptr(&wheels, cpu), jiffies);
+	raw_spin_unlock_irqrestore(per_cpu_ptr(&wheel_locks, cpu), flags);
+	if (wheel)
+		next = min(next, now + (s64)(wheel - jiffies) * TICK_NSEC);
+	WRITE_ONCE(due[cpu], next == S64_MAX ? 0 : count_in(next - now));
+}
+
+static void on_load(void *data, struct sched_entity *entity)
+{
+	unsigned int cpu = smp_processor_id();
+	struct pt_regs *regs;
+
+#ifdef CONFIG_SCHED_MM_CID
+	struct mm_struct *mm = current->mm;
+
+	if (mm && !(current->flags & PF_KTHREAD)) {
+		u64 next = READ_ONCE(mm->mm_cid_next_scan);
+
+		if (virtax_guest_puts_off(jiffies, &next, HZ))
+			WRITE_ONCE(mm->mm_cid_next_scan, next);
+	}
+#endif
+	if (!in_hardirq() || cpumask_test_cpu(cpu, &lent))
+		return;
+	regs = get_irq_regs();
+	if (regs)
+		virtax_guest_ticked(page, cpu, user_mode(regs));
+}
+
+static void on_hrtimer(void *data, struct hrtimer *timer, enum hrtimer_mode mode, bool was_armed)
+{
+	struct hrtimer_cpu_base *base = timer->base->cpu_base;
+
+	if (!cpumask_test_cpu(base->cpu, &lent))
+		return;
+	if (is_tick(timer))
+		say_next(base);
+	else
+		is_due(base->cpu,
+		       count_in(ktime_to_ns(ktime_sub(hrtimer_get_expires(timer), timer->base->offset)) -
+				ktime_get_ns()));
+}
+
+static void on_timer(void *data, struct timer_list *timer, unsigned long expiry)
+{
+	unsigned int cpu = timer->flags & TIMER_CPUMASK;
+	unsigned long flags;
+
+	if (cpu >= nr_cpu_ids || !cpumask_test_cpu(cpu, &lent))
+		return;
+	raw_spin_lock_irqsave(per_cpu_ptr(&wheel_locks, cpu), flags);
+	virtax_guest_wheel_adds(per_cpu_ptr(&wheels, cpu), expiry);
+	raw_spin_unlock_irqrestore(per_cpu_ptr(&wheel_locks, cpu), flags);
+	is_due(cpu, count_in((s64)(expiry - jiffies) * TICK_NSEC));
+}
+
+static void on_switch(void *data, bool preempt, struct task_struct *before,
+		      struct task_struct *after, unsigned int state)
+{
+	unsigned int cpu = smp_processor_id();
+
+	if (!cpumask_test_cpu(cpu, &lent))
+		virtax_guest_switched(page, cpu);
+}
+
+/* The kernel has these and gives modules no name for them. */
+static struct {
+	const char *name;
+	void *probe;
+	struct tracepoint *point;
+} hooks[] = {
+	{ "pelt_se_tp", on_load },
+	{ "hrtimer_start", on_hrtimer },
+	{ "timer_start", on_timer },
+	{ "sched_switch", on_switch },
+};
+
+static void find(struct tracepoint *point, void *data)
+{
+	int at;
+
+	for (at = 0; at < ARRAY_SIZE(hooks); at++)
+		if (!strcmp(point->name, hooks[at].name))
+			hooks[at].point = point;
+}
+
+static void unhang(void)
+{
+	int at;
+
+	for (at = 0; at < ARRAY_SIZE(hooks); at++)
+		if (hooks[at].point)
+			tracepoint_probe_unregister(hooks[at].point, hooks[at].probe, NULL);
+	tracepoint_synchronize_unregister();
+}
+
+static int hang(void)
+{
+	int at, error = 0;
+
+	for (at = 0; at < ARRAY_SIZE(hooks) && !error; at++)
+		if (hooks[at].point)
+			error = tracepoint_probe_register(hooks[at].point, hooks[at].probe, NULL);
+	if (error)
+		unhang();
+	return error;
+}
+
+static int set_split(bool now)
+{
+	int error = 0;
+
+	mutex_lock(&splitting);
+	if (now && !split)
+		error = hang();
+	else if (!now && split)
+		unhang();
+	if (!error)
+		split = now;
+	mutex_unlock(&splitting);
+	return error;
+}
+
+static ssize_t split_show(struct kobject *object, struct kobj_attribute *attribute, char *buffer)
+{
+	return sysfs_emit(buffer, "%d\n", READ_ONCE(split));
+}
+
+static ssize_t split_store(struct kobject *object, struct kobj_attribute *attribute,
+			   const char *buffer, size_t count)
+{
+	bool now;
+	int error = kstrtobool(buffer, &now);
+
+	if (!error)
+		error = set_split(now);
+	return error ? error : count;
+}
+
+static ssize_t lent_show(struct kobject *object, struct kobj_attribute *attribute, char *buffer)
+{
+	ssize_t length;
+
+	mutex_lock(&splitting);
+	length = sysfs_emit(buffer, "%*pbl\n", cpumask_pr_args(&lent));
+	mutex_unlock(&splitting);
+	return length;
+}
+
+static ssize_t lent_store(struct kobject *object, struct kobj_attribute *attribute,
+			  const char *buffer, size_t count)
+{
+	cpumask_var_t now;
+	int error;
+
+	if (!zalloc_cpumask_var(&now, GFP_KERNEL))
+		return -ENOMEM;
+	error = cpulist_parse(buffer, now);
+	if (!error) {
+		mutex_lock(&splitting);
+		cpumask_copy(&lent, now);
+		mutex_unlock(&splitting);
+	}
+	free_cpumask_var(now);
+	return error ? error : count;
+}
+
+static struct kobj_attribute split_attribute = __ATTR(split, 0600, split_show, split_store);
+static struct kobj_attribute lent_attribute = __ATTR(lent, 0600, lent_show, lent_store);
+
+int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
+{
+	unsigned int cpu;
+	int error;
+
+	page = shared;
+	due = (u64 *)get_zeroed_page(GFP_KERNEL);
+	if (!due)
+		return -ENOMEM;
+	for_each_possible_cpu(cpu)
+		raw_spin_lock_init(per_cpu_ptr(&wheel_locks, cpu));
+	for_each_kernel_tracepoint(find, NULL);
+	error = sysfs_create_file(directory, &split_attribute.attr);
+	if (!error)
+		error = sysfs_create_file(directory, &lent_attribute.attr);
+	if (error) {
+		free_page((unsigned long)due);
+		return error;
+	}
+	virtax_guest_timers_at(page, virt_to_phys(due) >> PAGE_SHIFT);
+	return 0;
+}
+
+/* Once its files are gone: nobody sets it any more. */
+void virtax_split_exit(void)
+{
+	set_split(false);
+	virtax_guest_timers_at(page, 0);
+	free_page((unsigned long)due);
+}
