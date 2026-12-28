@@ -1,0 +1,57 @@
+# What this fork adds, tried on every push: the rules of a page in every order, both halves on real pages and KVM, and
+# the parts of the platform that lending touches. The whole of virtax's own check is ./check, on a machine of its own.
+name: halves
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: halves-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  vmm:
+    name: The rules in every order, then real pages and KVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./setup
+      - run: cargo fmt --all --check && zig fmt --check worker/kernel guest/kernel
+      - run: cargo clippy -p virtax-vmm -p virtax-cluster --all-targets -- -D warnings
+      - name: The rules, and all else that needs no KVM
+        run: cargo test -p virtax-vmm --lib
+      - name: Processors, stand-ins and timers on KVM
+        run: |
+          built=$(cargo test -p virtax-vmm --lib --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
+          sudo "$built" --ignored --test-threads 1 halves::standin halves::processors
+      - name: Both halves on real pages of the host module
+        run: |
+          uname -r
+          sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null
+          VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load
+          built=$(cargo test -p virtax-vmm --lib --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
+          sudo "$built" --ignored --test-threads 1 halves::two
+          built=$(cargo test -p virtax-host-module --test memory --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
+          sudo "$built" --ignored --test-threads 1 parted
+  platform:
+    name: The cluster, the worker, the command line and the SDKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./setup
+      - run: cargo test -p virtax-cluster
+      - run: cargo test -p virtax-worker --bin virtax-worker
+      - run: cargo test -p virtax-cli -p virtax -p virtax-client -p virtax-control-api
+      - run: cargo build -p virtax-init && cargo test -p virtax-init
+      - run: cd sdk/typescript && bun install --frozen-lockfile && bun run check && bun test --timeout 120000
+      - run: |
+          cd sdk/python
+          export UV_PROJECT_ENVIRONMENT="$PWD/../../target/python/venv"
+          uv sync --frozen --quiet && ./generate && uv run --frozen mypy && uv run --frozen pytest -q
