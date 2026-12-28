@@ -163,7 +163,7 @@ impl Half {
             })
             .flatten()
             .collect();
-        self.line.step(|talk| {
+        self.step(|talk| {
             let head = Head {
                 more: talk.ways[HOME].heard_olds,
                 at: talk.ways[HOME].heard_made,
@@ -335,7 +335,7 @@ impl Half {
                 .collect()
         } else if self.is_larger {
             match self.up.load(Ordering::Acquire) {
-                true => judge.look_at_larger(since.elapsed(), &self.may_go(), &home, &away),
+                true => judge.look_at_larger(since.elapsed(), &self.may_go(), &home, &away, room),
                 false => Vec::new(),
             }
         } else {

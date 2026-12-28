@@ -366,6 +366,7 @@ impl Half {
         timer: &mut Timer,
     ) -> anyhow::Result<()> {
         let seat = self.seat(id)?;
+        let _own = lock(&seat.own_state);
         let to = self.time.0.load(Ordering::Acquire);
         let mine = seat.clock.offset.load(Ordering::Acquire);
         if mine != to {
@@ -417,7 +418,7 @@ impl Half {
         if self.side == Side::Far {
             return Ok(());
         }
-        self.line.step(|talk| {
+        self.step(|talk| {
             for way in &mut talk.ways {
                 way.say(Head::new(Kind::Beat), &[]);
             }

@@ -142,9 +142,20 @@ pub enum Came<'a> {
 impl Memory {
     /// Begins it: every page is here, or none is.
     pub fn part(&self, all_here: bool) -> io::Result<()> {
+        self.parted(all_here, false)
+    }
+
+    /// As [`Memory::part`], with every page here, and one that is given up
+    /// stays as it was, where nothing here can reach it: it is this half's
+    /// again as it lies there, should the other be lost ([`Memory::keep`]).
+    pub fn part_and_keep(&self) -> io::Result<()> {
+        self.parted(true, true)
+    }
+
+    fn parted(&self, all_here: bool, keeps: bool) -> io::Result<()> {
         let mut argument = abi::Part {
             all_here: u32::from(all_here),
-            reserved: 0,
+            keeps: u32::from(keeps),
         };
         // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
         unsafe { abi::part(self.file.as_raw_fd(), &mut argument) }?;
@@ -230,15 +241,25 @@ impl Memory {
         Ok(argument.answer & 31)
     }
 
+    /// What a page that the other half has holds by now: it stays that
+    /// half's.
+    pub fn keep(&self, page: u64, holds: &Came<'_>) -> io::Result<()> {
+        self.laid(page, abi::THERE, holds)
+    }
+
     /// Takes in a page that the other half lent, and wakes what waits for it.
     pub fn come(&self, page: u64, how: Holds, came: &Came<'_>) -> io::Result<()> {
+        self.laid(page, how.code(), came)
+    }
+
+    fn laid(&self, page: u64, how: u32, came: &Came<'_>) -> io::Result<()> {
         let mut argument = abi::Passed {
             page,
             buffer: match came {
                 Came::Bytes(bytes) => bytes.0.as_ptr().addr() as u64,
                 Came::Zeros | Came::AsItIs => 0,
             },
-            how: how.code(),
+            how,
             zero: u32::from(matches!(came, Came::Zeros)),
             ..Default::default()
         };
@@ -261,6 +282,31 @@ impl Memory {
         argument.count = argument.count.min(u32::try_from(left).unwrap_or(u32::MAX));
         // SAFETY: the argument is the struct this ioctl takes, and `bits` has a bit for each of the pages.
         unsafe { abi::untouched(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(())
+    }
+
+    /// While `on`, a thread that waits for a page as long as nothing else needs
+    /// this process's lock of its memory stops waiting once a signal is
+    /// pending for it: said after the signals were sent.
+    pub fn hurry(&self, on: bool) -> io::Result<()> {
+        // SAFETY: the ioctl takes a number, on a descriptor this owns.
+        unsafe { abi::hurry(self.file.as_raw_fd(), u64::from(on)) }?;
+        Ok(())
+    }
+
+    /// Has the pages that are told as written ([`crate::Control::written`]) pass
+    /// over these from now on, or tell of them again: they stay writable
+    /// meanwhile, and marked.
+    pub fn leave(&self, pages: &[u64], leave: bool) -> io::Result<()> {
+        for some in pages.chunks(1 << 20) {
+            let argument = abi::Left {
+                pages: some.as_ptr().addr() as u64,
+                count: some.len() as u32,
+                leave: u32::from(leave),
+            };
+            // SAFETY: the argument is the struct this ioctl takes and points at as many numbers as it says; both live through the call.
+            unsafe { abi::leave(self.file.as_raw_fd(), &argument) }?;
+        }
         Ok(())
     }
 

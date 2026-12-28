@@ -1,5 +1,6 @@
 //! The devices stay at home: what a processor that is away reads and writes of
-//! them is read and written there.
+//! them is read and written there, once whatever becomes of the half that it is
+//! on ([`super::kept`]).
 
 use super::memory::HOME;
 use super::*;
@@ -13,6 +14,15 @@ pub struct Access {
     pub what: Result<Vec<u8>, usize>,
 }
 
+/// What the thread that makes the accesses is given, in order.
+pub(super) enum Turn {
+    /// By the half at the other end of a way, with its number among its
+    /// processor's.
+    Access(usize, u64, Access),
+    /// All before it were made.
+    Reached(std::sync::mpsc::Sender<()>),
+}
+
 impl Half {
     /// On the far side: a processor's access of a port or of a device's
     /// memory, made at home.
@@ -23,10 +33,29 @@ impl Half {
         into[..length].copy_from_slice(&read[..length]);
     }
 
+    /// What the processor writes is over for it: it is known to have been
+    /// written from here on, by whoever reads what the processor is at. Said on
+    /// its thread, before it is seen to be out of the machine.
+    pub fn has_written(&self, id: usize, written: Vec<(bool, u64, Vec<u8>)>) {
+        if let Ok(seat) = self.seat(id) {
+            let written = written.into_iter();
+            *lock(&seat.writes) = written
+                .map(|(port, at, what)| proto::HalvesWrite { port, at, what })
+                .collect();
+        }
+    }
+
     /// The processor goes on once the write is done at home: what it writes
     /// to memory after it is seen there after it.
-    pub fn write(self: &Arc<Self>, id: usize, port: bool, at: u64, data: &[u8]) {
-        self.access(id, u32::from(port), at, data);
+    pub fn write(self: &Arc<Self>, id: usize) {
+        let Ok(seat) = self.seat(id) else { return };
+        let next = || lock(&seat.writes).front().cloned();
+        while let Some(write) = next() {
+            self.access(id, u32::from(write.port), write.at, &write.what);
+            if self.is_done() {
+                break;
+            }
+        }
     }
 
     fn access(self: &Arc<Self>, id: usize, how: u32, at: u64, data: &[u8]) -> Vec<u8> {
@@ -34,16 +63,24 @@ impl Half {
             return Vec::new();
         };
         *lock(&seat.answer) = None;
-        self.say(
-            HOME,
-            Head {
-                cpu: id as u32,
-                how,
-                at,
-                ..Head::new(Kind::Io)
-            },
-            data,
-        );
+        let number = seat.accesses.fetch_add(1, Ordering::AcqRel) + 1;
+        if how >> 1 != 0 {
+            seat.reads.store(number, Ordering::Release);
+        }
+        let head = Head {
+            cpu: id as u32,
+            how,
+            at,
+            more: number,
+            ..Head::new(Kind::Io)
+        };
+        let mut talk = self.line.lock();
+        talk.ways[HOME].tell(head, data);
+        // It is home's to make from now on.
+        if how >> 1 == 0 {
+            lock(&seat.writes).pop_front();
+        }
+        self.ends(talk);
         let mut answer = lock(&seat.answer);
         loop {
             if let Some(read) = answer.take() {
@@ -81,9 +118,30 @@ impl Half {
         };
         self.counts.accesses.fetch_add(1, Ordering::Relaxed);
         if let Some(accesses) = &*lock(&self.accesses) {
-            let _ = accesses.send((way, access));
+            let _ = accesses.send(Turn::Access(way, head.more, access));
         }
         Ok(())
+    }
+
+    /// At home: every access that was asked for by now has been made.
+    pub(super) fn all_made(&self, within: Duration) -> anyhow::Result<()> {
+        let (made, all) = std::sync::mpsc::channel();
+        let accesses = lock(&self.accesses).clone();
+        let accesses = accesses.context("no device is reached any more")?;
+        accesses
+            .send(Turn::Reached(made))
+            .context("the thread that serves the devices has ended")?;
+        all.recv_timeout(within)
+            .context("a device does not answer")?;
+        Ok(())
+    }
+
+    /// At home: makes an access that a processor made on a half that is lost
+    /// before it had said so.
+    pub(super) fn makes(&self, way: usize, access: Access) {
+        if let Some(accesses) = &*lock(&self.accesses) {
+            let _ = accesses.send(Turn::Access(way, 0, access));
+        }
     }
 
     /// No processor away reaches a device any more: the thread that served them
@@ -104,16 +162,33 @@ impl Half {
         std::thread::Builder::new()
             .name("virtax-far-io".into())
             .spawn(move || {
-                while let Ok((way, access)) = accesses.recv() {
+                while let Ok(turn) = accesses.recv() {
+                    let (way, number, access) = match turn {
+                        Turn::Access(way, number, access) => (way, number, access),
+                        Turn::Reached(reached) => {
+                            let _ = reached.send(());
+                            continue;
+                        }
+                    };
                     let read = run(&access);
-                    half.say(
-                        way,
-                        Head {
-                            cpu: access.cpu,
-                            ..Head::new(Kind::IoDone)
-                        },
-                        &read,
-                    );
+                    let head = Head {
+                        cpu: access.cpu,
+                        ..Head::new(Kind::IoDone)
+                    };
+                    let mut talk = half.line.lock();
+                    let way = &mut talk.ways[way];
+                    if access.what.is_err() {
+                        // Its processor may come to it once more, elsewhere.
+                        let made = kept::Made {
+                            number,
+                            port: access.port,
+                            at: access.at,
+                            read: read.clone(),
+                        };
+                        way.known.made(access.cpu, made);
+                    }
+                    way.tell(head, &read);
+                    half.ends(talk);
                 }
             })?;
         Ok(())

@@ -33,7 +33,7 @@ impl Half {
                 let more_came = step.is_some();
                 // Nothing is held while the rest of a message is on its way.
                 if let Some(talk) = step.take() {
-                    self.line.end(talk);
+                    self.ends(talk);
                 }
                 held = None;
                 if more_came {
@@ -47,6 +47,21 @@ impl Half {
                 }
             }
             let head = wire::receive(&mut from)?;
+            if head.kind == Kind::Lot {
+                if let Some(talk) = step.take() {
+                    self.ends(talk);
+                }
+                held = None;
+                // Nothing of it is acted on before all of it is here.
+                let lot = kept::lot(&mut from, &head)?;
+                match self.hear_lot(way, &lot, &mut left, &mut room) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    // A part of it was acted on: there is nothing to go on from.
+                    Err(error) => self.fall(&format!("{error:#}")),
+                }
+                return Ok(());
+            }
             if head.kind.is_of_a_page() {
                 let talk = step.get_or_insert_with(|| {
                     let talk = self.line.lock();
@@ -63,7 +78,7 @@ impl Half {
                 }
             } else {
                 if let Some(talk) = step.take() {
-                    self.line.end(talk);
+                    self.ends(talk);
                 }
                 held = None;
                 if !self.hear_of_the_rest(way, &head, &mut from)? {
@@ -71,6 +86,45 @@ impl Half {
                 }
             }
         }
+    }
+
+    /// Acts on what a far half says together, all of which is here: false when the
+    /// machine is whole again.
+    fn hear_lot(
+        self: &Arc<Self>,
+        way: usize,
+        mut lot: &[u8],
+        left: &mut Left,
+        room: &mut Room,
+    ) -> anyhow::Result<bool> {
+        let mut step = None;
+        let mut held = None;
+        while !lot.is_empty() {
+            let head = wire::receive(&mut lot)?;
+            if head.kind.is_of_a_page() {
+                let talk = step.get_or_insert_with(|| {
+                    let talk = self.line.lock();
+                    if gives_up(&head, lot) >= still::MANY {
+                        held = Some(self.hold_still());
+                    }
+                    talk
+                });
+                self.hear_of_page(talk, way, &head, &mut lot, left, room)?;
+                continue;
+            }
+            if let Some(talk) = step.take() {
+                self.ends(talk);
+            }
+            held = None;
+            if !self.hear_of_the_rest(way, &head, &mut lot)? {
+                return Ok(false);
+            }
+        }
+        if let Some(talk) = step.take() {
+            self.ends(talk);
+        }
+        drop(held);
+        Ok(true)
     }
 
     /// Waits until the other half says something, answering meanwhile what
@@ -84,7 +138,7 @@ impl Half {
     ) -> anyhow::Result<bool> {
         let silent = Instant::now();
         while !left.is_empty() {
-            self.line.step(|talk| self.answer_left(talk, left, room))?;
+            self.step(|talk| self.answer_left(talk, left, room))?;
             if readable(quick, Duration::from_micros(25))? {
                 return Ok(true);
             }
@@ -125,15 +179,19 @@ impl Half {
             }
             Kind::Timers => self.timers.store(head.at, Ordering::Release),
             Kind::Account => {
+                let account = proto::HalvesAccount::decode(wire::body(from, head)?.as_slice())?;
+                self.line.lock().ways[way].known.hears(account);
+            }
+            Kind::Unkept => {
                 let said = wire::body(from, head)?;
-                self.hear_of_account(way, &said)?;
+                let pages = said.as_chunks().0.iter().map(|at| u64::from_le_bytes(*at));
+                self.line.lock().ways[way].known.is_unkept(head.at, pages);
             }
             Kind::Interrupt => {
                 // Passed on and counted, with no account in between.
                 let mut heard = lock(&self.accounts.interrupts);
                 self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?;
                 *heard += 1;
-                self.accounts.news.fetch_add(1, Ordering::Release);
             }
             Kind::Io => self.hear_of_access(way, head, from)?,
             Kind::IoDone => {
@@ -145,7 +203,12 @@ impl Half {
             Kind::Processor => {
                 let state = saved::Processor::decode(wire::body(from, head)?.as_slice())?;
                 self.own.store(head.more, Ordering::Release);
-                self.comes(head.cpu as usize, state)?;
+                // It may have been on its way when these were sent to it.
+                let missed = match self.side {
+                    Side::Home => self.line.lock().ways[way].known.is_back(head.cpu),
+                    Side::Far => Vec::new(),
+                };
+                self.comes(head.cpu as usize, state, missed)?;
             }
             Kind::Arrived => {
                 let seat = self.seat(head.cpu as usize)?;

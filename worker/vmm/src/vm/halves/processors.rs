@@ -7,6 +7,8 @@ use super::*;
 pub(super) enum Ask {
     Leave,
     Arrive(Box<saved::Processor>),
+    /// It was on a half that is lost, and goes on here.
+    GoOn(Box<kept::GoesOn>),
 }
 
 #[derive(Default)]
@@ -77,7 +79,7 @@ impl Half {
             to.known.sends(cpu as u32, vector);
         }
         to.tell(head, &[]);
-        self.line.end(talk);
+        self.ends(talk);
     }
 
     /// The thread of processor `id` runs here: what interrupts it.
@@ -137,68 +139,59 @@ impl Half {
             seat.top.store(top, Ordering::Release);
             seat.own.store(own, Ordering::Release);
         }
+        if seat.unblocks.swap(false, Ordering::AcqRel)
+            && let Err(error) = arch::blocks_interrupts(vcpu, false)
+        {
+            return self.fall(&format!("processor {id} takes no interrupts: {error:#}"));
+        }
         // The lock is let go before anything is done: KVM writes into the
         // machine's memory for some of it, and a page that has to come needs
         // the thread that hears the other half, which takes this lock.
         let ask = lock(&seat.turn).ask.take();
         if ask.is_some() {
+            let _own = lock(&seat.own_state);
             // An access of a device that KVM has begun ends on this side.
             crate::vm::vcpu::settle(vcpu);
+            seat.reads.store(0, Ordering::Release);
         }
         match ask {
-            Some(ask @ Ask::Arrive(_)) if arch::is_busy(vcpu).unwrap_or(false) => {
+            Some(ask @ (Ask::Arrive(_) | Ask::GoOn(_))) if arch::is_busy(vcpu).unwrap_or(false) => {
                 // Its stand-in is in the middle of an interrupt: once it said it.
                 lock(&seat.turn).ask.get_or_insert(ask);
             }
             None => {}
             // Whoever asked learns that it did not go.
             Some(Ask::Leave) if !self.line.lock().ways[seat.way()].is_there() => {}
-            Some(Ask::Leave) => match arch::leave_processor(vcpu, &self.host) {
+            Some(Ask::Leave) => match self.leave(id, seat, vcpu) {
                 Ok(None) => {
                     lock(&seat.turn).ask.get_or_insert(Ask::Leave);
                 }
-                Ok(Some(mut state)) => {
-                    if self.side == Side::Far {
-                        self.gives_timer_back(seat, &mut state);
-                        lock(&seat.written_for).given(&mut state);
-                    }
-                    // It meets it once more, where it goes on.
-                    seat.breakpoint.store(0, Ordering::Release);
-                    if let Err(error) =
-                        standin::stand_in(vcpu, id).and_then(|()| standin::wake(&self.vm, id))
-                    {
-                        return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
-                    }
-                    seat.here.store(false, Ordering::Release);
-                    self.accounts.news.fetch_add(1, Ordering::Release);
+                Ok(Some(state)) => {
                     // Its interrupts are what this thread is woken for from now on.
                     goes_first();
                     if let Err(error) = self.sends_along(id, &state) {
                         return self.fall(&format!("what processor {id} uses: {error:#}"));
                     }
                     seat.top.store(0, Ordering::Release);
-                    self.say(
-                        seat.way(),
-                        Head {
-                            cpu: id as u32,
-                            more: self.own.load(Ordering::Acquire),
-                            ..Head::new(Kind::Processor)
-                        },
-                        &state.encode_to_vec(),
-                    );
-                    if !self.line.lock().ways[seat.way()].is_there() {
-                        return self.fall(&format!(
-                            "processor {id} was on its way to a half that is gone"
-                        ));
-                    }
+                    let head = Head {
+                        cpu: id as u32,
+                        more: self.own.load(Ordering::Acquire),
+                        ..Head::new(Kind::Processor)
+                    };
+                    let mut talk = self.line.lock();
+                    talk.ways[seat.way()].tell(head, &state.encode_to_vec());
+                    // From here on its state is the other half's to tell.
+                    lock(&seat.own_state).leaves = None;
+                    self.forgets(id);
+                    self.ends(talk);
                     seat.changed.notify_all();
                     if let Err(error) = self.is_followed(id, &state) {
                         self.fall(&format!("what follows processor {id}: {error:#}"));
                     }
                 }
-                Err(error) => self.fall(&format!("processor {id} cannot be read: {error:#}")),
+                Err(error) => self.fall(&format!("processor {id} cannot leave: {error:#}")),
             },
-            Some(Ask::Arrive(_)) if !standin::is_itself(vcpu) => {
+            Some(Ask::Arrive(_) | Ask::GoOn(_)) if !standin::is_itself(vcpu) => {
                 // The machine started this processor anew meanwhile, and what
                 // runs here is it: the one that comes was turned off.
                 takes_turns();
@@ -213,11 +206,97 @@ impl Half {
                     }
                     *lock(&seat.written_for) = written_for;
                 }
-                if let Err(error) = arch::arrive_processor(vcpu, &state) {
-                    return self.fall(&format!("processor {id} cannot be set: {error:#}"));
+                let arrived =
+                    arch::arrive_processor(vcpu, &state).and_then(|()| arch::pending(&state));
+                match arrived {
+                    Ok(pending) => lock(&seat.turn).held.extend(pending),
+                    Err(error) => {
+                        return self.fall(&format!("processor {id} cannot be set: {error:#}"));
+                    }
                 }
                 takes_turns();
                 self.is_here(id, seat);
+            }
+            Some(Ask::GoOn(on)) => {
+                let kept::GoesOn {
+                    state,
+                    was_sent,
+                    reads,
+                    ..
+                } = *on;
+                let set = match was_sent {
+                    true => arch::arrive_processor(vcpu, &state)
+                        .and_then(|()| arch::pending(&state))
+                        .map(|pending| lock(&seat.turn).held.extend(pending)),
+                    false => arch::go_on_processor(vcpu, &state, reads.is_some()),
+                };
+                if let Err(error) = set {
+                    return self.fall(&format!("processor {id} cannot go on here: {error:#}"));
+                }
+                *lock(&seat.reads_again) = reads;
+                takes_turns();
+                self.is_here(id, seat);
+            }
+        }
+    }
+
+    /// Reads what processor `id` is at and puts its stand-in in its place: none
+    /// when it cannot leave yet.
+    fn leave(
+        &self,
+        id: usize,
+        seat: &Seat,
+        vcpu: &VcpuFd,
+    ) -> anyhow::Result<Option<saved::Processor>> {
+        let mut own = lock(&seat.own_state);
+        if lock(&seat.reads_again).is_some() {
+            return Ok(None);
+        }
+        let Some(mut state) = arch::leave_processor(vcpu, &self.host)? else {
+            return Ok(None);
+        };
+        match self.side {
+            Side::Far => {
+                self.gives_timer_back(seat, &mut state);
+                lock(&seat.written_for).given(&mut state);
+                own.leaves = Some(Box::new(state.clone()));
+            }
+            // The half it goes to may be lost before it has said a word of it.
+            Side::Home => {
+                let mut talk = self.line.lock();
+                let known = &mut talk.ways[seat.way()].known;
+                known.sent(id as u32, state.clone());
+            }
+        }
+        // It meets it once more, where it goes on.
+        seat.breakpoint.store(0, Ordering::Release);
+        standin::stand_in(vcpu, id)
+            .and_then(|()| standin::wake(&self.vm, id))
+            .context("it has no stand-in")?;
+        seat.here.store(false, Ordering::Release);
+        Ok(Some(state))
+    }
+
+    /// At home, on a processor's own thread, which reads a device: whether that
+    /// is the access it was in the middle of on a half that is lost, and home
+    /// had made for it. It is not made again then, and what it read is given
+    /// `into`.
+    pub fn reads_again(&self, id: usize, port: bool, at: u64, into: &mut [u8]) -> bool {
+        let Ok(seat) = self.seat(id) else {
+            return false;
+        };
+        let Some(made) = lock(&seat.reads_again).take() else {
+            return false;
+        };
+        seat.unblocks.store(true, Ordering::Release);
+        match made {
+            Some(made) if (made.port, made.at, made.read.len()) == (port, at, into.len()) => {
+                into.copy_from_slice(&made.read);
+                true
+            }
+            made => {
+                tracing::debug!(id, ?made, port, at, "home had not made the access");
+                false
             }
         }
     }
@@ -225,8 +304,9 @@ impl Half {
     /// Processor `id` runs here from now on: what was sent to it on its way
     /// is sent to it now.
     fn is_here(self: &Arc<Self>, id: usize, seat: &Seat) {
+        // Whoever reads what it is at finds what was held for it with it.
+        let own = lock(&seat.own_state);
         seat.here.store(true, Ordering::Release);
-        self.accounts.news.fetch_add(1, Ordering::Release);
         let mut turn = lock(&seat.turn);
         turn.arriving = false;
         let mut held = std::mem::take(&mut turn.held);
@@ -239,6 +319,7 @@ impl Half {
                 return self.fall(&format!("{error:#}"));
             }
         }
+        drop(own);
         let arrived = Head {
             cpu: id as u32,
             ..Head::new(Kind::Arrived)
@@ -265,7 +346,13 @@ impl Half {
     }
 
     /// Processor `cpu` is on its way here: its thread is had to take it in.
-    pub(super) fn comes(&self, cpu: usize, state: saved::Processor) -> anyhow::Result<()> {
+    /// `missed` was sent to it and may not have found it.
+    pub(super) fn comes(
+        &self,
+        cpu: usize,
+        state: saved::Processor,
+        missed: Vec<u8>,
+    ) -> anyhow::Result<()> {
         let seat = self.seat(cpu)?;
         let mut turn = lock(&seat.turn);
         anyhow::ensure!(
@@ -274,6 +361,7 @@ impl Half {
         );
         turn.ask = Some(Ask::Arrive(Box::new(state)));
         turn.arriving = true;
+        turn.held.extend(missed);
         drop(turn);
         self.asked();
         Ok(())

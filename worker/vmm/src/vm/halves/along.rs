@@ -286,7 +286,7 @@ impl Half {
             .find(|top| *top != 0);
         let mut pages = Vec::new();
         let mut ways = 0;
-        self.line.step(|talk| {
+        self.step(|talk| {
             if let Some((top, levels)) = top.zip(talk.twins.levels()) {
                 pages = code(&self.map, top, levels, &|page| talk.is_here(page));
             }
@@ -323,7 +323,7 @@ impl Half {
         let (top, levels) = arch::page_tables(state)?;
         let shares = self.runs_elsewhere(id, top);
         let mut pages = Vec::new();
-        self.line.step(|talk| {
+        self.step(|talk| {
             pages = used(&self.map, top, levels, MOST, &|page| talk.is_here(page));
             if shares {
                 // Those that stay use them on: far keeps what it has, and home
@@ -341,7 +341,7 @@ impl Half {
     pub(super) fn send_all(&self, way: usize, pages: &[(u64, Need)]) -> anyhow::Result<()> {
         let mut room = Room::new();
         for some in pages.chunks(STEP) {
-            self.line.step(|talk| {
+            self.step(|talk| {
                 let _held = (some.len() >= still::MANY).then(|| self.hold_still());
                 for (page, need) in some {
                     match self.side {
@@ -391,9 +391,6 @@ impl Half {
                 "page {page:#x} is here by the rules and not in the host module ({other:?})"
             ),
         };
-        if need == Need::Write {
-            talk.ways[way].known.gives(page);
-        }
         if need == Need::Write && lent == Lent::Bytes {
             talk.twins.seen(page, &room.0);
         }
