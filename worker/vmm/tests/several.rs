@@ -362,7 +362,9 @@ impl Machine {
         let of = |name: &String| name.strip_prefix("half-")?.split('-').next()?.parse().ok();
         names
             .map(|one| one.own.to_string())
-            .filter(|name| of(name).is_some_and(|vmm: u32| !Path::new(&format!("/proc/{vmm}")).exists()))
+            .filter(|name| {
+                of(name).is_some_and(|vmm: u32| !Path::new(&format!("/proc/{vmm}")).exists())
+            })
             .collect()
     }
 
@@ -1099,7 +1101,11 @@ async fn a_program_that_writes_more_than_the_line_carries_ends_alone_and_home_sa
     if killed {
         assert_eq!(writes.ends().await.ended, "kill");
     }
-    assert_eq!(u32::from(killed), would, "what home said that it would lose");
+    assert_eq!(
+        u32::from(killed),
+        would,
+        "what home said that it would lose"
+    );
     did(
         "a half is killed where a program writes more than the line carries",
         &format!(
@@ -1135,7 +1141,10 @@ async fn control_a_guest_that_knows_nothing_of_losses_ends_where_a_program_is_lo
         }
         return did(
             "control: the same with a guest that knows nothing of losses",
-            &format!("the machine ends, as it has to: {}", machine.with_the_log(&why)),
+            &format!(
+                "the machine ends, as it has to: {}",
+                machine.with_the_log(&why)
+            ),
         );
     }
     panic!("no program was ever left out of what home is told");
