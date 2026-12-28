@@ -27,7 +27,7 @@
 
 use super::clock::{DONE, Halts, TICK};
 use super::memory::Room;
-use super::pages::{Has, Need};
+use super::pages::Need;
 use super::*;
 
 /// How often the processors away that compute tick: while one of them has more
@@ -42,11 +42,6 @@ const WOKEN: Duration = Duration::from_millis(10);
 const GIVES_WAY: Duration = Duration::from_millis(5);
 /// The vectors by which Linux has another processor run something new.
 const WAKES: [u8; 2] = [0xfb, 0xfd];
-/// How long no processor is here before the pages go home as well; and how
-/// many are looked at, and given back at the most, in one step.
-const EMPTY_FOR: Duration = Duration::from_millis(300);
-const LOOKED_AT: u64 = 16_384;
-const GIVEN: u32 = 64;
 /// How often it is looked whether a processor has slept since.
 const LOOK: Duration = Duration::from_millis(2);
 /// How long the pages of a tick are waited for before it is sent anyway.
@@ -138,7 +133,6 @@ impl Half {
         let mut paces: Vec<Option<Pace>> = vec![None; self.seats.len()];
         let mut halted = vec![0; self.seats.len()];
         let mut room = Room::new();
-        let (mut empty, mut next) = (None, 0);
         let mut told = vec![0; self.seats.len()];
         while !self.is_done() {
             self.keeps_time_together();
@@ -191,50 +185,6 @@ impl Half {
                     wake = wake.min(next);
                 }
             }
-            match paces.iter().any(Option::is_some) {
-                true => (empty, next) = (None, 0),
-                false if empty.get_or_insert(now).elapsed() > EMPTY_FOR => {
-                    next = self.give_all_back(next, &mut room)?;
-                }
-                false => {}
-            }
-            {
-                // DEBUG
-                static LAST: Mutex<Vec<(Instant, u64, u64, String)>> = Mutex::new(Vec::new());
-                let mut last = lock(&LAST);
-                if last.is_empty() {
-                    last.extend((0..64).map(|_| (Instant::now(), 0, 0, String::new())));
-                }
-                for (id, pace) in paces.iter().enumerate() {
-                    if id < 64
-                        && let Some(pace) = pace
-                    {
-                        let at = timers.get(id).copied().unwrap_or(1);
-                        if last[id].1 != at || (last[id].0.elapsed() > Duration::from_millis(40)) {
-                            let e = last[id].0.elapsed();
-                            let n = pace.next.saturating_duration_since(now);
-                            if e > Duration::from_millis(20) {
-                                eprintln!(
-                                    "D{id} {:?} said {} told {} ahead {} us, next tick in {n:?} every {:?} asleep {} round {}",
-                                    e,
-                                    at,
-                                    told[id],
-                                    at.saturating_sub(count) / per_us,
-                                    pace.every,
-                                    self.seats[id].as_ref().unwrap().clock.is_asleep(),
-                                    self.seats[id]
-                                        .as_ref()
-                                        .unwrap()
-                                        .clock
-                                        .round
-                                        .load(Ordering::Acquire)
-                                );
-                            }
-                            last[id] = (Instant::now(), at, 0, String::new());
-                        }
-                    }
-                }
-            }
             if due {
                 let ticks: Vec<(&Seat, &mut Pace)> = self
                     .seats
@@ -280,32 +230,6 @@ impl Half {
             .iter()
             .map(|at| u64::from_le_bytes(*at))
             .collect())
-    }
-
-    /// No processor is here: what this half alone has of the memory goes home
-    /// before it is asked for, some of it at a time. What both have to read
-    /// stays, for the next processor that comes. From page `next` on; returns
-    /// where to go on, and stays at the end.
-    fn give_all_back(&self, next: u64, room: &mut Room) -> anyhow::Result<u64> {
-        let many = self.memory.size().0 >> 12;
-        if next >= many {
-            return Ok(next);
-        }
-        self.line.step(|talk| {
-            let mut given = 0;
-            for page in next..(next + LOOKED_AT).min(many) {
-                if talk.pages.get(page)?.has != Has::Write {
-                    continue;
-                }
-                if self.put_back(talk, page, &mut room.goes)?.is_some() {
-                    given += 1;
-                }
-                if given == GIVEN {
-                    return Ok(page + 1);
-                }
-            }
-            Ok((next + LOOKED_AT).min(many))
-        })
     }
 
     /// These processors tick once, those that compute, with what the ticks use

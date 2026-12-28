@@ -32,6 +32,7 @@ const AS_IT_IS: u64 = 1;
 /// How the host module says that a page came for a fault that has not used it
 /// yet.
 const WAITED_FOR: u32 = 8 | 16;
+const UNUSED: u32 = 8;
 
 /// What came of an ask of the other half's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +77,7 @@ impl Half {
         let mut wants = [0u64; 64];
         let mut runs = Runs::default();
         let mut around = Around::default();
+        let mut room = Room::new();
         let (mut beat, mut said) = (Instant::now(), Instant::now());
         while !self.is_done() {
             if self.side == Side::Far && said.elapsed() >= SAYS {
@@ -86,7 +88,9 @@ impl Half {
                 beat = Instant::now();
                 self.beat()?;
             }
-            let count = match self.memory.wants(&mut wants, SAYS / 4, self.awake_for()) {
+            let feeds = self.side == Side::Home && self.sends_fed(&mut room)?;
+            let wait = if feeds { feeds::AFTER } else { SAYS / 4 };
+            let count = match self.memory.wants(&mut wants, wait, self.awake_for()) {
                 Ok(count) => count,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error).context("the host module gives no asks"),
@@ -137,6 +141,20 @@ impl Half {
         Ok(())
     }
 
+    /// At home: sends the pages that were written a moment ago and that the
+    /// far side is known to read next. Whether more are to go in a moment.
+    fn sends_fed(&self, room: &mut Room) -> anyhow::Result<bool> {
+        if !self.line.lock().feeds.is_waiting() {
+            return Ok(false);
+        }
+        self.line.step(|talk| {
+            for page in talk.feeds.take(Instant::now()) {
+                self.sends(talk, page, Need::Read, &mut room.goes)?;
+            }
+            Ok(talk.feeds.is_waiting())
+        })
+    }
+
     /// Something here needs the page: asks for it, unless it was already.
     pub(super) fn need(&self, talk: &mut Talk, page: u64, need: Need) -> anyhow::Result<()> {
         // A page may have become a twin after a fault asked for it, which has
@@ -168,6 +186,7 @@ impl Half {
             Some(Says::Old) => {
                 self.counts.old.fetch_add(1, Ordering::Relaxed);
                 talk.olds.says(page);
+                talk.feeds.wrote(page, Instant::now());
                 talk.say(
                     Head {
                         at: page,
@@ -321,7 +340,7 @@ impl Half {
         let Some(says) = talk.pages.change(page, Page::put_back)? else {
             return Ok(None);
         };
-        let used = self.memory.look(page, room)? & 8 == 0;
+        let used = self.memory.state(page)? & UNUSED == 0;
         let lent = self.memory.lend(page, Holds::Sole, false, room)?;
         talk.kept.remove(&page);
         let (how, body): (_, &[u8]) = match (says, lent) {
@@ -335,6 +354,7 @@ impl Half {
         let head = Head {
             how: how.code(),
             at: page,
+            more: talk.heard_olds,
             ..Head::new(Kind::Back)
         };
         talk.tell(head, body);
@@ -396,8 +416,11 @@ impl Half {
                     talk.habit.wanted(page);
                 }
                 talk.pages.change(page, |page| {
-                    page.hears(Says::Ask(need), self.side == Side::Home)
+                    page.hears(Says::Ask(need), self.side == Side::Home, false)
                 })??;
+                if self.side == Side::Home {
+                    talk.feeds.asked(page, need, Instant::now());
+                }
                 self.owes(talk, page, left, room)
             }
             Kind::Give | Kind::Back | Kind::Along => {
@@ -432,9 +455,13 @@ impl Half {
                     }
                     (other, _) => anyhow::bail!("a page of {other} bytes"),
                 };
-                let does = talk
-                    .pages
-                    .change(page, |page| page.hears(says, self.side == Side::Home))??;
+                if head.kind == Kind::Back {
+                    talk.olds.heard(head.more);
+                }
+                let crossed = head.kind == Kind::Back && talk.olds.crossed(page);
+                let does = talk.pages.change(page, |page| {
+                    page.hears(says, self.side == Side::Home, crossed)
+                })??;
                 if !does.came && head.kind == Kind::Back {
                     return self.owes(talk, page, left, room);
                 }
@@ -465,17 +492,30 @@ impl Half {
                     std::hint::spin_loop();
                 }
                 let had = talk.pages.get(page)?.has;
-                talk.pages
-                    .change(page, |page| page.hears(Says::Old, self.side == Side::Home))??;
+                talk.pages.change(page, |page| {
+                    page.hears(Says::Old, self.side == Side::Home, false)
+                })??;
                 if had != Has::Nothing {
+                    let used = self.memory.state(page)? & UNUSED == 0;
+                    if talk.fed.went(page, used) {
+                        let head = Head {
+                            at: page,
+                            ..Head::new(Kind::Unused)
+                        };
+                        talk.say(head, &[]);
+                    }
                     self.memory.lend(page, Holds::Sole, false, &mut room.goes)?;
                 }
+                Ok(())
+            }
+            Kind::Unused => {
+                talk.feeds.unused(page);
                 Ok(())
             }
             Kind::Gone => {
                 let does = talk
                     .pages
-                    .change(page, |page| page.hears(Says::Gone, self.side == Side::Home))??;
+                    .change(page, |page| page.hears(Says::Gone, self.side == Side::Home, false))??;
                 talk.since.remove(&page);
                 self.arrived(talk, page);
                 self.says(talk, page, does.says)?;

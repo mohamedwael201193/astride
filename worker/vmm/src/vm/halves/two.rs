@@ -82,6 +82,7 @@ fn halves(pages: usize) -> [Whose; 2] {
                 [(TABLE as u64, table)],
             ),
             time_offset: 0,
+            node: None,
         };
         let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
         let half = Arc::new(Half::new(begun, fallen).expect("a half"));

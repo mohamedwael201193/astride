@@ -37,6 +37,8 @@ pub enum Kind {
     Timers,
     /// A page that goes along with a processor, unasked.
     Along,
+    /// The last copies of this page that came by themselves were not used.
+    Unused,
 }
 
 impl Kind {
@@ -54,6 +56,7 @@ impl Kind {
                 | Self::Changed
                 | Self::Alone
                 | Self::Along
+                | Self::Unused
         )
     }
 
@@ -82,6 +85,7 @@ impl Kind {
             21 => Self::Old,
             22 => Self::Timers,
             23 => Self::Along,
+            24 => Self::Unused,
             _ => return None,
         })
     }
