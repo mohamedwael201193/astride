@@ -700,7 +700,7 @@ impl Work {
 
     /// Each has said the same as the one at home, line by line, and what was to be
     /// on the disk is there. The longest that one waited between two rounds.
-    async fn is_all_there(self, machine: &Machine) -> f64 {
+    async fn all_is_there(self, machine: &Machine) -> f64 {
         let mut at_home = None;
         let mut longest: f64 = 0.0;
         for (cpu, program) in self.each.into_iter().enumerate() {
@@ -865,7 +865,7 @@ async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
         );
         losses.push(told(&machine));
     }
-    let longest = work.is_all_there(&machine).await;
+    let longest = work.all_is_there(&machine).await;
     did(
         "a half is killed while programs compute and write there, three times over",
         &format!(
@@ -978,7 +978,7 @@ async fn two_halves_are_killed_at_once_and_every_program_goes_on() {
     kill(&mut machine, &[0, 1]);
     assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
     assert!(machine.away().await.is_empty());
-    let longest = work.is_all_there(&machine).await;
+    let longest = work.all_is_there(&machine).await;
     did(
         "two halves are killed at the same moment",
         &format!(
