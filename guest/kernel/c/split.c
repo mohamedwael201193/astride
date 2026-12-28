@@ -7,6 +7,7 @@
 #include <linux/kallsyms.h>
 #include <linux/kobject.h>
 #include <linux/math64.h>
+#include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/percpu.h>
 #include <linux/sched.h>
@@ -72,21 +73,37 @@ static u64 *due;
 static DEFINE_PER_CPU(struct virtax_wheel, wheels);
 static DEFINE_PER_CPU(raw_spinlock_t, wheel_locks);
 
-/* The kernel's own tick, told from the other timers. */
-static void *tick;
+/* Two of the kernel's own timers, told from the others by name: modules have none for them. */
+static void *tick, *deadline;
 
-static bool is_tick(const struct hrtimer *timer)
+static bool is_called(const struct hrtimer *timer, const char *called, void **known)
 {
 	void *function = (void *)ACCESS_PRIVATE(timer, function);
 	char name[KSYM_SYMBOL_LEN];
 
-	if (tick)
-		return function == tick;
-	sprint_symbol(name, (unsigned long)function);
-	if (strncmp(name, "tick_nohz_handler+", 18) && strncmp(name, "tick_sched_timer+", 17))
+	if (READ_ONCE(*known))
+		return function == *known;
+	sprint_symbol_no_offset(name, (unsigned long)function);
+	if (strcmp(name, called))
 		return false;
-	tick = function;
+	WRITE_ONCE(*known, function);
 	return true;
+}
+
+static bool is_tick(const struct hrtimer *timer)
+{
+	return is_called(timer, "tick_nohz_handler", &tick);
+}
+
+/*
+ * Whether the timer may wait for the next tick, whenever that is: the one by
+ * which each processor sees once a second that its real-time threads left the
+ * others a twentieth of it. It is late by as much as they are.
+ */
+static bool may_wait(const struct hrtimer *timer)
+{
+	return is_called(timer, "dl_task_timer", &deadline) &&
+	       container_of(timer, struct sched_dl_entity, dl_timer)->dl_server;
 }
 
 /* The count of time `ns` from now: a minute from now for any later. */
@@ -125,6 +142,8 @@ static void say_next(struct hrtimer_cpu_base *base)
 	for (at = 0; at < HRTIMER_MAX_CLOCK_BASES; at++) {
 		struct timerqueue_node *node = timerqueue_getnext(&base->clock_base[at].active);
 
+		while (node && may_wait(container_of(node, struct hrtimer, node)))
+			node = timerqueue_iterate_next(node);
 		if (node)
 			next = min(next, ktime_to_ns(ktime_sub(node->expires,
 							       base->clock_base[at].offset)));
@@ -167,7 +186,7 @@ static void on_hrtimer(void *data, struct hrtimer *timer, enum hrtimer_mode mode
 		return;
 	if (is_tick(timer))
 		say_next(base);
-	else
+	else if (!may_wait(timer))
 		is_due(base->cpu,
 		       count_in(ktime_to_ns(ktime_sub(hrtimer_get_expires(timer), timer->base->offset)) -
 				ktime_get_ns()));
@@ -179,6 +198,9 @@ static void on_timer(void *data, struct timer_list *timer, unsigned long expiry)
 	unsigned long flags;
 
 	if (cpu >= nr_cpu_ids || !cpumask_test_cpu(cpu, &lent))
+		return;
+	/* One that may wait until the processor is awake may wait for its tick. */
+	if (timer->flags & TIMER_DEFERRABLE)
 		return;
 	raw_spin_lock_irqsave(per_cpu_ptr(&wheel_locks, cpu), flags);
 	virtax_guest_wheel_adds(per_cpu_ptr(&wheels, cpu), expiry);
