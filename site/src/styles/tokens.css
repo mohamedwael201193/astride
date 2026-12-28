@@ -1,0 +1,59 @@
+/* One place for every colour, face, radius and easing. Nothing else in the project names a raw colour. */
+:root {
+  /* The enamel of the first block: home. It fills the hero, marks "now", and carries ink text. */
+  --key: #8ccff2;
+  --key-deep: #1f6fb2;
+  --key-soft: #e2f3fc;
+  /* The enamel of the second block: the other server, and everything that is there. */
+  --other: #f26a21;
+  --pair: #b83c0c;
+  --pair-soft: #ffe9dc;
+
+  --ink: #111a24;
+  --ink-2: #2a3746;
+  --grey: #4d5a68;
+  --paper: #ffffff;
+  --mist: #edf1f3;
+  --mist-2: #dde4e8;
+  --line: #cbd4da;
+  --line-strong: #83909b;
+
+  --ok: #0b7043;
+  --ok-soft: #dcf5e6;
+  --ok-ink: #06502c;
+  --bad: #b3261e;
+  --bad-soft: #fde7e4;
+  --bad-ink: #7c150c;
+
+  --night: #0d151e;
+  --night-2: #16212d;
+  --night-line: #2c3b4b;
+  --night-text: #ebf1f6;
+  --night-grey: #aebccb;
+
+  --display: 'Big Shoulders Variable', 'Display Fallback', system-ui, sans-serif;
+  --body: 'Red Hat Text Variable', 'Body Fallback', system-ui, sans-serif;
+  --mono: 'Azeret Mono Variable', ui-monospace, monospace;
+
+  --r-s: 10px;
+  --r-m: 16px;
+  --r-l: 26px;
+  --wrap: 1240px;
+  --gut: clamp(20px, 4vw, 56px);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+  --lift: 0 1px 0 rgb(17 26 36 / 0.05), 0 10px 26px -14px rgb(17 26 36 / 0.28);
+  --lift-2: 0 2px 0 rgb(17 26 36 / 0.06), 0 26px 50px -24px rgb(17 26 36 / 0.42);
+}
+
+/* Metric-matched fallbacks, so the page does not jump when the real faces arrive. */
+@font-face {
+  font-family: 'Display Fallback';
+  src: local('Arial Narrow'), local('Arial');
+  size-adjust: 92%;
+}
+@font-face {
+  font-family: 'Body Fallback';
+  src: local('Arial');
+  size-adjust: 99%;
+}
