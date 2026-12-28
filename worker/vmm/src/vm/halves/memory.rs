@@ -196,6 +196,9 @@ impl Half {
             // its entries are read and marked, and what was said before it
             // was a twin goes before it.
             self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
+            // Home may have shared it, and writes it from here on: should it
+            // be no table any more, what it writes has to go with it.
+            talk.pages.change(page, Page::is_alone)?;
             talk.settle();
             if let Some((table, entries)) = talk.twins.twin(page) {
                 talk.pages.change(page, |page| *page = Page::home())?;
@@ -283,7 +286,8 @@ impl Half {
         let (how, body): (_, &[u8]) = match (says, lent) {
             (Says::Back { bytes: false }, _) => (Holds::Shared, &[]),
             (_, Lent::Bytes) => (Holds::Sole, &room.0),
-            _ => (Holds::Sole, &[]),
+            (_, Lent::Zeros) => (Holds::Sole, &[]),
+            (_, other) => anyhow::bail!("page {page:#x} is here by the rules and not in the host module ({other:?})"),
         };
         let head = Head {
             how: how.code(),
@@ -382,7 +386,8 @@ impl Half {
                 // it had one look: this half hears nothing meanwhile, so it
                 // is a look before the writing.
                 let until = Instant::now() + LEFT_FOR;
-                while talk.pages.get(page)?.has == Has::Read
+                while !self.is_still()
+                    && talk.pages.get(page)?.has == Has::Read
                     && self.memory.look(page, &mut room.goes)? & WAITED_FOR == WAITED_FOR
                     && Instant::now() < until
                 {

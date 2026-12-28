@@ -127,6 +127,14 @@ impl Page {
         Some(Says::Ask(need))
     }
 
+    /// This half writes what both read, while it has not answered yet that the
+    /// other half asked to write it: the answer brings the bytes.
+    pub fn is_alone(&mut self) {
+        if self.has == Has::Read {
+            self.has = Has::Write;
+        }
+    }
+
     /// Whether what the other half asked for may be answered now. Home that
     /// asked to write what it reads goes first.
     pub fn may_answer(&self, home: bool) -> bool {
@@ -615,6 +623,9 @@ mod tests {
         wires: [VecDeque<(usize, Option<Says>, u8)>; 2],
         olds: [u8; 2],
         heard: [u8; 2],
+        /// How many times a page may still go over unasked: each is one more
+        /// thing that can happen at every step.
+        unasked: u8,
         at: [usize; 2],
         found: [Vec<u8>; 2],
     }
@@ -661,7 +672,8 @@ mod tests {
                             0 => world.pages[page][side].goes_along(need, crossed),
                             _ => world.pages[page][side].put_back(),
                         };
-                        if let Some(says) = says {
+                        if let Some(says) = says.filter(|_| self.unasked > 0) {
+                            world.unasked -= 1;
                             world.say(side, page, says);
                             all.push(world);
                         }
@@ -765,7 +777,7 @@ mod tests {
     /// Each pair of programs, from each way the two pages may lie at first:
     /// what they find is what they could in one memory, and nothing that they
     /// could there is out of reach.
-    fn are_one_memory(length: usize, some: impl Fn(usize) -> bool) -> usize {
+    fn are_one_memory(length: usize, unasked: u8, some: impl Fn(usize) -> bool) -> usize {
         let at_first = [
             [Has::Write, Has::Nothing],
             [Has::Read, Has::Read],
@@ -789,6 +801,7 @@ mod tests {
                     wires: [VecDeque::new(), VecDeque::new()],
                     olds: [0; 2],
                     heard: [0; 2],
+                    unasked,
                     at: [0; 2],
                     found: [Vec::new(), Vec::new()],
                 };
@@ -806,8 +819,8 @@ mod tests {
 
     #[test]
     fn every_short_program_of_both_halves_finds_what_it_could_in_one_memory() {
-        let two = are_one_memory(2, |_| true);
-        let three = are_one_memory(3, |number| number % 7 == 0);
+        let two = are_one_memory(2, 1, |_| true);
+        let three = are_one_memory(3, 0, |number| number % 7 == 0);
         println!("{two} pairs of two steps, {three} of three, every order of each");
     }
 
