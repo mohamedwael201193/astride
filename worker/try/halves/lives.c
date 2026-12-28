@@ -10,7 +10,7 @@
  *                   which of them ended before their time, when and by what.
  * kernel SECONDS    the same, with programs that write and read files and pipes
  *                   all the time, and so are in the kernel most of it
- * files DIRECTORY PROCESSOR
+ * files DIRECTORY PROCESSOR SECONDS
  *                   writes files of 64 KiB one after another, and says the
  *                   number of each once the kernel has confirmed that it is on
  *                   the disk. What is in a file follows from its number.
@@ -161,9 +161,10 @@ static int programs(const char *kind, const char *seconds)
 	return 0;
 }
 
-static int files(const char *directory, int processor)
+static int files(const char *directory, int processor, double seconds)
 {
 	static uint64_t what[FILE_WORDS];
+	double end = now() + seconds;
 	int of;
 
 	only_on(processor);
@@ -171,7 +172,7 @@ static int files(const char *directory, int processor)
 	of = open(directory, O_RDONLY | O_DIRECTORY);
 	/* The directory's own name is to be there as well. */
 	sync();
-	for (uint64_t file = 1;; file++) {
+	for (uint64_t file = 1; now() < end; file++) {
 		char name[32];
 		int to;
 
@@ -186,6 +187,7 @@ static int files(const char *directory, int processor)
 		printf("%lu\n", (unsigned long)file);
 		fflush(stdout);
 	}
+	return 0;
 }
 
 static int reads(const char *directory, uint64_t many)
@@ -359,8 +361,8 @@ int main(int count, char **words)
 		return programs(what, words[2]);
 	if (count == 5 && !strcmp(what, "one"))
 		return one(words[2], atoi(words[3]), atof(words[4]));
-	if (count == 4 && !strcmp(what, "files"))
-		return files(words[2], atoi(words[3]));
+	if (count == 5 && !strcmp(what, "files"))
+		return files(words[2], atoi(words[3]), atof(words[4]));
 	if (count == 4 && !strcmp(what, "read"))
 		return reads(words[2], strtoull(words[3], NULL, 10));
 	if (count == 4 && !strcmp(what, "echo"))

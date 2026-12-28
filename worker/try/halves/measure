@@ -1,515 +1,812 @@
 #!/usr/bin/env python3
-"""Measures and tries a machine that is on two workers at once, on two real
-servers, and prints what came of it: every number this fork states of itself is
-from here, and results/ has what was printed.
+"""Measures and tries a machine that is on several servers at once, on real
+servers, and writes what came of it into results/: every number this fork states
+of itself is from there (`told` puts them into the README).
 
     worker/try/halves/measure WHAT [OPTION ...]
 
-    refused    a machine larger than any worker is asked for
-    speed      programs that compute, one for each processor, for some seconds:
-               on the largest machine one worker has, on the same on the other
-               worker, and on one of twice as many processors
-    turns      how two programs share a processor that is on the other worker
+    refused    machines that no server has room for are asked for
+    speed      programs that compute: on a machine of one server's size on each
+               server alone, and on one machine on 2, 3, .. all of them
+    order      the order of memory between processors of all servers
+    moves      processors sent and fetched all the time, while every write
+               inside is checked
     soak       new machines, one after another, each with some jobs
-    moves      half of the processors sent over and fetched back all the time,
-               while every write inside is checked
-    order      the order of memory between processors of both workers
-    programs   real programs, each on the largest machine one worker has, on the
-               same on the other worker, and on one of twice as many processors
-    deaths     one of the two vmms is killed at named places in its own code
-    reset      the other server is reset while it runs half of the machine, by
-               the command in RESET
-    alone      the other server is lost while it has nothing of the machine
+    lost       the vmm on one server is killed, again and again, while programs
+               compute there
+    reset      the same with the whole server reset
+    memory     a machine with more memory than any server is filled and read
+    secret     a word in the machine's memory is looked for in every packet
+    programs   real programs, on each server alone and on all of them
+    asked      a machine on several servers is captured, hibernated, moved, ...
     flight     one run, recorded ten times a second
+    rules      the tests that go through every order of what the servers say
+    mistakes   mistakes planted in the code, each of which a test has to find
+    disk       makes the disk that `programs` needs
 
-It is run on the worker that is to be the machine's home, and needs: vx and the
-address and key it reads (VIRTAX_API, VIRTAX_API_KEY); this fork's `halves`
-beside the worker's programs; OTHER, where ssh reaches the other worker, which
-sudo needs no password on, nor here; and DISK and NETWORK, the names of a disk
-with a Linux and the programs of `programs`, and of a network. gdb, for deaths.
+Each result begins with the servers it ran on and ends with one line of numbers.
+Each has a control beside what it checks: something wrong on purpose, which it
+has to find. What is worse than on one server is said as what is better.
+
+It is run on the worker that is to be the machine's home, and finds the others
+in the cluster. It needs: vx and the address and key it reads (VIRTAX_API,
+VIRTAX_API_KEY); this fork's `halves` beside the worker's programs, and for
+`memory` its `virtax-module-look`; ssh to the other workers and sudo there and
+here, both without a password; and DISK and NETWORK, the names of a disk with a
+Linux and of a network. `rules` and `mistakes` need this repository and no
+server. Exit 1: something was not as it should be.
 """
 
 import argparse
+import itertools
 import json
 import os
 import random
 import re
+import secrets
+import socket
 import statistics
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-OTHER = os.environ.get("OTHER", "")
-CPUS = os.cpu_count()
+import killed
+from servers import HERE, Machine, Result, Stops, asked, built, faults, named, run, servers, tried, until, vmm_of, vx, where
 
-# Where a vmm dies: which of the two, the function, and what it is at then.
-PLACES = [
-    ("other", "Half>::new", "it makes its half"),
-    ("other", "state::seat_processor", "it makes the processors"),
-    ("other", "Half>::start", "it begins to hear"),
-    ("other", "state::arrive_processor", "a processor's state is being set"),
-    ("other", "Half>::is_here", "the processor is set and has not run yet"),
-    ("other", "Half>::interrupt", "an interrupt is passed on"),
-    ("other", "Half>::keep_clock", "a processor is about to run"),
-    ("other", "state::leave_processor", "a processor is asked to go home"),
-    ("other", "Half>::sends_along", "it left, and its state is not sent"),
-    ("other", "Twins>::twinned", "a page table becomes one that both keep"),
-    ("other", "Twins>::changed", "a change of such a table is heard"),
-    ("other", "Twins>::twin", "a page table is about to be given to both"),
-    ("other", "Half>::answer", "a page is about to be given"),
-    ("other", "Half>::put_back", "a page is about to be put back"),
-    ("other", "Half>::hold_still", "its processors are being called out"),
-    ("other", "Half>::came", "a page came that somebody waits for"),
-    ("other", "Heard>::fill", "it reads what comes"),
-    ("other", "Talk>::compose", "it is about to say something"),
-    ("home", "Half>::sends_along", "a processor left home, and its state is not sent"),
-    ("home", "Half>::is_here", "a processor is home again and has not run yet"),
-    ("home", "Half>::answer", "a page is about to be given"),
-]
+KIB, MIB, GIB = 1 << 10, 1 << 20, 1 << 30
 
 
-def run(words, seconds=60, check=False, text=None):
-    """What a command prints, and its end; none when it takes too long."""
-    try:
-        ran = subprocess.run(words, input=text, capture_output=True, text=True, timeout=seconds)
-    except subprocess.TimeoutExpired as late:
-        if check:
-            sys.exit(f"measure: {' '.join(map(str, words[:6]))}: no end within {seconds} s")
-        return (late.stdout or b"").decode() if isinstance(late.stdout, bytes) else late.stdout or "", None
-    if check and ran.returncode:
-        sys.exit(f"measure: {' '.join(map(str, words[:6]))}: {ran.stderr.strip() or ran.stdout.strip()}")
-    return ran.stdout, ran.returncode
+def verdict(good):
+    return "as it should be" if good else "NOT AS IT SHOULD BE"
 
 
-def there(command, seconds=60):
-    return run(["ssh", "-o", "BatchMode=yes", OTHER, command], seconds)
-
-
-def vx(*words, seconds=60, check=True):
-    return run(["vx", *map(str, words)], seconds, check)[0]
-
-
-def said(text):
-    print(text, flush=True)
-
-
-def named(kind, name):
-    for one in json.loads(vx(kind, "list", "--json"))[f"{kind}s"]:
-        if name in (one.get("name"), one.get("id")):
-            return one["id"]
-    sys.exit(f"measure: no {kind} is named {name}")
-
-
-class Machine:
-    """A machine of this worker, larger than it unless said otherwise."""
-
-    def __init__(self, processors, memory="2G", disk=None, name=None):
-        self.disk = json.loads(vx("disk", "copy", named("disk", disk or os.environ["DISK"]), "--name", f"measure-{random.randrange(1 << 30)}", "--json"))["id"]
-        vx("disk", "wait", self.disk)
-        self.processors = processors
-        made = vx("machine", "create", self.disk, "--name", name or f"measured-{processors}", "--cpus", processors, "--memory", memory,
-                  "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--json", "--", "sleep", "infinity")
-        self.id = json.loads(made)["id"]
-        self.up()
-
-    def up(self):
-        vx("machine", "wait", self.id, "running", seconds=40)
-        until(40, lambda: self.do("true", seconds=3)[1] == 0, "the machine does not answer")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        vx("machine", "stop", self.id, "--force", check=False)
-        run(["vx", "machine", "wait", self.id, "stopped"], 30)
-        vx("machine", "remove", self.id, check=False)
-        until(20, lambda: run(["vx", "disk", "remove", self.disk])[1] == 0, "its disk stays")
-
-    def do(self, *words, seconds=30):
-        return run(["vx", "machine", "exec", self.id, "--", *map(str, words)], seconds)
-
-    def goes(self):
-        """To the other worker, whole."""
-        at = OTHER.split("@")[-1]
-        nodes = json.loads(vx("node", "list", "--json"))["members"]
-        vx("machine", "move", self.id, "--to", next(one["name"] for one in nodes if one["kind"] == "worker" and one["at"] == at))
-        vx("machine", "wait", self.id, "running", seconds=40)
-
-    def start(self, *words):
-        return subprocess.Popen(["vx", "machine", "exec", self.id, "--", *map(str, words)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-
-    def put(self, *files):
-        for file in files:
-            with open(file, "rb") as bytes_:
-                subprocess.run(["vx", "machine", "fs", "write", self.id, f"/{Path(file).name}"], stdin=bytes_, stdout=subprocess.DEVNULL, check=True)
-            self.do("chmod", "755", f"/{Path(file).name}")
-
-    def look(self):
-        out, _ = run(["sudo", "halves", "look", self.id])
-        return json.loads(out) if out.startswith("{") else {}
-
-    def away(self):
-        return self.look().get("away", [])
-
-    def order(self, what, processors):
-        """Sends processors over, or fetches them: how long it took, in ms."""
-        out, end = run(["sudo", "halves", what, self.id, *map(str, processors)], 40)
-        return json.loads(out)["took_us"] / 1000 if end == 0 else None
-
-    def last(self, many):
-        return list(range(self.processors - many, self.processors))
-
-    def sent(self, many):
-        """The last `many` processors are on the other worker, by order."""
-        until(40, lambda: self.look().get("parted"), "the machine is on one worker alone")
-        until(20, lambda: self.away() == self.last(many) or self.order("send", self.last(many)) is None and False, "they do not go")
-
-    def state(self):
-        return json.loads(vx("machine", "get", self.id, "--json"))
-
-    def why(self):
-        """What the machine's record says of its end."""
-        return (self.state().get("calledOff") or {}).get("why", "NOT SAID WHY")
-
-    def boot(self):
-        return self.do("cat", "/proc/sys/kernel/random/boot_id", seconds=5)[0].strip()
-
-
-def until(seconds, what, otherwise):
-    end = time.time() + seconds
-    while time.time() < end:
-        if what():
-            return
-        time.sleep(0.1)
-    sys.exit(f"measure: {otherwise}")
-
-
-def built(*names):
-    """The small programs beside this one, for the inside of a machine."""
-    made = Path(tempfile.mkdtemp(prefix="measure-"))
-    for name in names:
-        run(["cc", "-O2", "-static", "-pthread", "-o", made / name, HERE / f"{name}.c"], check=True)
-    return [made / name for name in names]
-
-
-def where():
-    """What all of it ran on, the first line of every result."""
-    model = re.search(r"model name\s*: (.*)", Path("/proc/cpuinfo").read_text())[1]
-    ping = run(["ping", "-c", "50", "-i", "0.02", "-q", OTHER.split("@")[-1]])[0]
-    trip = re.search(r"= [\d.]+/([\d.]+)/", ping)
-    # Of the sources and not of a commit: it is the same in every commit that leaves them as they are.
-    tree = os.environ.get("TREE") or run(["git", "-C", HERE, "rev-parse", "HEAD:worker/vmm"])[0].strip() or "?"
-    vmm = run(["sh", "-c", "sha256sum $(command -v virtax-vmm) | cut -c1-12"])[0].strip()
-    said(f"# {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} UTC; two servers, each {CPUS} processors of an {model}, "
-         f"Linux {os.uname().release}, {trip[1] if trip else '?'} ms there and back; worker/vmm is the tree {tree[:12]}, its program {vmm}")
-
-
-def refused(given):
-    nodes = json.loads(vx("node", "list", "--json"))["members"]
-    said("workers: " + ", ".join(f"{one['name']} with {one['cpus']} processors" for one in nodes if one["kind"] == "worker"))
-    out = subprocess.run(["vx", "machine", "create", named("disk", os.environ["DISK"]), "--name", "too-large", "--cpus", str(given.processors),
-                          "--memory", "2G", "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--", "sleep", "infinity"], capture_output=True, text=True)
-    said(f"$ vx machine create DISK --cpus {given.processors} --memory 2G ...\n{(out.stdout + out.stderr).strip()}\nexit {out.returncode}")
-
-
-def speed(given):
-    programs, made = built("rate"), {}
-    for round_ in range(1, given.rounds + 1):
-        for where_, processors in (("home", CPUS), ("the other server", CPUS), ("both", given.processors)):
-            with Machine(processors) as machine:
-                machine.put(*programs)
-                if where_ == "the other server":
-                    machine.goes()
-                time.sleep(3)
-                for seconds in given.seconds:
-                    out, _ = machine.do("/rate", processors, seconds, seconds=seconds + 40)
-                    made.setdefault((where_, seconds), []).append(passes(out))
-                    said(f"round {round_}, {where_}, {processors} processors: {out.splitlines()[0]}")
-                    time.sleep(4)
-    for seconds in given.seconds:
-        home, other, both = (made[where_, seconds] for where_ in ("home", "the other server", "both"))
-        middle = [statistics.median(one) for one in (home, other, both)]
-        said(f"{seconds} s, thousand passes a second: home {middle[0]:.1f} ({min(home):.1f} to {max(home):.1f}), the other server {middle[1]:.1f} "
-             f"({min(other):.1f} to {max(other):.1f}), one machine on both {middle[2]:.1f} ({min(both):.1f} to {max(both):.1f}): "
-             f"{middle[2] / middle[0]:.2f} times home alone, {100 * middle[2] / (middle[0] + middle[1]):.0f}% of what both have")
+def refused(given, say, every):
+    each, largest = every[0].cpus, max(one.memory for one in every)
+    build = asked("node", "list")["members"]
+    say("The cluster runs these builds: " + ", ".join(f"{one['name']} {one['build']} (rules {one['applies']['from']} to {one['applies']['to']})" for one in build))
+    say(f"A machine that fits is asked for as the control, one with the processors of {len(every)} servers, and one with more memory than any server has.\n")
+    fits, too = f"{GIB // MIB}M", f"{(largest * 5 // 4) // MIB}M"
+    came = []
+    for what, cpus, memory in [("control, it fits", each, fits), ("more processors than any server", each * len(every), fits), ("more memory than any server", each, too)]:
+        disk = asked("disk", "copy", named("disk", os.environ["DISK"]), "--name", f"measure-{random.randrange(GIB)}")["id"]
+        vx("disk", "wait", disk)
+        name = f"asked-{random.randrange(GIB)}"
+        out, end = tried("machine", "create", disk, "--name", name, "--cpus", cpus, "--memory", memory, "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--", "sleep", "infinity")
+        say(f"{what}:\n$ vx machine create DISK --cpus {cpus} --memory {memory} ...\n{out}\nexit {end}\n")
+        came.append(end == 0)
+        for one in asked("machine", "list")["machines"]:
+            if one["name"] == name:
+                vx("machine", "stop", one["id"], "--force", check=False)
+                run(["vx", "machine", "wait", one["id"], "stopped"], 30)
+                vx("machine", "remove", one["id"], check=False)
+        until(20, lambda disk=disk: run(["vx", "disk", "remove", disk])[1] == 0, every=0.5)
+    say.ends(control="made" if came[0] else "REFUSED", more_processors_than_any_server="made" if came[1] else "refused",
+             more_memory_than_any_server="made" if came[2] else "refused", servers=len(every))
+    return came[0]
 
 
 def passes(out):
     """Thousands in a second, as `rate` says first."""
-    return float(re.search(r"([\d.]+) thousand", out)[1])
+    found = re.search(r"([\d.]+) thousand", out)
+    return float(found[1]) if found else None
 
 
-def turns(given):
-    programs = built("turns")
-    with Machine(given.processors) as machine:
-        machine.put(*programs)
-        machine.sent(given.processors // 2)
-        for which in (1, given.processors - 1, given.processors - 1):
-            place = "at home" if which not in machine.away() else "on the other server"
-            for line in machine.do("/turns", which, 10, seconds=40)[0].splitlines():
-                said(f"{place}: {line}")
+def spread(numbers):
+    return f"{statistics.median(numbers):.1f} ({min(numbers):.1f} to {max(numbers):.1f})"
 
 
-def soak(given):
-    programs = built("rate")
-    end, stood, jobs, round_ = time.time() + given.minutes * 60, 0, 0, 0
-    while time.time() < end:
+def speed(given, say, every):
+    each, files, made = every[0].cpus, built("rate"), {}
+    alone = [(one.name, one, each, each, 0) for one in every]
+    on_many = [(f"{many} servers", None, each * many, each * many, many - 1) for many in range(2, len(every) + 1)]
+    most = each * len(every)
+    # Worse and useless ways to use it stand beside the good one.
+    odd = [(f"{len(every)} servers, few programs", None, most, each, len(every) - 1), ("control: none sent", None, most, most, -1)]
+    say(f"Programs that compute, each on 16 KiB of its own. A machine of {each} processors on each server alone, one machine on 2 to {len(every)} servers with")
+    say(f"the processors of all of them, and that machine with only {each} programs. The control is the machine of all servers' size with every processor")
+    say("kept at home: it has to be no faster than home alone. Thousand passes a second, by the clock on the wall, from a standing start.\n")
+    for round_ in range(1, given.rounds + 1):
+        for place, server, processors, programs_, others in [*alone, *on_many, *odd]:
+            with Machine(processors, given.memory, on=server, files=files) as machine:
+                if others:
+                    machine.spread(others if others > 0 else len(every) - 1)
+                if others < 0:
+                    machine.order("fetch", sum(machine.lent().values(), []))
+                time.sleep(3)
+                for seconds in given.seconds:
+                    out, _ = machine.do("/rate", programs_, seconds, seconds=seconds + 40)
+                    did = passes(out)
+                    say(f"round {round_}, {place}, {processors} processors, {programs_} programs, {seconds} s: {did if did is not None else 'NO ANSWER'}")
+                    made.setdefault((place, seconds), []).append(did or 0.0)
+                    time.sleep(4)
+    numbers = {"rounds": given.rounds, "servers": len(every)}
+    for seconds in given.seconds:
+        middle = {place: statistics.median(made[place, seconds]) for place, *_ in [*alone, *on_many, *odd]}
+        best = max(middle[one.name] for one in every)
+        say(f"\n{seconds} s, middle of {given.rounds} (lowest to highest):")
+        for place, server, _, programs_, others in [*alone, *on_many, *odd]:
+            line = f"  {place:28} {spread(made[place, seconds]):>26}"
+            if server is None:
+                times = middle[place] / best if best else 0
+                line += f", {times:.2f} times the best server alone"
+                if others > 0 and programs_ > each:
+                    used = sum(middle[one.name] for one in every[: others + 1])
+                    share = 100 * middle[place] / used if used else 0
+                    line += f", {share:.0f}% of what {others + 1} do side by side"
+                    numbers[f"on_{others + 1}_for_{seconds}_s_times"] = f"{times:.2f}"
+                    numbers[f"on_{others + 1}_for_{seconds}_s_percent"] = f"{share:.0f}"
+                else:
+                    numbers[f"{'few_programs' if others > 0 else 'control'}_for_{seconds}_s_times"] = f"{times:.2f}"
+                line += ": SLOWER than one server" if times < 0.98 else ""
+            say(line)
+    longest = max(given.seconds)
+    good = float(numbers[f"control_for_{longest}_s_times"]) < 1.15
+    say(f"\nThe control is {verdict(good)}: with every processor at home the machine gains nothing.")
+    say.ends(**numbers)
+    return good
+
+
+def order(given, say, every):
+    each, files, most = every[0].cpus, built("litmus"), every[0].cpus * len(every)
+    with Machine(most, given.memory, files=files) as machine:
+        machine.spread(len(every) - 1)
+        lent = machine.lent()
+        machine.sent(sum(lent.values(), []))
+        homes = [cpu for cpu in range(most) if cpu not in sum(lent.values(), [])]
+        groups = [homes, *lent.values()]
+        ones = [group[-1] for group in groups]
+        ways = [("one processor on each of four servers", tuple(four)) for four in itertools.combinations(ones, 4)] if len(groups) >= 4 else []
+        if len(groups) == 3:
+            ways = [("two on one server, one on each of two", (*groups[at][:2], *(one[-1] for more, one in enumerate(groups) if more != at))) for at in range(3) if len(groups[at]) > 1]
+        two = [(a, b) for a, b in itertools.combinations(groups, 2) if len(a) > 1 and len(b) > 1]
+        ways += [("two on each of two servers", (*a[:2], *b[:2])) for a, b in two]
+        say("Four processors take the parts of small programs, on words of two pages, and what each has read is held against what x86 allows. Which")
+        say("processors: one on each server, and two on each of two, a minute each, again and again. How often each outcome came is said, the allowed")
+        say("ones too. The control is a program that writes in the wrong order: what is forbidden to the right one is what it asks for, and has to be seen.\n")
+        came, turns, trips, end, slices = {}, {}, [], time.time() + given.minutes * 60, 0
+        for what, which in itertools.cycle(ways):
+            if slices and time.time() > end:
+                break
+            slices += 1
+            out, code = machine.do("/litmus", min(60, max(5, int(given.minutes * 60 / len(ways)))), *which, seconds=120)
+            if code not in (0, 1):
+                raise Stops(f"litmus did not end on processors {which}: {out[-300:]}")
+            if set(machine.away()) != set(sum(lent.values(), [])):
+                raise Stops("processors came home while it was tried")
+            shape = None
+            for line in out.splitlines():
+                if head := re.fullmatch(r"(.+): (\d+) turns", line):
+                    shape = head[1]
+                    turns[what, shape] = turns.get((what, shape), 0) + int(head[2])
+                elif found := re.fullmatch(r"  (.+): (\d+)( forbidden| asked for)?", line):
+                    key = (what, shape, found[1], (found[3] or "").strip())
+                    came[key] = came.get(key, 0) + int(found[2])
+                elif trip := re.search(r"there and back.*median ([\d.]+), p99 ([\d.]+)", line):
+                    trips.append((float(trip[1]), float(trip[2])))
+        faulty = faults(machine.do("dmesg")[0].splitlines())
+    for what, shape in turns:
+        say(f"{what}; {shape}: {turns[what, shape]} turns")
+        for (place, of, outcome, mark), many in came.items():
+            if (place, of) == (what, shape):
+                note = {"forbidden": "  <- x86 forbids it", "asked for": "  <- the control: it has to be seen", "": "  (allowed, and never seen)" if not many else ""}[mark]
+                say(f"    {outcome:44} {many:>10}{note}")
+    bad = sum(many for (*_, mark), many in came.items() if mark == "forbidden")
+    control = sum(many for (*_, mark), many in came.items() if mark == "asked for")
+    unseen = sum(not many and mark == "" for (*_, mark), many in came.items())
+    trip = statistics.median(one for one, _ in trips)
+    say(f"\nA word that two servers write in turn takes {trip:.0f} us to go there and back (middle of {len(trips)} times; within one server it is a fraction of one).")
+    say("" if control else "THE CONTROL WAS NOT SEEN: that nothing forbidden came says nothing.")
+    for line in faulty:
+        say(f"the machine's kernel: {line}")
+    say.ends(turns=sum(turns.values()), forbidden=bad, control_seen=control, allowed_and_never_seen=unseen, word_there_and_back_us=f"{trip:.0f}",
+             faults_of_the_kernel=len(faulty), minutes=f"{given.minutes:g}", servers=len(every))
+    return not bad and control and not faulty
+
+
+FILES = """i=0; bad=0; while [ $i -lt %d ]; do i=$((i+1)); head -c 3000000 /dev/urandom >/var/tmp/a; cp /var/tmp/a /var/tmp/b; sync
+echo 3 > /proc/sys/vm/drop_caches; [ "$(sha256sum </var/tmp/a)" = "$(sha256sum </var/tmp/b)" ] || bad=$((bad+1)); %s sleep 0.5; done; echo $i files copied, $bad differ"""
+
+
+def moves(given, say, every):
+    files, most = built("check", "maps"), every[0].cpus * len(every)
+    say("Processors are sent and fetched all the time, which ones is drawn by lot, while a thread on each adds to words that all share, takes a lock and")
+    say("writes pages of its own (check), then maps and unmaps memory (maps), and files are copied and compared by their sums. The controls are the same")
+    say("programs with a mistake in them: additions that are not atomic, a word that is left out, a copy that is changed.\n")
+    good, wrong, moved, times, adds, copied, round_, refusals = True, 0, 0, [], 0, 0, 0, 0
+    with Machine(most, given.memory, files=files) as machine:
+        machine.spread(len(every) - 1)
+        for what, words in [("check", ("/check", 5, most, "wrong")), ("maps", ("/maps", 5, most, "wrong")), ("files", ("sh", "-c", FILES % (1, "printf x >>/var/tmp/b; cmp -s /var/tmp/a /var/tmp/b || bad=$((bad+1));")))]:
+            out = machine.do(*words, seconds=60)[0].strip().splitlines() or ["NOTHING"]
+            found = re.search(r"([1-9]\d*) wrong|([1-9]\d*) differ", out[-1])
+            good &= bool(found)
+            say(f"control, {what}: {'found' if found else 'NOT FOUND'}: {out[-1]}")
+    end = time.time() + given.minutes * 60
+    while round_ == 0 or time.time() < end:
         round_ += 1
-        with Machine(given.processors) as machine:
-            machine.put(*programs)
-            time.sleep(2)
-            shares = []
+        with Machine(most, given.memory, files=files) as machine:
+            machine.spread(len(every) - 1)
+            may = sum(machine.lent().values(), [])
+            machine.sent(may)
+            boot, took, sent, failed = machine.boot(), [], 0, 0
+            checks = killed.Lines(machine.start("sh", "-c", f"/check {given.each} {most} | tail -1; /maps {given.each} {most} | tail -1"))
+            copies = killed.Lines(machine.start("sh", "-c", FILES % (given.each, "")))
+            over = time.time() + 2 * given.each + 60
+            while checks.thread.is_alive() and time.time() < over:
+                away = machine.away()
+                some = random.sample(may, random.randint(1, len(may)))
+                for what, which in (("fetch", [cpu for cpu in some if cpu in away]), ("send", [cpu for cpu in some if cpu not in away])):
+                    if which:
+                        ms = machine.order(what, which)
+                        took, sent, failed = (took + [ms], sent + len(which), failed) if ms is not None else (took, sent, failed + 1)
+                time.sleep(0.05)
+            copies.ends(4 * given.each)
+            said = [line for one in (checks, copies) for _, line in one.lines]
+            whole, faulty = machine.boot() == boot, faults(machine.do("dmesg")[0].splitlines())
+        done = len(said) == 3
+        bad = sum(int(found) for line in said for found in re.findall(r"(\d+) (?:wrong|differ)", line))
+        adds += sum(int(found) for line in said for found in re.findall(r"^(\d+) additions, \d+ found", line))
+        copied += sum(int(found) for line in said for found in re.findall(r"^(\d+) files copied", line))
+        fine = whole and done and not bad and not faulty
+        wrong, moved, times, refusals = wrong + (not fine), moved + sent, times + took, refusals + failed
+        took = sorted(took) or [0]
+        say(f"machine {round_}: {verdict(fine)}; {sent} processors moved by {len(took)} orders, ms median {statistics.median(took):.0f}, p99 {took[len(took) * 99 // 100]:.0f}, most {took[-1]:.0f}, "
+            f"{failed} refused; {'; '.join(said) or 'THE PROGRAMS SAID NOTHING'}; faults its kernel spoke of: {len(faulty)}{'' if whole else '; ITS KERNEL STARTED ANEW OR STANDS'}")
+        for line in faulty[:6]:
+            say(f"    its kernel: {line}")
+    times = sorted(times) or [0]
+    say.ends(machines=round_, processors_moved=moved, additions_counted_twice=adds, files_copied=copied, not_as_they_should_be=wrong, orders_refused=refusals,
+             order_ms_median=f"{statistics.median(times):.0f}", order_ms_p99=f"{times[len(times) * 99 // 100]:.0f}", controls_found="all" if good else "NOT ALL", servers=len(every))
+    return good and not wrong
+
+
+def soak(given, say, every):
+    files, most = built("rate"), every[0].cpus * len(every)
+    end, stood, jobs, round_, did = time.time() + given.minutes * 60, 0, 0, 0, []
+    say("Machines one after another, each on all servers and with three jobs of 6 s. The control is a job that is stopped, which has to be called one that stands still.\n")
+    while round_ == 0 or time.time() < end:
+        with Machine(most, given.memory, files=files) as machine:
+            if round_ == 0:
+                out, code = machine.do("sh", "-c", "kill -STOP $$", seconds=8)
+                control = code is None
+                say(f"control: {'found' if control else 'NOT FOUND'}: a job that is stopped {'does not end' if control else f'ended with {code}'}")
+            round_ += 1
+            began = time.time()
+            machine.spread(len(every) - 1)
+            on, shares = time.time() - began, []
             for _ in range(3):
-                out, code = machine.do("/rate", given.processors, 6, seconds=60)
-                jobs += 1
-                stood += code != 0
-                shares.append(f"{passes(out):.0f}" if code == 0 else "STANDS")
-                time.sleep(2.5)
-        said(f"{time.strftime('%H:%M:%S', time.gmtime())} machine {round_}: {' '.join(shares)} thousand passes a second")
-    said(f"{round_} machines, {jobs} jobs, {stood} stood still")
+                time.sleep(2)
+                out, code = machine.do("/rate", most, 6, seconds=60)
+                jobs, stood = jobs + 1, stood + (code != 0)
+                did += [passes(out)] if code == 0 else []
+                shares.append(f"{passes(out):.0f}" if code == 0 else "STANDS STILL")
+        say(f"{time.strftime('%H:%M:%S', time.gmtime())} machine {round_}: on all servers {on:.1f} s after it answered; {' '.join(shares)} thousand passes a second")
+    say.ends(machines=round_, jobs=jobs, stood_still=stood, passes_median=f"{statistics.median(did or [0]):.0f}", passes_lowest=f"{min(did or [0]):.0f}",
+             control="found" if control else "NOT FOUND", servers=len(every))
+    return control and not stood
 
 
-KERNEL_FAULTS = r'dmesg | grep -v "^\[ *[0-5]\." | grep -icE "bug:|bad page|stall|lockup|corrupt|watchdog|oops|ext4-fs error"'
+def lost(given, say, every):
+    return killed.tries(given, say, every, resets=False)
 
 
-def moves(given):
-    programs, half = built("check", "maps"), given.processors // 2
-    end, round_, bad = time.time() + given.minutes * 60, 0, 0
-    while time.time() < end:
-        round_ += 1
-        with Machine(given.processors) as machine:
-            machine.put(*programs)
-            machine.sent(half)
-            boot, took, failed, over = machine.boot(), [], 0, time.time() + 90
-            checks = machine.start("sh", "-c", f"/check 40 {given.processors} | tail -1; /maps 40 {given.processors} | tail -1")
-            files = machine.start("sh", "-c", "i=0; bad=0; while [ $i -lt 70 ]; do i=$((i+1)); head -c 3000000 /dev/urandom >/var/tmp/a; "
-                                  "cp /var/tmp/a /var/tmp/b; sync; cmp -s /var/tmp/a /var/tmp/b || bad=$((bad+1)); sleep 0.5; done; echo $i files copied, $bad differ")
-            while time.time() < over and checks.poll() is None:
-                for what in ("fetch", "send"):
-                    ms = machine.order(what, machine.last(half))
-                    took, failed = (took + [ms], failed) if ms is not None else (took, failed + 1)
-                    time.sleep(0.2)
-            words = [checks.communicate(timeout=60)[0].strip().replace("\n", "; "), files.communicate(timeout=90)[0].strip()]
-            faults = machine.do("sh", "-c", KERNEL_FAULTS)[0].strip()
-            whole = machine.boot() == boot
-        took.sort()
-        bad += not whole or faults != "0" or " 0 wrong" not in words[0]
-        said(f"machine {round_}: {'whole' if whole else 'NOT WHOLE'}; {half * len(took)} moves, each {half} at once, ms median {statistics.median(took):.0f}, "
-             f"p99 {took[len(took) * 99 // 100]:.0f}, most {took[-1]:.0f}, {failed} orders refused; {'; '.join(words)}; faults the kernel spoke of: {faults}")
-    said(f"{round_} machines, {bad} not as they should be")
+def reset(given, say, every):
+    return killed.tries(given, say, every, resets=True)
 
 
-def order(given):
-    programs, half = built("litmus"), given.processors // 2
-    with Machine(given.processors) as machine:
-        machine.put(*programs)
-        machine.sent(half)
-        for what, which in [("two processors on each server", (1, 2, half, half + 1)), ("one here and three there", (1, half + 1, half + 2, half + 3)),
-                            ("all four on one server", (0, 1, 2, 3))]:
-            out, code = machine.do("/litmus", 60, *which, seconds=120)
-            said(f"{what}, exit {code}:\n{out.rstrip()}")
+HELD = "while sudo {look} regions; do sleep 0.25; done"
 
 
-def programs(given):
-    every = [line.split(":") for line in run([HERE / "programs", "list"], check=True)[0].split()]
-    took = {}
-    # All are there all the time and only one of them does something, so that what else the servers do weighs on all alike.
-    with Machine(CPUS, "4G") as home, Machine(CPUS, "4G") as other, Machine(2 * CPUS, "4G") as both:
-        places = [("home", home), ("the other server", other), ("both", both)]
-        for _, machine in places:
-            machine.put(HERE / "programs")
-        other.goes()
-        time.sleep(3)
+def memory(given, say, every):
+    most, largest = every[0].cpus * len(every), max(one.memory for one in every)
+    size = given.mib or largest * 5 // 4 // MIB
+    fill = size * 4 // 5
+    look = os.environ.get("LOOK", "virtax-module-look")
+    say(f"A machine with {size} MiB, and no server has more than {largest // MIB}. A thread on each processor fills its part of {fill} MiB, reads it back, and reads that of")
+    say("the next. How much of the machine each server holds is asked of the host module there, four times a second. The control is the same program that")
+    say("leaves one word out in each part, which has to be found.\n")
+    held, tops = {one.name: 0 for one in every}, []
+    with Machine(most, f"{size}M", files=built("large")) as machine:
+        machine.spread(len(every) - 1)
+        record = machine.state()
+        rooms = {one["by"]: one.get("room", 0) for one in record["lent"]}
+        say(f"as the cluster has it: {json.dumps(record['lent'])}, kept at home {json.dumps(record.get('kept'))}\n")
+        watches = []
+
+        def watched(server, process):
+            for line in process.stdout:
+                try:
+                    listed = json.loads(line)["regions"]
+                except ValueError:
+                    continue
+                now = sum(one["held"] for one in listed if one["machine"] == machine.id or "half-" in f"{one['region']}{one['own']}{one['memory']}")
+                held[server.name] = max(held[server.name], now)
+
+        for one in every:
+            process = one.start(HELD.format(look=look))
+            threading.Thread(target=watched, args=(one, process), daemon=True).start()
+            watches.append(process)
+        until(10, lambda: all(held.values()), f"the host module does not say what is held: {held} (is {look} there?)")
+        out, code = machine.do("/large", 256, most, 1, "wrong", seconds=120)
+        found = re.search(r"WRONG ([1-9]\d*)", out)
+        say(f"control: {'found' if found else 'NOT FOUND'}: {out.strip().splitlines()[-1] if out.strip() else 'it said nothing'}")
+        began = time.time()
+        out, code = machine.do("/large", fill, most, given.times, seconds=given.each * 60)
+        say(out.strip())
+        took, wrong = time.time() - began, re.search(r"WRONG (\d+)", out)
+        bad = faults(machine.do("dmesg")[0].splitlines())
+        for process in watches:
+            process.kill()
+        until(2, lambda: False)
+    over = []
+    say("\nthe most that each server held of the machine at any time:")
+    for one in every:
+        room = rooms.get(one.name) or (record.get("kept") or {}).get("room") or 0
+        say(f"  {one.name}: {held[one.name] / MIB:.0f} MiB" + (f" of the {room / MIB:.0f} MiB it was given room for" if room else "") + f", and the server has {one.memory / MIB:.0f}")
+        over += [one.name] if room and held[one.name] > room else []
+    good = bool(found) and code == 0 and not bad and not over
+    for line in bad:
+        say(f"the machine's kernel: {line}")
+    say.ends(machine_mib=size, largest_server_mib=largest // MIB, filled_mib=fill, rounds=given.times, wrong=wrong[1] if wrong else "NO ANSWER", seconds=f"{took:.0f}",
+             most_held_mib=f"{max(held.values()) / MIB:.0f}", servers_over_their_room=len(over), faults_of_the_kernel=len(bad), control="found" if found else "NOT FOUND", servers=len(every))
+    return good
+
+
+def packets(file, word, ours):
+    """How many packets there are, how many bytes they carry, how many of those
+    go over the machine's own lines, and how often the word is in any."""
+    many = carried = on_lines = 0
+    times = 0
+    with open(file, "rb") as from_:
+        head = from_.read(24)
+        order_ = "little" if head[:4] in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else "big"
+        cut = 0
+        while len(before := from_.read(16)) == 16:
+            kept, whole = int.from_bytes(before[8:12], order_), int.from_bytes(before[12:16], order_)
+            frame = from_.read(kept)
+            cut += kept != whole
+            many, carried, times = many + 1, carried + whole, times + frame.count(word)
+            # Ethernet, IPv4 without options, TCP: the two ports.
+            if frame[12:14] == b"\x08\x00" and frame[23] == 6:
+                at = 14 + 4 * (frame[14] & 15)
+                ports = {int.from_bytes(frame[at:at + 2], "big"), int.from_bytes(frame[at + 2:at + 4], "big")}
+                on_lines += whole if ports & ours else 0
+    return many, carried, on_lines, times, cut
+
+
+class Kept:
+    """Every packet between this server and the others, whole, into a file."""
+
+    def __init__(self, every, name):
+        self.file = f"/var/tmp/{name}"
+        run(["sudo", "rm", "-f", self.file])
+        device = json.loads(run(["ip", "-j", "route", "get", every[1].at])[0])[0]["dev"]
+        hosts = " or ".join(f"host {one.at}" for one in every[1:])
+        self.process = subprocess.Popen(["sudo", "tcpdump", "-i", device, "-s", "0", "-B", "524288", "-w", self.file, "-Z", "root", hosts], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        while "listening" not in (line := self.process.stderr.readline()):
+            if not line:
+                raise Stops("tcpdump does not run")
+
+    def ends(self):
+        time.sleep(1)
+        run(["sudo", "pkill", "-INT", "-f", f"tcpdump .*{self.file}"])
+        said = self.process.communicate(timeout=60)[1]
+        run(["sudo", "chmod", "644", self.file])
+        dropped = re.search(r"(\d+) packets? dropped by kernel", said)
+        return int(dropped[1]) if dropped else -1
+
+
+def in_the_open(server, word):
+    """64 KiB of the word over a connection that nobody encrypts."""
+    hears = "import socket; s = socket.create_server(('', 17117)); s.settimeout(20); print('hears', flush=True); c = s.accept()[0]\nwhile c.recv(65536): pass"
+    process = server.start(f"python3 -c \"{hears}\"")
+    process.stdout.readline()
+    with socket.create_connection((server.at, 17117), 5) as line:
+        line.sendall(word * (64 * KIB // len(word)))
+    process.wait(20)
+
+
+def secret(given, say, every):
+    most, word = every[0].cpus * len(every), secrets.token_hex(16).encode()
+    say(f"A word of {len(word)} letters is written all over {given.mib or 32} MiB of a machine on {len(every)} servers, a thread on each processor, and each reads what the one before it")
+    say("wrote, so that those pages go between the servers. Every packet between home and each other server is kept whole, from before the machine is")
+    say("made, and looked through for the word. The others never speak to one another. The control is the same word over one connection that is not")
+    say("encrypted, kept and looked for in the same way: there it has to be found.\n")
+    kept = Kept(every, "measure-secret.pcap")
+    try:
+        with Machine(most, given.memory, files=built("lives")) as machine:
+            machine.spread(len(every) - 1)
+            machine.sent(sum(machine.lent().values(), []))
+            _, ports = vmm_of(machine)
+            before = machine.look()
+            out, code = machine.do("/lives", "secret", word.decode()[::-1], given.mib or 32, given.each, seconds=given.each + 60)
+            after = machine.look()
+    finally:
+        dropped = kept.ends()
+    many, carried, on_lines, times, cut = packets(kept.file, word, set().union(*ports.values()))
+    crossed = after["asked"] + after["lent"] - before["asked"] - before["lent"]
+    say(f"in the machine: {out.strip()}, with {len(after['away'])} processors on other servers; pages that crossed meanwhile: {crossed}")
+    say(f"between the servers: {many} packets, {carried / MIB:.0f} MiB, of them {on_lines / MIB:.0f} MiB over the machine's own lines; {dropped} not kept, {cut} cut short; the word was in them {times} times")
+    run(["sudo", "rm", "-f", kept.file])
+    control = Kept(every, "measure-control.pcap")
+    in_the_open(every[1], word)
+    control.ends()
+    seen = packets(control.file, word, set())[3]
+    run(["sudo", "rm", "-f", control.file])
+    say(f"control: {'found' if seen else 'NOT FOUND'}: over the connection that is not encrypted the word was seen {seen} times")
+    good = code == 0 and not times and seen and not dropped and not cut and on_lines > 10 * MIB
+    if not dropped and not cut and on_lines <= 10 * MIB:
+        say("TOO LITTLE CROSSED between the servers for this to say anything")
+    say.ends(packets=many, mib_between_servers=f"{carried / MIB:.0f}", mib_on_the_machines_lines=f"{on_lines / MIB:.0f}", packets_not_kept=dropped, word_seen=times, control_seen=seen, servers=len(every))
+    return bool(good)
+
+
+def programs(given, say, every):
+    listed = [line.split(":") for line in run([str(HERE / "programs"), "list"], check=True)[0].split()]
+    each, most = every[0].cpus, every[0].cpus * len(every)
+    disk, took = os.environ.get("PROGRAMS_DISK", "programs"), {}
+    places = [(one.name, one, each) for one in every] + [("all", None, most)]
+    say(f"Real programs, each on a machine of {each} processors on every server alone and on one machine of {most} on all {len(every)}. All have {given.memory} of memory. Only the machine")
+    say("that is measured runs: it is started, does its work and is stopped, and the order of the places turns round with each round. Seconds, less is")
+    say("better. The control is a program that fails, which must not get a time.\n")
+    machines = {}
+    try:
+        for name, server, processors in places:
+            machines[name] = Machine(processors, given.memory, on=server, disk=named("disk", disk), files=[HERE / "programs"])
+            vx("machine", "stop", machines[name].id, "--wait")
+        said = machines[places[0][0]]
+        vx("machine", "start", said.id)
+        said.up()
+        _, code = said.do("sh", "/programs", "no-such-program", each)
+        control = code not in (0, None)
+        say(f"control: {'found' if control else 'NOT FOUND'}: a program that fails is said to have failed\n")
+        vx("machine", "stop", said.id, "--wait")
         for round_ in range(1, given.rounds + 1):
-            for name, _ in every:
+            for name, _ in listed:
                 if given.only and name not in given.only:
                     continue
-                for place, machine in places if round_ % 2 else places[::-1]:
-                    out, code = machine.do("sh", "/programs", name, machine.processors, seconds=600)
+                for place, _, processors in places if round_ % 2 else places[::-1]:
+                    machine = machines[place]
+                    vx("machine", "start", machine.id)
+                    machine.up()
+                    if place == "all":
+                        machine.spread(len(every) - 1)
+                    out, code = machine.do("sh", "/programs", name, processors, seconds=1200)
                     seconds = float(out.split()[-1]) if code == 0 else None
                     took.setdefault((name, place), []).append(seconds)
-                    said(f"round {round_}, {name}, {place}: {seconds} s")
-                    time.sleep(2)
-    for name, expected in every:
-        home, other, both = (statistics.median(took[name, place]) if None not in took.get((name, place), [None]) else None
-                             for place in ("home", "the other server", "both"))
-        if home and other and both:
-            said(f"{name:17} {home:6.1f} s at home, {other:6.1f} s on the other server, {both:6.1f} s on both: {home / both:.2f} times home, "
-                 f"{other / both:.2f} times the other; expected: {expected}")
+                    say(f"round {round_}, {name}, {place}: {f'{seconds} s' if seconds else 'FAILED'}")
+                    vx("machine", "stop", machine.id, "--wait")
+    finally:
+        for machine in machines.values():
+            machine.__exit__()
+    say(f"\nmiddle of {given.rounds}, seconds; times the best server alone; and what was expected before any was run:")
+    rows, failed = [], []
+    for name, expected in listed:
+        if (name, "all") not in took:
+            continue
+        if any(None in took[name, place] for place, *_ in places):
+            failed.append(name)
+            continue
+        middle = {place: statistics.median(took[name, place]) for place, *_ in places}
+        rows.append((min(middle[one.name] for one in every) / middle["all"], name, middle, expected))
+    for times, name, middle, expected in sorted(rows, reverse=True):
+        alone = ", ".join(f"{one.name} {middle[one.name]:.1f}" for one in every)
+        say(f"{name:17} {alone}, all {middle['all']:.1f}: {times:.2f} times, {'gains' if times > 1.05 else 'LOSES' if times < 0.95 else 'the same'}; expected: {expected}")
+    for name in failed:
+        say(f"{name:17} FAILED somewhere: see its rounds")
+    say.ends(programs=len(rows) + len(failed), gain=sum(row[0] > 1.05 for row in rows), the_same=sum(0.95 <= row[0] <= 1.05 for row in rows), lose=sum(row[0] < 0.95 for row in rows),
+             failed=len(failed), best_times=f"{max((row[0] for row in rows), default=0):.2f}", worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=given.rounds,
+             control="found" if control else "NOT FOUND", servers=len(every))
+    return control and not failed
 
 
-WRITER = """mkdir -p /data; i=0; while [ $i -lt 9000 ]; do i=$((i+1)); head -c 65536 /dev/urandom >/data/f$i
-s=$(md5sum </data/f$i | cut -c1-32); sync /data/f$i /data; echo "$i $s" >>/data/sums; sync /data/sums; done"""
-READER = """cd /data; n=0; bad=0; while read i s; do n=$((n+1)); [ "$(md5sum <f$i 2>/dev/null | cut -c1-32)" = "$s" ] || bad=$((bad+1)); done <sums
-echo "$n $bad $(dmesg | grep -ic 'ext4-fs error\\|corrupt')" """
-DIES = r"""set -e; program=$(command -v virtax-vmm); at=$(nm -C "$program" | grep -nF "$1" | grep -v 'closure\|drop_in_place' | head -1 | cut -d: -f1)
-name=$(nm "$program" | sed -n "${at}p" | awk '{print $3}'); vmm=$(for one in $(pgrep virtax-vmm); do echo "$(ls /proc/$one/task | wc -l) $one"; done | sort -rn | head -1 | cut -d' ' -f2)
-sudo timeout -s KILL 25 gdb -p "$vmm" -batch -ex "set confirm off" -ex "break $name" -ex "ignore 1 $2" -ex continue -ex kill 2>&1 | grep -q 'killed]' && date +%s%N"""
+class Inside:
+    """A program that counts on every processor of a machine, as it is seen now."""
+
+    def __init__(self, machine):
+        self.boot = machine.boot()
+        words = machine.do("tail", "-n", "1", "/run/counts", seconds=8)[0].split()
+        self.fine = len(words) > 3 and words[-2:] == ["wrong", "0"]
+        self.pid, self.line, self.counts = (words[0], int(words[1]), [int(one) for one in words[2:-2]]) if self.fine else (None, 0, [])
+
+    def went_on(self, before):
+        """Why it is not the same program that went on; nothing if it is."""
+        if self.boot != before.boot:
+            return "its kernel is another"
+        if not self.fine:
+            return "the program inside is gone or found its memory wrong"
+        if self.pid != before.pid or self.line <= before.line:
+            return "the program inside does not go on"
+        still = [cpu for cpu, (now, was) in enumerate(zip(self.counts, before.counts)) if now <= was]
+        return f"processors {still} do not go on" if still else ""
 
 
-def deaths(given):
-    half, bad = given.processors // 2, 0
-    for side, place, at_what in PLACES:
-        with Machine(given.processors) as machine:
-            boot, writes = machine.boot(), machine.start("sh", "-c", WRITER)
-            until(30, lambda: int(machine.do("sh", "-c", "wc -l </data/sums")[0].strip() or 0) >= 20, "nothing is written")
-            load = machine.start("openssl", "speed", "-multi", str(given.processors), "-seconds", "60", "-bytes", "16384", "-evp", "sha256")
-            machine.sent(half)
-            over = threading.Event()
+def asked_of(given, say, every):
+    each, most, others = every[0].cpus, every[0].cpus * len(every), len(every) - 1
+    say("A program counts on every processor of a machine that is on several servers. Then the machine is asked for what any machine can be asked, and")
+    say("it is looked at whether the same program went on on each processor, and how long the order took until vx said it was done. The control is a stop")
+    say("and a start, which has to be seen as another kernel.\n")
+    done, failed, refusals = 0, 0, 0
 
-            def goes():
-                while not over.is_set():
-                    for what in ("fetch", "send"):
-                        machine.order(what, machine.last(half))
-                        time.sleep(0.2)
+    def step(machine, what, words, on, after=None):
+        nonlocal done, failed, refusals
+        before = Inside(machine)
+        began = time.time()
+        for word in words:
+            out, code = tried(*word)
+            if code != 0:
+                break
+        took = time.time() - began
+        if code != 0:
+            why = re.sub(r"\s+", " ", out)[:300]
+            goes = Inside(machine).went_on(before) if machine.state()["phase"] == "running" else "it does not run"
+            refusals, failed = refusals + 1, failed + bool(goes)
+            say(f"  {what}: REFUSED or failed after {took:.1f} s: {why}; the machine {'goes on' if not goes else f'IS NOT AS BEFORE: {goes}'}")
+            return False
+        until(30, lambda: machine.do("true", seconds=3)[1] == 0)
+        again = until(60, lambda: machine.is_on(on)) if on else True
+        whole = time.time() - began
+        time.sleep(1.5)
+        why = Inside(machine).went_on(before)
+        also = after() if after else ""
+        wrong = [one for one in (why, also, "" if again else "it is not on the other servers again") if one]
+        done, failed = done + 1, failed + bool(wrong)
+        say(f"  {what}: {took:.1f} s; " + (f"NOT AS IT SHOULD BE: {'; '.join(wrong)}" if wrong else "the program went on on every processor" + (f"; on {on + 1} servers again {whole:.1f} s after the order" if on else "")))
+        return not wrong
 
-            mover = threading.Thread(target=goes, daemon=True)
-            mover.start()
-            skip = random.randrange(6)
-            words = ["bash", "-c", DIES, "dies", place, str(skip)]
-            quoted = " ".join("'" + word.replace("'", "'\\''") + "'" for word in words)
-            out, _ = there(quoted, 40) if side == "other" else run(words, 40)
-            over.set()
-            if not out.strip():
-                said(f"{side}, {at_what} ({place}): it was never there within 25 s")
-                bad += 1
-                continue
-            died, seconds, state = int(out) / 1e9, None, None
-            while time.time() < died + 15:
-                state = machine.state()
-                if state["phase"] != "running":
-                    seconds = time.time() - died
-                    break
-                if time.time() > died + 8 and machine.boot() == boot:
-                    break
-                time.sleep(0.1)
-            for one in (writes, load):
-                one.kill()
-            if seconds is None:
-                how = "the machine goes on" if machine.boot() == boot else "THE MACHINE STANDS"
+    def counts(machine):
+        machine.do("sh", "-c", "setsid /lives counts /run/counts >/dev/null 2>&1 </dev/null &")
+        until(10, lambda: Inside(machine).fine, "nothing counts inside")
+        time.sleep(1)
+
+    def carried_on(machine, name):
+        """A second machine starts from the point, and the program is in it."""
+        point = next(one for one in asked("point", "list")["points"] if one.get("name") == name)
+        vx("point", "wait", point["id"], seconds=300)
+        point = asked("point", "get", point["id"])
+        before = Inside(machine)
+        disks = point.get("disks") or point["shape"]["devices"]
+        frozen = next(one.get("disk") or one.get("id") for one in disks if one.get("kind", "block") == "block")
+        copy = asked("disk", "copy", frozen, "--name", f"measure-{random.randrange(GIB)}")["id"]
+        vx("disk", "wait", copy)
+        began = time.time()
+        out, code = tried("machine", "create", copy, "--point", point["id"], "--name", "from-the-point", "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--json")
+        if code != 0:
+            return f"no machine starts from the point: {re.sub(chr(10), ' ', out)[:300]}"
+        other = Machine.__new__(Machine)
+        other.processors, other.id, other.disk = machine.processors, json.loads(out)["id"], copy
+        with other:
+            other.up()
+            took = time.time() - began
+            first = Inside(other)
+            time.sleep(1.5)
+            why = Inside(other).went_on(first)
+            say(f"  a machine started from that point: {took:.1f} s; " + (f"NOT AS IT SHOULD BE: {why}" if why or first.pid != before.pid else "the same program goes on in it, from the count at the point"))
+            return why or ("" if first.pid == before.pid else "it is another program")
+
+    for shape, processors, more in [(f"a machine of {most - 1} processors, more than any server has", most - 1, ("--most-cpus", most, "--most-memory", "3G")),
+                                    (f"a machine of {each} processors, that one server has room for, lent by order", each, ("--most-cpus", each + 1, "--most-memory", "3G"))]:
+        with Machine(processors, "2G", more=more, files=built("lives")) as machine:
+            on = others
+            if processors == each:
+                out, code = tried("machine", "lend", machine.id, each - 1)
+                say(f"{shape}: vx machine lend {each - 1}: {'done' if code == 0 else out}")
+                on = 1
             else:
-                how = f"the machine ended {seconds:.1f} s after, as \"{machine.why()}\""
-                vx("machine", "start", machine.id)
-                machine.up()
-            read, differ, faults = machine.do("sh", "-c", READER, seconds=90)[0].split()
-            left = there("sudo virtax-module-look regions 2>/dev/null | grep -c half- || true")[0].strip()
-            wrong = differ != "0" or faults != "0" or "STANDS" in how or "NOT SAID" in how
-            bad += wrong
-            said(f"{side}, {at_what} ({place}): {how}; {read} files it had confirmed read back, {differ} differ; "
-                 f"faults of the file system: {faults}; halves left there: {left}")
-    said(f"{len(PLACES)} places, {bad} not as they should be")
+                say(f"{shape}:")
+            machine.spread(on)
+            counts(machine)
+            name = f"point-{random.randrange(GIB)}"
+            if step(machine, "capture", [("machine", "capture", machine.id, "--name", name)], on):
+                failed += bool(carried_on(machine, name))
+                done += 1
+                for one in asked("point", "list")["points"]:
+                    if one.get("name") == name:
+                        until(20, lambda one=one: run(["vx", "point", "remove", one["id"]])[1] == 0, every=1)
+            step(machine, "pause and resume", [("machine", "pause", machine.id), ("machine", "resume", machine.id)], on)
+            step(machine, "hibernate and wake", [("machine", "hibernate", machine.id, "--wait"), ("machine", "wake", machine.id, "--wait")], on)
+            extra = asked("disk", "copy", named("disk", os.environ["DISK"]), "--name", f"measure-{random.randrange(GIB)}")["id"]
+            vx("disk", "wait", extra)
+            step(machine, "plug a disk", [("machine", "plug", machine.id, "block", "data", extra)], on)
+            step(machine, "unplug it", [("machine", "unplug", machine.id, "data")], on)
+            until(20, lambda: run(["vx", "disk", "remove", extra])[1] == 0, every=1)
+            step(machine, "resize the memory to 3 GiB", [("machine", "resize", machine.id, "--memory", "3G")], on)
+            grown = lambda: "" if until(10, lambda: machine.do("nproc")[0].strip() == str(processors + 1)) else "it has no more processors than before"
+            if step(machine, "resize by one processor", [("machine", "resize", machine.id, "--cpus", processors + 1)], on, grown):
+                machine.processors += 1
+            there = every[1].name
+            if step(machine, f"move to {there}", [("machine", "move", machine.id, "--to", there, "--wait")], 0):
+                say(f"    it is now on {machine.state().get('on')}, lent by {[one['by'] for one in machine.state().get('lent') or []]}")
+            before = Inside(machine)
+            vx("machine", "stop", machine.id, "--force", "--wait")
+            vx("machine", "start", machine.id)
+            machine.up()
+            control = bool(Inside(machine).went_on(before))
+            say(f"  control: {'found' if control else 'NOT FOUND'}: a stop and a start is seen as {Inside(machine).went_on(before) or 'the same machine'}\n")
+    say.ends(asked=done + refusals, done=done, refused=refusals, not_as_they_should_be=failed, control="found" if control else "NOT FOUND", servers=len(every))
+    return control and not failed
 
 
-def reset(given):
-    order = os.environ.get("RESET") or sys.exit("measure: RESET is the command that resets the other server")
-    with Machine(given.processors) as machine:
-        writes = machine.start("sh", "-c", WRITER)
-        until(30, lambda: int(machine.do("sh", "-c", "wc -l </data/sums")[0].strip() or 0) >= 20, "nothing is written")
-        load = machine.start("openssl", "speed", "-multi", str(given.processors), "-seconds", "200", "-bytes", "16384", "-evp", "sha256")
-        machine.sent(given.processors // 2)
-        time.sleep(3)
-        given_at = time.time()
-        ordered = subprocess.Popen(["sh", "-c", order], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        until(120, lambda: machine.state()["phase"] != "running", "the machine goes on or stands still")
-        took = time.time() - given_at
-        for one in (writes, load):
-            one.kill()
-        said(f"the machine stopped by itself {took:.1f} s after the order to reset the other server, as \"{machine.why()}\"")
-        ordered.wait()
-        vx("machine", "start", machine.id)
-        machine.up()
-        read, differ, faults = machine.do("sh", "-c", READER, seconds=90)[0].split()
-        said(f"started again, on its own server: {read} files it had confirmed read back, {differ} differ; faults of the file system: {faults}")
-
-
-def alone(given):
-    programs, half = built("check"), given.processors // 2
-    for how, command in [("its vmm is killed", "sudo pkill -9 virtax-vmm"), ("its worker and its vmms are killed", "sudo systemctl kill -s KILL virtax-worker; sudo pkill -9 virtax-vmm"),
-                         ("no packet passes", None)]:
-        with Machine(given.processors) as machine:
-            machine.put(*programs)
-            machine.sent(half)
-            checks = machine.start("/check", 40, given.processors)
-            time.sleep(5)
-            machine.order("fetch", machine.last(half))
-            time.sleep(2)
-            boot, address = machine.boot(), OTHER.split("@")[-1]
-            drop = lambda what: [run(["sudo", "iptables", what, *way, "-j", "DROP"]) for way in (["INPUT", "-s", address], ["OUTPUT", "-d", address])]
-            there(command, 10) if command else drop("-I")
-            time.sleep(12)
-            whole = machine.boot() == boot
-            if not command:
-                drop("-D")
-            there("sudo systemctl start virtax-worker")
-            out = checks.communicate(timeout=60)[0].strip().splitlines()[-1]
-            until(60, lambda: machine.look().get("parted"), "it is not lent anything again")
-            said(f"{how}: the machine {'goes on' if whole and machine.boot() == boot else 'DOES NOT GO ON'}; {out}; on two servers again")
-
-
-def flight(given):
-    """What is done when: "5 fetch, 15 send, 40 die": half of the processors go."""
-    programs, steps = built("rate"), [step.split() for step in given.steps.split(",")]
+def flight(given, say, every):
+    """What is done when: "5 fetch, 15 send, 40 die"."""
+    files, steps, most = built("rate"), [step.split() for step in given.steps.split(",")], every[0].cpus * len(every)
     seconds = int(max(float(step[0]) for step in steps)) + 12
-    with Machine(given.processors, name="web") as machine:
-        machine.put(*programs)
+    with Machine(most, given.memory, name="web", files=files) as machine:
         # Until the first order the vmm itself judges who goes, as ever.
-        until(30, lambda: machine.look().get("parted"), "the machine is on one worker alone")
+        machine.spread(len(every) - 1)
+        lent = machine.lent()
         samples, phases, events, over = [], [], [], threading.Event()
 
         def looks():
             while not over.is_set():
                 at = time.time()
                 samples.append({"at": at, **machine.look()})
-                if over.is_set() or len(samples) % 3 == 0:
+                if len(samples) % 3 == 0:
                     state = machine.state()
                     phases.append({"at": time.time(), "phase": state["phase"], "why": (state.get("calledOff") or {}).get("why")})
                 time.sleep(max(0, at + 0.1 - time.time()))
 
         looker = threading.Thread(target=looks)
         looker.start()
-        work = machine.start("/rate", given.processors, seconds, "live")
+        work = machine.start("/rate", most, seconds, "live")
         began = time.time()
         for at, what, *more in steps:
             time.sleep(max(0, began + float(at) - time.time()))
-            events.append({"at": time.time(), "what": " ".join([what, *more])})
+            event = {"at": time.time(), "what": " ".join([what, *more])}
+            events.append(event)
             if what in ("send", "fetch"):
-                machine.order(what, machine.last(given.processors // 2))
+                machine.order(what, sum(lent.values(), []))
             elif what == "die":
-                there("sudo pkill -9 virtax-vmm", 10)
-            events[-1]["done"] = time.time()
+                victim = every[int(more[0]) if more else 1]
+                event["server"] = victim.name
+                pid = killed.pid_there(victim, vmm_of(machine)[1][victim.at])
+                victim.do(f"sudo kill -9 {pid}")
+            else:
+                raise Stops(f"flight knows no {what}")
+            event["done"] = time.time()
         out = work.communicate(timeout=seconds + 60)[0]
-        if any(step[1] == "die" for step in steps):
-            until(40, lambda: phases[-1]["phase"] != "running", "it goes on with half of its memory")
         time.sleep(1)
         over.set()
         looker.join()
         wall, tenths = re.search(r"began (\S+)", out), [float(line) for line in out.splitlines() if re.fullmatch(r"[\d.]+", line)]
         done = next((line for line in out.splitlines() if "programs:" in line), f"the programs ended with the machine, {len(tenths) / 10} s after they began")
-        given.out.write_text(json.dumps({
-            "processors": given.processors, "on_each_server": CPUS, "work": {"began": float(wall[1]) if wall else None, "said": done, "each_tenth": tenths},
+        given.flight.write_text(json.dumps({
+            "processors": most, "on_each_server": every[0].cpus, "servers": [one.name for one in every], "lent": lent,
+            "work": {"began": float(wall[1]) if wall else None, "said": done, "each_tenth": tenths},
             "events": events, "looks": samples, "phases": phases, "after": machine.state()}))
-        said(f"{given.out}: {len(samples)} looks, {done}")
+    say(f"{given.flight.name}: {len(samples)} looks, {len(tenths)} tenths of a second; {done}")
+    say(f"it was {phases[-1]['phase']} at the end; done to it: {', '.join(one['what'] + (' on ' + one['server'] if 'server' in one else '') for one in events)}")
+    say.ends(looks=len(samples), tenths=len(tenths), servers=len(every))
+    return True
+
+
+def here(say):
+    model = re.search(r"model name\s*: (.*)", Path("/proc/cpuinfo").read_text())[1]
+    tree = os.environ.get("TREE") or run(["git", "-C", str(HERE), "rev-parse", "HEAD:worker/vmm"])[0].strip() or "NOT SAID"
+    dirty = run(["git", "-C", str(HERE), "status", "--porcelain", "../../vmm"])[0].strip()
+    say(f"# {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} UTC, on one {model}, Linux {os.uname().release}; worker/vmm is the git tree {tree}{' AND WAS CHANGED SINCE' if dirty else ''}")
+    say(f"# made by: worker/try/halves/measure {' '.join(sys.argv[1:])}\n")
+
+
+MODELS = {"pages": "a page between two halves", "star": "a page between home and several", "twins": "the page tables, one at a time", "star_tables": "a page table that several keep"}
+
+
+def rules(given, say):
+    root = HERE.parent.parent.parent
+    say("The rules by which servers pass a page and a page table are run by themselves, through every order in which things can happen, and what must")
+    say("never be is looked for in every state. These are the functions the vmm runs, and not a drawing of them. The control is a mistake planted in them.\n")
+    good, tests, states, orders = True, 0, 0, 0
+    for name, what in MODELS.items():
+        if not (root / f"worker/vmm/src/vm/halves/{name}.rs").exists():
+            say(f"{name}.rs ({what}): NOT IN THIS TREE\n")
+            good = False
+            continue
+        words = ["cargo", "test", "-p", "virtax-vmm", "--lib", *(["--release"] if given.all else []), f"halves::{name}::", "--", "--nocapture", "--test-threads=1", *(["--include-ignored"] if given.all else [])]
+        began = time.time()
+        ran = subprocess.run(words, cwd=root, capture_output=True, text=True)
+        ended = re.findall(r"^test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored", ran.stdout, re.M)
+        if not ended:
+            raise Stops(f"{name}.rs is not tried: {ran.stderr[-600:]}")
+        good &= ran.returncode == 0 and ended[-1][0] == "ok" and int(ended[-1][1]) > 0
+        say(f"{name}.rs, {what}: {ended[-1][1]} tests passed, {ended[-1][2]} failed, {ended[-1][3]} not run; {time.time() - began:.0f} s")
+        for line in ran.stdout.splitlines():
+            line = re.sub(r"^test \S+ \.\.\. ", "", line)
+            if re.search(r"\d+ (states|worlds|orders|pairs|times)", line):
+                say(f"    {line}")
+                states += sum(int(found) for found in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line) for found in found if found)
+        for line in re.findall(r"^test (\S+) .*?FAILED", ran.stdout, re.M):
+            say(f"    FAILED: {line}")
+        tests += int(ended[-1][1])
+        say()
+    ran = subprocess.run([sys.executable, str(HERE / "mistakes"), "old-ignored"], cwd=root, capture_output=True, text=True)
+    control = ran.stdout.startswith("found")
+    say(f"control: {ran.stdout.strip() or ran.stderr.strip()[-300:]}")
+    say.ends(tests=tests, states=states, failed="none" if good else "SOME", control="found" if control else "NOT FOUND")
+    return good and control
+
+
+def mistakes(given, say):
+    say("One mistake at a time is planted in the code, and the tests that go with it are run: each has to be found by one of them. The control is the")
+    say("code as it is, with which the same tests have to pass.\n")
+    process = subprocess.Popen([sys.executable, "-u", str(HERE / "mistakes"), "none", *(given.only or [])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines = []
+    for line in process.stdout:
+        say(line.rstrip())
+        lines.append(line)
+    process.wait()
+    found, missed = (sum(line.startswith(word) for line in lines) for word in ("found ", "NOT FOUND"))
+    control = any(line.startswith("control ") and "every test passes" in line for line in lines)
+    if found + missed == 0:
+        raise Stops("no mistake was planted")
+    say.ends(planted=found + missed, found=found, not_found=missed, control="passes" if control else "DOES NOT PASS")
+    return control and not missed and process.returncode == 0
+
+
+PACKAGES = "openssl 7zip sysbench procps primesieve john povray povray-includes ffmpeg xz-utils zstd python3-numpy libopenblas0-pthread stockfish g++ redis-server redis-tools"
+
+
+def disk(given):
+    """A disk named programs: DISK with what Debian ships of each program."""
+    with Machine(os.cpu_count(), "2G") as machine:
+        out, code = machine.do("sh", "-c", f"apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends {PACKAGES} >/apt.log 2>&1; end=$?; tail -2 /apt.log; sync; exit $end", seconds=900)
+        if code != 0:
+            raise Stops(f"the programs are not installed: {out[-400:]}")
+        vx("machine", "stop", machine.id, "--wait")
+        vx("disk", "wait", asked("disk", "copy", machine.disk, "--name", os.environ.get("PROGRAMS_DISK", "programs"))["id"], seconds=120)
+    print("the disk is there")
+
+
+ALONE = {"rules": rules, "mistakes": mistakes}
+WORDS = {"refused": refused, "speed": speed, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "memory": memory, "secret": secret,
+         "programs": programs, "asked": asked_of, "flight": flight}
 
 
 def main():
-    asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    asked.add_argument("what", choices=["refused", "speed", "turns", "soak", "moves", "order", "programs", "deaths", "reset", "alone", "flight"])
-    asked.add_argument("--processors", type=int, default=2 * CPUS, help="of the machine (twice this worker's)")
-    asked.add_argument("--minutes", type=float, default=10)
-    asked.add_argument("--rounds", type=int, default=3)
-    asked.add_argument("--seconds", type=int, nargs="+", default=[3, 10, 20])
-    asked.add_argument("--only", nargs="+", help="these programs")
-    asked.add_argument("--steps", default="5 fetch, 15 send")
-    asked.add_argument("--out", type=Path, default=Path("flight.json"))
-    given = asked.parse_args()
-    if not OTHER and given.what != "refused":
-        sys.exit("measure: OTHER is where ssh reaches the other worker")
-    where()
-    globals()[given.what](given)
+    words = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    words.add_argument("what", choices=[*WORDS, *ALONE, "disk"])
+    words.add_argument("--out", type=Path, help="the file (results/WHAT.txt)")
+    words.add_argument("--servers", type=int, help="so many of the cluster's workers, this one among them (all)")
+    words.add_argument("--memory", help="of each machine (1G; programs: 4G)")
+    words.add_argument("--minutes", type=float, default=10, help="order, moves, soak")
+    words.add_argument("--rounds", type=int, default=3, help="speed, programs")
+    words.add_argument("--seconds", type=int, nargs="+", default=[3, 10, 20], help="speed: how long the programs compute")
+    words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); memory: the most minutes (20)")
+    words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (1)")
+    words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=list(killed.KINDS), help="lost, reset: what the programs do")
+    words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
+    words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
+    words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")
+    words.add_argument("--only", nargs="+", help="programs, mistakes: these")
+    words.add_argument("--all", action="store_true", help="rules: the models that need gigabytes too")
+    words.add_argument("--steps", default="5 fetch, 15 send", help="flight")
+    words.add_argument("--flight", type=Path, default=HERE / "results/flight.json", help="flight: its record")
+    given = words.parse_args()
+    defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "secret": ("1G", 10, None), "memory": (None, 20, 1), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
+    memory_, each, times = defaults.get(given.what, ("1G", None, None))
+    given.memory, given.each, given.times = given.memory or memory_, given.each or each, given.times or times
+    if given.what == "disk":
+        disk(given)
+        return
+    say = Result(given.out or HERE / f"results/{given.what}.txt")
+    try:
+        if given.what in ALONE:
+            here(say)
+            good = ALONE[given.what](given, say)
+        else:
+            every = servers()[: given.servers]
+            if len(every) < 2:
+                raise Stops("the cluster has no other worker")
+            given.processors = every[0].cpus * len(every)
+            where(say, every)
+            good = WORDS[given.what](given, say, every)
+    except (Stops, KeyboardInterrupt) as why:
+        say.breaks(why or "by hand")
+        sys.exit(2)
+    except Exception as error:
+        say.breaks(f"{type(error).__name__}: {error}")
+        raise
+    sys.exit(0 if good else 1)
 
 
 if __name__ == "__main__":
