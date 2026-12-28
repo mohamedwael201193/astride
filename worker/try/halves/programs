@@ -7,7 +7,8 @@
 # of each: "gains" for programs whose threads compute on memory of
 # their own, "loses" for those whose threads share what they write, sleep and
 # wake each other all along, or start other programs. None is left out of the
-# results, whatever comes of it.
+# results, whatever comes of it. How much work each does was set by how long it
+# took on one server alone.
 set -eu
 
 all="openssl:gains primesieve:gains john:gains povray:gains x265:gains 7zip:gains xz:gains zstd:gains openblas:gains
@@ -88,15 +89,15 @@ case $what in
 # 16 KiB pieces hashed for a time by a process on each processor: the work is
 # what was hashed, and the seconds said are those for 400 GB of it.
 openssl) said=$(openssl speed -elapsed -multi "$threads" -seconds 15 -bytes 16384 -evp sha256 2>/dev/null | tail -1) ;;
-# Every prime below 2 * 10^12.
-primesieve) primesieve 2e12 --threads="$threads" --quiet ;;
+# Every prime below 5 * 10^11.
+primesieve) primesieve 5e11 --threads="$threads" --quiet ;;
 # How many passwords are tried in a time, OpenMP: the seconds said are those
 # for 100,000 of them.
 john) said=$(OMP_NUM_THREADS=$threads john --test=15 --format=bcrypt 2>&1 | grep -m1 "^Raw") ;;
 povray) povray +I"$kept/scene.pov" +O/dev/null +FN +W2560 +H1440 +A0.1 +R3 +WT"$threads" -D >/dev/null 2>&1 ;;
-# 240 frames of 1080p made up by ffmpeg.
+# 480 frames of 1080p made up by ffmpeg.
 x265)
-    ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -frames:v 240 -c:v libx265 \
+    ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -frames:v 480 -c:v libx265 \
         -x265-params "pools=$threads:log-level=error" -f null - 2>/dev/null
     ;;
 7zip) said=$(7z b -mmt"$threads" 3 | grep "^Tot") ;;
@@ -109,9 +110,9 @@ import numpy
 one = numpy.random.default_rng(1).random((9000, 9000))
 print((one @ one.T).trace())' >/dev/null
     ;;
-stockfish) stockfish bench 256 "$threads" 21 >/dev/null 2>&1 ;;
+stockfish) stockfish bench 256 "$threads" 20 >/dev/null 2>&1 ;;
 gcc) seq 48 | xargs -P "$threads" -I @ g++ -std=c++20 -O2 -c "$kept/sources/@.cc" -o "$kept/sources/@.o" ;;
-sysbench-threads) sysbench threads --threads="$threads" --events=60000 --time=0 --thread-yields=100 --thread-locks=4 run >/dev/null ;;
+sysbench-threads) sysbench threads --threads="$threads" --events=1000000 --time=0 --thread-yields=100 --thread-locks=4 run >/dev/null ;;
 redis) redis-benchmark -q -n 1000000 -c 50 --threads "$threads" -t set,get >/dev/null ;;
 *)
     echo "programs: no program $what" >&2
