@@ -12,8 +12,13 @@
 //! What the program wrote is to be the other half's alone, unless another
 //! processor that stays runs in the same memory; the rest both may read.
 //!
-//! With the first that goes over, the kernel's own code goes too: every
-//! processor runs it, and it is never written but to be patched.
+//! With them goes what the kernel keeps for that processor alone: its queue of
+//! threads, its timers, its counts. It lies in one place for each, and its next
+//! tick uses all of it.
+//!
+//! And before any goes, while the machine is on two workers and nothing waits,
+//! what the kernel never writes is sent, its code above all: every processor
+//! runs it.
 
 use std::collections::HashSet;
 
@@ -24,8 +29,13 @@ use super::*;
 
 /// The most that goes along with one processor, in pages.
 const MOST: usize = 1024;
-/// The most of the kernel's code, once for a machine.
+/// The most of what the kernel never writes, once for a machine, how much of
+/// it at a time, and how long it leaves the machine alone in between.
 const MOST_CODE: usize = 8192;
+const STEP_CODE: usize = 32;
+const PAUSE_CODE: Duration = Duration::from_millis(1);
+/// The most the kernel keeps for one processor, in pages.
+const MOST_OWN: u64 = 512;
 /// How many go in one step: others speak in between.
 const STEP: usize = 128;
 /// The most tables that are looked at for one processor.
@@ -54,13 +64,30 @@ fn used(
     walk.found
 }
 
-/// The pages of the kernel's code.
+/// The pages of the kernel's that are never written.
 fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64, Need)> {
     let mut walk = Walk { map, here, most: MOST_CODE, tables: TABLES, seen: HashSet::new(), found: Vec::new() };
     walk.table(top, levels, 256..512, &|entry| {
-        (entry.is_used() && entry.runs() && !entry.may_be_written()).then_some(Need::Read)
+        (entry.is_used() && !entry.may_be_written()).then_some(Need::Read)
     });
     walk.found
+}
+
+/// The page at the kernel's address `at`, if the tables to it are here.
+fn page_at(map: &Map, top: u64, levels: u8, at: u64, here: &dyn Fn(u64) -> bool) -> Option<u64> {
+    let mut table = top;
+    for level in (1..=levels).rev() {
+        let page = map.page(table & twins::FRAME).filter(|page| here(*page))?;
+        let place = (at >> (12 + 9 * u32::from(level - 1)) & 511) as usize;
+        let entry = map.entries(page, place..place + 1).pop()?;
+        if let Some(below) = entry.below(level) {
+            table = below;
+            continue;
+        }
+        let (from, pages) = entry.maps(level)?;
+        return map.page(from + (at & ((pages << 12) - 1)));
+    }
+    None
 }
 
 struct Walk<'a> {
@@ -75,7 +102,7 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// Goes through these entries of the table at `at`, last to first.
     fn table(&mut self, at: u64, level: u8, entries: std::ops::Range<usize>, needs: &dyn Fn(Entry) -> Option<Need>) {
-        let Some(page) = self.map.page(at).filter(|page| (self.here)(*page)) else {
+        let Some(page) = self.map.page(at & twins::FRAME).filter(|page| (self.here)(*page)) else {
             return;
         };
         if self.tables == 0 {
@@ -106,8 +133,9 @@ impl Walk<'_> {
 }
 
 impl Half {
-    /// Has each processor that is here and awake say in which memory it runs.
-    pub(super) fn learns_tops(&self) {
+    /// Has each processor that is here say in which memory it runs, one that
+    /// sleeps only if `all` are to: it runs in none.
+    pub(super) fn learns_tops(&self, all: bool) {
         let here: Vec<&Seat> = self
             .seats
             .iter()
@@ -116,8 +144,7 @@ impl Half {
             .collect();
         for seat in &here {
             seat.top.store(0, Ordering::Release);
-            // One that sleeps runs nothing.
-            if !seat.clock.is_halted() {
+            if all || !seat.clock.is_halted() {
                 seat.says_top.store(true, Ordering::Release);
                 seat.nudge();
             }
@@ -125,6 +152,12 @@ impl Half {
         let since = Instant::now();
         while here.iter().any(|seat| seat.says_top.load(Ordering::Acquire)) && since.elapsed() < SAID_WITHIN {
             std::thread::sleep(Duration::from_micros(50));
+        }
+        let mut own: Vec<u64> = here.iter().map(|seat| seat.own.load(Ordering::Acquire)).filter(|own| *own != 0).collect();
+        own.sort_unstable();
+        // The kernel lays them out one after the other, all as large.
+        if let Some(apart) = own.windows(2).map(|two| (two[1] - two[0]) >> 12).filter(|apart| *apart != 0).min() {
+            self.own.store(apart, Ordering::Release);
         }
     }
 
@@ -139,24 +172,39 @@ impl Half {
         })
     }
 
-    /// At home, before the first processor goes over: sends the kernel's code.
-    pub(super) fn sends_code(&self) -> anyhow::Result<()> {
-        let top = self
-            .seats
-            .iter()
-            .flatten()
-            .map(|seat| seat.top.load(Ordering::Acquire))
-            .find(|top| *top != 0);
-        let Some(top) = top else { return Ok(()) };
+    /// At home, once the machine's kernel has started: sends what it never
+    /// writes, a little at a time. Whether that is done.
+    pub(super) fn sends_code(&self) -> anyhow::Result<bool> {
+        self.learns_tops(true);
+        let seats = self.seats.iter().flatten();
+        let top = seats.map(|seat| seat.top.load(Ordering::Acquire)).find(|top| *top != 0);
         let mut pages = Vec::new();
         self.line.step(|talk| {
-            if let Some(levels) = talk.twins.levels().filter(|_| !talk.has_code) {
-                talk.has_code = true;
+            if let Some((top, levels)) = top.zip(talk.twins.levels()) {
                 pages = code(talk.twins.map(), top, levels, &|page| is_here(talk, page));
             }
             Ok(())
         })?;
-        self.send_all(&pages)
+        for some in pages.chunks(STEP_CODE) {
+            if self.is_done() {
+                break;
+            }
+            self.send_all(some)?;
+            std::thread::sleep(PAUSE_CODE);
+        }
+        Ok(!pages.is_empty())
+    }
+
+    /// The pages in which the kernel keeps what is the leaving processor's
+    /// alone.
+    fn own(&self, talk: &Talk, state: &saved::Processor, top: u64, levels: u8) -> Vec<(u64, Need)> {
+        let many = self.own.load(Ordering::Acquire);
+        let Some(from) = arch::own_area(state).filter(|_| many <= MOST_OWN) else { return Vec::new() };
+        let here = |page: u64| is_here(talk, page);
+        (0..many)
+            .filter_map(|page| page_at(talk.twins.map(), top, levels, from + (page << 12), &here))
+            .map(|page| (page, Need::Write))
+            .collect()
     }
 
     /// On the thread of processor `id`, which has just left this half in this
@@ -167,17 +215,16 @@ impl Half {
         let mut pages = Vec::new();
         self.line.step(|talk| {
             pages = used(talk.twins.map(), top, levels, MOST, &|page| is_here(talk, page));
+            if shares {
+                // Those that stay use them on: far keeps what it has, and home
+                // sends copies.
+                pages.retain(|_| self.side == Side::Home);
+                pages.iter_mut().for_each(|(_, need)| *need = Need::Read);
+            }
+            pages.extend(self.own(talk, state, top, levels));
             Ok(())
         })?;
-        if shares {
-            pages.iter_mut().for_each(|(_, need)| *need = Need::Read);
-        }
-        match self.side {
-            Side::Home => self.send_all(&pages),
-            // What its program had here alone is home's again.
-            Side::Far if !shares => self.send_all(&pages),
-            Side::Far => Ok(()),
-        }
+        self.send_all(&pages)
     }
 
     fn send_all(&self, pages: &[(u64, Need)]) -> anyhow::Result<()> {
@@ -312,10 +359,19 @@ mod tests {
     }
 
     #[test]
-    fn the_kernels_code_goes_and_nothing_it_writes_or_only_reads() {
+    fn what_the_kernel_never_writes_goes_and_nothing_else() {
         let found = code(&machine(), 1 << 12, 4, &|_| true);
-        assert_eq!(found.len(), 512);
-        assert!(found.iter().all(|(page, need)| (512..1024).contains(page) && *need == Need::Read));
+        assert_eq!(found.len(), 1024);
+        assert!(found.iter().all(|(page, need)| (512..1536).contains(page) && *need == Need::Read));
+    }
+
+    #[test]
+    fn an_address_of_the_kernels_is_found_in_a_large_page_and_a_small_one() {
+        let at = |at: u64| page_at(&machine(), 1 << 12, 4, at, &|_| true);
+        let large = 511 << 39 | 510 << 30 | 9 << 21;
+        assert_eq!(at(0xffff << 48 | large | 0x7_3010), Some(1024 + 0x73));
+        assert_eq!(at(0x7fff_ffff_f000), Some(100));
+        assert_eq!(at(0xffff << 48 | 511 << 39), None);
     }
 
     #[test]

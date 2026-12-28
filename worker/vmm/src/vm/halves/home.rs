@@ -3,6 +3,9 @@
 use super::pages::Has;
 use super::*;
 
+/// How often it is looked whether the machine's kernel has started, and what it
+/// never writes may be sent.
+const CODE_EVERY: Duration = Duration::from_millis(500);
 /// How many pages are asked for at once as the machine is gathered.
 const AT_ONCE: usize = 512;
 
@@ -135,6 +138,13 @@ impl Half {
             .part(true)
             .context("this worker's host module cannot keep a memory in two halves")?;
         half.start(stream)?;
+        half.runs("virtax-code", |half| {
+            // The machine's kernel may be starting still.
+            while !half.is_done() && !half.sends_code()? {
+                std::thread::sleep(CODE_EVERY);
+            }
+            Ok(())
+        })?;
         Ok(half)
     }
 

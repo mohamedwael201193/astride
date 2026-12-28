@@ -91,9 +91,10 @@ impl Half {
         }
         if seat.dump.swap(false, Ordering::AcqRel) { let _ = self.dumps(id, seat, vcpu); } // DEBUG
         if seat.says_top.swap(false, Ordering::AcqRel)
-            && let Ok(sregs) = vcpu.get_sregs()
+            && let Ok((top, own)) = arch::runs_in(vcpu)
         {
-            seat.top.store(sregs.cr3, Ordering::Release);
+            seat.top.store(top, Ordering::Release);
+            seat.own.store(own, Ordering::Release);
         }
         // The lock is let go before anything is done: KVM writes into the
         // machine's memory for some of it, and a page that has to come needs
@@ -133,6 +134,7 @@ impl Half {
                     self.say(
                         Head {
                             cpu: id as u32,
+                            more: self.own.load(Ordering::Acquire),
                             ..Head::new(Kind::Processor)
                         },
                         &state.encode_to_vec(),
@@ -310,10 +312,7 @@ impl Half {
     /// As [`Half::moves`], for one who holds [`Half::moving`].
     pub(super) fn moved(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         if moves.iter().any(|step| matches!(step, need::Move::Send(_))) && !flag("bare") {
-            self.learns_tops();
-            if let Err(error) = self.sends_code() {
-                self.fall(&format!("the kernel's code: {error:#}"));
-            }
+            self.learns_tops(false);
         }
         let mut made: Vec<_> = moves.iter().map(|step| (*step, None)).collect();
         let began = Instant::now();

@@ -103,6 +103,7 @@ impl Half {
             }
             Kind::Processor => {
                 let state = saved::Processor::decode(wire::body(from, head)?.as_slice())?;
+                self.own.store(head.more, Ordering::Release);
                 self.comes(head.cpu as usize, state)?;
             }
             Kind::Arrived => {
