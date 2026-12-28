@@ -26,6 +26,9 @@ fn need_of(code: u32) -> anyhow::Result<Need> {
     }
 }
 
+/// Said with a page that is given: the other half has its bytes already, and
+/// gets the right to write them.
+const AS_IT_IS: u64 = 1;
 /// How the host module says that a page came for a fault that has not used it
 /// yet.
 const WAITED_FOR: u32 = 8 | 16;
@@ -78,7 +81,7 @@ impl Half {
         let mut seen: std::collections::HashMap<u64, [u32; 3]> = Default::default(); let mut told = Instant::now(); // DEBUG
         while !self.is_done() {
             if told.elapsed() > Duration::from_secs(2) { told = Instant::now(); let mut all: Vec<_> = seen.drain().collect(); all.sort_by_key(|(_, n)| std::cmp::Reverse(n.iter().sum::<u32>())); let sum = |at: usize| all.iter().map(|(_, n)| n[at]).sum::<u32>(); let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed); let (came, us) = (take(&self.counts.came), take(&self.counts.came_us)); let why = rounds::WHY.swap(0, Ordering::Relaxed); eprintln!("CLOCK {:?} flags {:x}", self.side, self.vm.get_clock().map_or(99, |clock| clock.flags)); eprintln!("HOT {:?} [timers {} changed {} call {} resched {}] pages {} read {} write {} in ticks {} | came {came} each {} us rounds {} missed {} old {} habit {} | {}", self.side, rounds::BYTIMER.swap(0, Ordering::Relaxed), why >> 40, why & 0xfffff, why >> 20 & 0xfffff, all.len(), sum(0), sum(1), sum(2), us / came.max(1), take(&self.counts.rounds), take(&self.counts.missed), take(&self.counts.old), self.line.lock().habit.pages().len(), all.iter().take(30).map(|(page, n)| format!("{page:x}:{}r{}w{}t", n[0], n[1], n[2])).collect::<Vec<_>>().join(" ")); } // DEBUG
-            if flag("dump") && !std::mem::replace(&mut dumped, true) { for (id, seat) in self.seats.iter().enumerate().filter_map(|(id, seat)| Some((id, seat.as_ref()?))) { let ring = lock(&seat.ring); eprintln!("RING {:?} {id} here {} arriving {} held {:?}: {}", self.side, seat.here.load(Ordering::Acquire), lock(&seat.turn).arriving, lock(&seat.turn).held, ring.iter().map(|(at, what, of)| format!("-{:.3} {what} {of:x}", at.elapsed().as_secs_f64())).collect::<Vec<_>>().join("; ")); } } // DEBUG
+            if !flag("dump") { dumped = false; } if flag("dump") && !std::mem::replace(&mut dumped, true) { for seat in self.seats.iter().flatten() { seat.dump.store(true, Ordering::Release); seat.nudge(); } for (id, seat) in self.seats.iter().enumerate().filter_map(|(id, seat)| Some((id, seat.as_ref()?))) { let turn = { let turn = lock(&seat.turn); (turn.arriving, turn.held.clone()) }; let ring = lock(&seat.ring); eprintln!("RING {:?} {id} here {} arriving {} held {:?}: {}", self.side, seat.here.load(Ordering::Acquire), turn.0, turn.1, ring.iter().map(|(at, what, of)| format!("-{:.3} {what} {of:x}", at.elapsed().as_secs_f64())).collect::<Vec<_>>().join("; ")); } } // DEBUG
             if self.side == Side::Far && said.elapsed() >= SAYS {
                 said = Instant::now();
                 self.say_did()?;
@@ -239,10 +242,12 @@ impl Half {
     /// Says that the page, which the host module has just given up, is given.
     fn gives(&self, talk: &mut Talk, page: u64, need: Need, lent: Lent, room: &PageBuffer) -> anyhow::Result<()> {
         let says = talk.pages.change(page, Page::answer)??;
-        anyhow::ensure!(matches!(says, Says::Give { .. }), "page {page:#x} is here and is not given");
+        let Says::Give { bytes, .. } = says else {
+            anyhow::bail!("page {page:#x} is here and is not given");
+        };
         self.counts.lent.fetch_add(1, Ordering::Relaxed);
         let body: &[u8] = match lent {
-            Lent::Bytes => &room.0,
+            Lent::Bytes if bytes => &room.0,
             _ => &[],
         };
         if need == Need::Write && lent == Lent::Bytes {
@@ -251,6 +256,7 @@ impl Half {
         let head = Head {
             how: Holds::from(need).code(),
             at: page,
+            more: if bytes { 0 } else { AS_IT_IS },
             ..Head::new(Kind::Give)
         };
         talk.tell(head, body);
@@ -337,13 +343,13 @@ impl Half {
                 let need = need_of(head.how)?;
                 let had = talk.pages.get(page)?.has;
                 let (says, holds) = match head.kind {
-                    Kind::Give => (Says::Give { need, bytes: true }, need.into()),
+                    Kind::Give => (Says::Give { need, bytes: head.more != AS_IT_IS }, need.into()),
                     // Given back unasked, it is home's alone: with its bytes,
                     // unless both had it to read.
                     _ => (Says::Back { bytes: need == Need::Write }, Holds::Sole),
                 };
                 let what = match (head.bytes as usize, says) {
-                    (0, Says::Back { bytes: false }) => Came::AsItIs,
+                    (0, Says::Back { bytes: false } | Says::Give { bytes: false, .. }) => Came::AsItIs,
                     (0, _) => Came::Zeros,
                     (wire::PAGE, _) => {
                         from.read_exact(&mut room.came.0)?;

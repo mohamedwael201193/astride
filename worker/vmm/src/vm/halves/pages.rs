@@ -140,7 +140,10 @@ impl Page {
             }
             (_, Need::Write) => {
                 self.has = Has::Nothing;
-                Says::Give { need, bytes: true }
+                Says::Give {
+                    need,
+                    bytes: had == Has::Write,
+                }
             }
         })
     }

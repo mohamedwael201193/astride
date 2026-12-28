@@ -249,7 +249,7 @@ impl Timer {
                     clock.changed.store(changed, Ordering::Release);
                 }
                 arch::set_deadline(vcpu, 0)?;
-                half.vm.signal_msi(processors::message(vector, id))?;
+                let took = half.vm.signal_msi(processors::message(vector, id))?; half.seat(id)?.notes(if round == TICK { "TICK" } else { "tock" }, u32::from(vector) << 8 | took as u32 & 255); // DEBUG
                 None
             }
             Due::In(ahead) => Some(Instant::now() + ahead),
@@ -585,7 +585,7 @@ impl Half {
             }
         }
         for seat in here {
-            seat.clock.round.store(DONE, Ordering::Release);
+            if seat.clock.round.swap(DONE, Ordering::AcqRel) == AT_IT { seat.notes("TICK UNDONE", 0); seat.dump.store(true, Ordering::Release); seat.nudge(); } // DEBUG
         }
     }
 

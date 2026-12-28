@@ -164,10 +164,10 @@ struct Seat {
     here: AtomicBool,
     turn: Mutex<processors::Turn>,
     changed: Condvar,
-    kicked: AtomicBool,
     /// Its thread, by the number the kernel knows it by: 0 when none runs it.
     task: AtomicI32,
     asked_where: std::sync::atomic::AtomicU32, // DEBUG
+    dump: AtomicBool, // DEBUG
     ring: Mutex<std::collections::VecDeque<(Instant, &'static str, u32)>>, // DEBUG
     /// The processor is in the machine, or as good as.
     inside: AtomicBool,
@@ -185,9 +185,9 @@ impl Seat {
             here: AtomicBool::new(here),
             turn: Mutex::default(),
             changed: Condvar::new(),
-            kicked: AtomicBool::new(false),
             task: AtomicI32::new(0),
             asked_where: Default::default(), // DEBUG
+            dump: Default::default(), // DEBUG
             ring: Default::default(), // DEBUG
             inside: AtomicBool::new(false),
             clock: rounds::Clock::default(),

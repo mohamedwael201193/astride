@@ -38,6 +38,8 @@ pub const VECTOR: u16 = 0xe7;
 pub const KICKED: u16 = 0xe8;
 /// The vector of an NMI: no other interrupt can have it.
 pub const NMI: u8 = 2;
+/// What stands for a kick where a vector is said: no interrupt has this one.
+pub const KICK: u8 = 1;
 
 /// The slot the stand-ins of one half run in.
 pub struct Slot(MmapRegion);

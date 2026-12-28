@@ -25,6 +25,11 @@ pub fn message(vector: u8, cpu: usize) -> kvm_msi {
         address_lo: 0xfee0_0000 | u32::try_from(cpu & 0xff).unwrap_or(0) << 12,
         data: match vector {
             standin::NMI => 0x400,
+            // The way of delivery by which KVM itself passes on a kick
+            // (KVM_HC_KICK_CPU): the processor's next halt ends at once, if
+            // it does not halt already. It is about to, when another one's
+            // kick crosses it.
+            standin::KICK => 0x300,
             vector => u32::from(vector),
         },
         ..Default::default()
@@ -44,9 +49,10 @@ impl Half {
             return Ok(());
         }
         drop(turn);
-        self.vm
+        let took = self.vm
             .signal_msi(message(vector, cpu))
             .with_context(|| format!("cannot pass vector {vector} on to processor {cpu}"))?;
+        if took != 1 { seat.notes("NOT TAKEN", u32::from(vector) << 8 | took as u32 & 255); } // DEBUG
         Ok(())
     }
 
@@ -81,14 +87,7 @@ impl Half {
         if let Err(error) = self.has_halts(id, vcpu) {
             tracing::debug!(id, %error, "how much the processor sleeps is not known");
         }
-        if seat.kicked.swap(false, Ordering::AcqRel)
-            && let Ok(state) = vcpu.get_mp_state()
-            && state.mp_state == kvm_bindings::KVM_MP_STATE_HALTED
-        {
-            let _ = vcpu.set_mp_state(kvm_mp_state {
-                mp_state: kvm_bindings::KVM_MP_STATE_RUNNABLE,
-            });
-        }
+        if seat.dump.swap(false, Ordering::AcqRel) { let _ = self.dumps(id, seat, vcpu); } // DEBUG
         // The lock is let go before anything is done: KVM writes into the
         // machine's memory for some of it, and a page that has to come needs
         // the thread that hears the other half, which takes this lock.
@@ -112,7 +111,7 @@ impl Half {
                     if self.side == Side::Far {
                         arch::let_timer(&mut state);
                     }
-                    if let Err(error) = standin::stand_in(vcpu, id) {
+                    if let Err(error) = standin::stand_in(vcpu, id).and_then(|()| self.wakes(id)) {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
                     seat.here.store(false, Ordering::Release);
@@ -141,6 +140,8 @@ impl Half {
         }
     }
 
+    fn dumps(&self, id: usize, seat: &Seat, vcpu: &VcpuFd) -> anyhow::Result<()> { let r = vcpu.get_regs()?; let s = vcpu.get_sregs()?; let l = vcpu.get_lapic()?; let e = vcpu.get_vcpu_events()?; let w = |at: usize| u32::from_le_bytes([l.regs[at] as u8, l.regs[at + 1] as u8, l.regs[at + 2] as u8, l.regs[at + 3] as u8]); let bits = |at: usize| (0..256).filter(|v| w(at + v / 32 * 16) >> (v % 32) & 1 == 1).collect::<Vec<usize>>(); let now = arch::time_here().wrapping_add(arch::time_offset(vcpu)?); let d = arch::deadline(vcpu)?; eprintln!("STATE {:?} {{\"cpu\":{id},\"here\":{},\"rip\":{},\"rsp\":{},\"rbp\":{},\"rax\":{},\"rbx\":{},\"rcx\":{},\"rdx\":{},\"rsi\":{},\"rdi\":{},\"r8\":{},\"r9\":{},\"r10\":{},\"r11\":{},\"r12\":{},\"r13\":{},\"r14\":{},\"r15\":{},\"rflags\":{},\"cr3\":{},\"cpl\":{},\"mp\":{},\"irr\":{:?},\"isr\":{:?},\"lvtt\":{},\"tpr\":{},\"tsc\":{now},\"deadline\":{d},\"events\":[{},{},{},{},{},{}]}}", self.side, seat.here.load(Ordering::Acquire), r.rip, r.rsp, r.rbp, r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.r8, r.r9, r.r10, r.r11, r.r12, r.r13, r.r14, r.r15, r.rflags, s.cr3, s.cs.dpl, vcpu.get_mp_state()?.mp_state, bits(0x200), bits(0x100), w(0x320), w(0x80), e.interrupt.injected, e.interrupt.nr, e.exception.injected, e.exception.nr, e.nmi.masked, e.interrupt.shadow); Ok(()) } // DEBUG
+
     /// Processor `id` runs here from now on: what was sent to it on its way
     /// is sent to it now.
     fn is_here(self: &Arc<Self>, id: usize, seat: &Seat) {
@@ -165,26 +166,39 @@ impl Half {
         seat.changed.notify_all();
     }
 
+    /// Has KVM run the stand-in that has just taken the place of processor
+    /// `id`, however the processor left.
+    ///
+    /// While a processor waits for a page KVM lets it sleep, until the page is
+    /// there (an artificial halt, of its asynchronous page faults). One that
+    /// left so has no page to wait for any more, and nothing would end the
+    /// sleep: only an interrupt could, and the stand-in lets none in before
+    /// its first instructions ran. All that was sent to the processor from
+    /// then on would lie there. A kick ends every halt.
+    fn wakes(&self, id: usize) -> anyhow::Result<()> {
+        self.vm
+            .signal_msi(message(standin::KICK, id))
+            .context("KVM takes no kick")?;
+        Ok(())
+    }
+
     /// The stand-in of processor `id` said this.
     pub fn said(self: &Arc<Self>, id: usize, port: u16, value: u8) {
         let Ok(seat) = self.seat(id) else { return };
-        let mut head = Head {
+        let vector = if port == standin::KICKED { standin::KICK } else { value };
+        self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
+        let mut turn = lock(&seat.turn);
+        seat.notes(if turn.arriving { "said and held" } else { "said" }, u32::from(vector)); // DEBUG
+        if turn.arriving {
+            turn.held.push(vector);
+            return;
+        }
+        drop(turn);
+        let head = Head {
             cpu: id as u32,
-            how: u32::from(value),
+            how: u32::from(vector),
             ..Head::new(Kind::Interrupt)
         };
-        match port {
-            standin::VECTOR => {
-                self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
-                let mut turn = lock(&seat.turn);
-                seat.notes(if turn.arriving { "said and held" } else { "said" }, u32::from(value)); // DEBUG
-                if turn.arriving {
-                    turn.held.push(value);
-                    return;
-                }
-            }
-            _ => head.kind = Kind::Kick,
-        }
         self.say(head, &[]);
     }
 

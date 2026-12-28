@@ -93,11 +93,6 @@ impl Half {
             Kind::Time => self.hear_of_time(head)?,
             Kind::Timers => self.timers.store(head.at, Ordering::Release),
             Kind::Interrupt => self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?,
-            Kind::Kick => {
-                let seat = self.seat(head.cpu as usize)?;
-                seat.kicked.store(true, Ordering::Release);
-                seat.nudge();
-            }
             Kind::Io => self.hear_of_access(head, from)?,
             Kind::IoDone => {
                 let read = wire::body(from, head)?;
