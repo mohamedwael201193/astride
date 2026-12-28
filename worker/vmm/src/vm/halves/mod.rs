@@ -64,10 +64,13 @@ const LEFT_FOR: Duration = Duration::from_millis(1);
 const KEPT_FOR: Duration = Duration::from_micros(150);
 /// How long the threads that pass pages look for the next before they sleep:
 /// pages come in quick succession, and each wait of a processor is a few of
-/// these threads' waking up. Home has no processor to spare, that is why it
-/// borrows; the worker that lends has.
-const AWAKE_AT_HOME: Duration = Duration::from_micros(50);
-const AWAKE_AWAY: Duration = Duration::from_micros(800);
+/// these threads' waking up. While they look they keep one of the worker's
+/// processors: home has none to spare, that is why it borrows, and the worker
+/// that lends has some only until as many as it has are there.
+const AWAKE: Duration = Duration::from_micros(50);
+const AWAKE_WITH_ROOM: Duration = Duration::from_micros(800);
+/// How many of these threads look at once.
+const LOOKERS: usize = 2;
 /// How often a processor asked to leave is interrupted until it can.
 const NUDGE: Duration = Duration::from_micros(200);
 /// How long an order of one processor may take.
@@ -290,6 +293,8 @@ pub struct Half {
     /// How many processors may be away.
     most: std::sync::atomic::AtomicUsize,
     pub counts: Counts,
+    /// How many processors this worker has.
+    cpus: usize,
     /// Runs the accesses that the other half's processors make of the
     /// devices, which are here.
     accesses: Mutex<Option<std::sync::mpsc::Sender<Access>>>,
@@ -339,6 +344,7 @@ impl Half {
             asked: Condvar::new(),
             most: std::sync::atomic::AtomicUsize::new(0),
             counts: Counts::default(),
+            cpus: std::thread::available_parallelism().map_or(1, usize::from),
             accesses: Mutex::new(None),
             fallen,
         })
@@ -375,9 +381,11 @@ impl Half {
     }
 
     fn awake_for(&self) -> Duration {
+        let computes = |seat: &&Seat| seat.here.load(Ordering::Acquire) && !seat.clock.is_asleep();
+        let taken = || self.seats.iter().flatten().filter(computes).count();
         match self.side {
-            Side::Home => AWAKE_AT_HOME,
-            Side::Far => AWAKE_AWAY,
+            Side::Far if taken() + LOOKERS <= self.cpus => AWAKE_WITH_ROOM,
+            _ => AWAKE,
         }
     }
 

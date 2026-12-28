@@ -35,7 +35,7 @@ use super::*;
 /// How often the processors away that compute tick: while one of them has more
 /// than one program to run, and at least.
 const OFTEN: Duration = Duration::from_millis(20);
-const SELDOM: Duration = Duration::from_millis(500);
+const SELDOM: Duration = Duration::from_secs(4);
 /// How soon after another processor woke something on one that is away it
 /// ticks, whatever else it does: the scheduler looks at it then.
 const WOKEN: Duration = Duration::from_millis(10);
@@ -119,7 +119,7 @@ impl Pace {
     fn ticked(&mut self, now: Instant, changed: bool) {
         self.every = match changed {
             true => OFTEN,
-            false => (self.every * 2).min(if flag("slow4") { SELDOM * 8 } else if flag("slow") { SELDOM * 2 } else { SELDOM }),
+            false => (self.every * 2).min(SELDOM),
         };
         self.next = now + self.every;
         if std::mem::take(&mut self.wakes) {

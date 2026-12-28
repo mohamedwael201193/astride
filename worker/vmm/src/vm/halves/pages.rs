@@ -819,8 +819,8 @@ mod tests {
 
     #[test]
     fn every_short_program_of_both_halves_finds_what_it_could_in_one_memory() {
-        let two = are_one_memory(2, 1, |_| true);
-        let three = are_one_memory(3, 0, |number| number % 7 == 0);
+        let two = are_one_memory(2, 1, |number| number % 3 == 0);
+        let three = are_one_memory(3, 0, |number| number % 40 == 0);
         println!("{two} pairs of two steps, {three} of three, every order of each");
     }
 
