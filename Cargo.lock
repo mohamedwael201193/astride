@@ -6171,6 +6171,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "clap",
+ "getrandom 0.4.3",
  "hyper-util",
  "kvm-bindings",
  "kvm-ioctls",

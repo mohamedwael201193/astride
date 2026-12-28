@@ -43,8 +43,8 @@ it gets no more done with some away. That takes a few seconds each time, and tho
 - **If either server dies while processors are away, the machine dies.** It ends within seconds, says why, and starts
   again from its disks. It is no kind of high availability, and two servers fail more often than one.
 - A page that both servers write takes about @@CROSS to cross. Inside one server that takes well under a microsecond.
-- The machine's memory crosses the network in clear, like virtax's own live moves inside a cluster. Use it where you
-  trust the network between your workers.
+- The machine's memory crosses the network between your workers unencrypted. A key made for each machine decides who may
+  be its other half, and that is all it does.
 - AMD processors only, so far. Hosts whose KVM uses AVIC were not tried.
 
 ## What it does with virtax
