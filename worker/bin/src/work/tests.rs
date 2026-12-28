@@ -459,6 +459,7 @@ mod idle_disks;
 mod lacking;
 mod last;
 mod layers;
+mod lent;
 mod let_go;
 mod machines;
 mod overtaken;
@@ -1050,6 +1051,8 @@ struct Held {
     pauses: usize,
     /// Why its machine's last run ended by a fault, as it says.
     why_ended: Option<String>,
+    /// The other workers its machine is on.
+    halves: lent::Halves,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1340,6 +1343,15 @@ impl FakeVmm {
 
 #[tonic::async_trait]
 impl Vmm for FakeVmm {
+    async fn halves(
+        &self,
+        request: Request<vmm::HalvesRequest>,
+    ) -> Result<Response<vmm::HalvesAnswer>, Status> {
+        let order = request.into_inner().order;
+        let order = order.ok_or_else(|| Status::invalid_argument("no order"))?;
+        self.0.lock().unwrap().halves.ordered(order)
+    }
+
     async fn throttle(
         &self,
         request: Request<vmm::ThrottleRequest>,

@@ -764,7 +764,7 @@ async fn a_machine_that_starts_paused_is_told_to_begin_only_once_it_is_resumed()
     bench.end().await;
 }
 
-fn lone_machine(state: &mut State, id: &str, point: Option<&str>) {
+pub(super) fn lone_machine(state: &mut State, id: &str, point: Option<&str>) {
     let machine = MachineId::from(id);
     if let Some(point) = point {
         state.points.insert(

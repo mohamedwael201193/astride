@@ -516,6 +516,9 @@ pub struct Local {
     /// segments; none, as a stand-in that does not say it, by default.
     #[cfg(test)]
     pool_room: Mutex<Option<(u64, u64)>>,
+    /// The sockets a test serves other workers at, by their names.
+    #[cfg(test)]
+    others: Mutex<std::collections::BTreeMap<NodeName, PathBuf>>,
 }
 
 impl Local {
@@ -550,6 +553,8 @@ impl Local {
             behind: Mutex::default(),
             #[cfg(test)]
             pool_room: Mutex::default(),
+            #[cfg(test)]
+            others: Mutex::default(),
         })
     }
 
@@ -671,6 +676,8 @@ impl Local {
             behind: Mutex::default(),
             #[cfg(test)]
             pool_room: Mutex::default(),
+            #[cfg(test)]
+            others: Mutex::default(),
         }
     }
 
@@ -733,6 +740,15 @@ fn store(
 }
 
 impl Local {
+    /// Has a test's cluster reach `worker` at the socket `at`.
+    #[cfg(test)]
+    pub fn reaches(&self, worker: &str, at: PathBuf) {
+        self.others
+            .lock()
+            .expect("the others are not poisoned")
+            .insert(worker.into(), at);
+    }
+
     /// Says, for a test, the room this cluster answers for live layers.
     #[cfg(test)]
     pub fn say_pool_room(&self, room: Option<(u64, u64)>) {
@@ -772,6 +788,21 @@ impl Cluster for Local {
     #[cfg(test)]
     async fn pool_room(&self) -> Option<(u64, u64)> {
         *self.pool_room.lock().expect("the room is not poisoned")
+    }
+
+    #[cfg(test)]
+    fn peer(&self, worker: &NodeName) -> Option<crate::peers::Client> {
+        let others = self.others.lock().expect("the others are not poisoned");
+        Some(
+            crate::proto::workers_client::WorkersClient::with_interceptor(
+                virtax_program::telemetry::grpc::traced_channel(
+                    virtax_program::unix_channel(others.get(worker)?.clone()),
+                    crate::proto::METHODS,
+                    virtax_program::telemetry::grpc::always_traced,
+                ),
+                virtax_cluster::proof::NodeProof::default().carry(),
+            ),
+        )
     }
 
     #[cfg(test)]
