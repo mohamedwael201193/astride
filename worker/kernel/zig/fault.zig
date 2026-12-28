@@ -156,12 +156,12 @@ fn elsewhere(halves: *Apart, region: *Region, bucket: u32, index: u64, page: u64
             // The memory stays while the file that took it is open.
             const held = kernel.fault.hold(fault);
             kernel.fault.release(fault);
-            kernel.apart.wait(waits, page, seen);
+            kernel.apart.wait(waits, page, seen, kernel.fault.byUser(fault));
             kernel.fault.letGo(held);
             return @intCast(kernel.fault.retry());
         },
         .in_place => {
-            kernel.apart.wait(waits, page, seen);
+            kernel.apart.wait(waits, page, seen, kernel.fault.byUser(fault));
             return @intCast(kernel.fault.nopage());
         },
     }

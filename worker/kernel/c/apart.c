@@ -136,11 +136,24 @@ u32 virtax_apart_seen(struct virtax_apart *apart, u64 page)
  * Waits until a page of this page's queue came since `seen` was read, under
  * the page's bucket, or a second passed: the fault is then taken again. A
  * signal ends the wait, so that a processor's thread is stopped as ever.
+ *
+ * The kernel itself may be what touched the page, for the program (KVM writes
+ * a processor's stolen time so): then the access is made again at once, signal
+ * or not, and never gets to where the signal would be seen to. Were the wait
+ * over at once each time, the thread would go round for good without giving
+ * its processor away, and with one such thread on each processor nothing would
+ * be left to bring the page. So a wait of the kernel's that begins with a
+ * signal pending sleeps all the same, a moment at a time: KVM's own look for a
+ * page sees the signal after the first.
  */
-void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen)
+void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_user)
 {
 	u32 at = page % VIRTAX_CAME;
 
+	if (!by_user && signal_pending(current)) {
+		virtax_apart_wait_briefly(apart, page, seen);
+		return;
+	}
 	wait_event_interruptible_timeout(apart->came[at],
 					 atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) || READ_ONCE(apart->lost), HZ);
 }
