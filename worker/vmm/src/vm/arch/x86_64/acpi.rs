@@ -486,9 +486,12 @@ impl Far {
     /// Of a machine on a worker of `worker` processors: none when it fits, and
     /// none when it may grow, as what is plugged in later is of no node.
     pub fn of(size: u64, cpus: u8, room: Room, worker: usize) -> Option<Self> {
-        let first = u8::try_from(worker).ok().filter(|first| *first > 0 && *first < cpus)?;
+        let first = u8::try_from(worker)
+            .ok()
+            .filter(|first| *first > 0 && *first < cpus)?;
         let memory = size / u64::from(cpus) * u64::from(first) / SECTION * SECTION;
-        (room.cpus <= cpus && room.memory == 0 && memory > 0 && memory < size).then_some(Self { first, memory })
+        (room.cpus <= cpus && room.memory == 0 && memory > 0 && memory < size)
+            .then_some(Self { first, memory })
     }
 }
 
@@ -678,7 +681,12 @@ mod tests {
         let sum = table.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
         assert_eq!(sum, 0);
         let (processors, memory) = table[48..].split_at(6 * 16);
-        let nodes: Vec<(u8, u8)> = processors.as_chunks::<16>().0.iter().map(|one| (one[3], one[2])).collect();
+        let nodes: Vec<(u8, u8)> = processors
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|one| (one[3], one[2]))
+            .collect();
         assert_eq!(nodes, [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 1)]);
         let long = |one: &[u8]| u64::from_le_bytes(one.try_into().unwrap());
         let memory: Vec<(u8, u64, u64)> = memory
@@ -688,9 +696,16 @@ mod tests {
             .map(|one| (one[2], long(&one[8..16]), long(&one[16..24])))
             .collect();
         // What there is below the hole, and the rest from 4 GiB on.
-        let below = layout::ram(8 * GIB).next().unwrap().size;
+        let below = layout::ram(8 * GIB)[0].size;
         let near = 4 * GIB - below;
-        assert_eq!(memory, [(0, 0, below), (0, 4 * GIB, near), (1, 4 * GIB + near, 4 * GIB)]);
+        assert_eq!(
+            memory,
+            [
+                (0, 0, below),
+                (0, 4 * GIB, near),
+                (1, 4 * GIB + near, 4 * GIB)
+            ]
+        );
     }
 
     #[test]

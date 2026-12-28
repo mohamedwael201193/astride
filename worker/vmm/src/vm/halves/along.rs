@@ -118,7 +118,11 @@ struct Seen(Vec<u64>);
 
 impl Seen {
     fn of(map: &Map) -> Self {
-        let end = map.0.iter().map(|stretch| stretch.offset + stretch.size).max();
+        let end = map
+            .0
+            .iter()
+            .map(|stretch| stretch.offset + stretch.size)
+            .max();
         Self(vec![0; (end.unwrap_or(0) >> 12).div_ceil(64) as usize])
     }
 

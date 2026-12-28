@@ -171,7 +171,8 @@ impl Timer {
         );
         // One that sleeps needs no tick: it is woken for a timer. A kernel that
         // ticks on in its sleep (nohz=off) says so by its timers alone.
-        let at = match *lock(&clock.said) {
+        let said = *lock(&clock.said);
+        let at = match said {
             Some(said) if asleep && at != 0 => said,
             _ => at,
         };

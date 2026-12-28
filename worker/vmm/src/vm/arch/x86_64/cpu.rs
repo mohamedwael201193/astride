@@ -111,7 +111,10 @@ const PV_SCHED_YIELD: u32 = 1 << 13;
 /// it runs just now, and writes there for a flush. On two workers each such
 /// look is a page that crosses, for something that saves less than that.
 pub fn apart(entries: &mut [kvm_cpuid_entry2]) {
-    for entry in entries.iter_mut().filter(|entry| entry.function == KVM_FEATURES) {
+    for entry in entries
+        .iter_mut()
+        .filter(|entry| entry.function == KVM_FEATURES)
+    {
         entry.eax &= !(STEAL_TIME | PV_TLB_FLUSH | PV_SCHED_YIELD);
     }
 }

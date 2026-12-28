@@ -25,7 +25,8 @@ const FOR: Duration = Duration::from_secs(4);
 
 struct Whose {
     half: Arc<Half>,
-    held: Held,
+    /// The memory is there as long as this is held.
+    _held: Held,
     region: MmapRegion,
 }
 
@@ -85,7 +86,11 @@ fn halves(pages: usize) -> [Whose; 2] {
         };
         let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
         let half = Arc::new(Half::new(begun, fallen).expect("a half"));
-        let made = Whose { half, held, region };
+        let made = Whose {
+            half,
+            _held: held,
+            region,
+        };
         if side == Side::Home {
             memory.part(true).expect("parted");
         }

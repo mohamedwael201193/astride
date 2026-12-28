@@ -182,7 +182,8 @@ impl Talk {
         let mut waits: libc::c_int = 0;
         // SAFETY: the order writes one int, which lives through the call.
         let asked = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &raw mut waits) };
-        !self.behind && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.queue.len() <= most)
+        !self.behind
+            && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.queue.len() <= most)
     }
 
     /// The other half is gone: what is said from now on is said to nobody.

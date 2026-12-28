@@ -40,6 +40,7 @@ fn placed() -> Placed {
         name: "web".to_owned(),
         waiting: None,
         called_off: None,
+        lent: None,
         from: None,
         moving: None,
         gently: None,

@@ -408,7 +408,10 @@ impl Here {
                 let every = if *between { BETWEEN } else { SELDOM };
                 let dear = between.then_some(("max_newidle_lb_cost", DEAR));
                 // The longest first: it is never below the shortest.
-                for (name, now) in [("max_interval", every), ("min_interval", every)].into_iter().chain(dear) {
+                for (name, now) in [("max_interval", every), ("min_interval", every)]
+                    .into_iter()
+                    .chain(dear)
+                {
                     let file = domain.join(name);
                     let was = std::fs::read_to_string(&file)?;
                     std::fs::write(&file, now)?;
