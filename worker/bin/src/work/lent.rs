@@ -70,6 +70,11 @@ const ASKED_AGAIN: Duration = Duration::from_secs(5);
 /// brought together, so it is tried less and less.
 const DOUBLED_AT_MOST: u32 = 6;
 
+/// How long a machine is tried at once to be brought together that refuses: one
+/// of its lenders may have been lost this very moment, and what was there is
+/// seen to within some milliseconds, or two seconds at the most.
+const TOGETHER_WITHIN: Duration = Duration::from_secs(3);
+
 /// How long after so many times in a row that it came to nothing something is
 /// tried again.
 fn less_and_less(times: u32) -> Duration {
@@ -271,7 +276,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
 
     /// The first look at the machine's halves; for one that is here only in
     /// part, once its kernel has started all of its processors.
-    async fn looked(&mut self, wanted: &Machine) -> anyhow::Result<Option<orders::HalvesAnswer>> {
+    async fn looked(
+        &mut self,
+        id: &MachineId,
+        wanted: &Machine,
+    ) -> anyhow::Result<Option<orders::HalvesAnswer>> {
         let since = Instant::now();
         loop {
             let running = self
@@ -281,6 +290,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             let now = halves(&mut running.orders, look()).await?;
             let starts = now.as_ref().is_some_and(|now| now.starting);
             if !starts || wanted.kept.is_none() || since.elapsed() > STARTS_WITHIN {
+                return Ok(now);
+            }
+            // What it is wanted to be by now does not wait for this.
+            let state = self.shared.parts.cluster.state();
+            let still = state.machines.get(id).map(|machine| machine.wanted);
+            if still != Some(wanted.wanted) {
                 return Ok(now);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -298,7 +313,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         {
             return Ok(());
         }
-        let now = self.looked(wanted).await?;
+        let now = self.looked(id, wanted).await?;
         let running = self
             .running
             .as_mut()
@@ -540,7 +555,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("it has no vmm on this worker"))?;
-        if let Err(error) = running.together(id).await {
+        let since = Instant::now();
+        let mut together = running.together(id).await;
+        while together.is_err() && since.elapsed() < TOGETHER_WITHIN {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            together = running.together(id).await;
+        }
+        if let Err(error) = together {
             let times = running.stays_apart.as_ref().map_or(0, |apart| apart.times) + 1;
             running.stays_apart = Some(StaysApart {
                 until: Instant::now() + less_and_less(times),
