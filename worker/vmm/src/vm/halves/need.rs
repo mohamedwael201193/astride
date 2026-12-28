@@ -5,9 +5,12 @@
 //! itself once it does not:
 //!
 //! - It goes when the machine has more to compute than it finds room for on
-//!   its own worker: its processors wait for one of the worker's.
+//!   its own worker: its processors wait for one of the worker's, and have for
+//!   some looks. And it goes only if it computes: one that is in the kernel
+//!   for a good part of its time uses what all processors share.
 //! - It comes back when it sleeps, for a processor that has nothing to do is
-//!   nowhere cheaper than at home; and when the worker has room for it again.
+//!   nowhere cheaper than at home; and when the worker has room again for what
+//!   those that are away have to do.
 //! - And it comes back when its program loses by being away: one that writes
 //!   the same memory as the programs at home waits for pages most of its time.
 //!   The machine is left whole then for a while, and for longer each time that
@@ -25,6 +28,9 @@ pub struct Did {
     pub waited: f64,
     /// It waited for pages of the other half.
     pub paged: f64,
+    /// Of the time it ran, the share in the machine's kernel and not in a
+    /// program: 0 where nobody counts it.
+    pub kernel: f64,
 }
 
 impl Did {
@@ -40,33 +46,71 @@ pub enum Move {
     Fetch(usize),
 }
 
-/// How long a processor that sleeps, or loses, is looked at before it is
-/// fetched: some looks one after another, so that no short pause of a program
+/// For how long it has to be so before a processor is fetched that sleeps, one
+/// that loses, or those the worker has room for: no short pause of a program
 /// that computes has it go to and fro.
-const LOOKS: u32 = 3;
+const SLEPT_FOR: Duration = Duration::from_millis(500);
+const LOST_FOR: Duration = Duration::from_millis(300);
+const ROOMY_FOR: Duration = Duration::from_millis(300);
+/// For how long the machine has to be short of processors before some are
+/// sent. What they use goes over after them, and that takes a second or so: a
+/// program that ends within one is done sooner at home.
+const SHORT_FOR: Duration = Duration::from_millis(800);
+/// How many processors have to wait in all, for some to be sent: one, and for
+/// a large machine a twelfth of those that are busy, as all lose a little by
+/// each one that is away.
+const SHORT_BY: f64 = 1.0;
+const SHORT_OF: f64 = 1.0 / 12.0;
+/// One that is in the kernel for more of its time than this is not sent.
+const KERNEL: f64 = 0.15;
 /// How long one that went over is given before it is said to lose: what its
 /// program uses goes over page by page, at first.
 const WARMS: Duration = Duration::from_millis(1500);
 /// How long the machine is left whole once a program lost by being away, at
 /// first and at the most.
 const REST: Duration = Duration::from_secs(2);
-const LONGEST_REST: Duration = Duration::from_secs(120);
+const LONGEST_REST: Duration = Duration::from_secs(60);
+/// One that computed for this long before it began to lose was worth sending:
+/// its program is done with computing, and may begin again.
+const WORTH: Duration = Duration::from_secs(1);
 /// A processor that was away for this long and lost nothing shows that the
 /// machine gains by it: the next rest is a short one again.
 const GAINS_AFTER: Duration = Duration::from_secs(20);
+
+/// Since when something is so, at every look.
+#[derive(Debug, Clone, Copy, Default)]
+struct So(Option<Duration>);
+
+impl So {
+    /// For how long it has been so, now that it `is` or is not.
+    fn for_how_long(&mut self, now: Duration, is: bool) -> Duration {
+        match is {
+            true => now.saturating_sub(*self.0.get_or_insert(now)),
+            false => {
+                self.0 = None;
+                Duration::ZERO
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Away {
     cpu: usize,
     since: Duration,
-    slept: u32,
-    lost: u32,
+    sleeps: So,
+    loses: So,
+    /// For how long, in all, it computed and waited for hardly any page.
+    gained: Duration,
+    looked: Duration,
 }
 
 pub struct Judge {
     away: Vec<Away>,
-    /// Looks one after another at which the worker had room for one more.
-    roomy: u32,
+    /// The worker has room for one more, and the machine is short of
+    /// processors.
+    roomy: So,
+    short: So,
     rest: Duration,
     /// None is sent before then.
     until: Duration,
@@ -76,7 +120,8 @@ impl Default for Judge {
     fn default() -> Self {
         Self {
             away: Vec::new(),
-            roomy: 0,
+            roomy: So::default(),
+            short: So::default(),
             rest: REST,
             until: Duration::ZERO,
         }
@@ -113,15 +158,19 @@ impl Judge {
                 }
             };
             let kept = &mut self.away[at];
-            kept.slept = if did.wants() < 0.1 { kept.slept + 1 } else { 0 };
-            let warm = now.saturating_sub(kept.since) >= WARMS;
-            kept.lost = if warm && did.paged > 0.4 { kept.lost + 1 } else { 0 };
-            if kept.lost >= LOOKS {
+            let here = now.saturating_sub(kept.since);
+            let slept = kept.sleeps.for_how_long(now, did.wants() < 0.1);
+            let lost = kept.loses.for_how_long(now, here >= WARMS && did.paged > 0.4);
+            if did.ran > 0.7 {
+                kept.gained += now.saturating_sub(kept.looked.max(kept.since));
+            }
+            kept.looked = now;
+            if lost >= LOST_FOR {
                 back.push(*cpu);
-                lose = true;
-            } else if kept.slept >= LOOKS {
+                lose |= kept.gained < WORTH;
+            } else if slept >= SLEPT_FOR {
                 back.push(*cpu);
-            } else if now.saturating_sub(kept.since) >= GAINS_AFTER && kept.lost == 0 {
+            } else if here >= GAINS_AFTER && lost.is_zero() {
                 self.rest = REST;
             }
         }
@@ -135,50 +184,74 @@ impl Judge {
         let last = away.iter().rev().map(|(cpu, _)| *cpu);
         let last: Vec<usize> = last.filter(|cpu| !back.contains(cpu)).take(over).collect();
         back.extend(last);
-        let waits: f64 = home.iter().map(|(_, did)| did.waited).sum();
-        self.roomy = if room >= 1.5 && waits < 0.2 { self.roomy + 1 } else { 0 };
-        if back.is_empty() && self.roomy >= LOOKS {
-            // The one that waits for pages most gains the most at home.
-            back.extend(
-                away.iter()
-                    .max_by(|(_, one), (_, other)| one.paged.total_cmp(&other.paged))
-                    .map(|(cpu, _)| *cpu),
-            );
-            self.roomy = 0;
+        if back.is_empty() {
+            back = self.have_room(now, home, away, room);
         }
         if !back.is_empty() {
+            self.short = So::default();
             return back.into_iter().map(Move::Fetch).collect();
         }
+        let sent = self.sent(now, most.saturating_sub(away.len()), home);
         if now < self.until {
             return Vec::new();
         }
-        self.sent(most.saturating_sub(away.len()), home, waits)
+        sent.into_iter().map(Move::Send).collect()
+    }
+
+    /// Those of the ones away that the worker has room for: the ones that wait
+    /// for pages most first, as they gain the most at home. A processor at
+    /// home that waits for a page leaves room for nobody: it goes on as soon
+    /// as the page is there.
+    fn have_room(
+        &mut self,
+        now: Duration,
+        home: &[(usize, Did)],
+        away: &[(usize, Did)],
+        room: f64,
+    ) -> Vec<usize> {
+        let mut room = room - home.iter().map(|(_, did)| did.paged).sum::<f64>() - 0.5;
+        let mut all = away.to_vec();
+        all.sort_by(|(_, one), (_, other)| other.paged.total_cmp(&one.paged));
+        let fit: Vec<usize> = all
             .into_iter()
-            .map(Move::Send)
-            .collect()
+            .take_while(|(_, did)| {
+                room -= did.wants();
+                room >= 0.0
+            })
+            .map(|(cpu, _)| cpu)
+            .collect();
+        match self.roomy.for_how_long(now, !fit.is_empty()) >= ROOMY_FOR {
+            true => {
+                self.roomy = So::default();
+                fit
+            }
+            false => Vec::new(),
+        }
     }
 
     /// The processors to send, `most` of them: as many as wait for one all the
-    /// time, those first that compute and wait for no pages of their own.
-    /// Never the first, which keeps the machine's time.
-    fn sent(&self, most: usize, home: &[(usize, Did)], waits: f64) -> Vec<usize> {
-        if waits < 0.5 {
-            return Vec::new();
-        }
+    /// time, those first that compute the most. Never the first, which keeps
+    /// the machine's time.
+    fn sent(&mut self, now: Duration, most: usize, home: &[(usize, Did)]) -> Vec<usize> {
         let mut busy: Vec<(usize, Did)> = home
             .iter()
-            .filter(|(cpu, did)| *cpu != 0 && did.ran + did.waited > 0.7)
+            .filter(|(_, did)| did.ran + did.waited > 0.7 && did.kernel <= KERNEL)
             .copied()
             .collect();
-        busy.sort_by(|(a, one), (b, other)| {
-            let wants = |did: &Did| did.ran + did.waited - did.paged;
-            wants(other).total_cmp(&wants(one)).then(b.cmp(a))
-        });
         // As the kernel shares the worker out, all wait a little: together
         // they wait for this many.
-        let short = waits.round().max(1.0) as usize;
+        let waits: f64 = busy.iter().map(|(_, did)| did.waited).sum();
+        let enough = SHORT_BY.max(busy.len() as f64 * SHORT_OF);
+        if self.short.for_how_long(now, waits >= enough) < SHORT_FOR {
+            return Vec::new();
+        }
+        busy.retain(|(cpu, _)| *cpu != 0);
+        busy.sort_by(|(a, one), (b, other)| {
+            let wants = |did: &Did| did.ran + did.waited - did.paged - did.kernel;
+            wants(other).total_cmp(&wants(one)).then(b.cmp(a))
+        });
         busy.into_iter()
-            .take(short.min(most))
+            .take((waits.round() as usize).min(most))
             .map(|(cpu, _)| cpu)
             .collect()
     }
@@ -188,10 +261,12 @@ impl Judge {
 mod tests {
     use super::*;
 
-    const COMPUTES: Did = Did { ran: 1.0, waited: 0.0, paged: 0.0 };
-    const SLEEPS: Did = Did { ran: 0.01, waited: 0.0, paged: 0.0 };
-    const LOSES: Did = Did { ran: 0.2, waited: 0.0, paged: 0.8 };
-    const TICK: Duration = Duration::from_millis(250);
+    const COMPUTES: Did = Did { ran: 1.0, waited: 0.0, paged: 0.0, kernel: 0.02 };
+    const SLEEPS: Did = Did { ran: 0.01, waited: 0.0, paged: 0.0, kernel: 0.5 };
+    const LOSES: Did = Did { ran: 0.2, waited: 0.0, paged: 0.8, kernel: 0.02 };
+    /// It starts programs, or reads and writes files.
+    const IN_THE_KERNEL: Did = Did { ran: 1.0, waited: 0.0, paged: 0.0, kernel: 0.6 };
+    const TICK: Duration = Duration::from_millis(100);
 
     /// A worker of `cpus` processors and a machine that may have `most` of its
     /// own away. Each of the machine's processors does as its program does, and
@@ -236,7 +311,7 @@ mod tests {
                 .map(|cpu| {
                     (*cpu, match self.programs[*cpu] == SLEEPS {
                         true => SLEEPS,
-                        false => Did { ran: share, waited: 1.0 - share, paged: 0.0 },
+                        false => Did { ran: share, waited: 1.0 - share, paged: 0.0, ..self.programs[*cpu] },
                     })
                 })
                 .collect();
@@ -256,7 +331,7 @@ mod tests {
         }
 
         fn looks(&mut self, seconds: u64) -> f64 {
-            let looks = seconds * 4;
+            let looks = seconds * 10;
             (0..looks).map(|_| self.look()).sum::<f64>() / looks as f64
         }
     }
@@ -278,6 +353,42 @@ mod tests {
         let mut world = World::new(16, 8, programs);
         world.looks(60);
         assert_eq!((world.away.len(), world.moves), (0, 0));
+    }
+
+    #[test]
+    fn programs_that_keep_the_kernel_busy_stay_home() {
+        let mut world = World::new(16, 16, vec![IN_THE_KERNEL; 32]);
+        world.looks(60);
+        assert_eq!(world.moves, 0);
+        world.programs[4..].fill(COMPUTES);
+        world.looks(5);
+        assert_eq!(world.away.len(), 16);
+        assert!(world.away.iter().all(|cpu| *cpu >= 4));
+    }
+
+    /// Between two stretches of computing the machine reads its files, say:
+    /// all are home within a second.
+    #[test]
+    fn all_come_back_together_once_the_worker_has_room_for_what_they_do() {
+        let mut world = World::new(16, 16, vec![COMPUTES; 32]);
+        world.looks(5);
+        assert_eq!(world.away.len(), 16);
+        world.programs = vec![SLEEPS; 32];
+        world.programs[..6].fill(IN_THE_KERNEL);
+        world.looks(1);
+        assert!(world.away.is_empty(), "{:?}", world.away);
+    }
+
+    #[test]
+    fn a_machine_that_waits_for_a_moment_alone_stays_whole() {
+        let mut world = World::new(4, 4, vec![SLEEPS; 8]);
+        for _ in 0..20 {
+            world.programs.fill(COMPUTES);
+            (0..7).for_each(|_| _ = world.look());
+            world.programs.fill(SLEEPS);
+            (0..3).for_each(|_| _ = world.look());
+        }
+        assert_eq!(world.moves, 0);
     }
 
     #[test]
@@ -323,6 +434,23 @@ mod tests {
         assert!(a_minute * 4 < first_minute, "{a_minute} after {first_minute}");
     }
 
+    /// Each stretch of computing ends in the kernel: files are closed, memory
+    /// is freed. That is no reason to leave the next one at home.
+    #[test]
+    fn a_program_that_computes_again_and_again_is_sent_each_time() {
+        let mut world = World::new(16, 16, vec![SLEEPS; 32]);
+        for _ in 0..12 {
+            world.programs.fill(COMPUTES);
+            world.looks(10);
+            assert_eq!(world.away.len(), 16);
+            world.programs.fill(LOSES);
+            world.looks(2);
+            world.programs.fill(SLEEPS);
+            world.looks(1);
+        }
+        assert_eq!(world.judge.rest, REST);
+    }
+
     #[test]
     fn a_machine_that_gains_again_is_tried_soon_again() {
         let mut world = World::new(2, 2, vec![LOSES; 4]);
@@ -349,7 +477,7 @@ mod tests {
     /// A program that waits for a page now and then, as any does, stays.
     #[test]
     fn one_that_loses_a_little_stays() {
-        let little = Did { ran: 0.8, waited: 0.0, paged: 0.2 };
+        let little = Did { ran: 0.8, waited: 0.0, paged: 0.2, kernel: 0.02 };
         let mut programs = vec![COMPUTES; 4];
         programs[2] = little;
         programs[3] = little;

@@ -16,9 +16,16 @@ pub(super) struct Usage {
     looked: Option<Instant>,
     /// The worker's idle time, in clock ticks.
     idle: u64,
+    /// How often a tick of the machine found each processor in a program, and
+    /// how often in the kernel.
+    ticks: Vec<(u32, u32)>,
     /// What the other half said of the processors it runs, and when.
     away: Option<(Instant, Vec<(usize, Did)>)>,
 }
+
+/// Where the machine's guest module counts its ticks: in the second half of the
+/// page it shares with this vmm, two words for each processor (its guest.zig).
+const TICKS_AT: usize = 2048;
 
 /// How old what the other half said may be to be judged by.
 const HEARD_WITHIN: Duration = Duration::from_secs(1);
@@ -49,6 +56,16 @@ fn did(ran: u64, waited: u64, halts: u64, time: u64) -> Did {
         ran,
         waited,
         paged: if halts == 0 { (1.0 - ran - waited).max(0.0) } else { 0.0 },
+        kernel: 0.0,
+    }
+}
+
+/// The share of a processor's ticks that found it in the kernel.
+fn kernel(was: (u32, u32), now: (u32, u32)) -> f64 {
+    let (program, kernel) = (now.0.wrapping_sub(was.0), now.1.wrapping_sub(was.1));
+    match program.wrapping_add(kernel) {
+        0 => 0.0,
+        all => f64::from(kernel) / f64::from(all),
     }
 }
 
@@ -92,7 +109,7 @@ impl Half {
         all
     }
 
-    /// The far half's beat: that it is there, and what its processors did.
+    /// The far half says what its processors did: that it is there as well.
     pub(super) fn say_did(&self) -> anyhow::Result<()> {
         let thousandths = |share: f64| ((share * 1000.0) as u16).to_le_bytes();
         let body: Vec<u8> = self
@@ -128,6 +145,7 @@ impl Half {
                         ran: share(2),
                         waited: share(4),
                         paged: share(6),
+                        kernel: 0.0,
                     },
                 )
             })
@@ -135,11 +153,33 @@ impl Half {
         lock(&self.usage).away = Some((Instant::now(), said));
     }
 
+    /// The ticks that the machine's guest module counted: none where it has
+    /// one that does not count.
+    fn ticks(&self) -> Vec<(u32, u32)> {
+        let mut page = Box::new(PageBuffer([0; wire::PAGE]));
+        if self.memory.look(arch::COMEBACK >> 12, &mut page).is_err() {
+            return Vec::new();
+        }
+        let word = |bytes: &[u8]| bytes.iter().rev().fold(0, |word, byte| word << 8 | u32::from(*byte));
+        page.0[TICKS_AT..]
+            .chunks_exact(8)
+            .map(|ticks| (word(&ticks[..4]), word(&ticks[4..])))
+            .take(self.seats.len())
+            .collect()
+    }
+
     /// At home: what to move now, that at most `most` processors are away.
     pub fn judged(&self, judge: &mut Judge, most: usize, since: Instant) -> Vec<Move> {
         let looked = lock(&self.usage).looked;
-        let home = self.did();
+        let mut home = self.did();
+        let ticks = self.ticks();
         let mut usage = lock(&self.usage);
+        for (cpu, did) in &mut home {
+            if let (Some(now), Some(was)) = (ticks.get(*cpu), usage.ticks.get(*cpu)) {
+                did.kernel = kernel(*was, *now);
+            }
+        }
+        usage.ticks = ticks;
         let now = std::fs::read_to_string("/proc/stat").ok().as_deref().and_then(idle);
         let was = std::mem::replace(&mut usage.idle, now.unwrap_or(0));
         let room = match (now, looked) {
@@ -169,7 +209,7 @@ impl Half {
         }
         let said = |all: &[(usize, Did)]| {
             all.iter()
-                .map(|(cpu, did)| format!("{cpu}:{:.0}r{:.0}w{:.0}p", did.ran * 100.0, did.waited * 100.0, did.paged * 100.0))
+                .map(|(cpu, did)| format!("{cpu}:{:.0}r{:.0}w{:.0}p{:.0}k", did.ran * 100.0, did.waited * 100.0, did.paged * 100.0, did.kernel * 100.0))
                 .collect::<Vec<_>>()
                 .join(" ")
         };
@@ -190,6 +230,13 @@ mod tests {
         assert!((half.paged - 0.4).abs() < 1e-9);
         assert_eq!(did(500, 100, 3, 1000).paged, 0.0, "it may have slept");
         assert_eq!(did(1100, 0, 0, 1000).ran, 1.0);
+    }
+
+    #[test]
+    fn a_processor_is_as_much_in_the_kernel_as_its_ticks_find_it() {
+        assert_eq!(kernel((100, 7), (175, 32)), 0.25);
+        assert_eq!(kernel((u32::MAX, 0), (1, 0)), 0.0, "the count goes round");
+        assert_eq!(kernel((5, 5), (5, 5)), 0.0, "it did not tick, or nobody counts");
     }
 
     #[test]

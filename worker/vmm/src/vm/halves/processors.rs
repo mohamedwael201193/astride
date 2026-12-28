@@ -265,6 +265,10 @@ impl Half {
     /// stood still, from here to there.
     pub fn send(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
         let _moving = lock(&self.moving);
+        self.sent(cpu)
+    }
+
+    fn sent(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
         anyhow::ensure!(!self.is_done(), "the machine is on one worker");
         anyhow::ensure!(!self.is_away(cpu), "processor {cpu} is away already");
         *lock(&self.seat(cpu)?.answer) = None;
@@ -278,6 +282,29 @@ impl Half {
     pub fn fetch(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
         let _moving = lock(&self.moving);
         self.fetched(cpu)
+    }
+
+    /// Makes these moves, all at once: what each took, or why it was not made.
+    pub fn moves(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
+        let _moving = lock(&self.moving);
+        std::thread::scope(|scope| {
+            let made: Vec<_> = moves
+                .iter()
+                .map(|step| {
+                    let makes = move || match *step {
+                        need::Move::Send(cpu) => self.sent(cpu),
+                        need::Move::Fetch(cpu) => self.fetched(cpu),
+                    };
+                    (*step, scope.spawn(makes))
+                })
+                .collect();
+            made.into_iter()
+                .map(|(step, made)| {
+                    let took = made.join().unwrap_or_else(|_| Err(anyhow::anyhow!("its thread ended")));
+                    (step, took)
+                })
+                .collect()
+        })
     }
 
     pub(super) fn fetched(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
