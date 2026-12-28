@@ -22,6 +22,9 @@ pub(super) struct Clock {
     offset: AtomicU64,
     /// What this vmm set the timer to that is never to go off.
     never: AtomicU64,
+    /// When the machine says that its next timer is due, by its count of time:
+    /// 0 for never, and none where it does not say.
+    pub(super) said: Mutex<Option<u64>>,
     /// What it ran as it ticked last: its address space and its thread.
     runs: AtomicU64,
     /// It was to tick, and the machine's kernel had not said yet when it is to
@@ -164,15 +167,13 @@ impl Timer {
             now,
             self.drops,
         );
+        // One that sleeps needs no tick: it is woken for a timer. A kernel that
+        // ticks on in its sleep (nohz=off) says so by its timers alone.
+        let at = match *lock(&clock.said) {
+            Some(said) if asleep && at != 0 => said,
+            _ => at,
+        };
         let due = due(at, now, asleep, sleeps, round == TICK, self.per_ms);
-        if id == 3 {
-            eprintln!(
-                "L3 {:.3} {due:?} round {round} raw {} at {at} now {now} ahead {} us asleep {asleep} mp",
-                now as f64 / self.per_ms as f64,
-                arch::deadline(vcpu)?,
-                at.wrapping_sub(now).cast_signed() * 1000 / self.per_ms as i64
-            );
-        } // DEBUG
         *lock(&clock.next) = match due {
             Due::Now => {
                 if round == TICK {

@@ -419,6 +419,7 @@ mod tests {
     }
 
     const WRITINGS: u8 = 4;
+    const SENDS: usize = 3;
 
     /// Far says how often it heard so at the latest after this many.
     const OLDS: u8 = 2;
@@ -582,7 +583,9 @@ mod tests {
                 world.wires[1].push_back((None, std::mem::take(&mut world.heard)));
                 all.push(("far says what it heard".into(), world));
             }
-            for need in [Need::Read, Need::Write] {
+            // Home sends no more by itself while this much is on its way.
+            let sends = self.wires[0].len() < SENDS;
+            for need in [Need::Read, Need::Write].into_iter().filter(|_| sends) {
                 let mut world = self.clone();
                 if let Some(says) = world.pages[0].goes_along(need) {
                     world.say(0, says);

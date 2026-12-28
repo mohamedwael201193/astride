@@ -159,6 +159,10 @@ impl Half {
                 if seat.clock.woken.swap(false, Ordering::AcqRel) {
                     pace.woken(now);
                 }
+                // It may have changed while the processor sleeps.
+                let said = timers.get(id).copied();
+                let was = std::mem::replace(&mut *lock(&seat.clock.said), said);
+                let changed = was != said && seat.clock.is_asleep();
                 // A timer of the machine's own, said by its count of time. One
                 // that is said still after the tick it was due with is not
                 // waited for again.
@@ -178,7 +182,7 @@ impl Half {
                 let count = seat.clock.halts.get().map_or(0, Halts::count);
                 let slept = std::mem::replace(halted, count) != count;
                 let next = *lock(&seat.clock.next);
-                if slept || next.is_some_and(|next| next <= now) {
+                if slept || changed || next.is_some_and(|next| next <= now) {
                     seat.clock.look.store(true, Ordering::Release);
                     seat.nudge();
                 } else if let Some(next) = next {

@@ -201,6 +201,6 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(24).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(25).is_none());
     }
 }

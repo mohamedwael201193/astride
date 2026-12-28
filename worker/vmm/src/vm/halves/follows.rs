@@ -31,7 +31,7 @@ use super::*;
 const MOST: usize = 65_536;
 /// How many go in one step, and how much may be on its way before the next.
 const STEP: usize = 64;
-const ON_ITS_WAY: usize = 512 << 10;
+pub(super) const ON_ITS_WAY: usize = 512 << 10;
 /// How long is waited for the connection to take what is on its way.
 const LOOKS_EVERY: Duration = Duration::from_micros(100);
 /// How soon it is looked again whether something is to follow.
