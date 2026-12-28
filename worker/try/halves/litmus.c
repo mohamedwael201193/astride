@@ -11,9 +11,14 @@
  * After that a word goes to and fro between the first and the last of them, each
  * writing it once the other has: how long that takes, there and back.
  *
- * Ends with 1 if anything forbidden was seen. That the last shape is seen both
- * ways is no fault: x86 lets a processor read before its own write is out, and
- * a run that never sees it tried nothing.
+ * How often each outcome came is said for each shape, those x86 allows too: an
+ * outcome that is allowed and never came says how little was tried. Ends with 1
+ * if anything forbidden was seen.
+ *
+ * One shape is the control: message passing by a program that writes the two
+ * words the wrong way round. What is forbidden in the first shape is then only
+ * what the program asked for, and a run that never sees it could not have seen
+ * it in the first shape either.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -37,18 +42,20 @@ enum shape {
 	APART,	 /* two write one each, two read both, each its own way: they agree */
 	ADDS,	 /* all four add to a: each finds another number */
 	UNFENCED,
+	WRONGLY, /* one writes b, then a */
 	SHAPES
 };
 
 static const char *const names[SHAPES] = {
 	"message passing", "store buffering, fenced", "load buffering",
 	"independent reads of independent writes", "atomic additions", "store buffering, unfenced",
+	"control: message passing, written wrong",
 };
 
 static _Atomic uint64_t (*memory)[WORDS];
 static int cpus[CPUS];
 static uint64_t found[CPUS][2];
-static uint64_t turns[SHAPES], forbidden[SHAPES], both_old;
+static uint64_t turns[SHAPES], forbidden[SHAPES], outcomes[SHAPES][16];
 static _Atomic int over;
 static double until;
 
@@ -78,35 +85,56 @@ static uint64_t roll(uint64_t *dice, uint64_t sides)
 	return (*dice >> 33) % sides;
 }
 
+/* Of the outcomes, as they are counted, the one that x86 forbids. */
+static const int never[SHAPES] = { 2, 0, 3, 10, 0, 0, 2 };
+
+static const char *outcome(enum shape shape, int which)
+{
+	static const char *const by_two[4] = { "both old", "first old, second new", "first new, second old", "both new" };
+	static const char *const passed[4] = { "neither is new", "only what was written first", "only what was written second", "both are new" };
+	static char said[64];
+
+	if (shape == MESSAGE || shape == WRONGLY)
+		return passed[which];
+	if (shape == ADDS)
+		return which ? "four different numbers" : "a number twice";
+	if (shape != APART)
+		return by_two[which];
+	snprintf(said, sizeof(said), "one reader %s %s, the other %s %s", which & 8 ? "new" : "old", which & 4 ? "new" : "old",
+		 which & 2 ? "new" : "old", which & 1 ? "new" : "old");
+	return said;
+}
+
 static void judge(enum shape shape, uint64_t turn)
 {
 	int bad = 0;
 
 	switch (shape) {
 	case MESSAGE:
+	case WRONGLY:
 		for (int part = 1; part < CPUS; part++)
-			bad |= found[part][0] && !found[part][1];
+			outcomes[shape][found[part][0] * 2 + found[part][1]]++;
 		break;
 	case FENCED:
-		bad = !found[0][0] && !found[1][0];
-		break;
 	case UNFENCED:
-		both_old += !found[0][0] && !found[1][0];
-		break;
 	case LOADS:
-		bad = found[0][0] && found[1][0];
+		outcomes[shape][found[0][0] * 2 + found[1][0]]++;
 		break;
 	case APART:
-		bad = found[2][0] && !found[2][1] && found[3][0] && !found[3][1];
+		outcomes[shape][found[2][0] * 8 + found[2][1] * 4 + found[3][0] * 2 + found[3][1]]++;
 		break;
 	default:
 		for (int one = 0; one < CPUS; one++)
 			for (int other = 0; other < one; other++)
 				bad |= found[one][0] == found[other][0];
+		outcomes[shape][!bad]++;
 	}
 	turns[shape]++;
-	if (bad && !forbidden[shape]++)
-		printf("turn %lu: %s, forbidden\n", (unsigned long)turn, names[shape]);
+	if (outcomes[shape][never[shape]] != forbidden[shape] && shape < UNFENCED) {
+		if (!forbidden[shape])
+			printf("turn %lu: %s, forbidden\n", (unsigned long)turn, names[shape]);
+		forbidden[shape] = outcomes[shape][never[shape]];
+	}
 }
 
 static void *run(void *which)
@@ -141,10 +169,11 @@ static void *run(void *which)
 			__builtin_ia32_pause();
 		switch (shape) {
 		case MESSAGE:
+		case WRONGLY:
 			if (part == 0) {
-				WRITE(a);
+				WRITE(shape == WRONGLY ? b : a);
 				IN_ORDER();
-				WRITE(b);
+				WRITE(shape == WRONGLY ? a : b);
 			} else {
 				saw[0] = NEW(b);
 				IN_ORDER();
@@ -277,11 +306,10 @@ int main(int count, char **words)
 	for (int id = 0; id < CPUS; id++)
 		pthread_join(threads[id], NULL);
 	for (int shape = 0; shape < SHAPES; shape++) {
-		printf("%-40s %8lu turns, ", names[shape], (unsigned long)turns[shape]);
-		if (shape == UNFENCED)
-			printf("%lu with both old, as x86 allows\n", (unsigned long)both_old);
-		else
-			printf("%lu forbidden\n", (unsigned long)forbidden[shape]);
+		printf("%s: %lu turns\n", names[shape], (unsigned long)turns[shape]);
+		for (int which = 0; which < (shape == APART ? 16 : shape == ADDS ? 2 : 4); which++)
+			printf("  %s: %lu%s\n", outcome(shape, which), (unsigned long)outcomes[shape][which],
+			       which != never[shape] || shape == UNFENCED ? "" : shape == WRONGLY ? " asked for" : " forbidden");
 		bad += forbidden[shape];
 	}
 	there_and_back();
