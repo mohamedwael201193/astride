@@ -67,10 +67,10 @@ def refused(given, say, every):
     each, largest = every[0].cpus, max(one.memory for one in every)
     build = asked("node", "list")["members"]
     say("The cluster runs these builds: " + ", ".join(f"{one['name']} {one['build']} (rules {one['applies']['from']} to {one['applies']['to']})" for one in build))
-    say(f"A machine that fits is asked for as the control, one with the processors of {len(every)} servers, and one with more memory than any server has.\n")
+    say(f"A machine that fits is asked for as the control, one with the processors of {len(every)} servers, one with more memory than any server has, and one with both.\n")
     fits, too = f"{GIB // MIB}M", f"{(largest * 5 // 4) // MIB}M"
     came = []
-    for what, cpus, memory in [("control, it fits", each, fits), ("more processors than any server", each * len(every), fits), ("more memory than any server", each, too)]:
+    for what, cpus, memory in [("control, it fits", each, fits), ("more processors than any server", each * len(every), fits), ("more memory than any server", each, too), ("more of both", each * len(every), too)]:
         disk = asked("disk", "copy", named("disk", os.environ["DISK"]), "--name", f"measure-{random.randrange(GIB)}")["id"]
         vx("disk", "wait", disk)
         name = f"asked-{random.randrange(GIB)}"
@@ -84,7 +84,7 @@ def refused(given, say, every):
                 vx("machine", "remove", one["id"], check=False)
         until(20, lambda disk=disk: run(["vx", "disk", "remove", disk])[1] == 0, every=0.5)
     say.ends(control="made" if came[0] else "REFUSED", more_processors_than_any_server="made" if came[1] else "refused",
-             more_memory_than_any_server="made" if came[2] else "refused", servers=len(every))
+             more_memory_than_any_server="made" if came[2] else "refused", more_of_both="made" if came[3] else "refused", servers=len(every))
     return came[0]
 
 
@@ -650,7 +650,7 @@ def asked_of(given, say, every):
                 for one in asked("point", "list")["points"]:
                     if one.get("name") == name:
                         until(20, lambda one=one: run(["vx", "point", "remove", one["id"]])[1] == 0, every=1)
-            step(machine, "pause and resume", [("machine", "pause", machine.id), ("machine", "resume", machine.id)], on)
+            step(machine, "pause and resume", [("machine", "pause", machine.id, "--wait"), ("machine", "resume", machine.id, "--wait")], on)
             step(machine, "hibernate and wake", [("machine", "hibernate", machine.id, "--wait"), ("machine", "wake", machine.id, "--wait")], on)
             extra = asked("disk", "copy", named("disk", os.environ["DISK"]), "--name", f"measure-{random.randrange(GIB)}")["id"]
             vx("disk", "wait", extra)

@@ -139,6 +139,8 @@ def where(say, every, took=""):
     tree = os.environ.get("TREE") or run(["git", "-C", str(HERE), "rev-parse", "HEAD:worker/vmm"])[0].strip() or "NOT SAID"
     same = "on every server" if len(set(found)) == 1 else "NOT THE SAME ON EVERY SERVER: " + ", ".join(f"{vmm} {module}" for vmm, module in found)
     say(f"# worker/vmm is the git tree {tree}; virtax-vmm has the sha256 {found[0][0]}, the host module the srcversion {found[0][1]}, {same}")
+    beside = [f"{one['name']} on {one.get('on')}" for one in asked("machine", "list")["machines"] if one["phase"] == "running"]
+    say(f"# other machines that ran on these servers as this began: {', '.join(beside) or 'none'}")
     say(f"# made by: worker/try/halves/measure {shlex.join(sys.argv[1:])}")
     say()
 
@@ -339,18 +341,27 @@ def faults(lines):
 
 
 def vmm_of(machine):
-    """The vmm that is the machine's home, and for each other server the address
-    and port at which it is spoken to there: both by the connections there are."""
-    ss = run(["sudo", "ss", "-tnpH", "state", "established"])[0]
-    pids, ports = set(), {}
-    for line in ss.splitlines():
-        found = re.search(r"\S+:\d+\s+\[?(?:::ffff:)?([\d.]+)\]?:(\d+)\s+users:\(\(\"virtax-vmm\",pid=(\d+)", line)
-        if found:
-            pids.add(int(found[3]))
+    """The vmm that is the machine's home, and for each other server the ports
+    at which it is spoken to there. A worker has other vmms too, so each is
+    asked alone whether the machine is its own."""
+    pid = None
+    for one in run(["pgrep", "-x", "virtax-vmm"])[0].split():
+        orders = re.search(r"--orders\0([^\0]+)", run(["sudo", "cat", f"/proc/{one}/cmdline"])[0])
+        if not orders:
+            continue
+        with tempfile.TemporaryDirectory() as alone:
+            os.symlink(orders[1], f"{alone}/one.sock")
+            if run(["sudo", "halves", "--vmms", alone, "look", machine.id], 10)[1] == 0:
+                pid = int(one)
+                break
+    if pid is None:
+        raise Stops(f"no vmm here has the machine {machine.id}")
+    ports = {}
+    for line in run(["sudo", "ss", "-tnpH", "state", "established"])[0].splitlines():
+        found = re.search(r"\S+:\d+\s+\[?(?:::ffff:)?([\d.]+)\]?:(\d+)\s+users:", line)
+        if found and f"pid={pid}," in line:
             ports.setdefault(found[1], set()).add(int(found[2]))
-    if len(pids) != 1:
-        raise Stops(f"not one vmm here has connections to others, but {len(pids)}: is another machine on several servers?")
-    return pids.pop(), ports
+    return pid, ports
 
 
 def said_by_vmm(log, begins):

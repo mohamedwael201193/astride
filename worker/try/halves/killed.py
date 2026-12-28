@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from servers import SSH, Looks, Machine, Stops, built, faults, is_on, run, said_by_vmm, until, vmm_of, vx
+from servers import SSH, Looks, Machine, Stops, built, faults, is_on, run, said_by_vmm, tried, until, vmm_of, vx
 
 PORT = 7007
 # How long the programs run in each try, how long the processors have to go
@@ -117,7 +117,7 @@ def reads_back(machine, directory, many):
     out, _ = machine.do("/lives", "read", directory, many, seconds=90)
     found = re.search(r"(\d+) files read back, (\d+) missing, (\d+) differ", out)
     if not found:
-        raise Stops(f"the files are not read back: {out.strip() or 'nothing is said'}")
+        raise Stops(f"the files are not read back: {out.strip() or tried('machine', 'exec', machine.id, '--', 'true')}")
     return tuple(map(int, found.groups()))
 
 
@@ -152,9 +152,9 @@ def controls(say, machine, every):
     time.sleep(1)
     calm = echo.silence(time.time() - 0.9, time.time())
     began = time.time()
-    vx("machine", "pause", machine.id)
+    vx("machine", "pause", machine.id, "--wait")
     time.sleep(1.5)
-    vx("machine", "resume", machine.id)
+    vx("machine", "resume", machine.id, "--wait")
     time.sleep(1)
     held = echo.silence(began - 0.5, time.time())
     echo.ends()
@@ -213,7 +213,8 @@ class Try:
 
     def foresees(self):
         """What the last look before the loss says will come of it."""
-        look = self.looks.last
+        # A look at a moment when one of them was not there tells of fewer.
+        look = next(look for look in reversed(self.looks.all) if len(look.get("if_lost", ())) == len(self.lent))
         self.there = [cpu for cpu in self.lent[self.victim.name] if cpu in look["away"]]
         self.foretold = dict(zip(self.lent, look["if_lost"])).get(self.victim.name)
         self.seen_at = look["at"]
@@ -243,10 +244,13 @@ class Try:
         echo = Echo(machine)
         files = Lines(machine.start("/lives", "files", directory, at_home[-1], RUNS))
         load = Lines(machine.start("/lives", self.kind, RUNS))
-        began = time.time()
+        began = self.began = time.time()
         self.looks = Looks(machine, RUNS + 60, 50)
+        until(5, lambda: load.lines)
+        # By order: whether they would go by themselves is for `speed` to say, and a server with nothing of the machine is no loss.
+        machine.sent(sum(self.lent.values(), []))
         until(GO_WITHIN, lambda: len(self.looks.last.get("away", ())) == sum(map(len, self.lent.values())))
-        if "if_lost" not in self.looks.last:
+        if not any(len(look.get("if_lost", ())) == len(self.lent) for look in self.looks.all):
             raise Stops(f"nothing is said of the machine's halves: {self.looks.last}")
         time.sleep(self.draw.uniform(*MOMENTS))
         self.victim = self.draw.choice(self.others)
@@ -291,6 +295,20 @@ class Try:
         said += f"\n    NOT AS IT SHOULD BE: {'; '.join(self.bad)}" if self.bad else ""
         return said
 
+    def stands(self, load, files, echo):
+        """All that can be known of a machine that does not answer."""
+        after = lambda at: f"{at - self.at:.1f} s after the loss"
+        said = [f"the connection from outside: last answer {after(echo.back[-1])}" if echo.back else "the connection from outside: no answer", f"broke: {echo.broke}"]
+        said += [f"last file confirmed {after(files.lines[-1][0])}"] if files.lines else []
+        said += [f"the programs, {after(at)}: {line}" for at, line in load.lines[1:]]
+        said += [f"its halves: {self.looks.last}"]
+        said += [f"the vmm at home: {line[:600]}" for line in self.vmm[-6:]]
+        console, _ = run(["timeout", "4", "vx", "machine", "console", self.machine.id], 8)
+        said += [f"its console: {line[:200]}" for line in console.splitlines()[-25:]]
+        echo.ends()
+        self.looks.ends()
+        return "".join(f"\n    {line}" for line in said)
+
     def files_are(self, files, directory):
         self.files, missing, differ = reads_back(self.machine, directory, confirmed(files))
         self.gone = missing + differ
@@ -312,11 +330,16 @@ class Try:
         files.ends(15)
         load.ends(15)
         to = min(time.time(), load.lines[-1][0] if load.lines else time.time())
+        asked = time.time()
+        until(20, machine.boot)
         now = machine.boot()
+        if not now:
+            raise Stops(f"{self.victim.name} lost its part {self.at - load.lines[0][0]:.1f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}. "
+                        f"The machine is said to run and DOES NOT ANSWER within 20 s{self.stands(load, files, echo)}")
+        if time.time() - asked > 3:
+            self.bad.append(f"it answered only after {time.time() - asked:.0f} s")
         if now != boot:
-            self.bad.append("its kernel started anew" if now else "the machine stands still")
-            if not now:
-                raise Stops(f"try {self.number}: the machine runs and does not answer")
+            self.bad.append("its kernel started anew")
         told = "\n".join(line for _, line in load.lines)
         self.killed = sorted(int(found) for found in re.findall(r"program (\d+) was ended by signal", told))
         lived = {int(one): int(wrong) for one, wrong in re.findall(r"program (\d+) went on to its end: \d+ rounds, (\d+) wrong", told)}
@@ -330,7 +353,7 @@ class Try:
         if unheard:
             self.bad.append(f"nothing was heard of programs {sorted(unheard)}")
         self.silence = echo.silence(self.at - 0.5, to)
-        calm = echo.silence(to - RUNS + 2, self.at) if self.at > to - RUNS + 2 else 0
+        calm = echo.silence(self.began, self.at)
         if echo.broke:
             self.bad.append(f"the connection from outside broke: {echo.broke[1]}")
         echo.ends()
@@ -349,7 +372,7 @@ def tries(given, say, every, resets):
     draw, done, good = random.Random(seed), [], True
     say(f"One machine of {given.processors} processors on {len(every)} servers, two of its programs at home: one writes files and says the number of each that is confirmed to be on")
     say("the disk, one sends back what a connection from outside says ten times a second. Which server is lost, and when, is drawn by lot;")
-    say(f"the lots are those of seed {seed}. A program that ran on a processor of the lost server has to end, every other has to go on.")
+    say(f"the lots are those of seed {seed}. The processors that may be away are sent there by order before. A program that ran on a processor of the lost server has to end, every other has to go on.")
     say("The vmm at home says all the time what the loss of each server would cost. What it said last is written down before each loss; the loss comes some")
     say("milliseconds after that look, and in that time a program may have entered the machine's kernel or left it, so that the two can differ.")
     say()
@@ -382,7 +405,7 @@ def tries(given, say, every, resets):
         mine = [one for one in done if one.kind == kind]
         on = [one for one in mine if one.went_on]
         ended = [one for one in mine if one.went_on is False]
-        numbers |= {f"{kind}_losses": len(mine), f"{kind}_went_on": len(on), f"{kind}_ended": len(ended), f"{kind}_stood_still": len(mine) - len(on) - len(ended),
+        numbers |= {f"{kind}_losses": len(mine), f"{kind}_with_processors_there": sum(bool(getattr(one, "there", None)) for one in mine), f"{kind}_went_on": len(on), f"{kind}_ended": len(ended), f"{kind}_stood_still": len(mine) - len(on) - len(ended),
                     f"{kind}_exactly_those_programs": sum(one.exactly for one in on), f"{kind}_came_as_foretold": sum(one.came_so for one in on + ended), f"{kind}_longest_silence_s": f"{max((one.silence for one in on), default=0):.2f}",
                     f"{kind}_latest_end_s": f"{max((one.took for one in ended), default=0):.1f}"}
     whole = [one for one in done if hasattr(one, "gone")]
