@@ -185,7 +185,7 @@ impl Half {
             Kind::Unkept => {
                 let said = wire::body(from, head)?;
                 let pages = said.as_chunks().0.iter().map(|at| u64::from_le_bytes(*at));
-                self.line.lock().ways[way].known.is_unkept(pages);
+                self.line.lock().ways[way].known.is_unkept(head.at, pages);
             }
             Kind::Interrupt => {
                 // Passed on and counted, with no account in between.

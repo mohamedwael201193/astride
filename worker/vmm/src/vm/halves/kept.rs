@@ -30,7 +30,7 @@
 //! it. A read the processor makes once more, before anything can interrupt it,
 //! and home answers it with what it read the first time.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use virtax_host_module::{Control, RegionName};
 
@@ -173,14 +173,7 @@ impl Half {
             }
         };
         // Nothing changes any more: what did in the tables goes ahead of all.
-        talk.twins.look();
-        let news = talk.twins.news(HOME);
-        for news in &news {
-            if let twins::News::Untwinned(page) = news {
-                talk.untold.insert(*page);
-            }
-        }
-        talk.ways[HOME].compose(news);
+        talk.settle(HOME);
         let good = left.is_some() && !keeper.broken.load(Ordering::Acquire);
         if !good && talk.ways[HOME].is_silent() {
             // Home goes on from what it was told before, until there is more to
@@ -333,6 +326,11 @@ impl Half {
         if hurries {
             let _ = self.memory.hurry(false);
         }
+        for seat in inside() {
+            let task = seat.task.load(Ordering::Acquire);
+            let stack = std::fs::read_to_string(format!("/proc/self/task/{task}/stack"));
+            tracing::info!(task, took = ?since.elapsed(), stack = %stack.unwrap_or_default().lines().take(14).map(|line| line.trim_start_matches(|c| c != ']').trim_start_matches("] ")).collect::<Vec<_>>().join(" < "), "TRY it does not come out");
+        }
         inside().next().is_none()
     }
 
@@ -359,15 +357,22 @@ impl Half {
                 alone.push(page);
             }
         }
-        if alone.len() > MOST_KEPT {
-            let programs = self.of_programs(talk, &lost::tops_of(left)?);
+        for top in lost::tops_of(left)? {
+            if alone.len() <= MOST_KEPT {
+                break;
+            }
+            let program = self.of_programs(talk, &[top]);
             let (out, all): (Vec<u64>, Vec<u64>) =
-                alone.into_iter().partition(|page| programs.has(*page));
+                alone.into_iter().partition(|page| program.has(*page));
             alone = all;
             // Home may have had its bytes meanwhile, and is told once more.
             let said: Vec<u8> = out.iter().flat_map(|page| page.to_le_bytes()).collect();
             for said in said.chunks(MOST_SAID) {
-                wire::put(lot, Head::new(Kind::Unkept), said);
+                let head = Head {
+                    at: top,
+                    ..Head::new(Kind::Unkept)
+                };
+                wire::put(lot, head, said);
             }
             talk.unkept.extend(out);
         }
@@ -464,8 +469,9 @@ pub struct Known {
     /// that may be in nothing home has.
     interrupts: VecDeque<(u64, u32, u8)>,
     interrupts_said: u64,
-    /// The pages that are there alone and whose bytes home has not.
-    unkept: HashSet<u64>,
+    /// The pages that are there alone and whose bytes home has not, with where
+    /// the tables begin of the program that has each.
+    unkept: HashMap<u64, u64>,
     /// The last read of a device that each processor there made.
     made: HashMap<u32, Made>,
 }
@@ -519,11 +525,12 @@ impl Known {
         self.unkept.remove(&page);
     }
 
-    pub fn is_unkept(&mut self, pages: impl IntoIterator<Item = u64>) {
-        self.unkept.extend(pages);
+    pub fn is_unkept(&mut self, top: u64, pages: impl IntoIterator<Item = u64>) {
+        self.unkept
+            .extend(pages.into_iter().map(|page| (page, top)));
     }
 
-    pub fn unkept(&self) -> &HashSet<u64> {
+    pub fn unkept(&self) -> &HashMap<u64, u64> {
         &self.unkept
     }
 

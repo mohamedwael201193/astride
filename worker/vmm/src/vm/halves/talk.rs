@@ -103,6 +103,8 @@ pub struct Talk {
     /// And those that were tables until a moment ago: what they hold goes with
     /// the next lot, whether or not something writes them.
     pub untold: std::collections::HashSet<u64>,
+    /// Home is to have what it needs to go on without this half.
+    pub is_kept: bool,
 }
 
 impl Way {
@@ -301,6 +303,7 @@ impl Talk {
             others: super::rooms::Others::default(),
             unkept: std::collections::HashSet::new(),
             untold: std::collections::HashSet::new(),
+            is_kept: false,
         }
     }
 
@@ -308,8 +311,18 @@ impl Talk {
     /// place, with the news of the twins ahead of it whatever was said.
     pub fn settle(&mut self, way: usize) {
         self.twins.look();
-        let news = self.twins.news(way);
+        let news = self.news(way);
         self.ways[way].compose(news);
+    }
+
+    fn news(&mut self, way: usize) -> Vec<News> {
+        let news = self.twins.news(way);
+        for news in news.iter().filter(|_| self.is_kept) {
+            if let News::Untwinned(page) = news {
+                self.untold.insert(*page);
+            }
+        }
+        news
     }
 
     /// Puts what was said so far to the half at the other end of `way` in its
@@ -325,11 +338,12 @@ impl Talk {
             self.twins.look();
         }
         let mut left = false;
-        for (at, way) in self.ways.iter_mut().enumerate() {
-            let news = match way.tells {
-                true => self.twins.news(at),
+        for at in 0..self.ways.len() {
+            let news = match self.ways[at].tells {
+                true => self.news(at),
                 false => Vec::new(),
             };
+            let way = &mut self.ways[at];
             let is_nothing =
                 news.is_empty() && way.said.is_empty() && way.queue.is_empty() && way.lot.is_none();
             if !is_nothing {

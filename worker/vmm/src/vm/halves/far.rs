@@ -495,6 +495,7 @@ impl Made {
         half.say(memory::HOME, Head::new(Kind::Welcome), &[]);
         if !half.is_housed() {
             let _ = half.keeper.set(held.keeper(again)?);
+            half.line.lock().is_kept = true;
         }
         let per_us = match vcpus.first() {
             Some((_, vcpu)) => u64::from(vcpu.get_tsc_khz()?) / 1000,

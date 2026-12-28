@@ -188,29 +188,28 @@ impl Half {
             let page = talk.pages.with(**page, way);
             page.is_ok_and(|page| page.has == Has::Nothing)
         };
-        let pages: Vec<u64> = known.unkept().iter().filter(is_there).copied().collect();
-        let mut end = Vec::new();
-        if !pages.is_empty() {
-            let failed = |error: anyhow::Error| format!("{error:#}");
-            for left in known.left() {
-                let Some(top) = tops_of([left]).map_err(failed)?.pop() else {
-                    continue;
-                };
-                let own = self.of_programs(talk, &[top]);
-                if !pages.iter().any(|page| own.has(*page)) {
-                    continue;
-                }
-                let state = left.state.as_ref().ok_or("a processor without its state")?;
-                if arch::was_in_kernel(state).map_err(failed)? {
-                    return Err(format!(
-                        "processor {} is in the kernel for a program whose memory is gone in part",
-                        left.cpu
-                    ));
-                }
-                end.push(top);
+        let pages: Vec<u64> = known.unkept().keys().filter(is_there).copied().collect();
+        // A page may be nobody's any more: then nobody misses it.
+        let failed = |error: anyhow::Error| format!("{error:#}");
+        let mut end: Vec<u64> = pages.iter().map(|page| known.unkept()[page]).collect();
+        end.sort_unstable();
+        end.dedup();
+        end.retain(|top| {
+            let own = self.of_programs(talk, &[*top]);
+            let theirs = |page: &&u64| known.unkept()[*page] == *top;
+            pages.iter().filter(theirs).any(|page| own.has(*page))
+        });
+        for left in known.left() {
+            let state = left.state.as_ref().ok_or("a processor without its state")?;
+            let top = tops_of([left]).map_err(failed)?;
+            if top.iter().any(|top| end.contains(top))
+                && arch::was_in_kernel(state).map_err(failed)?
+            {
+                return Err(format!(
+                    "processor {} is in the kernel for a program whose memory is gone in part",
+                    left.cpu
+                ));
             }
-            end.sort_unstable();
-            end.dedup();
         }
         Ok(Loss {
             there,
@@ -254,15 +253,7 @@ impl Half {
     pub(super) fn contains(self: &Arc<Self>, way: usize) -> anyhow::Result<bool> {
         let since = Instant::now();
         let talk = self.line.lock();
-        let loss = self.would_lose(&talk, way);
-        let asks = self.asks().filter(Asks::is_known);
-        let loss = match loss {
-            Ok(loss) if !loss.pages.is_empty() && asks.is_none() => {
-                Err("a program is lost, and the machine's guest module does not see to it".into())
-            }
-            loss => loss,
-        };
-        let loss = match loss {
+        let loss = match self.would_lose(&talk, way) {
             Ok(loss) => loss,
             Err(why) => {
                 tracing::warn!(
@@ -279,68 +270,26 @@ impl Half {
         for id in &loss.there {
             lock(&self.seat(*id)?.turn).arriving = true;
         }
-        let done = asks.as_ref().map(Asks::done);
-        // The machine's kernel may need one of them to see to the rest.
+        // From here on no lock is held: whatever is asked of the machine or its
+        // devices may need a page, one that another half has perhaps.
         self.are_home(way, &kept, &Came::AsItIs)?;
-        if let Some(asks) = &asks
-            && !loss.tops.is_empty()
-        {
-            asks.asks(&self.vm, Question::Programs, &loss.tops)?;
-        }
-        let (mut shared, mut broken) = (Vec::new(), Vec::new());
-        if let Some(asks) = asks.as_ref().filter(|_| !loss.pages.is_empty()) {
-            let looked = asks.asks(&self.vm, Question::Look, &runs(&self.frames(&loss.pages)))?;
-            let others = marked(&looked);
-            let is_shared = |page: &u64| {
-                let at = self.map.at(*page);
-                at.is_some_and(|at| others.contains(&(at >> 12)))
-            };
-            let (theirs, own): (Vec<u64>, Vec<u64>) =
-                loss.pages.iter().partition(|page| is_shared(page));
-            self.are_home(way, &own, &Came::Zeros)?;
-            shared = theirs;
-            let (runs, _) = looked.as_chunks::<2>();
-            let some = runs.iter().filter(|[_, bits]| *bits != 0);
-            broken = some.flatten().copied().collect();
-        }
-        // A device may have needed one of the pages to answer.
         self.all_made(HERE_WITHIN)?;
-        let mut late = false;
-        for id in &loss.there {
-            let seat = self.seat(*id)?;
-            let on = self.line.lock().ways[way].known.goes_on(*id as u32);
-            let mut on = on.context("a processor that nothing is known of")?;
-            for proto::HalvesWrite { port, at, what } in std::mem::take(&mut on.writes) {
-                let access = Access {
-                    cpu: *id as u32,
-                    port,
-                    at,
-                    what: Ok(what),
-                };
-                self.makes(way, access);
-                late = true;
-            }
-            let mut turn = lock(&seat.turn);
-            // A thread of a program that is killed comes to none of its
-            // instructions.
-            turn.held.extend(LOOK);
-            turn.ask = Some(processors::Ask::GoOn(Box::new(on)));
-        }
-        if late {
-            self.all_made(HERE_WITHIN)?;
-        }
-        self.asked();
-        let is_here = |id: &usize| {
-            self.seat(*id)
-                .is_ok_and(|seat| seat.here.load(Ordering::Acquire))
+        // One that ran a program which has to end was between two of its
+        // instructions, and stays there until that is done. Any other goes on
+        // at once: it may hold a lock that the kernel needs for the rest.
+        let runs_one = |id: &usize| {
+            let talk = self.line.lock();
+            let left = talk.ways[way].known.left();
+            let own = left.filter(|left| left.cpu as usize == *id);
+            tops_of(own).is_ok_and(|tops| tops.iter().any(|top| loss.tops.contains(top)))
         };
-        while !loss.there.iter().all(is_here) {
-            anyhow::ensure!(
-                since.elapsed() < 2 * HERE_WITHIN,
-                "its processors do not come home"
-            );
-            std::thread::sleep(NUDGE);
-        }
+        let (last, first): (Vec<usize>, Vec<usize>) =
+            loss.there.iter().partition(|id| runs_one(id));
+        self.go_on(way, &first)?;
+        let (killed, given_up) = match loss.pages.is_empty() {
+            true => (0, 0),
+            false => self.ends_programs(way, &loss, &last)?,
+        };
         let missed = self.line.lock().ways[way].known.interrupts();
         for (cpu, vector) in missed {
             self.interrupt(cpu as usize, vector)?;
@@ -351,30 +300,98 @@ impl Half {
                     .try_for_each(|vector| self.interrupt(id, *vector))?;
             }
         }
-        let back = since.elapsed();
-        if let Some(asks) = asks.as_ref().filter(|_| !shared.is_empty()) {
-            asks.asks(&self.vm, Question::Pages, &broken)?;
-            self.are_home(way, &shared, &Came::Zeros)?;
-        }
-        let after = asks.as_ref().map(Asks::done);
-        let (killed, given_up) = match done.zip(after) {
-            Some((before, after)) => (
-                after.0.wrapping_sub(before.0),
-                after.1.wrapping_sub(before.1),
-            ),
-            None => (0, 0),
-        };
         tracing::warn!(
             processors = loss.there.len(),
             pages = kept.len(),
             lost_pages = loss.pages.len(),
             killed,
             given_up,
-            back_after = ?back,
             took = ?since.elapsed(),
             "the processors of a half that is gone go on here"
         );
         Ok(true)
+    }
+
+    /// Ends the programs that lose memory with the half, whose processors `last`
+    /// are held still, and has the kernel do without the pages: how many
+    /// programs were killed and pages given up.
+    fn ends_programs(
+        self: &Arc<Self>,
+        way: usize,
+        loss: &Loss,
+        last: &[usize],
+    ) -> anyhow::Result<(u32, u32)> {
+        let asks = self.asks().filter(Asks::is_known);
+        let asks =
+            asks.context("a program is lost, and the machine's guest module does not see to it")?;
+        let before = asks.done();
+        if !loss.tops.is_empty() {
+            asks.asks(&self.vm, Question::Programs, &loss.tops)?;
+        }
+        let looked = asks.asks(&self.vm, Question::Look, &runs(&self.frames(&loss.pages)))?;
+        let others = marked(&looked);
+        let is_shared = |page: &u64| {
+            let at = self.map.at(*page);
+            at.is_some_and(|at| others.contains(&(at >> 12)))
+        };
+        let (shared, own): (Vec<u64>, Vec<u64>) =
+            loss.pages.iter().partition(|page| is_shared(page));
+        self.are_home(way, &own, &Came::Zeros)?;
+        self.go_on(way, last)?;
+        if !shared.is_empty() {
+            let (runs, _) = looked.as_chunks::<2>();
+            let broken = runs.iter().filter(|[_, bits]| *bits != 0);
+            let broken: Vec<u64> = broken.flatten().copied().collect();
+            asks.asks(&self.vm, Question::Pages, &broken)?;
+            self.are_home(way, &shared, &Came::Zeros)?;
+        }
+        let after = asks.done();
+        Ok((
+            after.0.wrapping_sub(before.0),
+            after.1.wrapping_sub(before.1),
+        ))
+    }
+
+    /// Has these processors of the half go on here, and waits until they do.
+    fn go_on(self: &Arc<Self>, way: usize, processors: &[usize]) -> anyhow::Result<()> {
+        let mut asked = false;
+        for id in processors {
+            let on = self.line.lock().ways[way].known.goes_on(*id as u32);
+            let mut on = on.context("a processor that nothing is known of")?;
+            for proto::HalvesWrite { port, at, what } in std::mem::take(&mut on.writes) {
+                let access = Access {
+                    cpu: *id as u32,
+                    port,
+                    at,
+                    what: Ok(what),
+                };
+                self.makes(way, access);
+                asked = true;
+            }
+            let mut turn = lock(&self.seat(*id)?.turn);
+            // A thread of a program that is killed comes to none of its
+            // instructions.
+            turn.held.extend(LOOK);
+            turn.ask = Some(processors::Ask::GoOn(Box::new(on)));
+        }
+        if asked {
+            // Seen by nobody else yet: whoever asked goes on after it.
+            self.all_made(HERE_WITHIN)?;
+        }
+        self.asked();
+        let since = Instant::now();
+        let is_here = |id: &usize| {
+            self.seat(*id)
+                .is_ok_and(|seat| seat.here.load(Ordering::Acquire))
+        };
+        while !processors.iter().all(is_here) {
+            anyhow::ensure!(
+                since.elapsed() < HERE_WITHIN,
+                "its processors do not come home"
+            );
+            std::thread::sleep(NUDGE);
+        }
+        Ok(())
     }
 
     /// These pages, which were with that half alone, are home's: as they lie

@@ -1,3 +1,4 @@
+#include <linux/delay.h>
 #include <linux/ktime.h>
 #include <linux/mm.h>
 #include <linux/sched/signal.h>
@@ -252,6 +253,8 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
 /* How long a wait under the lock of the process goes on, and one of a thread that is wanted elsewhere. */
 #define VIRTAX_BRIEFLY 1000
 #define VIRTAX_WANTED 4
+/* And one of such a thread while the vmm cannot wait for it, in microseconds. */
+#define VIRTAX_HURRIED 5
 
 /*
  * As virtax_apart_wait, for a fault whose caller holds the lock of its
@@ -266,9 +269,9 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
  * Without `vmf` it is a wait of a thread that a signal is pending for, a few
  * milliseconds long. The end of the program cuts either short: a processor's
  * thread that is wanted for something else is had a moment later, when the
- * page is here. The first is cut short by a signal too while the vmm says that
- * it cannot wait: it holds all processors out, and the page may come from
- * another worker that waits for this one to have done so.
+ * page is here. A signal cuts either short too while the vmm says that it cannot
+ * wait: it holds all processors out, and the page may come from another worker
+ * that waits for this one to have done so.
  */
 bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, struct vm_fault *vmf)
 {
@@ -276,11 +279,16 @@ bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, s
 	u64 since = ktime_get_ns();
 	bool came = false, called = false;
 
+	/* KVM's look for a page sees the signal then; an access of its own is made again, and gives its processor away. */
+	if (!vmf && READ_ONCE(apart->hurry)) {
+		usleep_range(VIRTAX_HURRIED, 2 * VIRTAX_HURRIED);
+		return false;
+	}
 	while (left--) {
 		if (!wait_event_hrtimeout(apart->came[at],
 					  atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) ||
 						  READ_ONCE(apart->lost) ||
-						  (called = vmf && READ_ONCE(apart->hurry) && signal_pending(current)),
+						  (called = READ_ONCE(apart->hurry) && signal_pending(current)),
 					  ms_to_ktime(1))) {
 			came = !called;
 			break;
