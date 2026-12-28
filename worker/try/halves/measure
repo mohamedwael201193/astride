@@ -17,6 +17,8 @@ from here, and results/ has what was printed.
     programs   real programs, each on the largest machine one worker has, on the
                same on the other worker, and on one of twice as many processors
     deaths     one of the two vmms is killed at named places in its own code
+    reset      the other server is reset while it runs half of the machine, by
+               the command in RESET
     alone      the other server is lost while it has nothing of the machine
     flight     one run, recorded ten times a second
 
@@ -105,11 +107,11 @@ def named(kind, name):
 class Machine:
     """A machine of this worker, larger than it unless said otherwise."""
 
-    def __init__(self, processors, memory="2G", disk=None):
+    def __init__(self, processors, memory="2G", disk=None, name=None):
         self.disk = json.loads(vx("disk", "copy", named("disk", disk or os.environ["DISK"]), "--name", f"measure-{random.randrange(1 << 30)}", "--json"))["id"]
         vx("disk", "wait", self.disk)
         self.processors = processors
-        made = vx("machine", "create", self.disk, "--name", f"measured-{processors}", "--cpus", processors, "--memory", memory,
+        made = vx("machine", "create", self.disk, "--name", name or f"measured-{processors}", "--cpus", processors, "--memory", memory,
                   "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--json", "--", "sleep", "infinity")
         self.id = json.loads(made)["id"]
         self.up()
@@ -398,6 +400,28 @@ def deaths(given):
     said(f"{len(PLACES)} places, {bad} not as they should be")
 
 
+def reset(given):
+    order = os.environ.get("RESET") or sys.exit("measure: RESET is the command that resets the other server")
+    with Machine(given.processors) as machine:
+        writes = machine.start("sh", "-c", WRITER)
+        until(30, lambda: int(machine.do("sh", "-c", "wc -l </data/sums")[0].strip() or 0) >= 20, "nothing is written")
+        load = machine.start("openssl", "speed", "-multi", str(given.processors), "-seconds", "200", "-bytes", "16384", "-evp", "sha256")
+        machine.sent(given.processors // 2)
+        time.sleep(3)
+        given_at = time.time()
+        ordered = subprocess.Popen(["sh", "-c", order], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until(120, lambda: machine.state()["phase"] != "running", "the machine goes on or stands still")
+        took = time.time() - given_at
+        for one in (writes, load):
+            one.kill()
+        said(f"the machine stopped by itself {took:.1f} s after the order to reset the other server")
+        ordered.wait()
+        vx("machine", "start", machine.id)
+        machine.up()
+        read, differ, faults = machine.do("sh", "-c", READER, seconds=90)[0].split()
+        said(f"started again, on its own server: {read} files it had confirmed read back, {differ} differ; faults of the file system: {faults}")
+
+
 def alone(given):
     programs, half = built("check"), given.processors // 2
     for how, command in [("its vmm is killed", "sudo pkill -9 virtax-vmm"), ("its worker and its vmms are killed", "sudo systemctl kill -s KILL virtax-worker; sudo pkill -9 virtax-vmm"),
@@ -423,12 +447,12 @@ def alone(given):
 
 
 def flight(given):
-    """What is done when: "5 lend 0, 15 lend 4, 40 die"."""
+    """What is done when: "5 fetch, 15 send, 40 die": half of the processors go."""
     programs, steps = built("rate"), [step.split() for step in given.steps.split(",")]
     seconds = int(max(float(step[0]) for step in steps)) + 12
-    with Machine(given.processors) as machine:
+    with Machine(given.processors, name="web") as machine:
         machine.put(*programs)
-        until(30, lambda: machine.look().get("parted"), "the machine is on one worker alone")
+        machine.sent(given.processors // 2)
         samples, phases, events, over = [], [], [], threading.Event()
 
         def looks():
@@ -447,8 +471,8 @@ def flight(given):
         for at, what, *more in steps:
             time.sleep(max(0, began + float(at) - time.time()))
             events.append({"at": time.time(), "what": " ".join([what, *more])})
-            if what == "lend":
-                vx("machine", "lend", machine.id, more[0], check=False)
+            if what in ("send", "fetch"):
+                machine.order(what, machine.last(given.processors // 2))
             elif what == "die":
                 there("sudo pkill -9 virtax-vmm", 10)
             events[-1]["done"] = time.time()
@@ -468,13 +492,13 @@ def flight(given):
 
 def main():
     asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    asked.add_argument("what", choices=["refused", "speed", "turns", "soak", "moves", "order", "programs", "deaths", "alone", "flight"])
+    asked.add_argument("what", choices=["refused", "speed", "turns", "soak", "moves", "order", "programs", "deaths", "reset", "alone", "flight"])
     asked.add_argument("--processors", type=int, default=2 * CPUS, help="of the machine (twice this worker's)")
     asked.add_argument("--minutes", type=float, default=10)
     asked.add_argument("--rounds", type=int, default=3)
     asked.add_argument("--seconds", type=int, nargs="+", default=[3, 10, 20])
     asked.add_argument("--only", nargs="+", help="these programs")
-    asked.add_argument("--steps", default="5 lend 0, 15 lend 4")
+    asked.add_argument("--steps", default="5 fetch, 15 send")
     asked.add_argument("--out", type=Path, default=Path("flight.json"))
     given = asked.parse_args()
     if not OTHER and given.what != "refused":

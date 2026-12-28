@@ -8,6 +8,9 @@
  * so that each processor takes each. A word goes up by one a turn: "new" is this
  * turn's, "old" any before.
  *
+ * After that a word goes to and fro between the first and the last of them, each
+ * writing it once the other has: how long that takes, there and back.
+ *
  * Ends with 1 if anything forbidden was seen. That the last shape is seen both
  * ways is no fault: x86 lets a processor read before its own write is out, and
  * a run that never sees it tried nothing.
@@ -21,6 +24,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <time.h>
+#include <unistd.h>
 
 #define PAGES 24
 #define WORDS 512
@@ -189,6 +193,68 @@ static void *run(void *which)
 	}
 }
 
+#define ROUNDS 200000
+
+static void only_on(int cpu)
+{
+	cpu_set_t only;
+
+	CPU_ZERO(&only);
+	CPU_SET(cpu, &only);
+	sched_setaffinity(0, sizeof(only), &only);
+}
+
+static void *echoes(void *unused)
+{
+	_Atomic uint64_t *word = &memory[0][0];
+	uint64_t seen;
+
+	only_on(cpus[CPUS - 1]);
+	for (uint64_t next = 1; !atomic_load(&over); next += 2) {
+		while ((seen = atomic_load(word)) != next && seen != ~0ul)
+			__builtin_ia32_pause();
+		if (seen == ~0ul)
+			break;
+		atomic_store(word, next + 1);
+	}
+	return unused;
+}
+
+static int by_length(const void *one, const void *other)
+{
+	uint64_t a = *(const uint64_t *)one, b = *(const uint64_t *)other;
+
+	return (a > b) - (a < b);
+}
+
+static void there_and_back(void)
+{
+	static uint64_t took[ROUNDS];
+	_Atomic uint64_t *word = &memory[0][0];
+	uint64_t begin = __builtin_ia32_rdtsc(), done = 0, at, end;
+	double began = now(), per_us;
+	pthread_t other;
+
+	atomic_store(word, 0);
+	atomic_store(&over, 0);
+	pthread_create(&other, NULL, echoes, NULL);
+	only_on(cpus[0]);
+	usleep(100000);
+	per_us = (__builtin_ia32_rdtsc() - begin) / (now() - began) / 1e6;
+	end = __builtin_ia32_rdtsc() + 5e6 * per_us;
+	for (; done < ROUNDS && (at = __builtin_ia32_rdtsc()) < end; done++) {
+		atomic_store(word, 2 * done + 1);
+		while (atomic_load(word) != 2 * done + 2)
+			__builtin_ia32_pause();
+		took[done] = __builtin_ia32_rdtsc() - at;
+	}
+	atomic_store(word, ~0ul);
+	pthread_join(other, NULL);
+	qsort(took, done, sizeof(*took), by_length);
+	printf("a word there and back%*s%8lu times, us median %.1f, p99 %.1f\n", 21, "", (unsigned long)done,
+	       took[done / 2] / per_us, took[done * 99 / 100] / per_us);
+}
+
 int main(int count, char **words)
 {
 	pthread_t threads[CPUS];
@@ -218,5 +284,6 @@ int main(int count, char **words)
 			printf("%lu forbidden\n", (unsigned long)forbidden[shape]);
 		bad += forbidden[shape];
 	}
+	there_and_back();
 	return bad != 0;
 }

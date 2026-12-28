@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Puts the numbers of results/ into the README, between <!--name--> and
+<!--/-->, or says with --check that they are not those there. No number of a
+measurement in the README is written by hand.
+
+    worker/try/halves/told [--check]"""
+
+import re
+import statistics
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+README = HERE.parent.parent.parent / "README.md"
+WHAT = {
+    "openssl": "sha256, 8 processes", "primesieve": "primes", "john": "bcrypt, OpenMP", "povray": "a picture", "x265": "a video", "7zip": "packing", "xz": "packing",
+    "zstd": "packing", "openblas": "matrices", "stockfish": "chess, one shared table", "gcc": "`make -j` of a program", "sysbench-threads": "threads that take turns",
+    "redis": "a server and its clients", "python": "",
+}
+
+
+def read(name):
+    return (HERE / "results" / name).read_text()
+
+
+def many(number):
+    return f"{number:,}"
+
+
+def programs():
+    rows = re.findall(r"^(\S+)\s+([\d.]+) s at home,\s+([\d.]+) s on the other server,\s+([\d.]+) s on both", read("programs.txt"), re.M)
+    rows = sorted(((name, *map(float, times)) for name, *times in rows), key=lambda row: row[1] / row[3], reverse=True)
+    lines = ["", "| Program | One server | The other alone | One machine on both | |", "|---|---|---|---|---|"]
+    for name, home, other, both in rows:
+        base = name.removesuffix("-jobs")
+        what = "a queue of jobs, one thread each" if base != name else WHAT[base]
+        times = f"{home / both:.2f}×"
+        lines.append(f"| {base}{f', {what}' if what else ''} | {home:.0f} s | {other:.0f} s | {both:.0f} s | {f'**{times}**' if home / both >= 1.2 else times} |")
+    return "\n".join([*lines, ""])
+
+
+def moves():
+    text = read("moves.txt")
+    each = [int(found) for found in re.findall(r"whole; (\d+) moves, each (?=\d)", text)]
+    adds = sum(int(found) for found in re.findall(r"faults the kernel|(\d+) additions, \d+ found", text) if found)
+    wrong = sum(int(found) for found in re.findall(r"(\d+) wrong", text))
+    return f"{len(each)} machines, {many(sum(each))} moves, {adds / 1e9:.1f} billion additions counted twice, {wrong} wrong"
+
+
+def deaths():
+    lines = [line for line in read("deaths.txt").splitlines() if re.match(r"(home|other), ", line)]
+    ended = [float(re.search(r"ended ([\d.]+) s after", line)[1]) for line in lines if "ended" in line]
+    on, never = (sum(word in line for line in lines) for word in ("the machine goes on", "never there"))
+    files = sum(int(found) for line in lines for found in re.findall(r"; (\d+) files it had confirmed", line))
+    differ = sum(int(found) for line in lines for found in re.findall(r"(\d+) differ", line))
+    said = f"{len(lines)} places: {len(ended)} times the machine ended within {max(ended):.1f} s and said why, {on} times nothing was lost and it went on"
+    said += f", {never} places were not come by in time" if never else ""
+    return f"{said}. Of {many(files)} files it had confirmed, {differ} differ"
+
+
+def order():
+    parts = re.split(r"(?m)^(?=.*, exit \d+:$)", read("order.txt"))
+    across = [part for part in parts if "exit" in part and "all four on one server" not in part]
+    turns = sum(int(found) for part in across for found in re.findall(r"(\d+) turns", part))
+    bad = sum(int(found) for part in across for found in re.findall(r"(\d+) forbidden", part))
+    return f"{many(turns)} turns with processors on both servers, {bad} outcomes that x86 forbids"
+
+
+def crossing():
+    first = re.search(r"a word there and back\s+\d+ times, us median ([\d.]+)", read("order.txt"))
+    return f"{float(first[1]):.0f} µs"
+
+
+def speed(seconds):
+    found = re.search(rf"^{seconds} s, .*: ([\d.]+) times home alone, (\d+)% of what both have", read("speed.txt"), re.M)
+    return f"{found[1]} times"
+
+
+def share(seconds):
+    return re.search(rf"^{seconds} s, .*, (\d+)% of what both have", read("speed.txt"), re.M)[1] + "%"
+
+
+NUMBERS = {
+    "programs": programs, "moves": moves, "deaths": deaths, "order": order, "crossing": crossing,
+    "states": lambda: many(int(re.search(r"(\d+) states, every one", read("rules.txt"))[1])) + " states",
+    "soak": lambda: "{} machines, {} jobs, {} stood still".format(*re.search(r"(\d+) machines, (\d+) jobs, (\d+) stood", read("soak.txt")).groups()),
+    "mistakes": lambda: "{} of {} are found by a test".format(len(re.findall(r"^found ", read("mistakes.txt"), re.M)), len(re.findall(r"^(?:NOT )?found ", read("mistakes.txt"), re.M | re.I))),
+    "ping": lambda: re.search(r"([\d.]+) ms there and back", read("speed.txt"))[1] + " ms",
+    "rounds": lambda: {1: "once", 2: "twice", 3: "three times"}[max(int(found) for found in re.findall(r"^round (\d+)", read("programs.txt"), re.M))],
+    "speed-3": lambda: speed(3), "speed-20": lambda: speed(20), "share-20": lambda: share(20),
+    "reset": lambda: str(round(float(re.search(r"stopped .*?([\d.]+) s after", read("reset.txt"))[1]))) + " s",
+}
+
+
+def main():
+    was = README.read_text()
+    now = re.sub(r"<!--([a-z0-9-]+)-->.*?<!--/-->", lambda found: f"<!--{found[1]}-->{NUMBERS[found[1]]()}<!--/-->", was, flags=re.S)
+    if "--check" in sys.argv:
+        sys.exit("told: the README's numbers are not those of results/: run worker/try/halves/told" if now != was else 0)
+    README.write_text(now, newline="\n")
+
+
+if __name__ == "__main__":
+    main()
