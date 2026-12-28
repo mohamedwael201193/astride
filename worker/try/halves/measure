@@ -14,8 +14,8 @@ from here, and results/ has what was printed.
     moves      half of the processors sent over and fetched back all the time,
                while every write inside is checked
     order      the order of memory between processors of both workers
-    programs   real programs, each on the largest machine one worker has and
-               right after on one of twice as many processors
+    programs   real programs, each on the largest machine one worker has, on the
+               same on the other worker, and on one of twice as many processors
     deaths     one of the two vmms is killed at named places in its own code
     alone      the other server is lost while it has nothing of the machine
     flight     one run, recorded ten times a second
@@ -130,6 +130,13 @@ class Machine:
     def do(self, *words, seconds=30):
         return run(["vx", "machine", "exec", self.id, "--", *map(str, words)], seconds)
 
+    def goes(self):
+        """To the other worker, whole."""
+        at = OTHER.split("@")[-1]
+        nodes = json.loads(vx("node", "list", "--json"))["members"]
+        vx("machine", "move", self.id, "--to", next(one["name"] for one in nodes if one["kind"] == "worker" and one["at"] == at))
+        vx("machine", "wait", self.id, "running", seconds=40)
+
     def start(self, *words):
         return subprocess.Popen(["vx", "machine", "exec", self.id, "--", *map(str, words)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 
@@ -205,14 +212,12 @@ def refused(given):
 
 def speed(given):
     programs, made = built("rate"), {}
-    at = OTHER.split("@")[-1]
-    lender = next(one["name"] for one in json.loads(vx("node", "list", "--json"))["members"] if one["kind"] == "worker" and one["at"] == at)
     for round_ in range(1, given.rounds + 1):
         for where_, processors in (("home", CPUS), ("the other server", CPUS), ("both", given.processors)):
             with Machine(processors) as machine:
                 machine.put(*programs)
                 if where_ == "the other server":
-                    vx("machine", "move", machine.id, "--to", lender)
+                    machine.goes()
                 time.sleep(3)
                 for seconds in given.seconds:
                     out, _ = machine.do("/rate", processors, seconds, seconds=seconds + 40)
@@ -306,25 +311,29 @@ def order(given):
 def programs(given):
     every = [line.split(":") for line in run([HERE / "programs", "list"], check=True)[0].split()]
     took = {}
-    # Both are there all the time and one of them does nothing, so that what else the servers do weighs on both alike.
-    with Machine(CPUS, "4G") as one, Machine(2 * CPUS, "4G") as two:
-        one.put(HERE / "programs")
-        two.put(HERE / "programs")
+    # All are there all the time and only one of them does something, so that what else the servers do weighs on all alike.
+    with Machine(CPUS, "4G") as home, Machine(CPUS, "4G") as other, Machine(2 * CPUS, "4G") as both:
+        places = [("home", home), ("the other server", other), ("both", both)]
+        for _, machine in places:
+            machine.put(HERE / "programs")
+        other.goes()
         time.sleep(3)
         for round_ in range(1, given.rounds + 1):
             for name, _ in every:
                 if given.only and name not in given.only:
                     continue
-                for machine in (one, two) if round_ % 2 else (two, one):
+                for place, machine in places if round_ % 2 else places[::-1]:
                     out, code = machine.do("sh", "/programs", name, machine.processors, seconds=600)
                     seconds = float(out.split()[-1]) if code == 0 else None
-                    took.setdefault((name, machine.processors), []).append(seconds)
-                    said(f"round {round_}, {name}, {machine.processors} processors: {seconds} s")
+                    took.setdefault((name, place), []).append(seconds)
+                    said(f"round {round_}, {name}, {place}: {seconds} s")
                     time.sleep(2)
     for name, expected in every:
-        one, two = (statistics.median(took[name, many]) if None not in took.get((name, many), [None]) else None for many in (CPUS, 2 * CPUS))
-        if one and two:
-            said(f"{name:17} {one:8.1f} s on one server, {two:8.1f} s on two: {one / two:.2f} times as fast; expected: {expected}")
+        home, other, both = (statistics.median(took[name, place]) if None not in took.get((name, place), [None]) else None
+                             for place in ("home", "the other server", "both"))
+        if home and other and both:
+            said(f"{name:17} {home:6.1f} s at home, {other:6.1f} s on the other server, {both:6.1f} s on both: {home / both:.2f} times home, "
+                 f"{other / both:.2f} times the other; expected: {expected}")
 
 
 WRITER = """mkdir -p /data; i=0; while [ $i -lt 9000 ]; do i=$((i+1)); head -c 65536 /dev/urandom >/data/f$i
