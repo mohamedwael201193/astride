@@ -1,6 +1,7 @@
 //! The devices stay at home: what a processor that is away reads and writes of
 //! them is read and written there.
 
+use super::memory::HOME;
 use super::*;
 
 /// One access of a device by a processor that is away.
@@ -34,6 +35,7 @@ impl Half {
         };
         *lock(&seat.answer) = None;
         self.say(
+            HOME,
             Head {
                 cpu: id as u32,
                 how,
@@ -61,6 +63,7 @@ impl Half {
     /// At home: a processor that is away reads or writes a device.
     pub(super) fn hear_of_access(
         &self,
+        way: usize,
         head: &Head,
         from: &mut impl std::io::Read,
     ) -> anyhow::Result<()> {
@@ -78,7 +81,7 @@ impl Half {
         };
         self.counts.accesses.fetch_add(1, Ordering::Relaxed);
         if let Some(accesses) = &*lock(&self.accesses) {
-            let _ = accesses.send(access);
+            let _ = accesses.send((way, access));
         }
         Ok(())
     }
@@ -95,15 +98,16 @@ impl Half {
         self: &Arc<Self>,
         run: impl Fn(&Access) -> Vec<u8> + Send + 'static,
     ) -> std::io::Result<()> {
-        let (sender, accesses) = std::sync::mpsc::channel::<Access>();
+        let (sender, accesses) = std::sync::mpsc::channel();
         *lock(&self.accesses) = Some(sender);
         let half = self.clone();
         std::thread::Builder::new()
             .name("virtax-far-io".into())
             .spawn(move || {
-                while let Ok(access) = accesses.recv() {
+                while let Ok((way, access)) = accesses.recv() {
                     let read = run(&access);
                     half.say(
+                        way,
                         Head {
                             cpu: access.cpu,
                             ..Head::new(Kind::IoDone)

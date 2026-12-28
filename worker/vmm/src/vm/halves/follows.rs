@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 
-use super::along::{is_here, used};
+use super::along::used;
 use super::*;
 
 /// The most that follows one processor, in pages: 256 MiB.
@@ -69,14 +69,15 @@ impl Half {
     fn follows_one(&self, left: &Left) -> anyhow::Result<()> {
         let mut pages = Vec::new();
         self.line.step(|talk| {
-            pages = used(talk.twins.map(), left.top, left.levels, MOST, &|page| {
-                is_here(talk, page)
+            pages = used(&self.map, left.top, left.levels, MOST, &|page| {
+                talk.is_here(page)
             });
             Ok(())
         })?;
+        let way = self.seat(left.id)?.way();
         for some in pages.chunks(STEP) {
             // One that is back here uses its memory here.
-            while !self.line.lock().has_room(ON_ITS_WAY) {
+            while !self.line.lock().ways[way].has_room(ON_ITS_WAY) {
                 if self.is_done() {
                     return Ok(());
                 }
@@ -85,7 +86,7 @@ impl Half {
             if self.is_done() || self.seat(left.id)?.here.load(Ordering::Acquire) {
                 return Ok(());
             }
-            self.send_all(some)?;
+            self.send_all(way, some)?;
         }
         Ok(())
     }

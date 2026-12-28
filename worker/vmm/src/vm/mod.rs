@@ -2062,13 +2062,13 @@ impl Vm {
         started.map(|started| started || paused != vcpu::Paused::Whole)
     }
 
-    /// Has the machine be on two workers from now on: this one, and the one
-    /// that waits at `with`.
+    /// Has the machine be on several workers from now on: this one, and those
+    /// that lend.
     #[cfg(target_arch = "x86_64")]
-    pub fn part(&self, with: &str, key: &str) -> anyhow::Result<()> {
+    pub fn part(&self, lenders: &[halves::Lender]) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.buses.halves().is_none(),
-            "the machine is on two workers already"
+            "the machine is on several workers already"
         );
         let memory::Giver::Release(memory) = &*self.giver else {
             anyhow::bail!("the machine's memory is not the host module's");
@@ -2116,8 +2116,7 @@ impl Vm {
                 assets,
                 time_offset,
             },
-            with,
-            key,
+            lenders,
             move |access| {
                 if !access.port && arch::ioapic::is_at(access.at) {
                     return arch::ioapic::access(&chips, access.at, &access.what)

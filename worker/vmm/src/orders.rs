@@ -1452,12 +1452,18 @@ impl vmm_server::Vmm for Orders {
             let mut took = None;
             match order {
                 Order::Part(part) => {
-                    let [lender] = part.lenders.as_slice() else {
-                        return Err(Status::invalid_argument("one other worker, yet"));
-                    };
-                    vm.part(&lender.with, &lender.key).map_err(refused)?;
+                    let most: Vec<_> = part.lenders.iter().map(|one| one.most as usize).collect();
+                    let lenders: Vec<_> = part
+                        .lenders
+                        .into_iter()
+                        .map(|lender| crate::vm::halves::Lender {
+                            with: lender.with,
+                            key: lender.key,
+                        })
+                        .collect();
+                    vm.part(&lenders).map_err(refused)?;
                     if let Some(half) = vm.half() {
-                        half.may_lend(lender.most as usize);
+                        half.may_lend(&most);
                         tokio::runtime::Handle::current().spawn(lent::keeps(
                             shared.clone(),
                             held.run,
@@ -1465,7 +1471,10 @@ impl vmm_server::Vmm for Orders {
                         ));
                     }
                 }
-                Order::Most(most) => half()?.may_lend(most.each.iter().sum::<u32>() as usize),
+                Order::Most(most) => {
+                    let each: Vec<_> = most.each.iter().map(|most| *most as usize).collect();
+                    half()?.may_lend(&each);
+                }
                 Order::Moves(moves) => {
                     use crate::vm::halves::need::Move;
                     let half = half()?;
@@ -1493,7 +1502,7 @@ impl vmm_server::Vmm for Orders {
             let starting = half.is_none() && !vm.is_started().map_err(refused)?;
             Ok(Response::new(proto::HalvesAnswer {
                 starting,
-                lenders: u32::from(half.is_some()),
+                lenders: half.as_ref().map_or(0, |half| half.lenders() as u32),
                 parted: half.is_some(),
                 took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
                 away: half.as_ref().map_or_else(Vec::new, |half| half.away()),

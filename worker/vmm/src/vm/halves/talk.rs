@@ -1,15 +1,21 @@
-//! What one half says to the other. All of it is composed under one lock, in
-//! steps: what a step gives up of the memory and what it says of that go
-//! together, so nothing said later can overtake it.
+//! What one half says to the others: the far half to home, and home to each
+//! far half on a connection of its own. All of it is composed under one lock,
+//! in steps: what a step gives up of the memory and what it says of that go
+//! together, so nothing said later can overtake it, and what home says to all
+//! of them has one order ([`super::star`]).
 //!
 //! What changed in the page tables that both halves keep ([`twins`]) goes
 //! ahead of whatever the other half could learn of the change by. It is looked
 //! for once for each step, at its end, when the last page of the step has been
 //! taken from this half's processors.
 //!
-//! A step never waits for the other half to read: what the connection does not
+//! A step never waits for another half to read: what the connection does not
 //! take at once is left to a thread that does nothing else. The two halves
-//! would else wait for each other, each with its lock held.
+//! would else wait for each other, each with its lock held. Nor does it fail
+//! for one that is gone: whoever hears that one finds it out, and says what
+//! comes of it.
+//!
+//! [`twins`]: super::twins
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -27,23 +33,9 @@ use crate::vm::bus::lock;
 /// for at once, many times over. A half that asks and does not read is gone.
 const MOST: usize = 256 << 20;
 
-pub struct Talk {
-    pub pages: Pages,
+/// What is said to one other half, and what the two have in common.
+pub struct Way {
     pub twins: Twins,
-    /// The pages that came to be written, with until when each is kept.
-    pub kept: HashMap<u64, Instant>,
-    /// When each page that has an ask out was asked for.
-    pub since: HashMap<u64, Instant>,
-    /// The pages a tick was waiting for, taken out as they come.
-    pub awaited: std::collections::HashSet<u64>,
-    /// While a tick is under way: the pages its processors asked for.
-    pub during: Option<Vec<(u64, super::pages::Need)>>,
-    /// Until when, at the most, the ticks under way keep the pages they have:
-    /// home's processors tick twenty times as often, and would take each page
-    /// back before a tick here is through with it.
-    pub held: Option<Instant>,
-    /// The pages that ticks are known to use: on the far side.
-    pub habit: super::ahead::Habit,
     /// At home, the pages that far may put back still while its copy is old;
     /// on the far side, how many such words it heard.
     pub olds: super::pages::Olds,
@@ -57,19 +49,39 @@ pub struct Talk {
     /// The writer has what was before, and takes what is in the queue next.
     behind: bool,
     stream: Option<TcpStream>,
+    /// Why nothing more reaches it, when that was found as it was spoken to.
+    pub why: Option<String>,
 }
 
-impl Talk {
-    pub fn new(stream: TcpStream, pages: Pages, twins: Twins) -> Self {
+pub struct Talk {
+    pub pages: Pages,
+    pub ways: Vec<Way>,
+    /// The pages that came to be written, with until when each is kept.
+    pub kept: HashMap<u64, Instant>,
+    /// When each page that has an ask out was asked for.
+    pub since: HashMap<u64, Instant>,
+    /// At home, who asked for a page and was not answered yet, the first one
+    /// first.
+    pub waits: HashMap<u64, Vec<usize>>,
+    /// The pages that a processor of this half waits for: one that was asked
+    /// back for another half alone goes on to it at once.
+    pub mine: std::collections::HashSet<u64>,
+    /// The pages a tick was waiting for, taken out as they come.
+    pub awaited: std::collections::HashSet<u64>,
+    /// While a tick is under way: the pages its processors asked for.
+    pub during: Option<Vec<(u64, super::pages::Need)>>,
+    /// Until when, at the most, the ticks under way keep the pages they have:
+    /// home's processors tick twenty times as often, and would take each page
+    /// back before a tick here is through with it.
+    pub held: Option<Instant>,
+    /// The pages that ticks are known to use: on the far side.
+    pub habit: super::ahead::Habit,
+}
+
+impl Way {
+    pub fn new(stream: TcpStream, twins: Twins) -> Self {
         Self {
-            pages,
             twins,
-            kept: HashMap::new(),
-            since: HashMap::new(),
-            awaited: std::collections::HashSet::new(),
-            during: None,
-            held: None,
-            habit: super::ahead::Habit::default(),
             olds: super::pages::Olds::default(),
             heard_olds: 0,
             said: Vec::new(),
@@ -77,21 +89,24 @@ impl Talk {
             queue: Vec::new(),
             behind: false,
             stream: Some(stream),
+            why: None,
         }
     }
 
     /// Says something the other half learns nothing of the machine by.
     pub fn say(&mut self, head: Head, body: &[u8]) {
-        wire::put(&mut self.said, head, body);
+        if self.is_there() {
+            wire::put(&mut self.said, head, body);
+        }
     }
 
     /// Says something the other half may learn of a change by.
     pub fn tell(&mut self, head: Head, body: &[u8]) {
         self.tells = true;
-        wire::put(&mut self.said, head, body);
+        self.say(head, body);
     }
 
-    /// As [`Talk::compose`], with the news of the twins whatever was said.
+    /// As [`Way::compose`], with the news of the twins whatever was said.
     pub fn settle(&mut self) {
         self.tells = true;
         self.compose();
@@ -102,19 +117,10 @@ impl Talk {
     pub fn compose(&mut self) {
         if std::mem::take(&mut self.tells) {
             for news in self.twins.news() {
-                match news {
-                    News::Untwinned(page) => {
-                        wire::put(
-                            &mut self.queue,
-                            Head {
-                                at: page,
-                                ..Head::new(Kind::Untwin)
-                            },
-                            &[],
-                        );
-                    }
+                let (page, kind, body) = match news {
+                    News::Untwinned(page) => (page, Kind::Untwin, Vec::new()),
                     News::Changed(page, entries) => {
-                        let body: Vec<u8> = entries
+                        let body = entries
                             .iter()
                             .flat_map(|(at, entry)| {
                                 let mut bytes = [0; 10];
@@ -123,16 +129,14 @@ impl Talk {
                                 bytes
                             })
                             .collect();
-                        wire::put(
-                            &mut self.queue,
-                            Head {
-                                at: page,
-                                ..Head::new(Kind::Changed)
-                            },
-                            &body,
-                        );
+                        (page, Kind::Changed, body)
                     }
-                }
+                };
+                let head = Head {
+                    at: page,
+                    ..Head::new(kind)
+                };
+                wire::put(&mut self.queue, head, &body);
             }
         }
         match self.queue.is_empty() {
@@ -141,18 +145,22 @@ impl Talk {
         }
     }
 
-    /// Ends the step: what was said goes out, or is left to the writer.
-    fn flush(&mut self, writes: &Condvar) -> io::Result<()> {
+    /// Ends the step: what was said goes out, or is left to the writer. Whether
+    /// it was.
+    fn flush(&mut self) -> bool {
+        if self.said.is_empty() && !self.tells && self.queue.is_empty() {
+            return false;
+        }
         self.compose();
         let Some(stream) = &self.stream else {
             self.queue.clear();
-            return Ok(());
+            return false;
         };
         if self.queue.is_empty() || self.behind {
             if self.queue.len() > MOST {
-                return Err(io::Error::other("it asks and does not read"));
+                self.is_lost("it asks and does not read");
             }
-            return Ok(());
+            return false;
         }
         let mut sent = 0;
         while sent < self.queue.len() {
@@ -160,17 +168,19 @@ impl Talk {
                 Ok(more) => sent += more,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                Err(error) => return Err(error),
+                Err(error) => {
+                    self.is_lost(&format!("it is not reached: {error}"));
+                    return false;
+                }
             }
         }
         if sent == self.queue.len() {
             self.queue.clear();
-        } else {
-            self.queue.drain(..sent);
-            self.behind = true;
-            writes.notify_one();
+            return false;
         }
-        Ok(())
+        self.queue.drain(..sent);
+        self.behind = true;
+        true
     }
 
     /// Whether no more than `most` bytes are on their way: what is said now is
@@ -186,11 +196,23 @@ impl Talk {
             && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.queue.len() <= most)
     }
 
+    /// Whether what is said is said to somebody.
+    pub fn is_there(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Nothing reaches it any more: the thread that hears it learns so too.
+    fn is_lost(&mut self, why: &str) {
+        self.why.get_or_insert_with(|| why.to_owned());
+        self.leave();
+    }
+
     /// The other half is gone: what is said from now on is said to nobody.
     pub fn leave(&mut self) {
         if let Some(stream) = self.stream.take() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+        self.said.clear();
         self.queue.clear();
         self.behind = false;
     }
@@ -203,6 +225,40 @@ impl Talk {
         {
             let _ = stream.shutdown(std::net::Shutdown::Write);
         }
+    }
+}
+
+impl Talk {
+    pub fn new(pages: Pages, ways: Vec<Way>) -> Self {
+        Self {
+            pages,
+            ways,
+            kept: HashMap::new(),
+            since: HashMap::new(),
+            waits: HashMap::new(),
+            mine: std::collections::HashSet::new(),
+            awaited: std::collections::HashSet::new(),
+            during: None,
+            held: None,
+            habit: super::ahead::Habit::default(),
+        }
+    }
+
+    /// Whether both this half and some other one keep the page as a table.
+    pub fn is_twin(&self, page: u64) -> bool {
+        self.ways.iter().any(|way| way.twins.is_twin(page))
+    }
+
+    /// Whether the page, a table's perhaps, can be read here.
+    pub fn is_here(&self, page: u64) -> bool {
+        self.pages
+            .has(page)
+            .is_ok_and(|has| has != super::pages::Has::Nothing)
+    }
+
+    /// How many levels the machine's tables have, once that is known.
+    pub fn levels(&self) -> Option<u8> {
+        self.ways.iter().find_map(|way| way.twins.levels())
     }
 }
 
@@ -219,7 +275,7 @@ fn at_once(stream: &TcpStream, bytes: &[u8]) -> io::Result<usize> {
     usize::try_from(sent).map_err(|_| io::Error::last_os_error())
 }
 
-/// The connection as every thread of this half speaks on it.
+/// The connections as every thread of this half speaks on them.
 pub struct Line {
     talk: Mutex<Talk>,
     writes: Condvar,
@@ -243,24 +299,30 @@ impl Line {
     pub fn step<R>(&self, step: impl FnOnce(&mut Talk) -> anyhow::Result<R>) -> anyhow::Result<R> {
         let mut talk = self.lock();
         let done = step(&mut talk)?;
-        self.end(talk)?;
+        self.end(talk);
         Ok(done)
     }
 
-    pub fn end(&self, mut talk: std::sync::MutexGuard<'_, Talk>) -> anyhow::Result<()> {
-        talk.flush(&self.writes)
-            .map_err(|error| anyhow::anyhow!("the other half is not reached: {error}"))
+    pub fn end(&self, mut talk: std::sync::MutexGuard<'_, Talk>) {
+        let mut left = false;
+        for way in &mut talk.ways {
+            left |= way.flush();
+        }
+        if left {
+            self.writes.notify_all();
+        }
     }
 
-    /// The writer: sends what the connection did not take at once, until
+    /// The writer of one connection: sends what it did not take at once, until
     /// `over` says that nobody waits for it any more.
-    pub fn write(self: &Arc<Self>, over: impl Fn() -> bool) -> anyhow::Result<()> {
+    pub fn write(self: &Arc<Self>, way: usize, over: impl Fn() -> bool) {
         let mut bytes = Vec::new();
         let mut talk = self.lock();
         // What was said before the end is sent still.
-        while talk.behind || !over() {
-            if !talk.behind || talk.queue.is_empty() {
-                talk.behind = false;
+        while talk.ways[way].behind || !over() {
+            let here = &mut talk.ways[way];
+            if !here.behind || here.queue.is_empty() {
+                here.behind = false;
                 talk = self
                     .writes
                     .wait_timeout(talk, Duration::from_millis(100))
@@ -268,19 +330,20 @@ impl Line {
                     .0;
                 continue;
             }
-            std::mem::swap(&mut bytes, &mut talk.queue);
-            let Some(mut stream) = talk.stream.as_ref().map(TcpStream::try_clone).transpose()?
-            else {
-                return Ok(());
+            std::mem::swap(&mut bytes, &mut here.queue);
+            let sent = match here.stream.as_ref().map(TcpStream::try_clone) {
+                None => return,
+                Some(stream) => {
+                    drop(talk);
+                    stream.and_then(|mut stream| stream.write_all(&bytes))
+                }
             };
-            drop(talk);
-            stream
-                .write_all(&bytes)
-                .map_err(|error| anyhow::anyhow!("the other half is not reached: {error}"))?;
             bytes.clear();
             talk = self.lock();
+            if let Err(error) = sent {
+                return talk.ways[way].is_lost(&format!("it is not reached: {error}"));
+            }
         }
-        Ok(())
     }
 }
 
@@ -304,21 +367,20 @@ mod tests {
     fn a_half_that_does_not_read_holds_up_no_step_and_reads_all_in_order() {
         let (one, mut other) = pair();
         let line = Arc::new(Line::new(Talk::new(
-            one,
-            Pages::new(1, Page::home()),
-            Twins::default(),
+            Pages::new(1, 1, Page::home()),
+            vec![Way::new(one, Twins::default())],
         )));
         let writer = line.clone();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let over = done.clone();
         let thread = std::thread::spawn(move || {
-            writer.write(|| over.load(std::sync::atomic::Ordering::Acquire))
+            writer.write(0, || over.load(std::sync::atomic::Ordering::Acquire))
         });
         const SAID: u64 = 6000;
         let began = Instant::now();
         for at in 0..SAID {
             line.step(|talk| {
-                talk.say(
+                talk.ways[0].say(
                     Head {
                         at,
                         ..Head::new(Kind::Give)
@@ -341,6 +403,6 @@ mod tests {
             assert!(body.iter().all(|byte| *byte == at as u8));
         }
         done.store(true, std::sync::atomic::Ordering::Release);
-        thread.join().expect("the writer").expect("no fault");
+        thread.join().expect("the writer");
     }
 }

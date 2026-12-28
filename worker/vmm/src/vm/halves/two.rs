@@ -1,5 +1,5 @@
-//! Both halves in one process, over one connection, on the host module's real
-//! pages: what [`super::pages`] shows of the rules for a page or two, seen of
+//! All halves in one process, with one far half and with several, on the host
+//! module's real pages: what [`super::pages`] shows of the rules for a page or two, seen of
 //! the program that runs them. Threads are the processors here, as many on
 //! each side, and what they write is counted outside of the memory.
 
@@ -38,65 +38,79 @@ impl Whose {
     }
 }
 
-/// A memory of `pages` pages in two halves, all of it at home at first.
-fn halves(pages: usize) -> [Whose; 2] {
+/// A memory of `pages` pages at home, all of it at first, and in so many far
+/// halves.
+fn halves(pages: usize, far: usize) -> Vec<Whose> {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let home =
-        TcpStream::connect(listener.local_addr().expect("an address")).expect("a connection");
-    let far = listener.accept().expect("a connection").0;
-    [(Side::Home, home), (Side::Far, far)].map(|(side, stream)| {
-        watch(&stream).expect("watched");
-        let size = pages * wire::PAGE;
-        let held = Held::make(size as u64).expect("a memory in the host module");
-        let memory = held.memory.clone().expect("a memory");
-        if side == Side::Far {
-            memory.part(false).expect("parted");
-        }
-        let file = Arc::new(memory.file().try_clone().expect("its file"));
-        let region =
-            MmapRegion::from_file(vm_memory::FileOffset::from_arc(file, 0), size).expect("mapped");
-        let map = Map(vec![Stretch {
-            at: 0,
-            size: size as u64,
-            offset: 0,
-            here: region.as_ptr().expose_provenance(),
-        }]);
-        let vm = kvm_ioctls::Kvm::new()
-            .and_then(|kvm| kvm.create_vm())
-            .expect("a VM");
-        let mut kernel = [0; ENTRIES / 2];
-        kernel[ENTRIES / 2 - 1] = (TABLE as u64) << 12 | 7;
-        let table = twins::Table {
-            level: 3,
-            above: None,
-            program: false,
-        };
-        let begun = Begun {
-            side,
-            vm: Arc::new(vm),
-            memory: memory.clone(),
-            present: &[],
-            stream: stream.try_clone().expect("its other end"),
-            twins: twins::Twins::new(
-                map,
-                Some(twins::Tops { levels: 4, kernel }),
-                [(TABLE as u64, table)],
-            ),
-            time_offset: 0,
-        };
-        let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
-        let half = Arc::new(Half::new(begun, fallen).expect("a half"));
-        let made = Whose {
-            half,
-            _held: held,
-            region,
-        };
-        if side == Side::Home {
-            memory.part(true).expect("parted");
-        }
-        made.half.start(stream).expect("begun");
-        made
-    })
+    let at = listener.local_addr().expect("an address");
+    let (homes, fars): (Vec<_>, Vec<_>) = (0..far)
+        .map(|_| {
+            let home = TcpStream::connect(at).expect("a connection");
+            (home, listener.accept().expect("a connection").0)
+        })
+        .unzip();
+    std::iter::once((Side::Home, homes))
+        .chain(fars.into_iter().map(|stream| (Side::Far, vec![stream])))
+        .map(|(side, streams)| half(side, streams, pages))
+        .collect()
+}
+
+fn half(side: Side, streams: Vec<TcpStream>, pages: usize) -> Whose {
+    let size = pages * wire::PAGE;
+    let held = Held::make(size as u64).expect("a memory in the host module");
+    let memory = held.memory.clone().expect("a memory");
+    if side == Side::Far {
+        memory.part(false).expect("parted");
+    }
+    let file = Arc::new(memory.file().try_clone().expect("its file"));
+    let region =
+        MmapRegion::from_file(vm_memory::FileOffset::from_arc(file, 0), size).expect("mapped");
+    let map = Map(vec![Stretch {
+        at: 0,
+        size: size as u64,
+        offset: 0,
+        here: region.as_ptr().expose_provenance(),
+    }]);
+    let vm = kvm_ioctls::Kvm::new()
+        .and_then(|kvm| kvm.create_vm())
+        .expect("a VM");
+    let mut kernel = [0; ENTRIES / 2];
+    kernel[ENTRIES / 2 - 1] = (TABLE as u64) << 12 | 7;
+    let table = twins::Table {
+        level: 3,
+        above: None,
+        program: false,
+    };
+    let ways = streams
+        .iter()
+        .map(|stream| {
+            watch(stream).expect("watched");
+            let tops = twins::Tops { levels: 4, kernel };
+            let twins = twins::Twins::new(map.clone(), Some(tops), [(TABLE as u64, table)]);
+            (stream.try_clone().expect("its other end"), twins)
+        })
+        .collect();
+    let begun = Begun {
+        side,
+        vm: Arc::new(vm),
+        memory: memory.clone(),
+        present: &[],
+        ways,
+        map,
+        time_offset: 0,
+    };
+    let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
+    let half = Arc::new(Half::new(begun, fallen).expect("a half"));
+    let made = Whose {
+        half,
+        _held: held,
+        region,
+    };
+    if side == Side::Home {
+        memory.part(true).expect("parted");
+    }
+    made.half.start(streams).expect("begun");
+    made
 }
 
 /// Ends the tests if one waits for ever: a page that never comes holds up
@@ -127,22 +141,26 @@ impl Drop for InTime {
     }
 }
 
-/// Has all of the memory be at home again, and both halves end.
-fn ends(sides: &[Whose; 2]) {
-    let [home, far] = sides;
-    home.half.gather().expect("whole again");
+/// Has all of the memory be at home again, and every half end.
+fn ends(sides: &[Whose]) {
+    sides[0].half.gather().expect("whole again");
     let since = Instant::now();
-    while !far.half.is_over() || sides.iter().any(|side| Arc::strong_count(&side.half) > 1) {
+    while sides
+        .iter()
+        .any(|side| !side.half.is_over() || Arc::strong_count(&side.half) > 1)
+    {
         assert!(since.elapsed() < PATIENCE, "the halves do not end");
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(sides.iter().all(|side| side.half.fallen().is_none()));
-    for side in sides {
-        assert_eq!(
-            side.half.line.lock().twins.crossed,
-            0,
-            "both changed one entry"
-        );
+    for way in sides.iter().flat_map(|side| {
+        let talk = side.half.line.lock();
+        talk.ways
+            .iter()
+            .map(|way| way.twins.crossed)
+            .collect::<Vec<_>>()
+    }) {
+        assert_eq!(way, 0, "two changed one entry");
     }
 }
 
@@ -163,11 +181,15 @@ impl Dice {
 /// table changed under a lock is found as whoever had the lock before left it.
 #[test]
 #[ignore = "needs /dev/kvm and the host module"]
-fn what_threads_of_both_halves_do_to_one_memory_is_all_there() {
+fn what_threads_of_all_halves_do_to_one_memory_is_all_there() {
+    [1, 2, 3].into_iter().for_each(all_is_there);
+}
+
+fn all_is_there(far: usize) {
     const PAGES: usize = 40;
     const WORDS: usize = 4;
     let _in_time = InTime::new();
-    let sides = halves(DATA + PAGES);
+    let sides = halves(DATA + PAGES, far);
     let added: Vec<[AtomicU64; WORDS]> = std::iter::repeat_with(Default::default)
         .take(PAGES)
         .collect();
@@ -226,7 +248,7 @@ fn what_threads_of_both_halves_do_to_one_memory_is_all_there() {
     }
     let count = |of: &AtomicU64| of.load(Ordering::Relaxed);
     println!(
-        "{all} additions, {} changes of a table, twin {twins} times; home asked for {} pages and gave {}",
+        "{far} far: {all} additions, {} changes of a table, twin {twins} times; home asked for {} pages and gave {}",
         count(&changes),
         count(&home.half.counts.asked),
         count(&home.half.counts.lent)
@@ -289,14 +311,18 @@ const SHAPES: [Shape; 5] = [
     Shape::Independent,
 ];
 
-/// Four threads, two on each side, take the parts of a shape in turn, all at
+/// Four threads, on as many sides as there are, take the parts of a shape in turn, all at
 /// once each time.
 #[test]
 #[ignore = "needs /dev/kvm and the host module"]
-fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
+fn processors_of_all_halves_see_each_others_writes_in_an_order_x86_allows() {
+    [1, 2, 3].into_iter().for_each(in_order);
+}
+
+fn in_order(far: usize) {
     const PAGES: usize = 6;
     let _in_time = InTime::new();
-    let sides = halves(DATA + PAGES);
+    let sides = halves(DATA + PAGES, far);
     let begins = Barrier::new(4);
     let found: [[AtomicU64; 2]; 4] = Default::default();
     let turns: [AtomicU64; SHAPES.len()] = Default::default();
@@ -305,7 +331,7 @@ fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
     std::thread::scope(|threads| {
         for id in 0..4 {
             let (begins, found, turns, over) = (&begins, &found, &turns, &over);
-            let side = &sides[id % 2];
+            let side = &sides[id % sides.len()];
             threads.spawn(move || {
                 let (mut dice, mut same) = (Dice(id as u64 + 77), Dice(5));
                 for turn in 1.. {
@@ -316,9 +342,9 @@ fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
                     let part = (id + shifted) % 4;
                     // Each side has entries of its own: two that change the
                     // same take turns by a lock, as in a machine's kernel.
-                    let writers = (4 - shifted) % 2;
+                    let writers = (4 - shifted) % 4 % (far + 1);
                     let a = match shape {
-                        Shape::MessageOfATable => &side.words(TABLE)[one * 2 + writers],
+                        Shape::MessageOfATable => &side.words(TABLE)[one * 4 + writers],
                         _ => &side.words(DATA + one)[7],
                     };
                     let b = &side.words(DATA + other)[7];
@@ -398,7 +424,7 @@ fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
         }
     });
     let twins = sides[0].half.counts.twins.load(Ordering::Relaxed);
-    println!("{SHAPES:?}: {turns:?} turns, the table a twin {twins} times");
+    println!("{far} far, {SHAPES:?}: {turns:?} turns, the table a twin {twins} times");
     assert!(twins > 0, "the table was no twin: nothing is shown of it");
     ends(&sides);
 }

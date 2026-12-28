@@ -1,4 +1,4 @@
-//! The thread that hears the other half, in the order it speaks. Pages that
+//! The threads that hear the other halves, one for each, in the order it speaks. Pages that
 //! came together are taken in together, and what was asked for together is
 //! answered with one sending.
 
@@ -71,7 +71,8 @@ impl Read for Heard {
 }
 
 impl Half {
-    pub(super) fn hear(self: &Arc<Self>, stream: TcpStream) -> anyhow::Result<()> {
+    /// Hears the half at the other end of `way` until the machine is whole.
+    pub(super) fn hear(self: &Arc<Self>, way: usize, stream: TcpStream) -> anyhow::Result<()> {
         // A half that goes silent in the middle of a message is as gone as
         // one that does between two.
         stream.set_read_timeout(Some(GONE_AFTER))?;
@@ -85,7 +86,7 @@ impl Half {
             if !from.has_next()? {
                 // Nothing is held while the rest of a message is on its way.
                 if let Some(talk) = step.take() {
-                    self.line.end(talk)?;
+                    self.line.end(talk);
                 }
                 held = None;
                 if from.buffer().is_empty() && !self.wait_to_hear(&quick, &mut left, &mut room)? {
@@ -105,13 +106,13 @@ impl Half {
                     }
                     talk
                 });
-                self.hear_of_page(talk, &head, &mut from, &mut left, &mut room)?;
+                self.hear_of_page(talk, way, &head, &mut from, &mut left, &mut room)?;
             } else {
                 if let Some(talk) = step.take() {
-                    self.line.end(talk)?;
+                    self.line.end(talk);
                 }
                 held = None;
-                if !self.hear_of_the_rest(&head, &mut from)? {
+                if !self.hear_of_the_rest(way, &head, &mut from)? {
                     return Ok(());
                 }
             }
@@ -155,19 +156,20 @@ impl Half {
     /// What is not of a page: false when the machine is whole again.
     fn hear_of_the_rest(
         self: &Arc<Self>,
+        way: usize,
         head: &Head,
         from: &mut impl Read,
     ) -> anyhow::Result<bool> {
         match head.kind {
             Kind::Beat => {
                 let said = wire::body(from, head)?;
-                self.line.lock().olds.heard(head.more);
-                self.hear_did(&said);
+                self.line.lock().ways[way].olds.heard(head.more);
+                self.hear_did(way, &said);
             }
-            Kind::Time => self.hear_of_time(head)?,
+            Kind::Time => self.hear_of_time(way, head)?,
             Kind::Timers => self.timers.store(head.at, Ordering::Release),
             Kind::Interrupt => self.interrupt(head.cpu as usize, u8::try_from(head.how)?)?,
-            Kind::Io => self.hear_of_access(head, from)?,
+            Kind::Io => self.hear_of_access(way, head, from)?,
             Kind::IoDone => {
                 let read = wire::body(from, head)?;
                 let seat = self.seat(head.cpu as usize)?;

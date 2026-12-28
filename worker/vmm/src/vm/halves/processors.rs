@@ -52,10 +52,25 @@ impl Half {
             return Ok(());
         }
         drop(turn);
+        if self.side == Side::Home && !seat.here.load(Ordering::Acquire) {
+            // From one that is away to another: not by the stand-in here.
+            self.passes_on(cpu, seat, vector);
+            return Ok(());
+        }
         self.vm
             .signal_msi(message(vector, cpu))
             .with_context(|| format!("cannot pass vector {vector} on to processor {cpu}"))?;
         Ok(())
+    }
+
+    fn passes_on(&self, cpu: usize, seat: &Seat, vector: u8) {
+        self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
+        let head = Head {
+            cpu: cpu as u32,
+            how: u32::from(vector),
+            ..Head::new(Kind::Interrupt)
+        };
+        self.say(seat.way(), head, &[]);
     }
 
     /// The thread of processor `id` runs here: what interrupts it.
@@ -129,6 +144,8 @@ impl Half {
                 lock(&seat.turn).ask.get_or_insert(ask);
             }
             None => {}
+            // Whoever asked learns that it did not go.
+            Some(Ask::Leave) if !self.line.lock().ways[seat.way()].is_there() => {}
             Some(Ask::Leave) => match arch::leave_processor(vcpu, &self.host) {
                 Ok(None) => {
                     lock(&seat.turn).ask.get_or_insert(Ask::Leave);
@@ -152,6 +169,7 @@ impl Half {
                     }
                     seat.top.store(0, Ordering::Release);
                     self.say(
+                        seat.way(),
                         Head {
                             cpu: id as u32,
                             more: self.own.load(Ordering::Acquire),
@@ -159,6 +177,11 @@ impl Half {
                         },
                         &state.encode_to_vec(),
                     );
+                    if !self.line.lock().ways[seat.way()].is_there() {
+                        return self.fall(&format!(
+                            "processor {id} was on its way to a half that is gone"
+                        ));
+                    }
                     seat.changed.notify_all();
                     if let Err(error) = self.is_followed(id, &state) {
                         self.fall(&format!("what follows processor {id}: {error:#}"));
@@ -198,13 +221,11 @@ impl Half {
                 return self.fall(&format!("{error:#}"));
             }
         }
-        self.say(
-            Head {
-                cpu: id as u32,
-                ..Head::new(Kind::Arrived)
-            },
-            &[],
-        );
+        let arrived = Head {
+            cpu: id as u32,
+            ..Head::new(Kind::Arrived)
+        };
+        self.say(seat.way(), arrived, &[]);
         seat.changed.notify_all();
     }
 
@@ -216,19 +237,13 @@ impl Half {
         } else {
             value
         };
-        self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
         let mut turn = lock(&seat.turn);
         if turn.arriving {
             turn.held.push(vector);
             return;
         }
         drop(turn);
-        let head = Head {
-            cpu: id as u32,
-            how: u32::from(vector),
-            ..Head::new(Kind::Interrupt)
-        };
-        self.say(head, &[]);
+        self.passes_on(id, seat, vector);
     }
 
     /// Processor `cpu` is on its way here: its thread is had to take it in.
@@ -376,7 +391,12 @@ impl Half {
                     "the first processor stays: what interrupts it is here"
                 );
                 anyhow::ensure!(!self.is_away(cpu), "processor {cpu} is away already");
-                *lock(&self.seat(cpu)?.answer) = None;
+                let way = self
+                    .goes_to(cpu)
+                    .context("no other worker is there for it")?;
+                let seat = self.seat(cpu)?;
+                *lock(&seat.answer) = None;
+                seat.with.store(way, Ordering::Release);
                 self.leaves(cpu)?;
             }
             need::Move::Fetch(cpu) => {
@@ -385,7 +405,7 @@ impl Half {
                     cpu: cpu as u32,
                     ..Head::new(Kind::Recall)
                 };
-                self.say(head, &[]);
+                self.say(self.seat(cpu)?.way(), head, &[]);
             }
         }
         Ok(())
@@ -405,6 +425,10 @@ impl Half {
         if let Some(why) = self.fallen() {
             anyhow::bail!("{why}");
         }
+        anyhow::ensure!(
+            self.line.lock().ways[seat.way()].is_there(),
+            "the half that processor {cpu} goes to or comes from is gone"
+        );
         if matches!(step, need::Move::Send(_)) {
             anyhow::ensure!(!lock(&seat.turn).stayed, "processor {cpu} could not leave");
         }

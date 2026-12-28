@@ -1,13 +1,17 @@
-//! One running machine on two workers at once: a live move stopped halfway.
+//! One running machine on several workers at once: a live move stopped halfway,
+//! as many times as there are workers that lend.
 //!
-//! Each half is a vmm with the whole machine: its memory, whose pages the
-//! host module keeps so that a page is written on one side or read on both
+//! Its home is one half, and each worker that lends has another, which speaks
+//! to home alone and does not know that there are more. Each half is a vmm
+//! with the whole machine: its memory, whose pages the host module keeps so
+//! that a page is written on one side or read on several
 //! (worker/kernel/zig/Apart.zig), and all its processors, each of which runs
-//! the machine on one side and a stand-in on the other ([`standin`]). The
+//! the machine on one side and a stand-in on the others ([`standin`]). The
 //! devices stay at home. A processor goes over alone, while the others run.
 //!
-//! - [`pages`]: the rules by which a page is passed, alone, and gone through
-//!   in every order; [`memory`]: the same with real pages.
+//! - [`pages`]: the rules by which two halves pass a page, alone, and gone
+//!   through in every order; [`star`]: the same for home and any number of far
+//!   halves; [`memory`]: both with real pages.
 //! - [`twins`]: the page tables, which both halves keep.
 //! - [`talk`], [`wire`]: what is said, and in which order; [`hears`]: how it is
 //!   heard; [`still`]: how a half's processors are held out of the machine
@@ -62,9 +66,9 @@ use crate::proto::saved;
 use crate::vm::arch;
 use crate::vm::bus::lock;
 pub use devices::Access;
-pub use home::Home;
+pub use home::{Home, Lender};
 pub(super) use processors::message;
-use talk::{Line, Talk};
+use talk::{Line, Talk, Way};
 use wire::{Head, Kind};
 
 /// How long a page that came is left for the faults that wait for it before
@@ -194,6 +198,8 @@ pub enum Side {
 struct Seat {
     /// Whether the processor itself is on this side, and not its stand-in.
     here: AtomicBool,
+    /// At home, which of the other halves it is with while it is not here.
+    with: std::sync::atomic::AtomicUsize,
     turn: Mutex<processors::Turn>,
     changed: Condvar,
     /// It could not leave when it was asked to, and is not asked again.
@@ -223,6 +229,7 @@ impl Seat {
     fn new(here: bool) -> Self {
         Self {
             here: AtomicBool::new(here),
+            with: std::sync::atomic::AtomicUsize::new(memory::HOME),
             turn: Mutex::default(),
             changed: Condvar::new(),
             stays: AtomicBool::new(false),
@@ -237,6 +244,11 @@ impl Seat {
             answer: Mutex::new(None),
             answered: Condvar::new(),
         }
+    }
+
+    /// Where what is said of it goes.
+    fn way(&self) -> usize {
+        self.with.load(Ordering::Acquire)
     }
 
     /// Interrupts the processor's thread out of the machine.
@@ -276,6 +288,8 @@ pub struct Half {
     host: arch::Host,
     seats: Vec<Option<Seat>>,
     line: Arc<Line>,
+    /// How many other halves this one speaks to: the far one to home alone.
+    ways: usize,
     /// Where the machine's memory is in this vmm.
     map: twins::Map,
     /// The last page that a tick was waiting for came.
@@ -283,7 +297,8 @@ pub struct Half {
     ended: Mutex<Option<String>>,
     over: AtomicBool,
     falling: AtomicBool,
-    /// The other half is gone and had nothing of the machine, which goes on.
+    /// Every other half is gone and none had anything of the machine, which goes
+    /// on here.
     alone: AtomicBool,
     /// On the far side: the page in which the machine says when each of its
     /// processors' next timers is due, by its count of time. 0 for none.
@@ -304,14 +319,14 @@ pub struct Half {
     /// The vmm judges which processors go, and when. Else they are moved by
     /// order alone.
     by_itself: AtomicBool,
-    /// How many processors may be away.
-    most: std::sync::atomic::AtomicUsize,
+    /// How many processors may be with each of the others.
+    most: Vec<std::sync::atomic::AtomicUsize>,
     pub counts: Counts,
     /// How many processors this worker has.
     cpus: usize,
     /// Runs the accesses that the other half's processors make of the
     /// devices, which are here.
-    accesses: Mutex<Option<std::sync::mpsc::Sender<Access>>>,
+    accesses: Mutex<Option<std::sync::mpsc::Sender<(usize, Access)>>>,
     fallen: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -322,22 +337,23 @@ struct Begun<'a> {
     memory: Arc<Memory>,
     /// Which of the machine's processors there are, by their numbers.
     present: &'a [bool],
-    stream: TcpStream,
-    twins: twins::Twins,
+    /// The connection to each other half, and the tables known of with it.
+    ways: Vec<(TcpStream, twins::Twins)>,
+    map: twins::Map,
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
 }
 
 impl Half {
-    /// `fallen` is told once if the other half is lost, and why.
+    /// `fallen` is told once if the machine is lost with another half, and why.
     fn new(begun: Begun<'_>, fallen: Box<dyn Fn(&str) + Send + Sync>) -> anyhow::Result<Self> {
         let Begun {
             side,
             vm,
             memory,
             present,
-            stream,
-            twins,
+            ways,
+            map,
             time_offset,
         } = begun;
         let slot = standin::Slot::new(&vm)?;
@@ -345,8 +361,12 @@ impl Half {
             Side::Home => pages::Page::home(),
             Side::Far => pages::Page::far(),
         };
-        let pages = pages::Pages::new(memory.size().0 >> 12, each);
-        let map = twins.map().clone();
+        let many = ways.len();
+        let pages = pages::Pages::new(memory.size().0 >> 12, many, each);
+        let ways = ways
+            .into_iter()
+            .map(|(stream, twins)| Way::new(stream, twins))
+            .collect();
         Ok(Self {
             side,
             vm,
@@ -357,7 +377,8 @@ impl Half {
                 .iter()
                 .map(|present| present.then(|| Seat::new(side == Side::Home)))
                 .collect(),
-            line: Arc::new(Line::new(Talk::new(stream, pages, twins))),
+            line: Arc::new(Line::new(Talk::new(pages, ways))),
+            ways: many,
             map,
             all_came: Condvar::new(),
             ended: Mutex::new(None),
@@ -374,7 +395,9 @@ impl Half {
             asks: Mutex::default(),
             asked: Condvar::new(),
             by_itself: AtomicBool::new(true),
-            most: std::sync::atomic::AtomicUsize::new(0),
+            most: std::iter::repeat_with(Default::default)
+                .take(many)
+                .collect(),
             counts: Counts::default(),
             cpus: std::thread::available_parallelism().map_or(1, usize::from),
             accesses: Mutex::new(None),
@@ -382,16 +405,24 @@ impl Half {
         })
     }
 
-    fn start(self: &Arc<Self>, stream: TcpStream) -> std::io::Result<()> {
+    /// `streams`: each way's own, to hear by.
+    fn start(self: &Arc<Self>, streams: Vec<TcpStream>) -> std::io::Result<()> {
         self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-follows", |half| half.follow())?;
-        self.runs("virtax-writes", |half| {
-            half.line.clone().write(|| half.is_done())
-        })?;
-        self.runs("virtax-hears", move |half| {
-            half.hear(stream).context("the other half is gone")
-        })
+        for (way, stream) in streams.into_iter().enumerate() {
+            self.runs("virtax-writes", move |half| {
+                half.line.clone().write(way, || half.is_done());
+                Ok(())
+            })?;
+            self.runs("virtax-hears", move |half| {
+                if let Err(error) = half.hear(way, stream) {
+                    half.loses(way, &error);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     /// Has a thread of its own do `what` for as long as the machine is in two
@@ -451,16 +482,13 @@ impl Half {
     }
 
     /// The connection is gone or a processor cannot go on: the machine
-    /// cannot, on either side, unless all of it is at home. First every
+    /// cannot, on any side. First every
     /// processor here is taken out of the machine, so that none goes on with
     /// what is left of its memory; then the memory is said to be lost, so that
     /// nothing waits any longer for a page that never comes, and nothing read
     /// from it from then on is passed on, to a disk or to anybody; and then
     /// the machine ends, with why.
     fn fall(self: &Arc<Self>, why: &str) {
-        if self.goes_on_alone(why) {
-            return;
-        }
         let mut ended = lock(&self.ended);
         if ended.is_some() || self.is_over() {
             return;
@@ -516,9 +544,9 @@ impl Half {
         true
     }
 
-    /// This side cannot go on: the other is told why, and the machine ends.
+    /// This side cannot go on: the others are told why, and the machine ends.
     pub fn stops(self: &Arc<Self>, why: &str) {
-        self.say(Head::new(Kind::End), why.as_bytes());
+        (0..self.ways).for_each(|way| self.say(way, Head::new(Kind::End), why.as_bytes()));
         self.fall(why);
     }
 
@@ -534,21 +562,31 @@ impl Half {
         lock(&self.ended).clone()
     }
 
-    /// Whether the machine is on two workers still, and goes on.
+    /// Whether the machine is on more than one worker still, and goes on.
     pub fn is_split(&self) -> bool {
         !self.is_done()
     }
 
-    /// How many processors may be away: [`need`] judges which are.
-    pub fn most(&self) -> usize {
-        self.most.load(Ordering::Acquire)
+    /// How many of the workers that lend are there.
+    pub fn lenders(&self) -> usize {
+        let talk = self.line.lock();
+        talk.ways.iter().filter(|way| way.is_there()).count()
     }
 
-    /// From now on `most` processors may be away, as this vmm judges. The
-    /// worker says it again and again: what it said before changes nothing.
-    pub fn may_lend(&self, most: usize) {
-        if self.most.swap(most, Ordering::AcqRel) != most {
-            self.by_itself.store(true, Ordering::Release);
+    /// How many processors may be away: [`need`] judges which are.
+    pub fn most(&self) -> usize {
+        self.may_go().len()
+    }
+
+    /// From now on so many processors may be with each of the others, as this
+    /// vmm judges. The worker says it again and again: what it said before
+    /// changes nothing.
+    pub fn may_lend(&self, each: &[usize]) {
+        for (way, most) in self.most.iter().enumerate() {
+            let now = each.get(way).copied().unwrap_or(0);
+            if most.swap(now, Ordering::AcqRel) != now {
+                self.by_itself.store(true, Ordering::Release);
+            }
         }
     }
 
@@ -557,25 +595,39 @@ impl Half {
         self.by_itself.store(false, Ordering::Release);
     }
 
-    /// The processors that may go to the other worker: the last ones there are,
-    /// as many as may be away at once. What the machine's kernel does for all
-    /// of them stays on the others, and so do its programs' threads that wake
-    /// one another as long as there is room: a kernel looks for an idle
-    /// processor near by, among those that are shown to share a cache, and
-    /// these lie together.
+    /// The processors that may go to other workers: the last ones there are, as
+    /// many as may be away at once. What the machine's kernel does for all of
+    /// them stays on the others, and so do its programs' threads that wake one
+    /// another as long as there is room: a kernel looks for an idle processor
+    /// near by, among those that are shown to share a cache, and these lie
+    /// together.
     pub fn may_go(&self) -> Vec<u32> {
-        let there = self
-            .seats
-            .iter()
-            .enumerate()
-            .skip(1)
-            .filter(|(_, seat)| seat.is_some());
-        let last: Vec<u32> = there
-            .rev()
-            .take(self.most())
-            .map(|(id, _)| id as u32)
-            .collect();
-        last.into_iter().rev().collect()
+        (1..self.seats.len())
+            .filter(|cpu| self.goes_to(*cpu).is_some())
+            .map(|cpu| cpu as u32)
+            .collect()
+    }
+
+    /// Which of the other halves a processor goes to if it goes: those that go
+    /// to the first of them come before those that go to the second, up to the
+    /// last one there is. So each always goes to the same, where its part of
+    /// the machine's memory is.
+    fn goes_to(&self, cpu: usize) -> Option<usize> {
+        let there = |cpu: usize| matches!(self.seats.get(cpu), Some(Some(_)));
+        if cpu == 0 || !there(cpu) {
+            return None;
+        }
+        let mut after = (cpu + 1..self.seats.len())
+            .filter(|cpu| there(*cpu))
+            .count();
+        for (way, most) in self.most.iter().enumerate().rev() {
+            let most = most.load(Ordering::Acquire);
+            if after < most {
+                return self.line.lock().ways[way].is_there().then_some(way);
+            }
+            after -= most;
+        }
+        None
     }
 
     /// Whether nothing is left to do for its threads: the machine is whole
@@ -584,14 +636,10 @@ impl Half {
         self.is_over() || self.falling.load(Ordering::Acquire)
     }
 
-    /// Says one thing, a step of its own.
-    fn say(self: &Arc<Self>, head: Head, body: &[u8]) {
-        let said = self.line.step(|talk| {
-            talk.tell(head, body);
-            Ok(())
-        });
-        if let Err(error) = said {
-            self.fall(&format!("{error:#}"));
-        }
+    /// Says one thing to one of the others, a step of its own.
+    fn say(&self, way: usize, head: Head, body: &[u8]) {
+        let mut talk = self.line.lock();
+        talk.ways[way].tell(head, body);
+        self.line.end(talk);
     }
 }

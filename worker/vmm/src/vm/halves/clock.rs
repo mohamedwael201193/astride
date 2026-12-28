@@ -5,6 +5,7 @@ use std::fs::File;
 use std::sync::atomic::{AtomicU8, AtomicU32};
 use std::sync::{LazyLock, OnceLock};
 
+use super::memory::HOME;
 use super::*;
 
 /// How a processor's timer is kept, as its own thread and the one that keeps
@@ -329,7 +330,9 @@ impl Half {
     pub(super) fn beat(&self) -> anyhow::Result<()> {
         if self.side == Side::Home {
             return self.line.step(|talk| {
-                talk.say(Head::new(Kind::Beat), &[]);
+                for way in &mut talk.ways {
+                    way.say(Head::new(Kind::Beat), &[]);
+                }
                 Ok(())
             });
         }
@@ -346,12 +349,12 @@ impl Half {
                 more: arch::time_here(),
                 ..Head::new(Kind::Time)
             };
-            talk.say(head, &[]);
+            talk.ways[HOME].say(head, &[]);
             Ok(())
         })
     }
 
-    pub(super) fn hear_of_time(&self, head: &Head) -> anyhow::Result<()> {
+    pub(super) fn hear_of_time(&self, way: usize, head: &Head) -> anyhow::Result<()> {
         if self.side == Side::Home {
             let offset = self.time.offset.load(Ordering::Acquire);
             return self.line.step(|talk| {
@@ -359,7 +362,7 @@ impl Half {
                     at: arch::time_here().wrapping_add(offset),
                     ..*head
                 };
-                talk.say(answer, &[]);
+                talk.ways[way].say(answer, &[]);
                 Ok(())
             });
         }

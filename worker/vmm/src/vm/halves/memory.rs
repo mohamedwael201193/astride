@@ -9,6 +9,9 @@ use super::ahead::{Around, Runs};
 use super::pages::{Has, Need, Page, Says};
 use super::*;
 
+/// The far half has one way, to home.
+pub(super) const HOME: usize = 0;
+
 impl From<Need> for Holds {
     fn from(need: Need) -> Self {
         match need {
@@ -39,18 +42,25 @@ pub(super) enum Answer {
     Given,
     /// The page came a moment ago: it is left for what waits for it here.
     Fresh,
-    /// The rules have this half's own ask answered first.
+    /// The rules have an ask of this half's own answered first: with that it is
+    /// seen to again.
     Held,
 }
 
-/// The pages that the other half asked for and that were left for a moment,
-/// with until when.
+/// The pages that another half asked for and that were left for a moment, with
+/// which one asked and until when.
 #[derive(Default)]
-pub(super) struct Left(Vec<(u64, Instant)>);
+pub(super) struct Left(Vec<(u64, usize, Instant)>);
 
 impl Left {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    fn has(&self, page: u64, way: usize) -> bool {
+        self.0
+            .iter()
+            .any(|(left, by, _)| (*left, *by) == (page, way))
     }
 }
 
@@ -105,6 +115,9 @@ impl Half {
                         },
                     );
                     self.need(talk, page, need)?;
+                    if talk.pages.is_asked(page) {
+                        talk.mine.insert(page);
+                    }
                     match &mut talk.during {
                         Some(during) => during.push((page, need)),
                         None => talk.habit.stays(page),
@@ -126,7 +139,7 @@ impl Half {
                         next.extend(around.after(page, need, many));
                     }
                     for ahead in next {
-                        if talk.pages.get(ahead)?.has == Has::Nothing {
+                        if talk.pages.has(ahead)? == Has::Nothing {
                             self.need(talk, ahead, need)?;
                         }
                     }
@@ -139,64 +152,105 @@ impl Half {
 
     /// Something here needs the page: asks for it, unless it was already.
     pub(super) fn need(&self, talk: &mut Talk, page: u64, need: Need) -> anyhow::Result<()> {
-        // A page may have become a twin after a fault asked for it, which has
-        // gone on.
-        if !talk.twins.is_twin(page) {
-            let home = self.side == Side::Home;
-            let says = talk.pages.change(page, |page| page.need(need, home))?;
-            self.says(talk, page, says)?;
+        let mut said = Vec::new();
+        match self.side {
+            Side::Home => talk.pages.all(page, |each| {
+                star::need(each, need, |way, says| said.push((way, says)));
+            })?,
+            // A page may have become a twin after a fault asked for it, which
+            // has gone on.
+            Side::Far if talk.is_twin(page) => {}
+            Side::Far => {
+                let says = talk
+                    .pages
+                    .change(page, HOME, |page| page.need(need, false))?;
+                said.extend(says.map(|says| (HOME, says)));
+            }
+        }
+        self.says(talk, page, said)
+    }
+
+    /// Says what the rules have this half say of a page that it needs.
+    fn says(&self, talk: &mut Talk, page: u64, said: Vec<(usize, Says)>) -> anyhow::Result<()> {
+        let mut old = false;
+        for (way, says) in said {
+            let to = &mut talk.ways[way];
+            match says {
+                Says::Ask(need) => {
+                    self.counts.asked.fetch_add(1, Ordering::Relaxed);
+                    talk.since.insert(page, Instant::now());
+                    let head = Head {
+                        how: Holds::from(need).code(),
+                        at: page,
+                        ..Head::new(Kind::Want)
+                    };
+                    to.say(head, &[]);
+                }
+                // It is said before the page may be written here: this step
+                // ends before anything else can be said.
+                Says::Old => {
+                    self.counts.old.fetch_add(1, Ordering::Relaxed);
+                    old = true;
+                    to.olds.says(page);
+                    let head = Head {
+                        at: page,
+                        ..Head::new(Kind::Old)
+                    };
+                    to.say(head, &[]);
+                }
+                other => anyhow::bail!("{other:?} for a page that is needed"),
+            }
+        }
+        if old && talk.pages.has(page)? == Has::Write {
+            self.memory
+                .come(page, Holds::Sole, &Came::AsItIs)
+                .with_context(|| format!("page {page:#x} cannot be written here"))?;
         }
         Ok(())
     }
 
-    fn says(&self, talk: &mut Talk, page: u64, says: Option<Says>) -> anyhow::Result<()> {
-        match says {
-            None => Ok(()),
-            Some(Says::Ask(need)) => {
-                self.counts.asked.fetch_add(1, Ordering::Relaxed);
-                talk.since.insert(page, Instant::now());
-                let head = Head {
-                    how: Holds::from(need).code(),
-                    at: page,
-                    ..Head::new(Kind::Want)
-                };
-                talk.say(head, &[]);
-                Ok(())
-            }
-            // It is said before the page may be written here: this step ends
-            // before anything else can be said.
-            Some(Says::Old) => {
-                self.counts.old.fetch_add(1, Ordering::Relaxed);
-                talk.olds.says(page);
-                talk.say(
-                    Head {
-                        at: page,
-                        ..Head::new(Kind::Old)
-                    },
-                    &[],
-                );
-                self.memory
-                    .come(page, Holds::Sole, &Came::AsItIs)
-                    .with_context(|| format!("page {page:#x} cannot be written here"))
-            }
-            Some(other) => anyhow::bail!("{other:?} for a page that is needed"),
+    /// Whether what `way` asked of the page may be answered now: at home, no
+    /// other half has more of it than goes with that, or is asked to give it
+    /// back first.
+    fn may_answer(&self, talk: &mut Talk, page: u64, way: usize) -> anyhow::Result<bool> {
+        if self.side == Side::Far {
+            return Ok(talk
+                .pages
+                .change(page, way, |page| page.may_answer(false))?);
         }
+        let mut said = Vec::new();
+        let may = talk.pages.all(page, |each| {
+            star::may_answer(each, way, |way, says| said.push((way, says)))
+        })?;
+        self.says(talk, page, said)?;
+        Ok(may)
     }
 
-    /// Answers what the other half asked of the page, if the rules have that
-    /// be now and, with `patient`, what waits for the page here has had it.
+    /// Answers what the half at the other end of `way` asked of the page, if
+    /// the rules have that be now and, with `patient`, what waits for the page
+    /// here has had it.
     pub(super) fn answer(
         &self,
         talk: &mut Talk,
         page: u64,
+        way: usize,
         patient: bool,
         room: &mut PageBuffer,
     ) -> anyhow::Result<Answer> {
-        let kept = talk.pages.get(page)?;
+        let kept = talk.pages.with(page, way)?;
         let Some(need) = kept.owes else {
             return Ok(Answer::Given);
         };
-        if !kept.may_answer(self.side == Side::Home) {
+        if !talk.ways[way].is_there() {
+            talk.pages.change(page, way, |page| page.owes = None)?;
+            return Ok(Answer::Given);
+        }
+        if kept.has != Has::Nothing
+            && let Some(answer) = self.answers_with_table(talk, page, way)?
+        {
+            return Ok(answer);
+        }
+        if !self.may_answer(talk, page, way)? {
             return Ok(Answer::Held);
         }
         let mut patient = patient;
@@ -206,32 +260,9 @@ impl Half {
         {
             return Ok(Answer::Fresh);
         }
-        if kept.has != Has::Nothing && need == Need::Write && talk.twins.is_hot(page) {
-            // From now on both may write it. It is this half's alone before
-            // its entries are read and marked, and what was said before it
-            // was a twin goes before it.
-            self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
-            // Home may have shared it, and writes it from here on: should it
-            // be no table any more, what it writes has to go with it.
-            talk.pages.change(page, Page::is_alone)?;
-            talk.settle();
-            if let Some((table, entries)) = talk.twins.twin(page) {
-                talk.pages.change(page, |page| *page = Page::home())?;
-                talk.since.remove(&page);
-                self.counts.twins.fetch_add(1, Ordering::Relaxed);
-                let body: Vec<u8> = entries
-                    .iter()
-                    .flat_map(|entry| entry.to_le_bytes())
-                    .collect();
-                let head = Head {
-                    at: page,
-                    how: table.code(),
-                    more: table.above.map_or(0, |above| above + 1),
-                    ..Head::new(Kind::Twin)
-                };
-                talk.say(head, &body);
-                // Whatever changes in it from here on is said after it.
-                talk.compose();
+        if kept.has != Has::Nothing && need == Need::Write && talk.ways[way].twins.is_hot(page) {
+            // From now on both may write it.
+            if self.makes_twin(talk, page, way)? {
                 return Ok(Answer::Given);
             }
             patient = false;
@@ -254,22 +285,100 @@ impl Half {
                     anyhow::bail!("page {page:#x} is here by the rules and not in the host module")
                 }
             }
-            self.gives(talk, page, need, lent, room)?;
+            self.gives(talk, page, way, need, lent, room)?;
             return Ok(Answer::Given);
         }
-        let says = talk.pages.change(page, Page::answer)??;
+        let says = talk.pages.change(page, way, Page::answer)??;
         anyhow::ensure!(
             says == Says::Gone,
             "page {page:#x} is given and is not here"
         );
-        talk.tell(
-            Head {
-                at: page,
-                ..Head::new(Kind::Gone)
-            },
-            &[],
-        );
+        let head = Head {
+            at: page,
+            ..Head::new(Kind::Gone)
+        };
+        talk.ways[way].tell(head, &[]);
         Ok(Answer::Given)
+    }
+
+    /// At home: what `way` asks for is a table that this half keeps with
+    /// another one already. Then it keeps it with this one too, and the tables
+    /// above it first: a table is a twin only under one that is. None when it
+    /// is a page as any other.
+    fn answers_with_table(
+        &self,
+        talk: &mut Talk,
+        page: u64,
+        way: usize,
+    ) -> anyhow::Result<Option<Answer>> {
+        for other in 0..talk.ways.len() {
+            if other == way || !talk.ways[other].twins.is_twin(page) {
+                continue;
+            }
+            // It may have been let go of here, with nothing said since.
+            talk.ways[other].settle();
+            if !talk.ways[other].twins.is_twin(page) {
+                continue;
+            }
+            let mut tables = Vec::new();
+            let mut next = Some(page);
+            while let Some(at) = next.filter(|at| !talk.ways[way].twins.is_twin(*at)) {
+                let table = talk.ways[other]
+                    .twins
+                    .table(at)
+                    .with_context(|| format!("page {at:#x} is a table of no level"))?;
+                anyhow::ensure!(tables.len() < 8, "tables one above another without end");
+                tables.push((at, table));
+                next = table.above;
+            }
+            for (at, table) in tables.into_iter().rev() {
+                // An answer that is on its way still would come for a page
+                // that both have by then.
+                if talk.pages.with(at, way)?.asked.is_some() {
+                    return Ok(Some(Answer::Fresh));
+                }
+                talk.ways[way].twins.knows(at, table);
+                if !self.makes_twin(talk, at, way)? {
+                    // It was let go of this moment.
+                    return Ok(Some(Answer::Fresh));
+                }
+            }
+            return Ok(Some(Answer::Given));
+        }
+        Ok(None)
+    }
+
+    /// Has the half at the other end of `way` keep the table in `page` as well:
+    /// false when it is no table any more. Nothing but tables is kept with any
+    /// other half meanwhile: what is kept with one is this half's to write.
+    fn makes_twin(&self, talk: &mut Talk, page: u64, way: usize) -> anyhow::Result<bool> {
+        // It is this half's alone before its entries are read and marked, and
+        // what was said before it was a twin goes before it.
+        self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
+        // Home may have shared it, and writes it from here on: should it be no
+        // table any more, what it writes has to go with it.
+        talk.pages.change(page, way, Page::is_alone)?;
+        talk.ways[way].settle();
+        let Some((table, entries)) = talk.ways[way].twins.twin(page) else {
+            return Ok(false);
+        };
+        talk.pages.change(page, way, |page| *page = Page::home())?;
+        talk.since.remove(&page);
+        self.counts.twins.fetch_add(1, Ordering::Relaxed);
+        let body: Vec<u8> = entries
+            .iter()
+            .flat_map(|entry| entry.to_le_bytes())
+            .collect();
+        let head = Head {
+            at: page,
+            how: table.code(),
+            more: table.above.map_or(0, |above| above + 1),
+            ..Head::new(Kind::Twin)
+        };
+        talk.ways[way].say(head, &body);
+        // Whatever changes in it from here on is said after it.
+        talk.ways[way].compose();
+        Ok(true)
     }
 
     /// Says that the page, which the host module has just given up, is given.
@@ -277,11 +386,12 @@ impl Half {
         &self,
         talk: &mut Talk,
         page: u64,
+        way: usize,
         need: Need,
         lent: Lent,
         room: &PageBuffer,
     ) -> anyhow::Result<()> {
-        let says = talk.pages.change(page, Page::answer)??;
+        let says = talk.pages.change(page, way, Page::answer)??;
         let Says::Give { bytes, .. } = says else {
             anyhow::bail!("page {page:#x} is here and is not given");
         };
@@ -290,8 +400,9 @@ impl Half {
             Lent::Bytes if bytes => &room.0,
             _ => &[],
         };
+        let to = &mut talk.ways[way];
         if need == Need::Write && lent == Lent::Bytes {
-            talk.twins.seen(page, &room.0);
+            to.twins.seen(page, &room.0);
         }
         let head = Head {
             how: Holds::from(need).code(),
@@ -299,7 +410,7 @@ impl Half {
             more: if bytes { 0 } else { AS_IT_IS },
             ..Head::new(Kind::Give)
         };
-        talk.tell(head, body);
+        to.tell(head, body);
         Ok(())
     }
 
@@ -311,14 +422,14 @@ impl Half {
         page: u64,
         room: &mut PageBuffer,
     ) -> anyhow::Result<Option<bool>> {
-        if talk.twins.is_twin(page) {
+        if talk.is_twin(page) {
             return Ok(None);
         }
-        if talk.pages.get(page)?.owes.is_some() {
-            self.answer(talk, page, false, room)?;
+        if talk.pages.with(page, HOME)?.owes.is_some() {
+            self.answer(talk, page, HOME, false, room)?;
             return Ok(None);
         }
-        let Some(says) = talk.pages.change(page, Page::put_back)? else {
+        let Some(says) = talk.pages.change(page, HOME, Page::put_back)? else {
             return Ok(None);
         };
         let used = self.memory.look(page, room)? & 8 == 0;
@@ -337,7 +448,7 @@ impl Half {
             at: page,
             ..Head::new(Kind::Back)
         };
-        talk.tell(head, body);
+        talk.ways[HOME].tell(head, body);
         Ok(Some(used))
     }
 
@@ -349,77 +460,100 @@ impl Half {
         room: &mut Room,
     ) -> anyhow::Result<()> {
         let mut at = 0;
+        let mut next = Vec::new();
         let held = talk.held.is_some_and(|until| Instant::now() < until);
         while !held && at < left.0.len() {
-            let (page, until) = left.0[at];
-            match self.answer(talk, page, Instant::now() < until, &mut room.goes)? {
+            let (page, way, until) = left.0[at];
+            match self.answer(talk, page, way, Instant::now() < until, &mut room.goes)? {
                 Answer::Fresh => at += 1,
                 Answer::Given | Answer::Held => {
                     left.0.swap_remove(at);
+                    next.push(page);
                 }
             }
         }
-        Ok(())
+        // Another one may wait for it as well.
+        next.into_iter()
+            .try_for_each(|page| self.owes(talk, page, left, room))
     }
 
-    fn owes(
+    /// Something of the page changed: those who asked for it are answered, the
+    /// first one first, as far as they can be.
+    pub(super) fn owes(
         &self,
         talk: &mut Talk,
         page: u64,
         left: &mut Left,
         room: &mut Room,
     ) -> anyhow::Result<()> {
-        if self.answer(talk, page, true, &mut room.goes)? == Answer::Fresh {
-            left.0.push((page, Instant::now() + LEFT_FOR));
+        let mut at = 0;
+        while let Some(way) = talk
+            .waits
+            .get(&page)
+            .and_then(|waits| waits.get(at))
+            .copied()
+        {
+            match self.answer(talk, page, way, true, &mut room.goes)? {
+                Answer::Fresh if left.has(page, way) => {}
+                Answer::Fresh => left.0.push((page, way, Instant::now() + LEFT_FOR)),
+                Answer::Given | Answer::Held => {}
+            }
+            if talk.pages.with(page, way)?.owes.is_some() {
+                // What the others want comes after what this one does.
+                break;
+            }
+            if let Some(waits) = talk.waits.get_mut(&page) {
+                waits.retain(|waits| *waits != way);
+                at = 0;
+                if waits.is_empty() {
+                    talk.waits.remove(&page);
+                }
+            }
         }
         Ok(())
     }
 
-    /// The other half says something of one page.
+    /// The half at the other end of `way` says something of one page.
     pub(super) fn hear_of_page(
         &self,
         talk: &mut Talk,
+        way: usize,
         head: &Head,
         from: &mut impl Read,
         left: &mut Left,
         room: &mut Room,
     ) -> anyhow::Result<()> {
         let page = head.at;
+        let home = self.side == Side::Home;
         match head.kind {
             Kind::Want => {
-                if talk.twins.is_twin(page) {
+                if talk.ways[way].twins.is_twin(page) {
                     // Asked for before the other half had its own.
                     return Ok(());
                 }
                 let need = need_of(head.how)?;
-                if self.side == Side::Far {
+                if !home {
                     talk.habit.wanted(page);
                 }
-                talk.pages.change(page, |page| {
-                    page.hears(Says::Ask(need), self.side == Side::Home)
-                })??;
+                talk.pages
+                    .change(page, way, |page| page.hears(Says::Ask(need), home))??;
+                talk.waits.entry(page).or_default().push(way);
                 self.owes(talk, page, left, room)
             }
             Kind::Give | Kind::Back | Kind::Along => {
                 let need = need_of(head.how)?;
-                let had = talk.pages.get(page)?.has;
-                let (says, holds) = match head.kind {
-                    Kind::Give => (
-                        Says::Give {
-                            need,
-                            bytes: head.more != AS_IT_IS,
-                        },
-                        need.into(),
-                    ),
-                    Kind::Along => (Says::Along(need), need.into()),
+                let had = talk.pages.has(page)?;
+                let says = match head.kind {
+                    Kind::Give => Says::Give {
+                        need,
+                        bytes: head.more != AS_IT_IS,
+                    },
+                    Kind::Along => Says::Along(need),
                     // Given back unasked, it is home's alone: with its bytes,
                     // unless both had it to read.
-                    _ => (
-                        Says::Back {
-                            bytes: need == Need::Write,
-                        },
-                        Holds::Sole,
-                    ),
+                    _ => Says::Back {
+                        bytes: need == Need::Write,
+                    },
                 };
                 let what = match (head.bytes as usize, says) {
                     (0, Says::Back { bytes: false } | Says::Give { bytes: false, .. }) => {
@@ -434,23 +568,37 @@ impl Half {
                 };
                 let does = talk
                     .pages
-                    .change(page, |page| page.hears(says, self.side == Side::Home))??;
+                    .change(page, way, |page| page.hears(says, home))??;
                 if !does.came && head.kind == Kind::Back {
                     return self.owes(talk, page, left, room);
                 }
                 anyhow::ensure!(does.came, "page {page:#x} came and is not had ({had:?})");
-                self.memory
-                    .come(page, holds, &what)
-                    .with_context(|| format!("page {page:#x} cannot be laid"))?;
+                // What this half may do with it now is not all that this one
+                // gave, when others have it to read as well.
+                let has = talk.pages.has(page)?;
+                if has != had || !matches!(what, Came::AsItIs) {
+                    let holds = match has {
+                        Has::Write => Holds::Sole,
+                        Has::Read => Holds::Shared,
+                        Has::Nothing => anyhow::bail!("page {page:#x} came from two halves"),
+                    };
+                    self.memory
+                        .come(page, holds, &what)
+                        .with_context(|| format!("page {page:#x} cannot be laid"))?;
+                }
                 if head.kind == Kind::Give {
                     self.came(talk, page, need);
                 }
-                self.says(talk, page, does.says)?;
+                self.says(
+                    talk,
+                    page,
+                    does.says.map(|says| (way, says)).into_iter().collect(),
+                )?;
                 self.owes(talk, page, left, room)
             }
             Kind::Old => {
-                talk.heard_olds += 1;
-                if talk.twins.is_twin(page) {
+                talk.ways[way].heard_olds += 1;
+                if talk.is_twin(page) {
                     return Ok(());
                 }
                 // What came for a processor that waits for it is left until
@@ -458,15 +606,15 @@ impl Half {
                 // is a look before the writing.
                 let until = Instant::now() + LEFT_FOR;
                 while !self.is_still()
-                    && talk.pages.get(page)?.has == Has::Read
+                    && talk.pages.has(page)? == Has::Read
                     && self.memory.look(page, &mut room.goes)? & WAITED_FOR == WAITED_FOR
                     && Instant::now() < until
                 {
                     std::hint::spin_loop();
                 }
-                let had = talk.pages.get(page)?.has;
+                let had = talk.pages.has(page)?;
                 talk.pages
-                    .change(page, |page| page.hears(Says::Old, self.side == Side::Home))??;
+                    .change(page, way, |page| page.hears(Says::Old, home))??;
                 if had != Has::Nothing {
                     self.memory.lend(page, Holds::Sole, false, &mut room.goes)?;
                 }
@@ -475,29 +623,40 @@ impl Half {
             Kind::Gone => {
                 let does = talk
                     .pages
-                    .change(page, |page| page.hears(Says::Gone, self.side == Side::Home))??;
+                    .change(page, way, |page| page.hears(Says::Gone, home))??;
                 talk.since.remove(&page);
+                talk.mine.remove(&page);
                 self.arrived(talk, page);
-                self.says(talk, page, does.says)?;
+                self.says(
+                    talk,
+                    page,
+                    does.says.map(|says| (way, says)).into_iter().collect(),
+                )?;
                 self.owes(talk, page, left, room)
             }
-            Kind::Twin => self.hear_of_twin(talk, head, from, room),
+            Kind::Twin => {
+                self.hear_of_twin(talk, way, head, from, room)?;
+                self.owes(talk, page, left, room)
+            }
             Kind::Untwin => {
-                if self.side == Side::Home && !talk.twins.is_twin(page) {
+                if home && !talk.ways[way].twins.is_twin(page) {
                     // Both let go of it: it is home's.
                     return Ok(());
                 }
-                talk.twins.untwinned(page);
-                // It is the other half's alone from now on.
-                self.gone(talk, page, &mut room.goes)
+                talk.ways[way].twins.untwinned(page);
+                // It is the other half's alone from now on, and no table with
+                // any other.
+                self.ends_with_others(talk, page, way);
+                self.gone(talk, page, way, &mut room.goes)?;
+                self.owes(talk, page, left, room)
             }
             Kind::Alone => {
-                talk.twins.untwinned(page);
+                talk.ways[way].twins.untwinned(page);
                 Ok(())
             }
             Kind::Changed => {
                 let body = wire::body(from, head)?;
-                if !talk.twins.is_twin(page) {
+                if !talk.ways[way].twins.is_twin(page) {
                     // This half let go of it, and the other had not heard so.
                     // Either the other has the page alone, with this in it, or
                     // it was this half's to let go of, and then the machine's
@@ -518,9 +677,30 @@ impl Half {
                         )
                     })
                     .collect();
-                talk.twins.changed(page, &entries)
+                // The others hear of it before whatever they could learn of it
+                // by: theirs differs from now on from what was agreed.
+                talk.ways[way].twins.changed(page, &entries)
             }
             other => anyhow::bail!("{other:?} of a page"),
+        }
+    }
+
+    /// At home: a page that was a table is some half's alone, and so it is a
+    /// twin with no other any more, nor is what was under it.
+    fn ends_with_others(&self, talk: &mut Talk, page: u64, way: usize) {
+        for (_, other) in talk
+            .ways
+            .iter_mut()
+            .enumerate()
+            .filter(|(other, _)| *other != way)
+        {
+            for ended in other.twins.ends(page) {
+                let head = Head {
+                    at: ended,
+                    ..Head::new(Kind::Untwin)
+                };
+                other.say(head, &[]);
+            }
         }
     }
 
@@ -532,7 +712,7 @@ impl Half {
             self.counts.came.fetch_add(1, Ordering::Relaxed);
             self.counts.came_us.fetch_add(took, Ordering::Relaxed);
         }
-        if need == Need::Write {
+        if talk.mine.remove(&page) && need == Need::Write {
             if talk.kept.len() > 4096 {
                 talk.kept.retain(|_, until| *until > now);
             }
@@ -548,8 +728,15 @@ impl Half {
     }
 
     /// This half has nothing of the page any more, nor asks for it.
-    fn gone(&self, talk: &mut Talk, page: u64, room: &mut PageBuffer) -> anyhow::Result<()> {
-        talk.pages.change(page, |page| *page = Page::far())?;
+    fn gone(
+        &self,
+        talk: &mut Talk,
+        page: u64,
+        way: usize,
+        room: &mut PageBuffer,
+    ) -> anyhow::Result<()> {
+        // What was asked for of a twin was asked for before it was one.
+        talk.pages.change(page, way, |page| *page = Page::far())?;
         talk.since.remove(&page);
         self.memory.lend(page, Holds::Sole, false, room)?;
         Ok(())
@@ -559,6 +746,7 @@ impl Half {
     fn hear_of_twin(
         &self,
         talk: &mut Talk,
+        way: usize,
         head: &Head,
         from: &mut impl Read,
         room: &mut Room,
@@ -574,30 +762,29 @@ impl Half {
         for (entry, bytes) in entries.iter_mut().zip(room.came.0.as_chunks::<8>().0) {
             *entry = u64::from_le_bytes(*bytes);
         }
+        // Home sends the tables above one that was asked for as well.
         anyhow::ensure!(
-            talk.pages.get(page)?.asked.is_some(),
-            "page {page:#x} is made a twin and was not asked for"
+            talk.pages.has(page)? != Has::Write,
+            "page {page:#x} is made a twin and is this half's alone"
         );
         self.arrived(talk, page);
         let table = twins::Table::of(head.how, head.more.checked_sub(1));
-        if !talk.twins.is_named(page, &table) {
+        if !talk.ways[way].twins.is_named(page, &table) {
             // It was let go of here meanwhile: it is the other half's alone,
             // and asked for as any page is.
-            self.gone(talk, page, &mut room.goes)?;
-            talk.tell(
-                Head {
-                    at: page,
-                    ..Head::new(Kind::Alone)
-                },
-                &[],
-            );
+            self.gone(talk, page, way, &mut room.goes)?;
+            let head = Head {
+                at: page,
+                ..Head::new(Kind::Alone)
+            };
+            talk.ways[way].tell(head, &[]);
             return self.need(talk, page, Need::Write);
         }
-        talk.pages.change(page, |page| *page = Page::home())?;
+        talk.pages.change(page, way, |page| *page = Page::home())?;
         talk.since.remove(&page);
         self.memory
             .come(page, Holds::Sole, &Came::Bytes(&room.came))?;
-        talk.twins.twinned(page, table, &entries);
+        talk.ways[way].twins.twinned(page, table, &entries);
         self.counts.twins.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }

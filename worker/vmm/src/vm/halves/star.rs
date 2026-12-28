@@ -59,12 +59,13 @@ pub fn may_answer(each: &mut [Page], far: usize, mut says: impl FnMut(usize, Say
     free
 }
 
-/// Whether home may send the page along to `far`, unasked: only what no other
-/// has to do with.
-pub fn may_go_along(each: &[Page], far: usize) -> bool {
+/// Whether home may send the page along to `far`, unasked: only what goes with
+/// what the others have, and none of them waits for.
+pub fn may_go_along(each: &[Page], far: usize, need: Need) -> bool {
     each.iter()
         .enumerate()
-        .all(|(at, page)| at == far || *page == Page::home())
+        .filter(|(other, _)| *other != far)
+        .all(|(_, page)| page.has.allows(need) && page.asked.is_none() && page.owes.is_none())
 }
 
 #[cfg(test)]
@@ -427,7 +428,7 @@ mod tests {
                 let mut world = *self;
                 let crossed = self.olds[far] > 0;
                 let goes = world.at_home(|each, _| {
-                    may_go_along(each, far)
+                    may_go_along(each, far, wants)
                         .then(|| each[far].goes_along(wants, crossed))
                         .flatten()
                 });

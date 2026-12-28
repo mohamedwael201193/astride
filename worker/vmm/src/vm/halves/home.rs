@@ -1,4 +1,5 @@
-//! How a machine begins to be on two workers, and how it is gathered on one.
+//! How a machine begins to be on several workers, how it goes on without one of
+//! them, and how it is gathered on its own.
 
 use super::pages::Has;
 use super::*;
@@ -6,6 +7,9 @@ use super::*;
 /// How often it is looked whether the machine's kernel has started, and what it
 /// never writes may be sent.
 const CODE_EVERY: Duration = Duration::from_millis(500);
+/// How long a move of processors that is under way may take when a half is
+/// lost, before the machine is given up.
+const MOVES_WITHIN: Duration = Duration::from_secs(3);
 /// How many pages are asked for at once as the machine is gathered.
 const AT_ONCE: usize = 512;
 
@@ -24,21 +28,65 @@ pub struct Home<'a> {
     pub time_offset: u64,
 }
 
+/// A worker that lends processors: where its half waits, and what it is shown
+/// to let this one in.
+pub struct Lender {
+    pub with: String,
+    pub key: String,
+}
+
+/// Has the half that waits at a lender make its part of the machine, of what
+/// `setup` says and with these assets.
+fn meets(
+    lender: &Lender,
+    setup: &[u8],
+    assets: &[u8],
+    time_offset: u64,
+) -> anyhow::Result<TcpStream> {
+    use std::io::Write;
+    let mut stream = TcpStream::connect(&lender.with)?;
+    watch(&stream)?;
+    stream.set_read_timeout(Some(PATIENCE))?;
+    wire::send(&mut stream, Head::new(Kind::Hello), lender.key.as_bytes())?;
+    wire::send(&mut stream, Head::new(Kind::Machine), setup)?;
+    stream.write_all(assets)?;
+    // The far half asks what time it is here until it knows it well.
+    loop {
+        let head = wire::receive(&mut stream)?;
+        match head.kind {
+            Kind::Time => wire::send(
+                &mut stream,
+                Head {
+                    at: arch::time_here().wrapping_add(time_offset),
+                    ..Head::new(Kind::Time)
+                },
+                &[],
+            )?,
+            Kind::Welcome => return Ok(stream),
+            Kind::End => {
+                let why = wire::body(&mut stream, &head)?;
+                anyhow::bail!("it refuses: {}", String::from_utf8_lossy(&why));
+            }
+            other => anyhow::bail!("{other:?} before a welcome"),
+        }
+    }
+}
+
 impl Half {
-    /// Begins the second half on the worker that waits at `with`: from now on
-    /// each page is where it was last needed, all of them here at first.
+    /// Begins a half on each worker that lends: from now on each page is where
+    /// it was last needed, all of them here at first.
     pub fn home(
         home: Home<'_>,
-        with: &str,
-        key: &str,
+        lenders: &[Lender],
         run: impl Fn(&Access) -> Vec<u8> + Send + 'static,
         fallen: Box<dyn Fn(&str) + Send + Sync>,
     ) -> anyhow::Result<Arc<Self>> {
         use vm_memory::{GuestMemoryBackend, GuestMemoryRegion};
-        let mut stream =
-            TcpStream::connect(with).with_context(|| format!("cannot reach {with}"))?;
-        watch(&stream)?;
-        stream.set_read_timeout(Some(PATIENCE))?;
+        anyhow::ensure!(
+            (1..=pages::MOST).contains(&lenders.len()),
+            "a machine is on {} other workers at the most",
+            pages::MOST
+        );
         let map = twins::Map(
             home.guest
                 .iter()
@@ -96,54 +144,48 @@ impl Half {
             assets_at: home.assets.map_or(0, |(at, _)| at),
             assets_bytes: home.assets.map_or(0, |(_, bytes)| bytes.len() as u64),
         };
-        wire::send(&mut stream, Head::new(Kind::Hello), key.as_bytes())?;
-        wire::send(
-            &mut stream,
-            Head::new(Kind::Machine),
-            &setup.encode_to_vec(),
-        )?;
-        if let Some((_, bytes)) = home.assets {
-            use std::io::Write;
-            stream.write_all(bytes)?;
-        }
-        // The far half asks what time it is here until it knows it well.
-        loop {
-            let head = wire::receive(&mut stream)?;
-            match head.kind {
-                Kind::Time => wire::send(
-                    &mut stream,
-                    Head {
-                        at: arch::time_here().wrapping_add(home.time_offset),
-                        ..Head::new(Kind::Time)
-                    },
-                    &[],
-                )?,
-                Kind::Welcome => break,
-                Kind::End => {
-                    let why = wire::body(&mut stream, &head)?;
-                    anyhow::bail!(
-                        "the other worker refuses: {}",
-                        String::from_utf8_lossy(&why)
-                    );
-                }
-                other => anyhow::bail!("{other:?} before a welcome"),
-            }
-        }
+        // All of them at once: each takes some hundred messages to and fro.
+        let setup = setup.encode_to_vec();
+        let assets = home.assets.map_or(&[][..], |(_, bytes)| bytes);
+        let streams: Vec<TcpStream> = std::thread::scope(|threads| {
+            let met: Vec<_> = lenders
+                .iter()
+                .map(|lender| {
+                    let setup = &setup;
+                    threads.spawn(move || meets(lender, setup, assets, home.time_offset))
+                })
+                .collect();
+            met.into_iter()
+                .zip(lenders)
+                .map(|(met, lender)| {
+                    met.join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("its thread ended")))
+                        .with_context(|| format!("no half at {}", lender.with))
+                })
+                .collect::<anyhow::Result<_>>()
+        })?;
+        let ways = streams
+            .iter()
+            .map(|stream| {
+                let twins = twins::Twins::new(map.clone(), tops, tables.clone());
+                Ok((stream.try_clone()?, twins))
+            })
+            .collect::<anyhow::Result<_>>()?;
         let begun = Begun {
             side: Side::Home,
             vm: home.vm,
             memory: home.memory.clone(),
             present: &home.present,
-            stream: stream.try_clone()?,
-            twins: twins::Twins::new(map, tops, tables),
+            ways,
+            map,
             time_offset: home.time_offset,
         };
         let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
         home.memory
             .part(true)
-            .context("this worker's host module cannot keep a memory in two halves")?;
-        half.start(stream)?;
+            .context("this worker's host module cannot keep a memory in halves")?;
+        half.start(streams)?;
         half.runs("virtax-code", |half| {
             // The machine's kernel may be starting still.
             while !half.is_done() && !half.sends_code()? {
@@ -164,83 +206,108 @@ impl Half {
         Ok(())
     }
 
-    /// The other half is gone, for `why`. Whether the machine loses nothing by
-    /// it, and goes on here: no processor of it was there or on its way, and
-    /// of every page this half has at least what both had to read. The far half
-    /// gives home what it alone has as soon as no processor is left there, so
-    /// that this holds whenever the machine does not use what it is lent.
-    pub(super) fn goes_on_alone(self: &Arc<Self>, why: &str) -> bool {
+    /// The half at the other end of `way` is gone, for `why`: the machine goes on
+    /// without if it lost nothing by that, and ends if it did.
+    pub(super) fn loses(self: &Arc<Self>, way: usize, why: &anyhow::Error) {
+        let found = self.line.lock().ways[way].why.take();
+        let why = match found {
+            Some(found) => format!("the other half is gone: {found}"),
+            None => format!("the other half is gone: {why:#}"),
+        };
+        match self.goes_on_without(way, &why) {
+            Ok(true) => {}
+            Ok(false) => self.fall(&why),
+            Err(error) => self.fall(&format!(
+                "{why}; and its memory is not made whole: {error:#}"
+            )),
+        }
+    }
+
+    /// Whether the machine loses nothing by that half, and goes on: no processor
+    /// of it was there or on its way, and of every page this half or a third
+    /// has at least what both had to read. A far half gives home what it alone
+    /// has as soon as no processor is left there, so that this holds whenever
+    /// the machine does not use what it is lent.
+    fn goes_on_without(self: &Arc<Self>, way: usize, why: &str) -> anyhow::Result<bool> {
         if self.side != Side::Home {
-            return false;
+            return Ok(false);
         }
-        if self.alone.load(Ordering::Acquire) {
-            return true;
-        }
-        let Ok(moving) = self.moving.try_lock() else {
-            return false;
+        // From here on nothing that is said goes there, and a move to it ends.
+        self.line.lock().ways[way].leave();
+        let until = Instant::now() + MOVES_WITHIN;
+        let _moving = loop {
+            match self.moving.try_lock() {
+                Ok(moving) => break moving,
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(NUDGE);
+                }
+                Err(_) => return Ok(false),
+            }
         };
-        let mut talk = self.line.lock();
         let many = self.memory.size().0 >> 12;
-        let has = |page| {
+        let there = |seat: &Seat| !seat.here.load(Ordering::Acquire) && seat.way() == way;
+        let mut talk = self.line.lock();
+        let lost = |page| {
             talk.pages
-                .get(page)
-                .is_ok_and(|page| page.has != Has::Nothing)
+                .with(page, way)
+                .is_ok_and(|page| page.has == Has::Nothing)
         };
-        if self.is_done() || !self.away().is_empty() || !(0..many).all(has) {
-            return false;
+        if self.is_done() || self.seats.iter().flatten().any(there) || (0..many).any(lost) {
+            return Ok(false);
         }
-        self.alone.store(true, Ordering::Release);
-        // From here on nothing that is said goes anywhere.
-        talk.leave();
-        drop((talk, moving));
+        talk.ways[way].twins = twins::Twins::default();
+        for page in 0..many {
+            talk.pages.change(page, way, |page| {
+                (page.asked, page.again, page.owes) = (None, None, None);
+            })?;
+        }
+        let mut waits: Vec<u64> = talk.waits.keys().copied().collect();
+        talk.waits
+            .values_mut()
+            .for_each(|waits| waits.retain(|waits| *waits != way));
+        talk.waits.retain(|_, waits| !waits.is_empty());
+        let last = !talk.ways.iter().any(Way::is_there);
+        self.alone.store(last, Ordering::Release);
+        drop(talk);
         tracing::warn!(
             why,
-            "the other half is gone and had nothing of the machine: it goes on here"
+            last,
+            "a half is gone and had nothing of the machine: it goes on without"
         );
-        let half = self.clone();
-        let joins = move || {
-            if let Err(error) = half.join_alone() {
-                tracing::error!("the memory cannot be made whole: {error:#}");
-                half.alone.store(false, Ordering::Release);
-                half.fall(&format!("{error:#}"));
-            }
-        };
-        if let Err(error) = std::thread::Builder::new()
-            .name("virtax-alone".into())
-            .spawn(joins)
-        {
-            tracing::error!(%error, "no thread to make the memory whole on");
-            self.alone.store(false, Ordering::Release);
-            return false;
+        // What it had to read as well is no longer its to hear of.
+        let mut from = 0;
+        while let Some(page) = self.memory.next_not_sole(from)? {
+            from = page + 1;
+            self.line.step(|talk| {
+                let had = talk.pages.has(page)?;
+                talk.pages
+                    .change(page, way, |page| *page = pages::Page::home())?;
+                if had != Has::Write && talk.pages.has(page)? == Has::Write {
+                    self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
+                }
+                Ok(())
+            })?;
         }
-        true
+        if last {
+            self.joined()?;
+            return Ok(true);
+        }
+        // The others may have asked for what it was to give first.
+        let (mut left, mut room) = (memory::Left::default(), memory::Room::new());
+        while !waits.is_empty() || !left.is_empty() {
+            self.line.step(|talk| {
+                std::mem::take(&mut waits)
+                    .into_iter()
+                    .try_for_each(|page| self.owes(talk, page, &mut left, &mut room))?;
+                self.answer_left(talk, &mut left, &mut room)
+            })?;
+        }
+        Ok(true)
     }
 
-    /// Whether the other half was lost and the machine goes on without.
+    /// Whether every other half was lost and the machine goes on without.
     pub fn is_alone(&self) -> bool {
         self.alone.load(Ordering::Acquire)
-    }
-
-    /// What both had to read is this half's alone from now on.
-    fn join_alone(&self) -> anyhow::Result<()> {
-        let _moving = lock(&self.moving);
-        loop {
-            let (mut from, mut left) = (0, false);
-            while let Some(page) = self.memory.next_not_sole(from)? {
-                from = page + 1;
-                left = true;
-                self.line.step(|talk| {
-                    talk.pages
-                        .change(page, |page| *page = pages::Page::home())?;
-                    self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
-                    Ok(())
-                })?;
-            }
-            if !left {
-                break;
-            }
-        }
-        self.joined()
     }
 
     /// At home: one machine on one worker again. Every processor comes back,
@@ -271,7 +338,7 @@ impl Half {
                 }
                 from = page + 1;
                 let waits = self.line.step(|talk| {
-                    if talk.pages.get(page)?.asked.is_none() {
+                    if !talk.pages.is_asked(page) {
                         self.need(talk, page, pages::Need::Write)?;
                         asked += 1;
                     }
@@ -288,8 +355,10 @@ impl Half {
             self.wait_for(|talk| talk.pages.asked() == 0)?;
         }
         self.joined()?;
-        self.say(Head::new(Kind::End), &[]);
-        self.line.lock().close();
+        for way in 0..self.ways {
+            self.say(way, Head::new(Kind::End), &[]);
+            self.line.lock().ways[way].close();
+        }
         Ok(brought)
     }
 

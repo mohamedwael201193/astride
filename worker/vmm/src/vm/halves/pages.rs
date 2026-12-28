@@ -305,10 +305,15 @@ impl Olds {
     }
 }
 
-/// Every page of the machine as one half keeps it, a byte each: a machine of
-/// 32 GiB takes 8 MiB.
+/// The most halves that one can be joined with.
+pub const MOST: usize = 15;
+
+/// Every page of the machine as one half keeps it with each other half that it
+/// speaks to, a byte each: with one, a machine of 32 GiB takes 8 MiB.
 pub struct Pages {
     each: Vec<u8>,
+    /// How many there are: the bytes of one page lie together.
+    ways: usize,
     /// How many have an ask out.
     asked: usize,
 }
@@ -346,43 +351,84 @@ pub(super) fn unpacked(byte: u8) -> Page {
 }
 
 impl Pages {
-    pub fn new(many: u64, each: Page) -> Self {
+    /// Of `many` pages, each kept so with each of as many as `ways`.
+    pub fn new(many: u64, ways: usize, each: Page) -> Self {
         Self {
-            each: vec![packed(each); usize::try_from(many).unwrap_or(0)],
+            each: vec![packed(each); usize::try_from(many).unwrap_or(0) * ways],
+            ways,
             asked: 0,
         }
     }
 
-    /// The page as it is kept; none past the machine's memory, which only the
-    /// other half can name.
-    pub fn get(&self, page: u64) -> Result<Page, Broken> {
+    fn place(&self, page: u64) -> Result<std::ops::Range<usize>, Broken> {
         usize::try_from(page)
             .ok()
-            .and_then(|at| self.each.get(at))
-            .map(|byte| unpacked(*byte))
+            .and_then(|page| page.checked_mul(self.ways))
+            .and_then(|from| Some(from..from.checked_add(self.ways)?))
+            .filter(|place| place.end <= self.each.len())
             .ok_or(Broken("no page of the machine's"))
     }
 
-    /// Has `step`, one of the rules above, change how the page is kept.
-    pub fn change<R>(&mut self, page: u64, step: impl FnOnce(&mut Page) -> R) -> Result<R, Broken> {
-        let mut kept = self.get(page)?;
-        let before = kept.asked.is_some();
-        let done = step(&mut kept);
-        match (before, kept.asked.is_some()) {
-            (false, true) => self.asked += 1,
-            (true, false) => self.asked -= 1,
-            _ => {}
+    /// The page as it is kept with one; none past the machine's memory, which
+    /// only another half can name.
+    pub fn with(&self, page: u64, way: usize) -> Result<Page, Broken> {
+        self.each[self.place(page)?]
+            .get(way)
+            .map(|byte| unpacked(*byte))
+            .ok_or(Broken("no half of the machine's"))
+    }
+
+    /// What this half itself may do with the page: the least of what it may by
+    /// any.
+    pub fn has(&self, page: u64) -> Result<Has, Broken> {
+        let kept = self.each[self.place(page)?].iter();
+        Ok(kept
+            .map(|byte| unpacked(*byte).has)
+            .min()
+            .unwrap_or(Has::Write))
+    }
+
+    /// Whether any has been asked for the page and has not answered yet.
+    pub fn is_asked(&self, page: u64) -> bool {
+        self.place(page).is_ok_and(|place| {
+            self.each[place]
+                .iter()
+                .any(|byte| unpacked(*byte).asked.is_some())
+        })
+    }
+
+    /// Has `step`, one of the rules above, change how the page is kept with
+    /// one.
+    pub fn change<R>(
+        &mut self,
+        page: u64,
+        way: usize,
+        step: impl FnOnce(&mut Page) -> R,
+    ) -> Result<R, Broken> {
+        self.with(page, way)?;
+        self.all(page, |each| step(&mut each[way]))
+    }
+
+    /// As [`Pages::change`], with all of them at once.
+    pub fn all<R>(&mut self, page: u64, step: impl FnOnce(&mut [Page]) -> R) -> Result<R, Broken> {
+        let place = self.place(page)?;
+        let mut kept = [Page::home(); MOST];
+        let kept = &mut kept[..self.ways];
+        let bytes = &mut self.each[place];
+        let asked = |kept: &[Page]| kept.iter().filter(|page| page.asked.is_some()).count();
+        for (page, byte) in kept.iter_mut().zip(bytes.iter()) {
+            *page = unpacked(*byte);
         }
-        if let Some(byte) = usize::try_from(page)
-            .ok()
-            .and_then(|at| self.each.get_mut(at))
-        {
-            *byte = packed(kept);
+        let before = asked(kept);
+        let done = step(kept);
+        self.asked = self.asked + asked(kept) - before;
+        for (page, byte) in kept.iter().zip(bytes) {
+            *byte = packed(*page);
         }
         Ok(done)
     }
 
-    /// How many pages were asked for and have no answer yet.
+    /// How many pages were asked for and have no answer yet, of any.
     pub fn asked(&self) -> usize {
         self.asked
     }
@@ -673,7 +719,7 @@ mod tests {
     #[test]
     fn a_page_kept_in_a_byte_is_the_same_page() {
         let needs = [None, Some(Need::Read), Some(Need::Write)];
-        let mut pages = Pages::new(4, Page::home());
+        let mut pages = Pages::new(4, 2, Page::home());
         let mut seen = HashSet::new();
         for has in [Has::Nothing, Has::Read, Has::Write] {
             for asked in needs {
@@ -685,16 +731,21 @@ mod tests {
                             again,
                             owes,
                         };
-                        pages.change(2, |kept| *kept = page).expect("a page");
-                        assert_eq!(pages.get(2).expect("a page"), page);
+                        pages.change(2, 1, |kept| *kept = page).expect("a page");
+                        assert_eq!(pages.with(2, 1).expect("a page"), page);
+                        assert_eq!(pages.has(2).expect("a page"), has, "the least");
+                        assert_eq!(pages.is_asked(2), asked.is_some());
                         assert_eq!(pages.asked(), usize::from(asked.is_some()));
                         assert!(seen.insert(packed(page)));
                     }
                 }
             }
         }
-        assert_eq!(pages.get(1).expect("a page"), Page::home());
-        assert!(pages.get(4).is_err() && pages.change(u64::MAX, |_| ()).is_err());
+        for (page, way) in [(1, 1), (2, 0), (3, 0)] {
+            assert_eq!(pages.with(page, way).expect("a page"), Page::home());
+        }
+        assert!(pages.with(4, 0).is_err() && pages.with(0, 2).is_err());
+        assert!(pages.change(u64::MAX, 0, |_| ()).is_err() && pages.has(4).is_err());
     }
 
     /// One thing a short program does with one of two pages.

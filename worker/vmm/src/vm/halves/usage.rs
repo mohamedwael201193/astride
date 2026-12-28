@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use super::memory::HOME;
 use super::need::{Did, Judge, Move};
 use super::*;
 
@@ -20,8 +21,8 @@ pub(super) struct Usage {
     counts: Vec<Counted>,
     /// The page of the processors' next timers, as the far half was told.
     timers: u64,
-    /// What the other half said of the processors it runs, and when.
-    away: Option<(Instant, Vec<(usize, Did)>)>,
+    /// What each other half said of the processors it runs, and when.
+    away: HashMap<usize, (Instant, Vec<(usize, Did)>)>,
 }
 
 /// Where the machine's guest module counts its ticks: in the second half of the
@@ -165,15 +166,15 @@ impl Half {
             .collect();
         self.line.step(|talk| {
             let head = Head {
-                more: talk.heard_olds,
+                more: talk.ways[HOME].heard_olds,
                 ..Head::new(Kind::Beat)
             };
-            talk.say(head, &body);
+            talk.ways[HOME].say(head, &body);
             Ok(())
         })
     }
 
-    pub(super) fn hear_did(&self, body: &[u8]) {
+    pub(super) fn hear_did(&self, way: usize, body: &[u8]) {
         let said = body
             .as_chunks::<10>()
             .0
@@ -193,7 +194,7 @@ impl Half {
                 )
             })
             .collect();
-        lock(&self.usage).away = Some((Instant::now(), said));
+        lock(&self.usage).away.insert(way, (Instant::now(), said));
     }
 
     /// What the machine's guest module counted, and the page of the
@@ -237,13 +238,11 @@ impl Half {
         let (counts, timers) = self.counted();
         let mut usage = lock(&self.usage);
         if std::mem::replace(&mut usage.timers, timers) != timers {
-            self.say(
-                Head {
-                    at: timers,
-                    ..Head::new(Kind::Timers)
-                },
-                &[],
-            );
+            let head = Head {
+                at: timers,
+                ..Head::new(Kind::Timers)
+            };
+            (0..self.ways).for_each(|way| self.say(way, head, &[]));
         }
         for (cpu, did) in &mut home {
             if let (Some(now), Some(was)) = (counts.get(*cpu), usage.counts.get(*cpu)) {
@@ -271,16 +270,15 @@ impl Half {
             }
             _ => 0.0,
         };
-        let hears = usage
+        usage
             .away
-            .as_ref()
-            .is_some_and(|(heard, _)| heard.elapsed() < HEARD_WITHIN);
-        let away = usage
+            .retain(|_, (heard, _)| heard.elapsed() < HEARD_WITHIN);
+        let hears: Vec<usize> = usage.away.keys().copied().collect();
+        let away: Vec<_> = usage
             .away
-            .as_ref()
-            .filter(|(heard, _)| heard.elapsed() < HEARD_WITHIN)
-            .map(|(_, said)| said.clone())
-            .unwrap_or_default();
+            .values()
+            .flat_map(|(_, said)| said.iter().copied())
+            .collect();
         drop(usage);
         // One that went or came back since it was spoken of is as it is now.
         let gone = self.away();
@@ -329,7 +327,10 @@ impl Half {
         let mut moves = judge.look(since.elapsed(), most, &self.may_go(), &home, &away, room);
         // None goes to a half that has fallen silent: it may be gone, and what
         // is there then is lost with it.
-        moves.retain(|step| hears || matches!(step, Move::Fetch(_)));
+        moves.retain(|step| match step {
+            Move::Send(cpu) => self.goes_to(*cpu).is_some_and(|way| hears.contains(&way)),
+            Move::Fetch(_) => true,
+        });
         moves
     }
 }

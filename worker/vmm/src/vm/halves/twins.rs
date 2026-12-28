@@ -227,6 +227,8 @@ pub struct Twins {
     tops: Option<Tops>,
     tables: HashMap<u64, Table>,
     twins: Vec<Twin>,
+    /// Where each twin is among them.
+    places: HashMap<u64, usize>,
     asks: HashMap<u64, u32>,
     /// Entries that both halves had changed: the kernel's own locks keep that
     /// from happening, so any is worth a look.
@@ -344,11 +346,47 @@ impl Twins {
     }
 
     fn at(&self, page: u64) -> Option<usize> {
-        self.twins.iter().position(|twin| twin.page == page)
+        self.places.get(&page).copied()
+    }
+
+    fn put(&mut self, twin: Twin) {
+        self.places.insert(twin.page, self.twins.len());
+        self.twins.push(twin);
+    }
+
+    /// Whether it was one.
+    fn take(&mut self, page: u64) -> bool {
+        let Some(at) = self.places.remove(&page) else {
+            return false;
+        };
+        self.twins.swap_remove(at);
+        if let Some(moved) = self.twins.get(at) {
+            self.places.insert(moved.page, at);
+        }
+        true
     }
 
     pub fn is_twin(&self, page: u64) -> bool {
         self.at(page).is_some()
+    }
+
+    /// What table the page is, by what is known of it.
+    pub fn table(&self, page: u64) -> Option<Table> {
+        self.tables.get(&page).copied()
+    }
+
+    /// The page is such a table: what the half that keeps one with another
+    /// knows before it keeps it with this one as well.
+    pub fn knows(&mut self, page: u64, table: Table) {
+        self.tables.insert(page, table);
+    }
+
+    /// Some other half let go of the page: it is no table any more, nor are
+    /// those under it, and these were twins.
+    pub fn ends(&mut self, page: u64) -> Vec<u64> {
+        let mut ended = Vec::new();
+        self.end(page, &mut ended);
+        ended
     }
 
     /// The other half asks for `page` to write it: whether both are to have it
@@ -469,7 +507,7 @@ impl Twins {
             return None;
         }
         self.learn(page, &table, agreed.iter().copied().enumerate());
-        self.twins.push(Twin {
+        self.put(Twin {
             page,
             table,
             agreed: agreed.clone(),
@@ -503,7 +541,7 @@ impl Twins {
     pub fn twinned(&mut self, page: u64, table: Table, entries: &[u64; ENTRIES]) {
         self.tables.insert(page, table);
         self.learn(page, &table, entries.iter().copied().enumerate());
-        self.twins.push(Twin {
+        self.put(Twin {
             page,
             table,
             agreed: Box::new(*entries),
@@ -532,8 +570,7 @@ impl Twins {
 
     /// The page and every table under it are twins no more, nor known.
     fn end(&mut self, page: u64, ended: &mut Vec<u64>) {
-        if let Some(at) = self.at(page) {
-            self.twins.swap_remove(at);
+        if self.take(page) {
             ended.push(page);
         }
         self.tables.remove(&page);
@@ -620,9 +657,7 @@ impl Twins {
 
     /// The other half's page is no twin any more, nor here.
     pub fn untwinned(&mut self, page: u64) {
-        if let Some(at) = self.at(page) {
-            self.twins.swap_remove(at);
-        }
+        self.take(page);
         self.tables.remove(&page);
         self.asks.remove(&page);
         self.tables.retain(|_, table| table.above != Some(page));

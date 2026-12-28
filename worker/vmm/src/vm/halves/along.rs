@@ -242,17 +242,19 @@ impl Half {
             .map(|seat| seat.top.load(Ordering::Acquire))
             .find(|top| *top != 0);
         let mut pages = Vec::new();
+        let mut ways = 0;
         self.line.step(|talk| {
-            if let Some((top, levels)) = top.zip(talk.twins.levels()) {
-                pages = code(talk.twins.map(), top, levels, &|page| is_here(talk, page));
+            if let Some((top, levels)) = top.zip(talk.levels()) {
+                pages = code(&self.map, top, levels, &|page| talk.is_here(page));
             }
+            ways = talk.ways.len();
             Ok(())
         })?;
         for some in pages.chunks(STEP_CODE) {
             if self.is_done() {
                 break;
             }
-            self.send_all(some)?;
+            (0..ways).try_for_each(|way| self.send_all(way, some))?;
             std::thread::sleep(PAUSE_CODE);
         }
         Ok(!pages.is_empty())
@@ -265,9 +267,9 @@ impl Half {
         let Some(from) = arch::own_area(state).filter(|_| many <= MOST_OWN) else {
             return Vec::new();
         };
-        let here = |page: u64| is_here(talk, page);
+        let here = |page: u64| talk.is_here(page);
         (0..many)
-            .filter_map(|page| page_at(talk.twins.map(), top, levels, from + (page << 12), &here))
+            .filter_map(|page| page_at(&self.map, top, levels, from + (page << 12), &here))
             .map(|page| (page, Need::Write))
             .collect()
     }
@@ -279,9 +281,7 @@ impl Half {
         let shares = self.runs_elsewhere(id, top);
         let mut pages = Vec::new();
         self.line.step(|talk| {
-            pages = used(talk.twins.map(), top, levels, MOST, &|page| {
-                is_here(talk, page)
-            });
+            pages = used(&self.map, top, levels, MOST, &|page| talk.is_here(page));
             if shares {
                 // Those that stay use them on: far keeps what it has, and home
                 // sends copies.
@@ -291,18 +291,19 @@ impl Half {
             pages.extend(self.own(talk, state, top, levels));
             Ok(())
         })?;
-        self.send_all(&pages)
+        self.send_all(self.seat(id)?.way(), &pages)
     }
 
-    pub(super) fn send_all(&self, pages: &[(u64, Need)]) -> anyhow::Result<()> {
+    /// Sends these pages to the half at the other end of `way`, unasked.
+    pub(super) fn send_all(&self, way: usize, pages: &[(u64, Need)]) -> anyhow::Result<()> {
         let mut room = Room::new();
         for some in pages.chunks(STEP) {
             self.line.step(|talk| {
                 let _held = (some.len() >= still::MANY).then(|| self.hold_still());
                 for (page, need) in some {
                     match self.side {
-                        Side::Home => self.sends(talk, *page, *need, &mut room.goes)?,
-                        Side::Far if talk.pages.get(*page)?.has == Has::Write => {
+                        Side::Home => self.sends(talk, way, *page, *need, &mut room.goes)?,
+                        Side::Far if talk.pages.has(*page)? == Has::Write => {
                             self.put_back(talk, *page, &mut room.goes)?;
                         }
                         Side::Far => {}
@@ -314,21 +315,26 @@ impl Half {
         Ok(())
     }
 
-    /// Sends the page unasked, if this half alone has it.
+    /// Sends the page unasked, if no other half has to do with it.
     fn sends(
         &self,
         talk: &mut Talk,
+        way: usize,
         page: u64,
         need: Need,
         room: &mut PageBuffer,
     ) -> anyhow::Result<()> {
-        let crossed = talk.olds.crossed(page);
-        if talk.twins.is_twin(page)
-            || talk
-                .pages
-                .change(page, |page| page.goes_along(need, crossed))?
-                .is_none()
-        {
+        let to = &talk.ways[way];
+        let crossed = to.olds.crossed(page);
+        if !to.is_there() || talk.is_twin(page) {
+            return Ok(());
+        }
+        let goes = talk.pages.all(page, |each| {
+            star::may_go_along(each, way, need)
+                .then(|| each[way].goes_along(need, crossed))
+                .flatten()
+        })?;
+        if goes.is_none() {
             return Ok(());
         }
         let lent = self
@@ -342,8 +348,9 @@ impl Half {
                 "page {page:#x} is here by the rules and not in the host module ({other:?})"
             ),
         };
+        let to = &mut talk.ways[way];
         if need == Need::Write && lent == Lent::Bytes {
-            talk.twins.seen(page, &room.0);
+            to.twins.seen(page, &room.0);
         }
         self.counts.along.fetch_add(1, Ordering::Relaxed);
         let head = Head {
@@ -351,18 +358,9 @@ impl Half {
             at: page,
             ..Head::new(Kind::Along)
         };
-        talk.tell(head, body);
+        to.tell(head, body);
         Ok(())
     }
-}
-
-/// Whether the page, a table's perhaps, can be read here.
-pub(super) fn is_here(talk: &Talk, page: u64) -> bool {
-    talk.twins.is_twin(page)
-        || talk
-            .pages
-            .get(page)
-            .is_ok_and(|page| page.has != Has::Nothing)
 }
 
 #[cfg(test)]

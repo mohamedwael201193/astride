@@ -392,8 +392,11 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
         vm: vm.clone(),
         memory: memory.clone(),
         present: &present,
-        stream: stream.try_clone()?,
-        twins: twins::Twins::new(map, tops, tables),
+        ways: vec![(
+            stream.try_clone()?,
+            twins::Twins::new(map.clone(), tops, tables),
+        )],
+        map,
         time_offset: offset,
     };
     let fallen = Box::new(move |why: &str| {
@@ -420,7 +423,7 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
                 .spawn(move || run(id, vcpu, &half, timer))?,
         );
     }
-    half.start(stream.try_clone()?)?;
+    half.start(vec![stream.try_clone()?])?;
     half.runs("virtax-ticks", move |half| half.keep_time(per_us))?;
     while !half.is_over() && half.fallen().is_none() {
         let _ = falls.recv_timeout(Duration::from_millis(50));

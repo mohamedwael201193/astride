@@ -261,7 +261,7 @@ impl Half {
         self.line.step(|talk| {
             let mut given = 0;
             for page in next..(next + LOOKED_AT).min(many) {
-                if talk.pages.get(page)?.has != Has::Write {
+                if talk.pages.has(page)? != Has::Write {
                     continue;
                 }
                 if self.put_back(talk, page, &mut room.goes)?.is_some() {
@@ -311,7 +311,7 @@ impl Half {
             talk.held = Some(Instant::now() + HELD_FOR);
             let pages = talk.habit.pages();
             for (page, need) in &pages {
-                if !talk.twins.is_twin(*page) && !talk.pages.get(*page)?.has.allows(*need) {
+                if !talk.is_twin(*page) && !talk.pages.has(*page)?.allows(*need) {
                     self.need(talk, *page, *need)?;
                     talk.awaited.insert(*page);
                 }
@@ -362,9 +362,7 @@ impl Half {
             std::thread::sleep(LOOK_AT_TICK);
             let talk = self.line.lock();
             let during = talk.during.as_deref().unwrap_or(&[]);
-            waits = during
-                .iter()
-                .any(|(page, _)| talk.pages.get(*page).is_ok_and(|page| page.asked.is_some()));
+            waits = during.iter().any(|(page, _)| talk.pages.is_asked(*page));
             if at_it || waits || during.len() != asked {
                 asked = during.len();
                 quiet = Instant::now();
@@ -391,7 +389,7 @@ impl Half {
                 }
             }
             for (page, need) in during {
-                if talk.twins.is_twin(page) {
+                if talk.is_twin(page) {
                     continue;
                 }
                 self.counts.missed.fetch_add(1, Ordering::Relaxed);
