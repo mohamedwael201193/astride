@@ -53,7 +53,8 @@ pub struct Page {
     pub has: Has,
     /// What was asked of the other half and not answered yet.
     pub asked: Option<Need>,
-    /// Needed again, for more or after it went, while an ask was out.
+    /// Needed for more while an ask was out: asked for with the answer, and not
+    /// only once whoever waits has found that it came for less.
     pub again: Option<Need>,
     /// What the other half asked for and was not answered yet.
     pub owes: Option<Need>,
@@ -404,8 +405,9 @@ mod tests {
     }
 
     const WRITINGS: u8 = 4;
-    /// Far says what it heard before home had to say more than this.
-    const OLDS: u8 = 3;
+
+    /// Far says how often it heard so at the latest after this many.
+    const OLDS: u8 = 2;
 
     impl World {
         fn new() -> Self {
@@ -525,6 +527,9 @@ mod tests {
                         world.bytes[side] = bytes;
                     }
                     world.told[side] &= !does.came;
+                    if world.heard >= OLDS {
+                        world.wires[1].push_back((None, std::mem::take(&mut world.heard)));
+                    }
                     if let Some(says) = does.says {
                         world.say(side, says);
                     }
@@ -548,7 +553,6 @@ mod tests {
                     all.push((format!("home sends it along to {need:?}"), world));
                 }
             }
-            all.retain(|(_, world)| world.olds <= OLDS);
             all
         }
     }
@@ -559,22 +563,25 @@ mod tests {
         let mut seen: HashMap<World, usize> = HashMap::from([(first.clone(), 0)]);
         let mut worlds = vec![first];
         let mut before: Vec<Vec<usize>> = vec![Vec::new()];
+        // How each was come to first, for the words of a failure.
+        let mut how: Vec<(usize, String)> = vec![(0, String::new())];
         let mut at = 0;
         while at < worlds.len() {
             let world = worlds[at].clone();
             world.check();
             let next = world.next();
             assert!(!next.is_empty(), "nothing can happen: {world:?}");
-            for (_, world) in next {
+            for (what, world) in next {
                 let to = *seen.entry(world.clone()).or_insert_with(|| {
                     worlds.push(world);
                     before.push(Vec::new());
+                    how.push((at, what));
                     worlds.len() - 1
                 });
                 before[to].push(at);
             }
             at += 1;
-            assert!(worlds.len() < 2_000_000, "too many to go through");
+            assert!(worlds.len() < 3_000_000, "too many to go through");
         }
         // From wherever it is, a half that waits can still be served.
         for side in 0..2 {
@@ -589,7 +596,16 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(reach.len(), worlds.len(), "{side} may wait for ever");
+            if let Some(mut at) = (0..worlds.len()).find(|at| !reach.contains(at)) {
+                let end = &worlds[at];
+                let mut steps = Vec::new();
+                while at != 0 {
+                    steps.push(how[at].1.as_str());
+                    at = how[at].0;
+                }
+                steps.reverse();
+                panic!("{side} may wait for ever once {}: {end:?}", steps.join(", "));
+            }
         }
         println!("{} states, every one gone through", worlds.len());
     }
