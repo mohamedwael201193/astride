@@ -733,7 +733,10 @@ def flight(given, say, every):
                 raise Stops(f"flight knows no {what}")
             event["done"] = time.time()
         out = work.communicate(timeout=seconds + 60)[0]
-        time.sleep(1)
+        # Whether it ended with a server its record says some seconds later.
+        if any(step[1] == "die" for step in steps):
+            until(15, lambda: machine.state()["phase"] != "running" or machine.do("true", seconds=3)[1] == 0)
+        time.sleep(2)
         over.set()
         looker.join()
         wall, tenths = re.search(r"began (\S+)", out), [float(line) for line in out.splitlines() if re.fullmatch(r"[\d.]+", line)]
