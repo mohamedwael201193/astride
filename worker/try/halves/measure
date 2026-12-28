@@ -54,7 +54,7 @@ import time
 from pathlib import Path
 
 import killed
-from servers import HERE, Looks, Machine, Result, Stops, asked, built, faults, is_on, named, run, servers, tried, until, vmm_of, vx, where
+from servers import HERE, Looks, Machine, Result, Stops, asked, built, faults, is_on, left_behind, named, run, servers, tried, until, vmm_of, vx, where
 
 KIB, MIB, GIB = 1 << 10, 1 << 20, 1 << 30
 
@@ -265,6 +265,7 @@ def moves(given, say, every):
 
 def soak(given, say, every):
     files, most = built("rate"), every[0].cpus * len(every)
+    before = left_behind(every)
     end, stood, jobs, round_, did = time.time() + given.minutes * 60, 0, 0, 0, []
     say("Machines one after another, each on all servers and with three jobs of 6 s. The control is a job that is stopped, which has to be called one that stands still.\n")
     while round_ == 0 or time.time() < end:
@@ -284,9 +285,13 @@ def soak(given, say, every):
                 did += [passes(out)] if code == 0 else []
                 shares.append(f"{passes(out):.0f}" if code == 0 else "STANDS STILL")
         say(f"{time.strftime('%H:%M:%S', time.gmtime())} machine {round_}: on all servers {on:.1f} s after it answered; {' '.join(shares)} thousand passes a second")
-    say.ends(machines=round_, jobs=jobs, stood_still=stood, passes_median=f"{statistics.median(did or [0]):.0f}", passes_lowest=f"{min(did or [0]):.0f}",
+    after = left_behind(every)
+    left = sum(after[name][0] - before[name][0] for name in after)
+    say("\nparts of machines that have ended, still held by the host module, after and before: "
+        + ", ".join(f"{name} {after[name][0]} with {after[name][1] / MIB:.0f} MiB ({before[name][0]} with {before[name][1] / MIB:.0f})" for name in after) + f": {verdict(left <= 0)}")
+    say.ends(machines=round_, jobs=jobs, stood_still=stood, parts_left_behind=max(left, 0), passes_median=f"{statistics.median(did or [0]):.0f}", passes_lowest=f"{min(did or [0]):.0f}",
              control="found" if control else "NOT FOUND", servers=len(every))
-    return control and not stood
+    return control and not stood and left <= 0
 
 
 def lost(given, say, every):
@@ -367,7 +372,8 @@ def memory(given, say, every):
                     listed = json.loads(line)["regions"]
                 except ValueError:
                     continue
-                now = sum(one["held"] for one in listed if one["machine"] == machine.id or "half-" in f"{one['region']}{one['own']}{one['memory']}")
+                # What nobody has taken is of a machine that has ended.
+                now = sum(one["held"] for one in listed if one["taken"] and (one["machine"] == machine.id or one["own"].startswith("half-")))
                 held[server.name] = max(held[server.name], now)
 
         for one in every:

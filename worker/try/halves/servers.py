@@ -173,6 +173,19 @@ def where(say, every, stops=False):
     say()
 
 
+def left_behind(every):
+    """The parts of machines that have ended, still in the host module of a
+    server: how many, and how many bytes, by server."""
+    left = {}
+    for one in every:
+        out, code = one.do(f"sudo {os.environ.get('LOOK', 'virtax-module-look')} regions")
+        if code != 0:
+            raise Stops(f"{one.name} does not say what its host module holds: is virtax-module-look there?")
+        dead = [region for region in json.loads(out)["regions"] if region["own"].startswith("half-") and not region["taken"]]
+        left[one.name] = (len(dead), sum(region["held"] for region in dead))
+    return left
+
+
 def named(kind, name):
     for one in asked(kind, "list")[f"{kind}s"]:
         if name in (one.get("name"), one.get("id")):
