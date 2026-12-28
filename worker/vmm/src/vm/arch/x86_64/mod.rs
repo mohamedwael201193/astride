@@ -327,7 +327,8 @@ pub fn boot(
         Boot::Kernel { .. } => None,
         Boot::Firmware { .. } => Some(layout::ACPI_TIMER),
     };
-    let far = far(size, cpus, room);
+    let worker = std::thread::available_parallelism()?.get();
+    let far = acpi::Far::of(size, cpus, room, worker);
     acpi::write(memory, size, cpus, room, timer, far)?;
     match how {
         Boot::Kernel {
@@ -365,20 +366,9 @@ pub fn boot(
 /// for no such tick ([`crate::vm::halves`]).
 const TICKS_ON: &str = "nohz=off ";
 
-/// How many processors this worker has.
-fn processors_here() -> usize {
-    std::thread::available_parallelism().map_or(usize::MAX, usize::from)
-}
-
-/// The node of the processors that another worker is to run, if a machine of
-/// this size has one here.
-pub fn far(size: u64, cpus: u8, room: Room) -> Option<acpi::Far> {
-    acpi::Far::of(size, cpus, room, processors_here())
-}
-
 pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {
     let mut shown = cpu::cpuid(kvm, u32::from(id), u32::from(count))?;
-    if usize::from(count) > processors_here() {
+    if usize::from(count) > std::thread::available_parallelism()?.get() {
         cpu::apart(shown.as_mut_slice());
     }
     vcpu.set_cpuid2(&shown)?;

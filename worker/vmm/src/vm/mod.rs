@@ -1801,7 +1801,6 @@ impl Vm {
         let read = read();
         self.processors.resume();
         let (present, processors, time_offset) = read?;
-        let cpus = u8::try_from(processors.len())?;
         let buses = self.buses.clone();
         let chips = self.vm.clone();
         let endings = self.endings.clone();
@@ -1825,7 +1824,6 @@ impl Vm {
                 processors,
                 assets,
                 time_offset,
-                node: arch::far(self.size, cpus, self.room).map(|far| far.memory),
             },
             with,
             key,

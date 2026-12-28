@@ -48,10 +48,6 @@ pub struct Talk {
     /// on the far side, how many such words it heard.
     pub olds: super::pages::Olds,
     pub heard_olds: u64,
-    /// At home, the pages that are sent by themselves once they were written;
-    /// on the far side, how the ones that came were used.
-    pub feeds: super::feeds::Feeds,
-    pub fed: super::feeds::Fed,
     /// Said in this step so far.
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
@@ -76,8 +72,6 @@ impl Talk {
             habit: super::ahead::Habit::default(),
             olds: super::pages::Olds::default(),
             heard_olds: 0,
-            feeds: super::feeds::Feeds::default(),
-            fed: super::feeds::Fed::default(),
             said: Vec::new(),
             tells: false,
             queue: Vec::new(),

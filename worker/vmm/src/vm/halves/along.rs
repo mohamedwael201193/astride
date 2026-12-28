@@ -311,17 +311,18 @@ impl Half {
     }
 
     /// Sends the page unasked, if this half alone has it.
-    pub(super) fn sends(
+    fn sends(
         &self,
         talk: &mut Talk,
         page: u64,
         need: Need,
         room: &mut PageBuffer,
     ) -> anyhow::Result<()> {
+        let crossed = talk.olds.crossed(page);
         if talk.twins.is_twin(page)
             || talk
                 .pages
-                .change(page, |page| page.goes_along(need))?
+                .change(page, |page| page.goes_along(need, crossed))?
                 .is_none()
         {
             return Ok(());

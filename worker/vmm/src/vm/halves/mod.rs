@@ -14,7 +14,6 @@
 //!   while many pages leave at once.
 //! - [`processors`]: how one goes over, and who gets its interrupts;
 //!   [`along`]: the pages it takes with it; [`follows`]: those that come after.
-//! - [`feeds`]: the pages that home writes and the far side reads all along.
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
 //!   processors that are away, and what is fetched before it is needed.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
@@ -29,7 +28,6 @@ mod along;
 mod clock;
 mod devices;
 pub mod far;
-mod feeds;
 mod follows;
 mod hears;
 mod home;
@@ -291,9 +289,6 @@ pub struct Half {
     timers: AtomicU64,
     still: still::Still,
     follows: follows::Follows,
-    /// Where the memory begins that the machine's kernel has for the lent
-    /// processors, when these are a node of their own to it.
-    node: Option<u64>,
     /// How far ahead of this host's count of time the machine's is.
     time: clock::Time,
     usage: Mutex<usage::Usage>,
@@ -330,7 +325,6 @@ struct Begun<'a> {
     twins: twins::Twins,
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
-    node: Option<u64>,
 }
 
 impl Half {
@@ -344,7 +338,6 @@ impl Half {
             stream,
             twins,
             time_offset,
-            node,
         } = begun;
         let slot = standin::Slot::new(&vm)?;
         let each = match side {
@@ -373,7 +366,6 @@ impl Half {
             timers: AtomicU64::new(0),
             still: still::Still::default(),
             follows: follows::Follows::default(),
-            node,
             time: clock::Time::new(time_offset),
             usage: Mutex::default(),
             own: AtomicU64::new(0),

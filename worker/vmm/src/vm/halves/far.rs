@@ -395,7 +395,6 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
         stream: stream.try_clone()?,
         twins: twins::Twins::new(map, tops, tables),
         time_offset: offset,
-        node: None,
     };
     let fallen = Box::new(move |why: &str| {
         let _ = crate::vm::bus::lock(&fell).send(why.to_owned());

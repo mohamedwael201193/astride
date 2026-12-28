@@ -212,29 +212,6 @@ impl Memory {
         Ok(argument.answer & 31)
     }
 
-    fn there(&self, page: u64) -> io::Result<abi::Passed> {
-        let mut argument = abi::Passed {
-            page,
-            how: abi::THERE,
-            ..Default::default()
-        };
-        // SAFETY: the argument is the struct this ioctl takes, and no buffer is given to write to.
-        unsafe { abi::lend(self.file.as_raw_fd(), &mut argument) }?;
-        Ok(argument)
-    }
-
-    /// As [`Memory::look`], without what the page holds.
-    pub fn state(&self, page: u64) -> io::Result<u32> {
-        Ok(self.there(page)?.answer & 31)
-    }
-
-    /// Whether nothing was ever written to the page, as far as this half has it:
-    /// it reads as zeros.
-    pub fn is_empty(&self, page: u64) -> io::Result<bool> {
-        let there = self.there(page)?;
-        Ok(there.answer & 1 != 0 && there.zero != 0)
-    }
-
     /// Takes in a page that the other half lent, and wakes what waits for it.
     pub fn come(&self, page: u64, how: Holds, came: &Came<'_>) -> io::Result<()> {
         let mut argument = abi::Passed {

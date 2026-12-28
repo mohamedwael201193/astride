@@ -9,10 +9,10 @@
 //! answer, so an ask of home's that crossed it is answered still, and home
 //! holds back far's next ask until it was. And home may send a page that it
 //! alone has along with a processor that uses it, unasked as well: an ask of
-//! far's that crossed it is answered too. A copy that far put back while home
-//! said that it is old is one more thing that may cross: with each, far says
-//! how many such words of home's it had heard, so that home can tell it from
-//! one of the page it sent since.
+//! far's that crossed it is answered too. Not one that far may have put back
+//! while home said that it is old: home could not tell that word from one
+//! about the page it sends. So far says now and then how many such words of
+//! home's it heard, and until then home keeps those pages.
 //!
 //! Home writes a page that both read without waiting for far to give up its
 //! copy: it says so, and writes. Far goes on reading what it has until it
@@ -181,9 +181,10 @@ impl Page {
     }
 
     /// Home sends the page along with a processor that is to go on over there,
-    /// before far asks for it, or once it wrote it.
-    pub fn goes_along(&mut self, need: Need) -> Option<Says> {
-        if self.has != Has::Write || self.asked.is_some() || self.owes.is_some() {
+    /// before far asks for it. `crossed`: far has not said yet that it heard
+    /// that its copy was old.
+    pub fn goes_along(&mut self, need: Need, crossed: bool) -> Option<Says> {
+        if crossed || self.has != Has::Write || self.asked.is_some() || self.owes.is_some() {
             return None;
         }
         self.has = match need {
@@ -195,9 +196,7 @@ impl Page {
 
     /// The other half said this. What to do at once; an ask of its is owed an
     /// answer, given when [`Page::may_answer`] and the half sees fit.
-    /// `crossed`: at home, far had not heard that its copy was old when it said
-    /// this.
-    pub fn hears(&mut self, says: Says, home: bool, crossed: bool) -> Result<Does, Broken> {
+    pub fn hears(&mut self, says: Says, home: bool) -> Result<Does, Broken> {
         match says {
             Says::Ask(need) => {
                 if self.owes.replace(need).is_some() {
@@ -226,7 +225,7 @@ impl Page {
                 Ok(self.answered(false, home))
             }
             // It crossed the word that the copy put back is old.
-            Says::Back { bytes: false } if crossed => Ok(Does::default()),
+            Says::Back { bytes: false } if self.has == Has::Write => Ok(Does::default()),
             Says::Back { bytes } => {
                 if self.has == Has::Write || (!bytes && self.has == Has::Nothing) {
                     return Err(Broken("put back what was never taken"));
@@ -496,7 +495,7 @@ mod tests {
             });
             assert!(has != [Has::Nothing; 2] || coming, "in no hand: {self:?}");
             assert!(
-                self.wires.iter().all(|wire| wire.len() <= 9),
+                self.wires.iter().all(|wire| wire.len() <= 6),
                 "words pile up: {self:?}"
             );
         }
@@ -561,9 +560,8 @@ mod tests {
                         continue;
                     };
                     world.heard += u8::from(says == Says::Old);
-                    let crossed = world.olds > 0;
                     let does = world.pages[side]
-                        .hears(says, side == 0, crossed)
+                        .hears(says, side == 0)
                         .expect("by the rules");
                     if carries(Some(says)) {
                         world.old[side] = bytes == 1;
@@ -580,12 +578,7 @@ mod tests {
             }
             let mut world = self.clone();
             let sends = self.wires.iter().all(|wire| wire.len() < SENDS);
-            if sends
-                && let Some(says) = world.pages[1].put_back()
-            {
-                if world.heard > 0 {
-                    world.wires[1].push_back((None, std::mem::take(&mut world.heard)));
-                }
+            if sends && let Some(says) = world.pages[1].put_back() {
                 world.say(1, says);
                 all.push(("far puts it back".into(), world));
             }
@@ -596,7 +589,7 @@ mod tests {
             }
             for need in [Need::Read, Need::Write].into_iter().filter(|_| sends) {
                 let mut world = self.clone();
-                if let Some(says) = world.pages[0].goes_along(need) {
+                if let Some(says) = world.pages[0].goes_along(need, world.olds > 0) {
                     world.say(0, says);
                     all.push((format!("home sends it along to {need:?}"), world));
                 }
@@ -764,16 +757,13 @@ mod tests {
                     // what it alone has.
                     for need in [Need::Read, Need::Write] {
                         let mut world = self.clone();
+                        let crossed = world.olds[page] > 0;
                         let says = match side {
-                            0 => world.pages[page][side].goes_along(need),
+                            0 => world.pages[page][side].goes_along(need, crossed),
                             _ => world.pages[page][side].put_back(),
                         };
                         if let Some(says) = says.filter(|_| self.unasked > 0) {
                             world.unasked -= 1;
-                            if side == 1 && world.heard[page] > 0 {
-                                let heard = std::mem::take(&mut world.heard[page]);
-                                world.wires[1].push_back((page, None, heard));
-                            }
                             world.say(side, page, says);
                             all.push(world);
                         }
@@ -800,9 +790,8 @@ mod tests {
                         continue;
                     };
                     world.heard[page] += u8::from(says == Says::Old);
-                    let crossed = world.olds[page] > 0;
                     let does = world.pages[page][side]
-                        .hears(says, side == 0, crossed)
+                        .hears(says, side == 0)
                         .expect("by the rules");
                     if matches!(
                         says,
@@ -961,8 +950,8 @@ mod tests {
         let far_asks = far.need(Need::Write, false).expect("an ask");
         assert_eq!(home.need(Need::Write, true), Some(Says::Old));
         assert_eq!(home.has, Has::Write);
-        home.hears(far_asks, true, false).expect("an ask");
-        far.hears(Says::Old, false, false).expect("a word");
+        home.hears(far_asks, true).expect("an ask");
+        far.hears(Says::Old, false).expect("a word");
         assert_eq!((far.has, far.asked), (Has::Nothing, Some(Need::Write)));
         let given = home.answer().expect("owed");
         assert_eq!(
@@ -972,7 +961,7 @@ mod tests {
                 bytes: true
             }
         );
-        far.hears(given, false, false).expect("an answer");
+        far.hears(given, false).expect("an answer");
         assert_eq!((home.has, far.has), (Has::Nothing, Has::Write));
     }
 }

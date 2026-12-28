@@ -22,8 +22,6 @@ pub struct Home<'a> {
     /// Where the machine's assets are, and their bytes.
     pub assets: Option<(u64, &'a [u8])>,
     pub time_offset: u64,
-    /// Where the memory of the lent processors' node begins, if they are one.
-    pub node: Option<u64>,
 }
 
 impl Half {
@@ -139,7 +137,6 @@ impl Half {
             stream: stream.try_clone()?,
             twins: twins::Twins::new(map, tops, tables),
             time_offset: home.time_offset,
-            node: home.node,
         };
         let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
