@@ -418,6 +418,8 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
             }
             half.before_run(id, &mut vcpu);
             half.goes_in(id);
+            #[cfg(target_arch = "x86_64")]
+            half.looks_again(id, &vcpu);
         }
         let ran = vcpu.run();
         if let Some(half) = &halves {
@@ -437,7 +439,7 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
             Ok(VcpuExit::Debug(met)) => {
                 let at = met.pc;
                 if let Some(half) = &halves
-                    && let Err(error) = half.meets_breakpoint(&vcpu, at)
+                    && let Err(error) = half.meets_breakpoint(id, &vcpu, at)
                 {
                     half.stops(&format!("processor {id} met a breakpoint: {error:#}"));
                 }

@@ -18,6 +18,7 @@
 
 mod ahead;
 mod along;
+mod clock;
 mod devices;
 pub mod far;
 mod hears;
@@ -188,19 +189,19 @@ struct Seat {
     stays: AtomicBool,
     /// Its thread, by the number the kernel knows it by: 0 when none runs it.
     task: AtomicI32,
-    asked_where: std::sync::atomic::AtomicU32, // DEBUG
-    dump: AtomicBool, // DEBUG
     /// Where the page tables begin of the memory it ran in when that was last
     /// looked at, and whether it is to say so: 0 when it ran in none.
     top: AtomicU64,
     /// Where the kernel keeps what is this processor's alone.
     own: AtomicU64,
     says_top: AtomicBool,
-    ring: Mutex<std::collections::VecDeque<(Instant, &'static str, u32)>>, // DEBUG
     /// The processor is in the machine, or as good as.
     inside: AtomicBool,
+    /// Where the breakpoint is that the machine's kernel is about to be told
+    /// of, in the machine's memory: 0 for none.
+    breakpoint: AtomicU64,
     /// On the far side: how its timer is kept.
-    clock: rounds::Clock,
+    clock: clock::Clock,
     /// Its thread is out of the machine for good: the machine ends.
     out: AtomicBool,
     answer: Mutex<Option<Vec<u8>>>,
@@ -215,21 +216,17 @@ impl Seat {
             changed: Condvar::new(),
             stays: AtomicBool::new(false),
             task: AtomicI32::new(0),
-            asked_where: Default::default(), // DEBUG
-            dump: Default::default(), // DEBUG
             top: AtomicU64::new(0),
             own: AtomicU64::new(0),
             says_top: AtomicBool::new(false),
-            ring: Default::default(), // DEBUG
             inside: AtomicBool::new(false),
-            clock: rounds::Clock::default(),
+            breakpoint: AtomicU64::new(0),
+            clock: clock::Clock::default(),
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
             answered: Condvar::new(),
         }
     }
-
-    fn notes(&self, what: &'static str, of: u32) { let mut ring = lock(&self.ring); if ring.len() >= 400 { ring.pop_front(); } ring.push_back((Instant::now(), what, of)); } // DEBUG
 
     /// Interrupts the processor's thread out of the machine.
     fn nudge(&self) {
@@ -268,6 +265,8 @@ pub struct Half {
     host: arch::Host,
     seats: Vec<Option<Seat>>,
     line: Arc<Line>,
+    /// Where the machine's memory is in this vmm.
+    map: twins::Map,
     /// The last page that a tick was waiting for came.
     all_came: Condvar,
     ended: Mutex<Option<String>>,
@@ -280,7 +279,7 @@ pub struct Half {
     timers: AtomicU64,
     still: still::Still,
     /// How far ahead of this host's count of time the machine's is.
-    time: rounds::Time,
+    time: clock::Time,
     usage: Mutex<usage::Usage>,
     /// How many pages the machine's kernel keeps for each processor alone: 0
     /// while that is not known.
@@ -290,6 +289,9 @@ pub struct Half {
     /// Some processor is asked for something: for the thread that calls them.
     asks: Mutex<bool>,
     asked: Condvar,
+    /// The vmm judges which processors go, and when. Else they are moved by
+    /// order alone.
+    by_itself: AtomicBool,
     /// How many processors may be away.
     most: std::sync::atomic::AtomicUsize,
     pub counts: Counts,
@@ -318,6 +320,7 @@ impl Half {
             Side::Far => pages::Page::far(),
         };
         let pages = pages::Pages::new(memory.size().0 >> 12, each);
+        let map = twins.map().clone();
         Ok(Self {
             side,
             vm,
@@ -329,6 +332,7 @@ impl Half {
                 .map(|present| present.then(|| Seat::new(side == Side::Home)))
                 .collect(),
             line: Arc::new(Line::new(Talk::new(stream, pages, twins))),
+            map,
             all_came: Condvar::new(),
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
@@ -336,12 +340,13 @@ impl Half {
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
             still: still::Still::default(),
-            time: rounds::Time::new(offset),
+            time: clock::Time::new(offset),
             usage: Mutex::default(),
             own: AtomicU64::new(0),
             moving: Mutex::default(),
             asks: Mutex::default(),
             asked: Condvar::new(),
+            by_itself: AtomicBool::new(true),
             most: std::sync::atomic::AtomicUsize::new(0),
             counts: Counts::default(),
             cpus: std::thread::available_parallelism().map_or(1, usize::from),
@@ -510,8 +515,15 @@ impl Half {
         self.most.load(Ordering::Acquire)
     }
 
+    /// From now on `most` processors may be away, as this vmm judges.
     pub fn may_lend(&self, most: usize) {
         self.most.store(most, Ordering::Release);
+        self.by_itself.store(true, Ordering::Release);
+    }
+
+    /// From now on processors are moved by order alone.
+    pub fn is_ordered(&self) {
+        self.by_itself.store(false, Ordering::Release);
     }
 
     /// The processors that may go to the other worker: the last ones there are,
@@ -542,10 +554,4 @@ impl Half {
             self.fall(&format!("{error:#}"));
         }
     }
-}
-
-pub(crate) fn flag(name: &str) -> bool { // DEBUG
-    static FLAGS: std::sync::RwLock<(Option<Instant>, String)> = std::sync::RwLock::new((None, String::new()));
-    { let flags = FLAGS.read().unwrap(); if flags.0.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) { return flags.1.contains(name); } }
-    let mut flags = FLAGS.write().unwrap(); *flags = (Some(Instant::now()), std::fs::read_to_string("/run/halves.flags").unwrap_or_default()); flags.1.contains(name)
 }

@@ -45,16 +45,14 @@ impl Half {
         let seat = self.seat(cpu)?;
         self.hears_vector(seat, vector);
         let mut turn = lock(&seat.turn);
-        seat.notes(if turn.arriving { "held" } else if seat.here.load(Ordering::Acquire) { "to it" } else { "to its stand-in" }, u32::from(vector)); // DEBUG
         if turn.arriving {
             turn.held.push(vector);
             return Ok(());
         }
         drop(turn);
-        let took = self.vm
+        self.vm
             .signal_msi(message(vector, cpu))
             .with_context(|| format!("cannot pass vector {vector} on to processor {cpu}"))?;
-        if took != 1 { seat.notes("NOT TAKEN", u32::from(vector) << 8 | took as u32 & 255); } // DEBUG
         Ok(())
     }
 
@@ -66,12 +64,27 @@ impl Half {
     }
 
     /// On a processor's own thread: the machine met a breakpoint at `at`.
-    pub fn meets_breakpoint(&self, vcpu: &VcpuFd, at: u64) -> anyhow::Result<()> {
+    pub fn meets_breakpoint(&self, id: usize, vcpu: &VcpuFd, at: u64) -> anyhow::Result<()> {
         // The place may be a page that has to come: nothing is held meanwhile.
-        let map = self.line.lock().twins.map().clone();
-        let next = arch::meets_breakpoint(vcpu, at, |at| map.byte(at))?;
+        let next = arch::meets_breakpoint(vcpu, at, |at| self.map.byte(at))?;
+        if let arch::Breakpoint::Told(at) = next {
+            self.seat(id)?.breakpoint.store(at, Ordering::Release);
+        }
         tracing::trace!(at, ?next, "a breakpoint");
         Ok(())
+    }
+
+    /// On a processor's own thread, once it may go in: the breakpoint that the
+    /// machine's kernel is to be told of may have gone while it was held out.
+    pub fn looks_again(self: &Arc<Self>, id: usize, vcpu: &VcpuFd) {
+        let Ok(seat) = self.seat(id) else { return };
+        let at = seat.breakpoint.swap(0, Ordering::AcqRel);
+        if at != 0
+            && self.map.byte(at).is_some_and(|byte| !arch::is_breakpoint(byte))
+            && let Err(error) = arch::forgets_breakpoint(vcpu)
+        {
+            self.stops(&format!("processor {id} does not forget a breakpoint: {error:#}"));
+        }
     }
 
     /// The thread of processor `id` runs it no more.
@@ -89,7 +102,6 @@ impl Half {
         if let Err(error) = self.has_halts(id, vcpu) {
             tracing::debug!(id, %error, "how much the processor sleeps is not known");
         }
-        if seat.dump.swap(false, Ordering::AcqRel) { let _ = self.dumps(id, seat, vcpu); } // DEBUG
         if seat.says_top.swap(false, Ordering::AcqRel)
             && let Ok((top, own)) = arch::runs_in(vcpu)
         {
@@ -115,21 +127,20 @@ impl Half {
                     lock(&seat.turn).ask.get_or_insert(Ask::Leave);
                 }
                 Ok(Some(mut state)) => {
-                    seat.notes("LEFT", vcpu.get_mp_state().map_or(99, |state| state.mp_state)); // DEBUG
                     if self.side == Side::Far {
-                        arch::let_timer(&mut state);
+                        self.gives_timer_back(seat, &mut state);
                     }
+                    // It meets it once more, where it goes on.
+                    seat.breakpoint.store(0, Ordering::Release);
                     if let Err(error) = standin::stand_in(vcpu, id).and_then(|()| standin::wake(&self.vm, id)) {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
                     seat.here.store(false, Ordering::Release);
                     // Its interrupts are what this thread is woken for from now on.
                     goes_first();
-                    if !flag("bare") { // DEBUG
                     if let Err(error) = self.sends_along(id, &state) {
                         return self.fall(&format!("what processor {id} uses: {error:#}"));
                     }
-                    } // DEBUG
                     seat.top.store(0, Ordering::Release);
                     self.say(
                         Head {
@@ -159,13 +170,10 @@ impl Half {
         }
     }
 
-    fn dumps(&self, id: usize, seat: &Seat, vcpu: &VcpuFd) -> anyhow::Result<()> { let r = vcpu.get_regs()?; let s = vcpu.get_sregs()?; let l = vcpu.get_lapic()?; let e = vcpu.get_vcpu_events()?; let w = |at: usize| u32::from_le_bytes([l.regs[at] as u8, l.regs[at + 1] as u8, l.regs[at + 2] as u8, l.regs[at + 3] as u8]); let bits = |at: usize| (0..256).filter(|v| w(at + v / 32 * 16) >> (v % 32) & 1 == 1).collect::<Vec<usize>>(); let now = arch::time_here().wrapping_add(arch::time_offset(vcpu)?); let d = arch::deadline(vcpu)?; eprintln!("STATE {:?} {{\"cpu\":{id},\"here\":{},\"rip\":{},\"rsp\":{},\"rbp\":{},\"rax\":{},\"rbx\":{},\"rcx\":{},\"rdx\":{},\"rsi\":{},\"rdi\":{},\"r8\":{},\"r9\":{},\"r10\":{},\"r11\":{},\"r12\":{},\"r13\":{},\"r14\":{},\"r15\":{},\"rflags\":{},\"cr3\":{},\"cpl\":{},\"mp\":{},\"irr\":{:?},\"isr\":{:?},\"lvtt\":{},\"tpr\":{},\"tsc\":{now},\"deadline\":{d},\"events\":[{},{},{},{},{},{}]}}", self.side, seat.here.load(Ordering::Acquire), r.rip, r.rsp, r.rbp, r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.r8, r.r9, r.r10, r.r11, r.r12, r.r13, r.r14, r.r15, r.rflags, s.cr3, s.cs.dpl, vcpu.get_mp_state()?.mp_state, bits(0x200), bits(0x100), w(0x320), w(0x80), e.interrupt.injected, e.interrupt.nr, e.exception.injected, e.exception.nr, e.nmi.masked, e.interrupt.shadow); Ok(()) } // DEBUG
-
     /// Processor `id` runs here from now on: what was sent to it on its way
     /// is sent to it now.
     fn is_here(self: &Arc<Self>, id: usize, seat: &Seat) {
         seat.here.store(true, Ordering::Release);
-        seat.notes("HERE", 0); // DEBUG
         let mut turn = lock(&seat.turn);
         turn.arriving = false;
         let mut held = std::mem::take(&mut turn.held);
@@ -194,7 +202,6 @@ impl Half {
         let vector = if port == standin::KICKED { standin::KICK } else { value };
         self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
         let mut turn = lock(&seat.turn);
-        seat.notes(if turn.arriving { "said and held" } else { "said" }, u32::from(vector)); // DEBUG
         if turn.arriving {
             turn.held.push(vector);
             return;
@@ -292,18 +299,8 @@ impl Half {
         Ok(())
     }
 
-    /// At home: has processor `cpu` go on on the other side. How long it
-    /// stood still, from here to there.
-    pub fn send(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
-        self.moves(&[need::Move::Send(cpu)]).remove(0).1
-    }
-
-    /// At home: has processor `cpu` come back.
-    pub fn fetch(self: &Arc<Self>, cpu: usize) -> anyhow::Result<Duration> {
-        self.moves(&[need::Move::Fetch(cpu)]).remove(0).1
-    }
-
-    /// Makes these moves, all at once: what each took, or why it was not made.
+    /// At home: makes these moves, all at once: what each took, or why it was
+    /// not made.
     pub fn moves(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         let _moving = lock(&self.moving);
         self.moved(moves)
@@ -311,7 +308,7 @@ impl Half {
 
     /// As [`Half::moves`], for one who holds [`Half::moving`].
     pub(super) fn moved(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
-        if moves.iter().any(|step| matches!(step, need::Move::Send(_))) && !flag("bare") {
+        if moves.iter().any(|step| matches!(step, need::Move::Send(_))) {
             self.learns_tops(false);
         }
         let mut made: Vec<_> = moves.iter().map(|step| (*step, None)).collect();
