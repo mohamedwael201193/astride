@@ -334,7 +334,8 @@ pub fn boot(
         Boot::Firmware { .. } => Some(layout::ACPI_TIMER),
     };
     let nodes = acpi::nodes(size, cpus, room, each);
-    acpi::write(memory, size, cpus, room, timer, &nodes)?;
+    let is_housed = each.iter().any(|node| node.memory > 0);
+    acpi::write(memory, size, cpus, room, timer, &nodes, is_housed)?;
     match how {
         Boot::Kernel {
             kernel,

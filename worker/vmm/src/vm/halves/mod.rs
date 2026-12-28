@@ -326,6 +326,9 @@ pub struct Half {
     /// The vmm judges which processors go, and when. Else they are moved by
     /// order alone.
     by_itself: AtomicBool,
+    /// The machine's init is up: its kernel has started, and what it does as it
+    /// starts, on all processors at once, was done at home.
+    up: AtomicBool,
     /// How many processors may be with each of the others.
     most: Vec<std::sync::atomic::AtomicUsize>,
     pub counts: Counts,
@@ -404,6 +407,7 @@ impl Half {
             asks: Mutex::default(),
             asked: Condvar::new(),
             by_itself: AtomicBool::new(true),
+            up: AtomicBool::new(false),
             most: std::iter::repeat_with(Default::default)
                 .take(many)
                 .collect(),
@@ -600,6 +604,11 @@ impl Half {
                 self.by_itself.store(true, Ordering::Release);
             }
         }
+    }
+
+    /// The machine's init has answered.
+    pub fn is_up(&self) {
+        self.up.store(true, Ordering::Release);
     }
 
     /// From now on processors are moved by order alone.

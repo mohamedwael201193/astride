@@ -39,13 +39,12 @@ pub(super) struct Clock {
     pub(super) sleeps: AtomicBool,
     /// Another processor woke something on it.
     pub(super) woken: AtomicBool,
+    /// It is to tick in its sleep, for its kernel to see whether another
+    /// processor has too much to do.
+    pub(super) looks_round: AtomicBool,
 }
 
 impl Clock {
-    pub fn halts(&self) -> u64 {
-        self.halts.get().map_or(0, Halts::count)
-    }
-
     /// Whether it is halted at this moment, and so not in the machine.
     pub fn is_halted(&self) -> bool {
         self.halts.get().is_some_and(Halts::now)
@@ -173,7 +172,9 @@ impl Timer {
         // One that sleeps needs no tick: it is woken for a timer. A kernel that
         // ticks on in its sleep (nohz=off) says so by its timers alone.
         let said = *lock(&clock.said);
+        let looks_round = clock.looks_round.swap(false, Ordering::AcqRel);
         let at = match said {
+            Some(_) if asleep && at != 0 && looks_round => now,
             Some(said) if asleep && at != 0 => said,
             _ => at,
         };

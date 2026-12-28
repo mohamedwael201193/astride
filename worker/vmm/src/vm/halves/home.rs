@@ -43,7 +43,8 @@ fn houses(
 ) -> anyhow::Result<Option<(Rooms, Vec<proto::HalvesHouse>)>> {
     const PAGE: u64 = wire::PAGE as u64;
     let all = home.memory.size().0;
-    if home.room == 0 && lenders.iter().all(|lender| lender.room == 0) {
+    let is_whole = |room: u64| room == 0 || room >= all;
+    if is_whole(home.room) && lenders.iter().all(|lender| is_whole(lender.room)) {
         return Ok(None);
     }
     anyhow::ensure!(
@@ -251,11 +252,24 @@ impl Half {
 
     fn wait_for(&self, what: impl Fn(&Talk) -> bool) -> anyhow::Result<()> {
         while !what(&self.line.lock()) {
-            if let Some(why) = self.fallen() {
-                anyhow::bail!("{why}");
-            }
+            self.are_all_there()?;
             std::thread::sleep(Duration::from_micros(50));
         }
+        Ok(())
+    }
+
+    /// Whether each half that something is asked of can answer still. Whoever
+    /// gathers gives up else, and lets it be seen whether the machine goes on.
+    fn are_all_there(&self) -> anyhow::Result<()> {
+        if let Some(why) = self.fallen() {
+            anyhow::bail!("{why}");
+        }
+        let talk = self.line.lock();
+        let waits = talk.pages.asked() > 0;
+        anyhow::ensure!(
+            !waits || talk.ways.iter().all(Way::is_there),
+            "a half was lost while the machine was brought together"
+        );
         Ok(())
     }
 
@@ -390,9 +404,7 @@ impl Half {
             let mut from = 0;
             let mut asked = 0u64;
             while let Some(page) = self.memory.next_not_sole(from)? {
-                if let Some(why) = self.fallen() {
-                    anyhow::bail!("{why}");
-                }
+                self.are_all_there()?;
                 from = page + 1;
                 let waits = self.line.step(|talk| {
                     if !talk.pages.is_asked(page) {

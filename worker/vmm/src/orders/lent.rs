@@ -47,7 +47,10 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
         loop {
             let away = says.borrow_and_update().clone();
             let next = match tell(&shared, run, away, Some(goes.may_go())).await {
-                true => says.changed().await,
+                true => {
+                    goes.is_up();
+                    says.changed().await
+                }
                 false => tokio::time::timeout(TOLD_AGAIN, says.changed())
                     .await
                     .unwrap_or(Ok(())),

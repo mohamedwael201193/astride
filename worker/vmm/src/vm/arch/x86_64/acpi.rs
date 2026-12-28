@@ -480,11 +480,14 @@ pub type Nodes = Vec<Node>;
 
 /// The sections Linux keeps its memory in: none is of two nodes.
 const SECTION: u64 = 128 << 20;
-/// How far the other node is, where 10 is one's own. Past 30 Linux starts each
-/// program in the node of the one that starts it, and has the other's take
-/// over what goes on for longer: a start is a great deal of the kernel's work
-/// for a program that may be over in a moment.
+/// How far the other nodes are, where 10 is one's own. Past 30 Linux starts each
+/// program in the node of the one that starts it, and has the others take over
+/// what goes on for longer: a start is a great deal of the kernel's work for a
+/// program that may be over in a moment.
 const APART: u8 = 40;
+/// And where each node has its part of a memory that no worker has room for:
+/// each program starts where there is least to do, and has its memory there.
+const NEAR: u8 = 30;
 
 /// The nodes of a machine that `each` of the workers is to have so much of:
 /// none when one has it all, when what they have is not all of it, and when it
@@ -548,12 +551,12 @@ fn srat(size: u64, cpus: u8, nodes: &[Node]) -> Vec<u8> {
 }
 
 /// How far the nodes are from each other: all alike, by way of the first.
-fn slit(many: usize) -> Vec<u8> {
+fn slit(many: usize, apart: u8) -> Vec<u8> {
     let mut table = Sdt::new(*b"SLIT", 36, 1, OEM, TABLE, REVISION);
     table.append_slice(&(many as u64).to_le_bytes());
     for one in 0..many {
         for other in 0..many {
-            table.append_slice(&[if one == other { 10 } else { APART }]);
+            table.append_slice(&[if one == other { 10 } else { apart }]);
         }
     }
     bytes(&table)
@@ -566,6 +569,7 @@ pub fn write(
     room: Room,
     timer: Option<u16>,
     nodes: &[Node],
+    is_housed: bool,
 ) -> anyhow::Result<()> {
     let mut at = layout::ACPI + 0x100;
     let mut place = |table: Vec<u8>| -> anyhow::Result<u64> {
@@ -588,7 +592,8 @@ pub fn write(
     }
     if !nodes.is_empty() {
         xsdt.add_entry(place(srat(size, cpus, nodes))?);
-        xsdt.add_entry(place(slit(nodes.len()))?);
+        let apart = if is_housed { NEAR } else { APART };
+        xsdt.add_entry(place(slit(nodes.len(), apart))?);
     }
     let xsdt = place(bytes(&xsdt))?;
     memory.write_slice(&bytes(&Rsdp::new(OEM, xsdt)), GuestAddress(layout::ACPI))?;
@@ -779,6 +784,6 @@ mod tests {
             &by_processors(&[64, 64, 64, 63]),
         );
         assert_eq!(nodes.len(), 4);
-        write(&memory, size, 255, Room::none(255), None, &nodes).unwrap();
+        write(&memory, size, 255, Room::none(255), None, &nodes, true).unwrap();
     }
 }
