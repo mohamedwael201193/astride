@@ -553,6 +553,76 @@ fn a_machine_that_moves_onto_a_lender_is_lent_those_by_another() {
 }
 
 #[test]
+fn a_dead_or_draining_lender_is_replaced_as_soon_as_another_can() {
+    let mut state = cluster(&[8, 4, 4]);
+    done::<proto::Placed>(create(&mut state, "big", 16, 20 * GIB, "w1"));
+    assert_eq!(each(&state, "big"), "w2 4, w3 4");
+    found(&mut state, "w3", proto::Found::Dead);
+    assert_eq!(each(&state, "big"), "w2 4, w3 4", "there is none other");
+    // Another joins, and is one as soon as it has said what it has.
+    let joins = |name: &str, cpus: u32| {
+        [
+            change(Change::Join(proto::JoinNode {
+                name: String::from(name),
+                at: format!("10.0.1.{cpus}"),
+                kind: proto::NodeKind::Worker as i32,
+                applies: Some(crate::APPLIES),
+                has: Some(model::Has {
+                    architecture: model::Architecture::X8664 as i32,
+                    interrupt_controllers: Vec::new(),
+                }),
+            })),
+            change(Change::Capacity(proto::Capacity {
+                node: String::from(name),
+                cpus,
+                memory_total: 64 * GIB,
+                memory_in_use: Some(0),
+                ..Default::default()
+            })),
+        ]
+    };
+    let [joined, said] = joins("w4", 4);
+    done::<proto::Member>(apply_to(&mut state, joined));
+    assert_eq!(each(&state, "big"), "w2 4, w3 4", "it may have two");
+    done::<proto::Member>(apply_to(&mut state, said));
+    assert_eq!(each(&state, "big"), "w2 4, w4 4");
+    // The dead one is back, and lends nothing unless it is needed again.
+    found(&mut state, "w3", proto::Found::Alive);
+    assert_eq!(each(&state, "big"), "w2 4, w4 4");
+
+    // One that drains waits until a machine that stops has made room.
+    for (id, memory) in [("a", 30), ("b", 30), ("c", 30), ("d", 30)] {
+        done::<proto::Placed>(create(&mut state, id, 1, memory * GIB, "w3"));
+    }
+    assert_eq!(drain(&mut state, "w4"), proto::Membership::Draining);
+    assert_eq!(each(&state, "big"), "w2 4, w4 4");
+    let waiting = |state: &State| machine_at(state, "big").unwrap().waiting.clone();
+    assert!(waiting(&state).unwrap().starts_with(lent::LENDER_STAYS));
+    stops(&mut state, "a");
+    assert_eq!(each(&state, "big"), "w2 4, w3 4");
+    assert_eq!(waiting(&state), None);
+    let w4 = worker_at(&state, "w4").unwrap();
+    assert_eq!(w4.membership(), proto::Membership::Drained);
+}
+
+#[test]
+fn a_machine_says_no_more_that_its_lender_stays_once_that_one_serves_again() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "big", 12, GIB, "w1"));
+    assert_eq!(drain(&mut state, "w2"), proto::Membership::Draining);
+    let waiting = |state: &State| machine_at(state, "big").unwrap().waiting.clone();
+    assert!(waiting(&state).is_some());
+    let undrained = proto::UndrainNode {
+        node: String::from("w2"),
+    };
+    done::<proto::Member>(apply_to(&mut state, change(Change::Undrain(undrained))));
+    assert_eq!(
+        (waiting(&state), each(&state, "big")),
+        (None, String::from("w2 4"))
+    );
+}
+
+#[test]
 fn a_lender_found_dead_is_replaced_and_kept_when_there_is_none_other() {
     let mut state = cluster(&[8, 4, 4, 4]);
     done::<proto::Placed>(create(&mut state, "big", 16, GIB, "w1"));

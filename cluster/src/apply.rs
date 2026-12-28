@@ -620,10 +620,11 @@ type Pass = fn(&mut State);
 
 /// What follows every change that is applied, in order, each pass by its
 /// name.
-const SETTLE: [(&str, Pass); 10] = [
+const SETTLE: [(&str, Pass); 11] = [
     ("hosts", |state| public::settle_hosts(state)),
     ("copies", |state| settle_copies(state)),
     ("unplaced", |state| settle_unplaced(state)),
+    ("lenders", |state| lent::looked_again(state)),
     ("points", |state| fail_points(state)),
     ("unstartable", |state| stop_unstartable(state)),
     ("stranded", |state| tell_stranded(state)),
@@ -1353,9 +1354,6 @@ fn health(state: &mut State, change: proto::FoundHealth) -> Applied {
         proto::Found::Dead => proto::Health::Dead,
     };
     in_place(state, &change.node, |member| member.set_health(health));
-    if health == proto::Health::Dead {
-        lent::died(state, &change.node);
-    }
     Ok(Answer::of(member_at(state, &change.node)?))
 }
 
