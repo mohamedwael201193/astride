@@ -294,10 +294,10 @@ def foretold_as(what):
 class Try:
     """One loss, and all that came of it."""
 
-    def __init__(self, machine, kind, every, draw, number, resets):
+    def __init__(self, machine, kind, every, draw, number, resets, beside="everywhere"):
         self.machine, self.kind, self.draw, self.number = machine, kind, draw, number
         self.others = [one for one in every if not one.is_here]
-        self.resets = resets
+        self.resets, self.beside = resets, beside
         self.bad, self.cost = [], None
 
     def loses(self, victim, pid):
@@ -353,9 +353,10 @@ class Try:
         if self.resets:
             self.victim.do("sync")
         # The rest runs on a processor of each server, that of the lost one too.
-        self.on = {"echo at home": home[0], **{f"echo on {name}": cpus[0] for name, cpus in self.lent.items()}}
+        places = away if self.beside == "everywhere" else home
+        self.on = {"echo at home": home[0], **{f"echo on {name}": cpus[0] for name, cpus in self.lent.items() if self.beside == "everywhere"}}
         self.echoes = {name: answers(machine, PORT + at, cpu, RUNS + 20) for at, (name, cpu) in enumerate(self.on.items())}
-        self.on |= {"files": self.draw.choice(away), "serial port": self.draw.choice(away)}
+        self.on |= {"files": self.draw.choice(places), "serial port": self.draw.choice(places)}
         self.serial = Serial(machine, f"try{self.number}")
         self.files = Lines(machine.start("/lives", "files", directory, self.on["files"], RUNS))
         self.device = Lines(machine.start("/lives", "device", self.on["serial port"], RUNS, f"try{self.number}"))
@@ -493,10 +494,13 @@ class Try:
 def tries(given, say, every, resets):
     seed = given.seed if given.seed is not None else random.randrange(1 << 32)
     draw, done, good = random.Random(seed), [], True
-    say(f"One machine of {given.processors} processors on {len(every)} servers, a program on each processor. Beside them run a program on each server that sends back what a connection from")
+    where_ = "on each server" if given.beside == "everywhere" else "AT HOME ALONE"
+    say(f"One machine of {given.processors} processors on {len(every)} servers, a program on each processor. Beside them run a program {where_} that sends back what a connection from")
     say("outside says, ten times a second; one that writes files and says the number of each that is confirmed to be on the disk; and one that writes a running count to the")
     say("serial port, a device. All processors that may be away are sent there by order before. Which server is lost is drawn by lot, and when: in every other try in")
     say(f"the first second of the programs. The lots are those of seed {seed}.")
+    if given.beside == "home":
+        say("What runs beside the programs, runs on the processors at home: nothing on another server speaks to a device but the programs themselves.")
     say("What a loss cost: nothing, when every program, connection, file and number is there as if there had been none; or the programs that ended, which may only be")
     say("ones that ran on the lost server; or the machine, which then has to say why and start again with every file it had confirmed.")
     say("The vmm at home says all the time what the loss of each server would cost. What it said last is written down before each loss; the loss comes some")
@@ -509,7 +513,7 @@ def tries(given, say, every, resets):
         for kind in given.kinds:
             say(f"\nOn every processor a program of its own: {KINDS[kind]}.")
             for number in range(1, given.times + 1):
-                one = Try(machine, kind, every, draw, number, resets)
+                one = Try(machine, kind, every, draw, number, resets, given.beside)
                 try:
                     say("  " + one.run())
                 except Stops as why:
@@ -539,7 +543,7 @@ def tries(given, say, every, resets):
                     f"{kind}_longest_silence_s": f"{max((one.silence for one in on), default=0):.2f}", f"{kind}_latest_end_s": f"{max((one.took for one in cost('machine')), default=0):.1f}"}
         say(f"{kind}: of {len(mine)} losses {len(cost('nothing'))} cost nothing, {len(cost('programs'))} programs, {len(cost('machine'))} the machine" + (f", and {len(cost(None))} left it not known: SEE ABOVE" if cost(None) else ""))
     whole = [one for one in done if hasattr(one, "gone")]
-    say.ends(**numbers, words_wrong=sum(getattr(one, "misread", 0) for one in done), numbers_out_of_turn=sum(getattr(one, "out_of_turn", 0) for one in done),
+    say.ends(**numbers, beside_them=given.beside, words_wrong=sum(getattr(one, "misread", 0) for one in done), numbers_out_of_turn=sum(getattr(one, "out_of_turn", 0) for one in done),
              files_confirmed=sum(one.confirmed for one in whole), files_lost=sum(one.gone for one in whole), not_as_they_should_be=sum(bool(one.bad) for one in done), controls_found="all" if good else "NOT ALL", servers=len(every))
     return good and not any(one.bad for one in done)
 

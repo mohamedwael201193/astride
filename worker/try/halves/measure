@@ -853,6 +853,7 @@ def main():
     words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); memory: the most minutes (20)")
     words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (1)")
     words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["compute", "counts", "kernel", "flood"], help="lost, reset: what the programs do")
+    words.add_argument("--beside", choices=["everywhere", "home"], default="everywhere", help="lost, reset: where the connections, the files and the serial port are used")
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
     words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")
