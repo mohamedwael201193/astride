@@ -21,6 +21,8 @@ use super::*;
 pub(super) const MANY: usize = 3;
 /// How long is waited for them to come out.
 const OUT_WITHIN: Duration = Duration::from_micros(80);
+/// And how long of that without sleep.
+const LOOKS_ONLY: Duration = Duration::from_micros(15);
 /// How long one looks for the way to be free again before it sleeps.
 const LOOKS_FOR: Duration = Duration::from_micros(40);
 /// How long it sleeps at the most.
@@ -135,10 +137,13 @@ impl Half {
             seat.nudge();
         }
         let since = Instant::now();
-        while called.iter().any(|seat| seat.inside.load(Ordering::SeqCst))
-            && since.elapsed() < OUT_WITHIN
-        {
-            std::hint::spin_loop();
+        while called.iter().any(|seat| seat.inside.load(Ordering::SeqCst)) {
+            match since.elapsed() {
+                looked if looked >= OUT_WITHIN => break,
+                looked if looked < LOOKS_ONLY => std::hint::spin_loop(),
+                // One may wait for the very processor this thread is on.
+                _ => std::thread::sleep(Duration::from_micros(5)),
+            }
         }
         held
     }
