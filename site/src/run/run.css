@@ -1,7 +1,7 @@
 /* The recorded run: the engine, three numbers and what the programs did, tenth by tenth. */
 .run {
   background: var(--mist);
-  padding: clamp(84px, 9vw, 140px) 0 clamp(72px, 8vw, 120px);
+  padding: clamp(84px, 8vw, 118px) 0 clamp(72px, 8vw, 120px);
 }
 .run__head {
   display: flex;
@@ -33,8 +33,8 @@
 }
 .run__stage {
   position: relative;
-  height: clamp(320px, 46vh, 520px);
-  margin-top: 8px;
+  height: clamp(270px, 40vh, 460px);
+  margin-top: 0;
 }
 .run__stage canvas {
   position: absolute;
@@ -129,6 +129,10 @@
   font: 500 13px/1.3 var(--mono);
   letter-spacing: -0.04em;
 }
+.chart__event i {
+  display: none;
+  font: 500 12px/1.3 var(--mono);
+}
 .chart__event[data-on] {
   background: var(--ink);
   color: var(--paper);
@@ -174,7 +178,20 @@
     flex-direction: column;
     align-items: flex-start;
   }
+  .run__tabs {
+    width: 100%;
+  }
+  .run__tabs button {
+    flex: 1;
+    padding: 12px 10px;
+  }
+  .chart__event {
+    padding: 6px 7px;
+  }
   .chart__event code {
-    font-size: 11px;
+    display: none;
+  }
+  .chart__event i {
+    display: block;
   }
 }

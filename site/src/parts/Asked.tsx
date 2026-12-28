@@ -14,7 +14,7 @@ export function Asked() {
         <div className="asked__two">
           <Reveal>
             <figure className="term">
-              <figcaption>virtax 0.1.24</figcaption>
+              <figcaption>virtax 0.1.25</figcaption>
               <pre>
                 <b>$ {COMMAND}</b>
                 {'\n'}error: no worker has room for the machine{'\n'}  why: every worker lacks processors:{'\n'}  worker-0 has 4 processors and the{'\n'}  machine needs 8; worker-1 has 4{'\n'}  processors and the machine needs 8

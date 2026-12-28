@@ -22,11 +22,11 @@ type Record = {
 };
 
 const RUNS = [
-  { name: 'Lend, take back, lend again', record: moves as Record, about: 'Eight programs compute on eight processors. Orders come from the command line, and nobody stops the programs for them.' },
+  { name: 'Home, and over again', record: moves as Record, about: 'Eight programs compute on eight processors. Half of these are fetched home and sent over again, by order, and nothing stops for it.' },
   { name: 'The other server dies', record: dies as Record, about: 'The vmm on worker-1 is killed while four processors are there. Part of the memory went with it, so the machine ends and says why.' },
 ];
 
-const said = (what: string) => (what.startsWith('lend') ? `vx machine lend web ${what.split(' ')[1]}` : 'worker-1 is killed');
+const said = (what: string) => (what === 'die' ? 'the vmm on worker-1 is killed' : `halves ${what} web 4 5 6 7`);
 
 /** The look that was true at this moment. */
 function at(record: Record, t: number) {
@@ -65,7 +65,7 @@ export function Run() {
           home: token('--key-deep'),
           other: token('--other'),
           face: '"Big Shoulders Variable"',
-          camera: { from: [0.1, 7.2, 14.6], to: [-0.35, 0.95, 0], angle: 27, phoneDistance: 17 },
+          camera: { from: [0.1, 5.6, 11.4], to: [-0.4, 0.98, 0], angle: 27, phoneDistance: 18.5 },
           turn: 0.36,
         });
         if (gone) return made.destroy();
@@ -135,11 +135,11 @@ export function Run() {
           <p>{ended ? record.after!.why ?? 'The machine ended.' : lost ? 'worker-1 is gone. The machine is ending.' : about}</p>
           <dl className="num">
             <div>
-              <dt>Work, against worker-0 alone</dt>
+              <dt>Work, against one server alone</dt>
               <dd>{(rate / record.alone).toFixed(2)}×</dd>
             </div>
             <div>
-              <dt>Processors on worker-1</dt>
+              <dt>Processors on the other server</dt>
               <dd>{lost ? '–' : away.length}</dd>
             </div>
             <div>
@@ -186,11 +186,12 @@ function Chart({ record, t, onScrub }: { record: Record; t: number; onScrub: (t:
         <line x1={x(t)} x2={x(t)} y1={TOP - 14} y2={H} className="chart__now" vectorEffect="non-scaling-stroke" />
       </svg>
       <span className="chart__word" style={{ top: `${(y(record.alone) / H) * 100}%` }}>
-        what worker-0 does alone
+        what one server does alone
       </span>
       {record.events.map((one) => (
         <button key={one.at} className="chart__event" style={{ left: `${(one.at / record.seconds) * 100}%` }} data-on={(t >= one.at && t < one.at + 5) || undefined} onClick={() => onScrub(Math.max(0, one.at - 0.4))}>
           <code>{said(one.what)}</code>
+          <i aria-hidden>{one.what === 'die' ? 'killed' : one.what}</i>
         </button>
       ))}
       <input type="range" min={0} max={record.seconds} step={0.05} value={t} aria-label="Moment of the run, in seconds" aria-valuetext={`${t.toFixed(1)} seconds`} onChange={(e) => onScrub(+e.target.value)} />

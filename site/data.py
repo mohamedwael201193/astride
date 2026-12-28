@@ -24,15 +24,17 @@ def passes(text):
 def flight(name, alone):
     was = json.loads((RESULTS / f"{name}.json").read_text())
     began, looks = was["work"]["began"], was["looks"]
-    if began is None:
-        # The machine died with the programs in it: what they did was never printed, only that they began.
-        began = was["events"][0]["at"] - float(was["events"][0].get("planned", 0))
     keep = [look for look in looks if look["at"] >= began - 0.2 and "asked" in look]
     record = {
         "processors": was["processors"], "each": was["on_each_server"], "alone": round(alone, 1), "tenths": was["work"]["each_tenth"],
         "events": [{"at": round(one["at"] - began, 2), "took": round(one["done"] - one["at"], 3), "what": one["what"]} for one in was["events"]],
         "looks": [[round(look["at"] - began, 2), sum(1 << cpu for cpu in look["away"]), look["asked"], look["lent"], look["interrupts"]] for look in keep],
     }
+    ended = next((one for one in was["phases"] if one["phase"] != "running"), None)
+    if ended:
+        at = round(ended["at"] - began, 1)
+        record["after"] = {"phase": ended["phase"], "at": at, "why": ended["why"]}
+        record["tenths"] += [0] * (round(at * 10) + 40 - len(record["tenths"]))
     record["seconds"] = len(record["tenths"]) / 10
     return record
 

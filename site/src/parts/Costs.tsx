@@ -45,7 +45,7 @@ export function Close() {
           </a>
         </div>
         <p>
-          A fork of <a href={brand.virtax}>virtax</a> 0.1.24 by Boxd. The idea is older: vNUMA, GiantVM and FragVisor spread one machine over servers before. This one does it inside a platform, on the KVM that Linux ships.
+          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea is older: vNUMA, GiantVM and FragVisor spread one machine over servers before. This one does it inside a platform, on the KVM that Linux ships.
         </p>
         <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
       </div>

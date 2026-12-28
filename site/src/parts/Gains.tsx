@@ -26,7 +26,7 @@ export function Gains() {
         </div>
         <ul className="bars">
           {rows.map((row, i) => (
-            <Bar key={row.name} row={row} most={most} at={i} />
+            <Bar key={`${row.name} ${row.queue}`} row={row} most={most} at={i} />
           ))}
         </ul>
         <p className="gains__note">
