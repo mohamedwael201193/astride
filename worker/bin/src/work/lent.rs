@@ -141,6 +141,16 @@ pub(super) fn nodes(wanted: &Machine) -> Vec<orders::Node> {
     std::iter::once(own).chain(others).collect()
 }
 
+/// The most of the machine's memory that a lender's vmm holds, as the vmms are
+/// told it: 0 while no memory has its place there, for as much as there is. A
+/// room of any other size tells them that the memory is shared out.
+fn room_of(lent: &Lent) -> u64 {
+    match lent.memory {
+        0 => 0,
+        _ => lent.room,
+    }
+}
+
 /// Whether each of its lenders has its part of a machine that this worker is to
 /// hold only a part of; true for any other machine.
 pub(super) fn is_laid_out(running: &super::Running, wanted: &Machine) -> bool {
@@ -389,7 +399,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     from: from.0.clone(),
                     memory,
                     built: built.clone(),
-                    room: lent.room,
+                    room: room_of(&lent),
                 };
                 tokio::spawn(asked_of(peer, lent, request).in_current_span())
             })
@@ -434,7 +444,7 @@ async fn asked_of(
         with: format!("{}:{}", answer.at, answer.port),
         key: answer.key,
         most: lent.cpus,
-        room: lent.room,
+        room: room_of(&lent),
     })
 }
 

@@ -218,11 +218,11 @@ async fn a_machine_is_on_all_the_workers_its_record_names_and_on_no_other() {
         (asked.machine.as_str(), asked.from.as_str()),
         (M, "worker-0")
     );
-    assert_eq!((asked.memory, asked.room), (64 * MIB, 64 * MIB));
+    assert_eq!((asked.memory, asked.room), (64 * MIB, 0), "all of it");
     let room: Vec<u64> = halves(&bench, |halves| {
         halves.parted.iter().map(|one| one.room).collect()
     });
-    assert_eq!(room, [64 * MIB, 64 * MIB]);
+    assert_eq!(room, [0, 0], "its memory is not shared out");
 
     // Other shares of the same workers part nothing.
     lends(&bench, &[("w2", 1), ("w1", 4)]);
