@@ -71,8 +71,17 @@ enum What {
     Fetch { machine: String, cpus: Vec<u32> },
     /// Bring all of it back to this worker.
     Gather { machine: String },
-    /// Say where its processors are, and what has crossed.
-    Look { machine: String },
+    /// Say where its processors are, what has crossed, and what would come of
+    /// it if one of the other workers were lost now.
+    Look {
+        machine: String,
+        /// Say so again and again, for so many seconds.
+        #[arg(long = "for")]
+        seconds: Option<f64>,
+        /// How many milliseconds after one another.
+        #[arg(long, default_value_t = 100)]
+        every: u64,
+    },
 }
 
 async fn find(vmms: &Path, machine: &str) -> anyhow::Result<VmmClient<tonic::transport::Channel>> {
@@ -107,7 +116,23 @@ async fn asked(
 
 async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
     let mut vmm = find(vmms, machine).await?;
-    let answer = asked(&mut vmm, order).await?;
+    say(&asked(&mut vmm, order).await?);
+    Ok(())
+}
+
+/// A line for each look, until the machine is gone.
+async fn watch(vmms: &Path, machine: &str, seconds: f64, every: u64) -> anyhow::Result<()> {
+    let mut vmm = find(vmms, machine).await?;
+    let mut next = tokio::time::interval(std::time::Duration::from_millis(every.max(1)));
+    let since = std::time::Instant::now();
+    while since.elapsed().as_secs_f64() < seconds {
+        next.tick().await;
+        say(&asked(&mut vmm, Order::Look(proto::HalvesLook {})).await?);
+    }
+    Ok(())
+}
+
+fn say(answer: &proto::HalvesAnswer) {
     let if_lost: Vec<String> = answer
         .if_lost
         .iter()
@@ -129,7 +154,6 @@ async fn order(vmms: &Path, machine: &str, order: Order) -> anyhow::Result<()> {
         answer.twins,
         if_lost.join(",")
     );
-    Ok(())
 }
 
 /// The key both workers were given, from the environment: a command line is
@@ -196,12 +220,25 @@ fn run(flags: Flags) -> anyhow::Result<()> {
             }),
         ),
         What::Gather { machine } => (machine, Order::Gather(proto::HalvesGather {})),
-        What::Look { machine } => (machine, Order::Look(proto::HalvesLook {})),
+        What::Look {
+            machine,
+            seconds: None,
+            ..
+        } => (machine, Order::Look(proto::HalvesLook {})),
+        What::Look {
+            machine,
+            seconds: Some(seconds),
+            every,
+        } => return runs(watch(&flags.vmms, &machine, seconds, every)),
     };
+    runs(order(&flags.vmms, &machine, what))
+}
+
+fn runs(what: impl Future<Output = anyhow::Result<()>>) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(order(&flags.vmms, &machine, what))
+        .block_on(what)
 }
 
 fn main() -> ExitCode {
