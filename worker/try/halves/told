@@ -69,8 +69,8 @@ def lost(kind, by="lost"):
     one = {name.removeprefix(f"{kind} "): number_ for name, number_ in numbers(by).items() if name.startswith(f"{kind} ")}
     if not one:
         raise Missing(f"results/{by}.txt has no losses while programs {kind}")
-    said = f"{one['losses']} times: {one['went on']} times the machine went on, {one['exactly those programs']} of them without just the programs that ran there, and {one['ended']} times it ended and said why"
-    return said + (f", {one['stood still']} times it STOOD STILL" if one["stood still"] != "0" else "")
+    said = f"{one['losses']} losses: {one['cost nothing']} cost nothing, {one['cost programs']} the programs that ran there, {one['cost the machine']} the machine"
+    return said + (f", and {one['not known']} LEFT IT NOT KNOWN" if one["not known"] != "0" else "")
 
 
 def rounds():
@@ -91,9 +91,9 @@ def trips():
 
 NUMBERS = {
     "programs": programs, "rounds": rounds, "servers": servers, "ping": trips,
-    "lost-compute": lambda: lost("compute"), "lost-kernel": lambda: lost("kernel"),
+    **{f"lost-{kind}": lambda kind=kind: lost(kind) for kind in ("compute", "counts", "mixed", "kernel", "flood")},
     "reset-compute": lambda: lost("compute", "reset"), "reset-kernel": lambda: lost("kernel", "reset"),
-    "silence": lambda: f"{number('lost', 'compute longest silence s')} s",
+    "silence": lambda: f"{number('lost', 'counts longest silence s')} s",
     "safe": lambda: f"{number('safe', 'compute percent')}% of the time while programs compute, {number('safe', 'mixed percent')}% while they write files now and then, {number('safe', 'kernel percent')}% while they do so all the time",
     "memory": lambda: f"{int(number('memory', 'machine mib')) / 1024:.1f} GiB on servers of {int(number('memory', 'largest server mib')) / 1024:.1f}, {number('memory', 'wrong')} words wrong",
     "asked": lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be",

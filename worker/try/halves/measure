@@ -326,15 +326,16 @@ def safe(given, say, every):
                     whys[why] = whys.get(why, 0) + 1
             share = 100 * (1 - sum(whys.values()) / len(seen))
             any_ = 100 * sum(all("ends" not in one for one in look["if_lost"]) for look in looks.all) / len(looks.all)
-            cost = [one["programs"] for one in seen if "programs" in one]
-            say(f"{kind}, {what}: {len(looks.all)} looks at {len(others)} servers. The loss of one would cost programs alone in {share:.1f}% of them, {max(cost, default=0)} at the most; that holds for every server at once in {any_:.1f}%")
+            cost = [one.get("programs", 0) for one in seen if "ends" not in one]
+            nothing = 100 * sum(killed.foretold_as(one)[0] == "nothing" for one in seen) / len(seen)
+            say(f"{kind}, {what}: {len(looks.all)} looks at {len(others)} servers. The loss of one would cost nothing in {nothing:.1f}% of them, and nothing or programs alone in {share:.1f}%, {max(cost, default=0)} at the most; that holds for every server at once in {any_:.1f}%")
             for why, times in sorted(whys.items(), key=lambda one: -one[1]):
                 say(f"    the machine would END in {100 * times / len(seen):.1f}%: {why}")
             if kind == "control":
                 good = not whys and not max(cost, default=0)
                 say(f"    control: {verdict(good)}")
             else:
-                numbers |= {f"{kind}_percent": f"{share:.1f}", f"{kind}_every_server_percent": f"{any_:.1f}"}
+                numbers |= {f"{kind}_nothing_percent": f"{nothing:.1f}", f"{kind}_percent": f"{share:.1f}", f"{kind}_every_server_percent": f"{any_:.1f}"}
             if load:
                 load.communicate(timeout=60)
     say.ends(**numbers, seconds_each=given.each, control="found" if good else "NOT FOUND", servers=len(every))
@@ -607,7 +608,7 @@ def asked_of(given, say, every):
         return not wrong
 
     def counts(machine):
-        machine.do("sh", "-c", "setsid /lives counts /run/counts >/dev/null 2>&1 </dev/null &")
+        machine.do("sh", "-c", "setsid /lives steps /run/counts >/dev/null 2>&1 </dev/null &")
         until(10, lambda: Inside(machine).fine, "nothing counts inside")
         time.sleep(1)
 
@@ -837,7 +838,7 @@ def main():
     words.add_argument("--seconds", type=int, nargs="+", default=[3, 10, 20], help="speed: how long the programs compute")
     words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); memory: the most minutes (20)")
     words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (1)")
-    words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["compute", "kernel"], help="lost, reset: what the programs do")
+    words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["compute", "counts", "kernel", "flood"], help="lost, reset: what the programs do")
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
     words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")

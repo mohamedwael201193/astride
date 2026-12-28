@@ -10,7 +10,13 @@
  *                   which of them ended before their time, when and by what.
  * mixed SECONDS     the same, with programs that write 4 KiB into a file twenty
  *                   times a second beside that
- * kernel SECONDS    the same, with programs that write and read files and pipes
+ * counts SECONDS    the same as compute, with programs that say a running count
+ *                   beside that, twenty times a second: "COUNT PROGRAM NUMBER"
+ * flood SECONDS     the same, each on 32 MiB, which it writes as fast as it can:
+ *                   more than goes over a line between servers
+ * repeats SECONDS   counts, but some numbers are said twice, some are
+ *                   left out, and a word of the memory is changed: a control
+ * kernel SECONDS    the same as counts, with programs that write and read files and pipes
  *                   all the time, and so are in the kernel most of it
  * files DIRECTORY PROCESSOR SECONDS
  *                   writes files of 64 KiB one after another, and says the
@@ -18,9 +24,12 @@
  *                   the disk. What is in a file follows from its number.
  * read DIRECTORY MANY
  *                   reads the files 1 to MANY back
- * echo PORT PROCESSOR
+ * echo PORT PROCESSOR SECONDS
  *                   sends back what a connection from outside says
- * counts FILE       a thread on each processor counts, and ten times a second
+ * device PROCESSOR SECONDS KEY
+ *                   writes a running count to the serial port, ten times a
+ *                   second: "KEY:NUMBER;". Each letter is an access to a device
+ * steps FILE          a thread on each processor counts, and ten times a second
  *                   the counts are written into FILE, a line each time
  * secret DROW MIB SECONDS
  *                   writes a word all over so many MiB, a thread on each
@@ -45,6 +54,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 #include <x86intrin.h>
@@ -92,9 +102,12 @@ static double ticks_in_a_second(void)
  * own count, for the kernel's clock is on a page that all processors share. */
 static int one(const char *kind, int processor, double seconds)
 {
-	static uint64_t own[OWN_WORDS], back[FILE_WORDS];
-	uint64_t end, wrong = 0, round = 0;
+	static uint64_t back[FILE_WORDS];
+	int floods = !strcmp(kind, "flood"), repeats = !strcmp(kind, "repeats");
+	uint64_t words = floods ? 128 * OWN_WORDS : OWN_WORDS, *own = aligned_alloc(4096, words * 8);
+	uint64_t end, wrong = 0, round = 0, count = 0, was, is, still = 0, per_ms;
 	int in_kernel = !strcmp(kind, "kernel"), mixed = !strcmp(kind, "mixed"), pipes[2], file = -1;
+	int says = strcmp(kind, "compute") && !mixed;
 	uint64_t next = 0, step;
 	char name[64], said[128];
 
@@ -110,12 +123,25 @@ static int one(const char *kind, int processor, double seconds)
 	}
 	step = ticks_in_a_second() / 20;
 	end = __rdtsc() + seconds * 20 * step;
-	for (uint64_t at = 0; at < OWN_WORDS; at++)
+	per_ms = step / 50;
+	for (uint64_t at = 0; at < words; at++)
 		own[at] = word(at, processor);
-	while (__rdtsc() < end) {
+	for (was = __rdtsc(); (is = __rdtsc()) < end; was = is) {
+		still = is - was > still ? is - was : still;
 		round++;
+		if (says && is > next) {
+			int letters;
+
+			count++;
+			letters = snprintf(said, sizeof(said), "count %d %lu\n", processor, (unsigned long)count);
+			for (int times = !repeats || count % 10 ? 1 : count % 20 ? 2 : 0; times; times--)
+				wrong += write(1, said, letters) != letters;
+			next = is + step;
+			if (repeats)
+				own[processor] ^= 1;
+		}
 		if (!in_kernel) {
-			for (uint64_t at = 0; at < OWN_WORDS; at++) {
+			for (uint64_t at = 0; at < words; at++) {
 				wrong += own[at] != word(at, processor + (round - 1) * MOST);
 				own[at] = word(at, processor + round * MOST);
 			}
@@ -134,7 +160,8 @@ static int one(const char *kind, int processor, double seconds)
 			wrong += memcmp(own + more * 512, back, 4096) != 0;
 		}
 	}
-	snprintf(said, sizeof(said), "program %d went on to its end: %lu rounds, %lu wrong\n", processor, (unsigned long)round, (unsigned long)wrong);
+	snprintf(said, sizeof(said), "program %d went on to its end: %lu rounds, %lu wrong, said %lu, longest round %lu ms\n", processor, (unsigned long)round,
+		 (unsigned long)wrong, (unsigned long)count, (unsigned long)(still / per_ms));
 	return write(1, said, strlen(said)) < 0;
 }
 
@@ -225,12 +252,20 @@ static int reads(const char *directory, uint64_t many)
 	return missing || differ;
 }
 
-static int echo(int port, int processor)
+static void is_over(int signal)
+{
+	(void)signal;
+	_exit(0);
+}
+
+static int echo(int port, int processor, int seconds)
 {
 	struct sockaddr_in at = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = INADDR_ANY };
 	int one = 1, listens = socket(AF_INET, SOCK_STREAM, 0);
 
 	only_on(processor);
+	signal(SIGALRM, is_over);
+	alarm(seconds);
 	setsockopt(listens, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 	if (bind(listens, (struct sockaddr *)&at, sizeof(at)) || listen(listens, 4)) {
 		perror("lives: echo");
@@ -249,6 +284,27 @@ static int echo(int port, int processor)
 				break;
 		close(line);
 	}
+}
+
+static int device(int processor, double seconds, const char *key)
+{
+	double end = now() + seconds;
+	int port = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
+
+	only_on(processor);
+	if (port < 0) {
+		perror("lives: the serial port");
+		return 1;
+	}
+	for (uint64_t count = 1; now() < end; count++) {
+		char said[64];
+		int letters = snprintf(said, sizeof(said), "%s:%lu;", key, (unsigned long)count);
+
+		if (write(port, said, letters) != letters || tcdrain(port))
+			return 1;
+		usleep(100000);
+	}
+	return 0;
 }
 
 static struct {
@@ -285,7 +341,7 @@ static int counting(const char *name)
 	pthread_t thread;
 
 	if (!to) {
-		perror("lives: counts");
+		perror("lives: steps");
 		return 1;
 	}
 	for (int id = 0; id < many; id++)
@@ -365,7 +421,8 @@ int main(int count, char **words)
 {
 	const char *what = count > 1 ? words[1] : "";
 
-	if (count == 3 && (!strcmp(what, "compute") || !strcmp(what, "mixed") || !strcmp(what, "kernel")))
+	if (count == 3 && (!strcmp(what, "compute") || !strcmp(what, "mixed") || !strcmp(what, "kernel") || !strcmp(what, "counts") ||
+			   !strcmp(what, "flood") || !strcmp(what, "repeats")))
 		return programs(what, words[2]);
 	if (count == 5 && !strcmp(what, "one"))
 		return one(words[2], atoi(words[3]), atof(words[4]));
@@ -373,12 +430,14 @@ int main(int count, char **words)
 		return files(words[2], atoi(words[3]), atof(words[4]));
 	if (count == 4 && !strcmp(what, "read"))
 		return reads(words[2], strtoull(words[3], NULL, 10));
-	if (count == 4 && !strcmp(what, "echo"))
-		return echo(atoi(words[2]), atoi(words[3]));
-	if (count == 3 && !strcmp(what, "counts"))
+	if (count == 5 && !strcmp(what, "echo"))
+		return echo(atoi(words[2]), atoi(words[3]), atoi(words[4]));
+	if (count == 5 && !strcmp(what, "device"))
+		return device(atoi(words[2]), atof(words[3]), words[4]);
+	if (count == 3 && !strcmp(what, "steps"))
 		return counting(words[2]);
 	if (count == 5 && !strcmp(what, "secret"))
 		return secret(words[2], strtoull(words[3], NULL, 10), atof(words[4]));
-	fprintf(stderr, "usage: lives compute|mixed|kernel|files|read|echo|counts|secret ...\n");
+	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|flood|files|read|echo|device|steps|secret ...\n");
 	return 2;
 }
