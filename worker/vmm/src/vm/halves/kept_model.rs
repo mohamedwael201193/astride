@@ -33,8 +33,9 @@
 //!
 //! - Pages that are more than a lot carries, which are lost with their half: the
 //!   programs that own them end, and there is nothing to compare.
-//! - Page tables that several halves keep ([`super::star_tables`]): what changed
-//!   in them is one more thing that is said in a lot, and is not shown here.
+//! - Of page tables that several halves keep, all but one word that one processor
+//!   changes and any looks at. When a page becomes such a table and ends as one is
+//!   in [`super::star_tables`], and not what its bytes are to home then.
 //! - Home's steps while it sees to a loss. They are one step here, a while after
 //!   the line was cut, with all others at work in between.
 //! - Several things said in one lot. One lot for each goes through more orders.
@@ -73,8 +74,12 @@ enum Op {
     /// Waits until the page was written, asleep between two looks at it.
     Await(usize),
     Wake(usize),
+    /// Changes the page table that all halves keep, and finds what was there.
+    Swap,
+    /// Goes by that table, as it is where the processor is.
+    Look,
 }
-use Op::{Add, Await, Read, Take, Wake, Write};
+use Op::{Add, Await, Look, Read, Swap, Take, Wake, Write};
 
 /// An access of a device that a processor is in the middle of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -140,6 +145,8 @@ enum Told {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Lot {
+    /// What the table holds, if it changed: ahead of what is said.
+    news: Option<u16>,
     said: Option<Box<Word>>,
     kept: [Option<u16>; PAGES],
     told: Told,
@@ -149,6 +156,8 @@ struct Lot {
 enum Word {
     /// What the rules say of a page, and what it holds.
     Page(usize, Says, u16),
+    /// What the table holds now.
+    Changed(u16),
     Interrupt(usize, u8),
     Processor(usize, Cpu),
     /// A processor's access with this number, and whether it is a handler's.
@@ -202,6 +211,10 @@ struct World {
     /// What each side has in the page's place. At home that is what it keeps of
     /// a page that is a far half's alone.
     holds: [[u16; SIDES]; PAGES],
+    /// The table as each side has it, and whether each half changed it since its
+    /// last lot.
+    table: [u16; SIDES],
+    changed: [bool; FARS],
     /// A bit for each page that the half wrote since its last lot.
     written: [u8; FARS],
     to: [Vec<Word>; FARS],
@@ -251,6 +264,10 @@ enum Mistake {
     WritesAfterTheAccount,
     /// The bytes are read first, and a processor goes on before the states are.
     BytesBeforeTheAccount,
+    /// What changed in a table goes ahead of the lot, with nothing beside it.
+    NewsWithNoLot,
+    /// It is looked for when the processors go on already.
+    LooksAfterTheAccount,
     /// Home keeps nothing of a page that it gives.
     ForgetsWhatItGave,
     /// A lot is without the bytes of the pages that nobody asked for.
@@ -263,6 +280,8 @@ enum Mistake {
     MissesOneThatCame,
     /// Home drops the state it sent at the next account, whoever that names.
     DropsWhatItSent,
+    /// Home does not keep the state that it sends.
+    SendsAndForgets,
     /// Home goes by an older account for one that came home and went again.
     GoesByAnOldAccount,
     /// Home keeps no answer: the access is made again.
@@ -411,6 +430,8 @@ impl World {
             home: scene.lies.map(|lies| each(lies, Has::Nothing, Has::Write)),
             far: scene.lies.map(|lies| each(lies, Has::Write, Has::Nothing)),
             holds: [[0; SIDES]; PAGES],
+            table: [0; SIDES],
+            changed: [false; FARS],
             written: [0; FARS],
             to: Default::default(),
             from: Default::default(),
@@ -520,6 +541,17 @@ impl World {
         self.since[far].push((self.interrupted[far], cpu, kind));
         if self.is_there(far) {
             self.to[far].push(Word::Interrupt(cpu, kind));
+        }
+    }
+
+    /// At home: the table holds this from now on, as this side has it already. The
+    /// others are told before they can see anything that came of it.
+    fn table_is(&mut self, holds: u16, from: usize) {
+        self.table[0] = holds;
+        for far in 0..FARS {
+            if self.is_there(far) && far + 1 != from {
+                self.to[far].push(Word::Changed(holds));
+            }
         }
     }
 
@@ -642,6 +674,23 @@ impl World {
                 }
                 then(does, world);
             }
+            Swap => {
+                world.cpus[cpu].found[usize::from(state.at)] = self.table[side];
+                world.cpus[cpu].at += 1;
+                match side.checked_sub(1) {
+                    None => world.table_is(value(cpu, &state), 0),
+                    Some(far) => {
+                        world.table[side] = value(cpu, &state);
+                        world.changed[far] = true;
+                    }
+                }
+                then(does, world);
+            }
+            Look => {
+                world.cpus[cpu].found[usize::from(state.at)] = self.table[side];
+                world.cpus[cpu].at += 1;
+                then(does, world);
+            }
             Add => world.begins(scene, (cpu, side), Access::Adds, does, then),
             Take => world.begins(scene, (cpu, side), Access::Takes, does, then),
         }
@@ -718,7 +767,21 @@ impl World {
     ) {
         let say = |world: &mut Self| says.map(|says| Box::new(says(world)));
         let push = |mut world: Self, said, kept, told, then: Then<'_>| {
-            world.from[far].push(Word::Lot(Lot { said, kept, told }));
+            let mut news = None;
+            if std::mem::take(&mut world.changed[far]) {
+                news = Some(world.table[far + 1]);
+            }
+            if scene.wrong == Some(Mistake::NewsWithNoLot)
+                && let Some(holds) = news.take()
+            {
+                world.from[far].push(Word::Changed(holds));
+            }
+            world.from[far].push(Word::Lot(Lot {
+                news,
+                said,
+                kept,
+                told,
+            }));
             then(event, world);
         };
         let waits = self.some_waits(scene, far);
@@ -740,6 +803,7 @@ impl World {
         let told = Told::All(world.accounts_for(scene, far));
         if scene.wrong == Some(Mistake::AccountAfterThePages) && said.is_some() {
             world.from[far].push(Word::Lot(Lot {
+                news: None,
                 said: said.take(),
                 kept: [None; PAGES],
                 told: Told::Nothing,
@@ -753,6 +817,15 @@ impl World {
                     let said = say(&mut world);
                     let kept = world.keeps(scene, far);
                     push(world, said, kept, told, then);
+                });
+            }
+            Some(Mistake::LooksAfterTheAccount) => {
+                let mut held = self.clone();
+                let said = say(&mut held);
+                let kept = held.keeps(scene, far);
+                let told = Told::All(held.accounts_for(scene, far));
+                held.goes_on_meanwhile(scene, far, &mut |world| {
+                    push(world, said.clone(), kept, told, then);
                 });
             }
             Some(Mistake::BytesBeforeTheAccount) => {
@@ -781,13 +854,13 @@ impl World {
         }
     }
 
-    /// Of a mistake alone: a processor of the half reads or writes a page while a
-    /// lot is made.
+    /// Of a mistake alone: a processor of the half reads or writes a page, or the
+    /// table, while a lot is made.
     fn goes_on_meanwhile(&self, scene: &Scene, far: usize, then: &mut dyn FnMut(Self)) {
         for cpu in 0..scene.programs.len() {
             if self.place[cpu] == Place::Far(far) {
                 self.runs(scene, cpu, far + 1, &mut |event, world| {
-                    if matches!(event, Event::Does(_, Read(_) | Write(_))) {
+                    if matches!(event, Event::Does(_, Read(_) | Write(_) | Swap)) {
                         then(world);
                     }
                 });
@@ -846,7 +919,8 @@ impl World {
                     let mut world = self.clone();
                     world.free.moves -= 1;
                     let state = std::mem::take(&mut world.cpus[cpu]);
-                    world.sent[cpu] = Some(state);
+                    world.sent[cpu] =
+                        Some(state).filter(|_| scene.wrong != Some(Mistake::SendsAndForgets));
                     world.place[cpu] = Place::Nowhere;
                     world.with[cpu] = far as u8 + 1;
                     world.to[far].push(Word::Processor(cpu, state));
@@ -1076,6 +1150,7 @@ impl World {
                 self.place[cpu] = Place::Arrives(far);
             }
             Word::IoDone(cpu, result) => self.answers(cpu, result),
+            Word::Changed(holds) => self.table[far + 1] = holds,
             other => return Err(format!("home said {other:?}")),
         }
         Ok(())
@@ -1089,8 +1164,12 @@ impl World {
             && let Some(said) = &lot.said
         {
             let mut world = world.clone();
+            if let Some(holds) = lot.news {
+                world.table_is(holds, far + 1);
+            }
             world.hears_word(scene, far, (**said).clone())?;
             let rest = Lot {
+                news: None,
                 said: None,
                 ..lot.clone()
             };
@@ -1117,6 +1196,7 @@ impl World {
                 })
                 .map_err(broken)?;
             }
+            Word::Changed(holds) => self.table_is(holds, far + 1),
             Word::Interrupt(cpu, kind) => self.interrupts(cpu, kind),
             Word::Heard(page, heard) => self.olds[far][page] -= heard,
             Word::Io(cpu, number, handles) => self.queue.push((cpu, number, handles)),
@@ -1130,7 +1210,15 @@ impl World {
                     self.sends_again(far, |to| to == cpu);
                 }
             }
-            Word::Lot(Lot { said, kept, told }) => {
+            Word::Lot(Lot {
+                news,
+                said,
+                kept,
+                told,
+            }) => {
+                if let Some(holds) = news {
+                    self.table_is(holds, far + 1);
+                }
                 let drops = scene.wrong == Some(Mistake::DropsTheBytesOfABadLot)
                     && told == Told::CannotGoOn;
                 for (page, bytes) in kept.iter().enumerate() {
@@ -1212,6 +1300,8 @@ impl World {
             self.far[page][far] = packed(Page::far());
             self.holds[page][far + 1] = 0;
         }
+        self.table[far + 1] = 0;
+        self.changed[far] = false;
         self.written[far] = 0;
         self.held[far] = [0; CPUS];
         self.heard[far] = 0;
@@ -1372,7 +1462,7 @@ fn need_of(op: Op) -> Need {
 /// another and no half is lost.
 fn in_one_memory(scene: &Scene) -> HashSet<Found> {
     let first = (
-        [0u16; PAGES],
+        [0u16; PAGES + 1],
         [0u16; 2],
         [Cpu::default(); CPUS],
         scene.interrupts,
@@ -1403,6 +1493,10 @@ fn in_one_memory(scene: &Scene) -> HashSet<Found> {
                 Some(Take) => {
                     world.1[0] += 1;
                     after.found[at] = world.1[0];
+                }
+                Some(Look) => after.found[at] = world.0[PAGES],
+                Some(Swap) => {
+                    after.found[at] = std::mem::replace(&mut world.0[PAGES], value(cpu, &state));
                 }
                 Some(Wake(_)) => {}
             }
@@ -1634,6 +1728,9 @@ fn scenes() -> Vec<(&'static str, Scene)> {
     let crossed: [&[Op]; 3] = [&[], &[Read(1), Write(0)], &[Read(0), Write(1)]];
     let reading: [&[Op]; 3] = [&[Read(0)], &[Write(0), Write(1)], &[Read(1), Read(0)]];
     let old: [&[Op]; 3] = [&[], &[Write(0), Take], &[Take, Read(0)]];
+    let far_wakes: [&[Op]; 3] = [&[], &[Write(0), Wake(2)], &[Await(0), Take]];
+    let unmaps: [&[Op]; 2] = [&[Read(0), Look, Read(1)], &[Swap, Write(0), Write(1)]];
+    let told_on: [&[Op]; 3] = [&[], &[Swap, Write(0)], &[Read(0), Look]];
     let split = [Some(1), Some(0)];
     let interrupted = Scene::new(&takes, THERE, moves).interrupted(1);
     vec![
@@ -1649,6 +1746,8 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ),
         ("wakes", Scene::new(&wakes, THERE, lots)),
         ("sleeps", Scene::new(&sleeps, HERE, moves)),
+        ("a table", Scene::new(&unmaps, THERE, moves)),
+        ("a table of three", Scene::new(&told_on, HERE, both)),
         ("leaves", Scene::new(&reads, THERE, moves)),
         ("leaves interrupted", interrupted.clone()),
         ("comes interrupted", interrupted.at_home()),
@@ -1667,6 +1766,10 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         (
             "two on one take",
             Scene::new(&in_one, HERE, lots).together(),
+        ),
+        (
+            "one wakes one on another half",
+            Scene::new(&far_wakes, THERE, both),
         ),
         ("by way of another", Scene::new(&by_another, HERE, both)),
         ("wait for each other", Scene::new(&crossed, APART, NONE)),
@@ -1693,7 +1796,8 @@ fn nothing_is_lost_with_a_half_in_any_order() {
 }
 
 /// One of so many of the programs of two steps, of home and one far half and of
-/// home and two.
+/// home and two. By default that is 723,000 states. All pairs and one of 149
+/// triples are 3,470,394 and 25,662,400.
 fn some_short(one_of: usize, three: usize) {
     let short = short();
     let many = short.len();
@@ -1724,34 +1828,48 @@ fn short_programs_find_with_a_loss_what_they_could_in_one_memory() {
 }
 
 #[test]
-#[ignore = "minutes on many processors"]
+#[ignore = "29 million states: a minute and more when optimised"]
 fn every_short_program_finds_with_a_loss_what_it_could_in_one_memory() {
     some_short(1, 149);
 }
 
-/// The scenes with more of all that nothing calls for.
+/// The scenes with more of all that nothing calls for: some 200,000 states for
+/// most of them, and 6,367,236 in all.
 #[test]
-#[ignore = "it takes gigabytes"]
+#[ignore = "6 million states: a minute when optimised, and half a gigabyte"]
 fn nothing_is_lost_with_more_at_once() {
-    for (name, scene) in scenes() {
-        let of_all = |free: Free| Free {
-            lots: free.lots + 1,
-            moves: free.moves.max(1),
-            bad: 1,
-            ..free
-        };
-        let free = match scene.fars {
-            1 => of_all(scene.free),
-            _ => Free {
+    let around: [&[Op]; 3] = [&[Read(0)], &[Take], &[Write(0)]];
+    let moves = Free {
+        moves: 2,
+        lost: 2,
+        ..NONE
+    };
+    let among_three = Scene::new(&around, APART, moves);
+    let more = [
+        ("one goes among three", among_three.clone()),
+        ("and is interrupted", among_three.interrupted(1)),
+    ];
+    let mut many = 0;
+    for (name, scene) in scenes().into_iter().chain(more) {
+        let free = match (scene.fars, scene.free.moves) {
+            (1, moves) => Free {
+                lots: scene.free.lots + 1,
+                moves: moves.max(1),
+                bad: 1,
+                ..scene.free
+            },
+            (_, 0) => Free {
                 lots: 1,
                 bad: 1,
                 ..scene.free
             },
+            _ => scene.free,
         };
-        let since = std::time::Instant::now();
         let states = all_hold(&[Scene { free, ..scene }]);
-        println!("{name}: {states} states, {:?}", since.elapsed());
+        println!("{name}: {states} states");
+        many += states;
     }
+    println!("{many} states in all, every one gone through");
 }
 
 /// Each mistake is found, and this is where.
@@ -1767,12 +1885,15 @@ fn whatever_is_done_wrong_goes_wrong_in_some_order() {
         (ActsOnHalfALot, "sees", NEVER),
         (WritesAfterTheAccount, "once", NEVER),
         (BytesBeforeTheAccount, "sees", NEVER),
+        (NewsWithNoLot, "a table", NEVER),
+        (LooksAfterTheAccount, "a table", NEVER),
         (ForgetsWhatItGave, "sees", NEVER),
         (KeepsNothing, "sees", NEVER),
         (LeavesOneOut, "told", NEVER),
         (LeavesInSilence, "leaves", NOBODY),
         (MissesOneThatCame, "comes again", TIMES),
         (DropsWhatItSent, "comes again", NOBODY),
+        (SendsAndForgets, "comes interrupted", NOBODY),
         (GoesByAnOldAccount, "comes again", TIMES),
         (MakesItAgain, "takes", TIMES),
         (DropsTheAnswer, "takes", TIMES),
