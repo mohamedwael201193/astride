@@ -341,8 +341,8 @@ pub fn boot(
             command_line,
             initramfs,
         } => {
-            let ticks = if nodes.is_empty() { "" } else { TICKS_ON };
-            let command_line = format!("{ticks}{command_line}");
+            let told = if nodes.is_empty() { "" } else { ON_SEVERAL };
+            let command_line = format!("{told}{command_line}");
             let entry = boot::load(
                 memory,
                 size,
@@ -364,12 +364,21 @@ pub fn boot(
     }
 }
 
-/// For a machine larger than its worker: its processors tick while they sleep
-/// too. A kernel that stops their ticks has one of them go round the queues of
-/// all that sleep, thirty times a second and for seconds after each work, and
-/// that crosses between the workers each time. Those that are away are woken
-/// for no such tick ([`crate::vm::halves`]).
-const TICKS_ON: &str = "nohz=off ";
+/// What the kernel of a machine larger than its worker is told, ahead of all
+/// else, that what is said to it for the machine itself wins.
+///
+/// Its processors tick while they sleep too (`nohz=off`). A kernel that stops
+/// their ticks has one of them go round the queues of all that sleep, thirty
+/// times a second and for seconds after each work, and that crosses between the
+/// workers each time. Those that are away are woken for no such tick
+/// ([`crate::vm::halves`]).
+///
+/// And its programs' own memory is in pages of 2 MiB where it can be. The
+/// first touch of a page is work on what all the program's threads have in
+/// common, so with small pages a program that fills its memory on several
+/// workers waits for the others at every 4 KiB. A kernel that was built
+/// without such pages passes the word over.
+const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always ";
 
 pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {
     let mut shown = cpu::cpuid(kvm, u32::from(id), u32::from(count))?;
