@@ -316,6 +316,22 @@ pub struct Untouched {
     pub give: u32,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Wait {
+    pub thread: u32,
+    pub reserved: u32,
+    pub waited: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Waits {
+    pub entries: u64,
+    pub capacity: u32,
+    pub count: u32,
+}
+
 nix::ioctl_readwrite!(part, b'x', 4, Part);
 nix::ioctl_readwrite!(wants, b'x', 5, Wants);
 nix::ioctl_readwrite!(lend, b'x', 6, Passed);
@@ -325,6 +341,7 @@ nix::ioctl_readwrite!(next, b'x', 9, Next);
 nix::ioctl_none!(lose, b'x', 10);
 nix::ioctl_none!(lost, b'x', 11);
 nix::ioctl_readwrite!(untouched, b'x', 12, Untouched);
+nix::ioctl_readwrite!(waits, b'x', 13, Waits);
 nix::ioctl_readwrite!(outgoing, b'x', 1, Open);
 nix::ioctl_readwrite!(incoming, b'x', 2, Open);
 nix::ioctl_readwrite!(pages, b'x', 3, Runs);

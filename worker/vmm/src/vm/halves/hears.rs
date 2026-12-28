@@ -57,6 +57,10 @@ impl Half {
                     talk
                 });
                 self.hear_of_page(talk, way, &head, &mut from, &mut left, &mut room)?;
+                // Whoever asked is not left waiting for as long as more comes.
+                if left.is_due() {
+                    self.answer_left(talk, &mut left, &mut room)?;
+                }
             } else {
                 if let Some(talk) = step.take() {
                     self.line.end(talk);

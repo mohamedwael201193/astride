@@ -11,9 +11,9 @@ use super::*;
 /// What was counted at the look before.
 #[derive(Default)]
 pub(super) struct Usage {
-    /// By processor: its thread's time running and waiting, in nanoseconds, and
-    /// how often it halted and what its ticks found.
-    before: HashMap<usize, (u64, u64, u64, Counted)>,
+    /// By processor: how long its thread ran, waited for a processor of the
+    /// worker, and waited for pages, in nanoseconds; and what its ticks found.
+    before: HashMap<usize, ([u64; 3], Counted)>,
     looked: Option<Instant>,
     /// The worker's idle time, in clock ticks.
     idle: u64,
@@ -64,19 +64,15 @@ fn idle(stat: &str) -> Option<u64> {
     Some(numbers.get(3)? + numbers.get(4)?)
 }
 
-/// What a processor did in `time` nanoseconds: one that never halted and did
-/// not run waited for pages.
-fn did(ran: u64, waited: u64, halts: u64, time: u64) -> Did {
+/// What a processor did in `time` nanoseconds, of which its thread did each of
+/// the three so long. The host module counts what it waited for pages, so a
+/// program that sleeps now and then and waits for pages in between is seen to.
+fn did([ran, waited, paged]: [u64; 3], time: u64) -> Did {
     let share = |part: u64| (part as f64 / time.max(1) as f64).min(1.0);
-    let (ran, waited) = (share(ran), share(waited));
     Did {
-        ran,
-        waited,
-        paged: if halts == 0 {
-            (1.0 - ran - waited).max(0.0)
-        } else {
-            0.0
-        },
+        ran: share(ran),
+        waited: share(waited),
+        paged: share(paged),
         ..Did::default()
     }
 }
@@ -100,6 +96,13 @@ impl Half {
         let now = Instant::now();
         let mut usage = lock(&self.usage);
         let time = usage.looked.replace(now).map(|looked| now - looked);
+        let paged: HashMap<i32, u64> = match self.memory.waited() {
+            Ok(waited) => waited.into_iter().collect(),
+            Err(error) => {
+                tracing::debug!(%error, "how long processors wait for pages is not known");
+                HashMap::new()
+            }
+        };
         let mut after = HashMap::new();
         for (id, seat) in self.seats.iter().enumerate() {
             let Some(seat) = seat
@@ -120,23 +123,19 @@ impl Half {
                     kernel: kernel.load(Ordering::Relaxed),
                     switches: 0,
                 };
-                after.insert(id, (ran, waited, seat.clock.halts(), found));
+                let paged = paged.get(&thread).copied().unwrap_or(0);
+                after.insert(id, ([ran, waited, paged], found));
             }
         }
         let mut all: Vec<(usize, Did)> = Vec::new();
         if let Some(time) = time {
             let time = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
-            for (id, (ran, waited, halts, found)) in &after {
-                if let Some(before) = usage.before.get(id) {
-                    // One that slept all along halted no more often than before.
-                    let sleeps = |seat: &Seat| seat.clock.is_asleep() || seat.clock.is_halted();
-                    let halts =
-                        halts.wrapping_sub(before.2) + u64::from(self.seat(*id).is_ok_and(sleeps));
-                    let ran = ran.wrapping_sub(before.0);
-                    let waited = waited.wrapping_sub(before.1);
+            for (id, (spent, found)) in &after {
+                if let Some((before, was)) = usage.before.get(id) {
+                    let spent = std::array::from_fn(|at| spent[at].wrapping_sub(before[at]));
                     let did = Did {
-                        kernel: found.kernel(before.3),
-                        ..did(ran, waited, halts, time)
+                        kernel: found.kernel(*was),
+                        ..did(spent, time)
                     };
                     all.push((*id, did));
                 }
@@ -329,7 +328,11 @@ impl Half {
             // Each is where its memory is, and stays there.
             let is_home = |cpu: &usize| home.iter().any(|(here, _)| here == cpu);
             let may_go = self.may_go().into_iter().map(|cpu| cpu as usize);
-            may_go.filter(is_home).map(Move::Send).collect()
+            let is_up = self.up.load(Ordering::Acquire);
+            may_go
+                .filter(|cpu| is_up && is_home(cpu))
+                .map(Move::Send)
+                .collect()
         } else {
             judge.look(since.elapsed(), most, &self.may_go(), &home, &away, room)
         };
@@ -379,13 +382,12 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_that_never_halts_and_does_not_run_waits_for_pages() {
+    fn what_a_processor_did_is_its_threads_time() {
         assert_eq!(times("900 50 7\n"), Some((900, 50)));
         assert_eq!(times("900"), None);
-        let half = did(500, 100, 0, 1000);
-        assert!((half.paged - 0.4).abs() < 1e-9);
-        assert_eq!(did(500, 100, 3, 1000).paged, 0.0, "it may have slept");
-        assert_eq!(did(1100, 0, 0, 1000).ran, 1.0);
+        let half = did([500, 100, 400], 1000);
+        assert_eq!((half.ran, half.waited, half.paged), (0.5, 0.1, 0.4));
+        assert_eq!(did([1100, 0, 0], 1000).ran, 1.0);
     }
 
     #[test]

@@ -26,6 +26,7 @@ int virtax_fault(void *memory, u64 offset, struct vm_fault *vmf, bool write, str
 u64 virtax_release(void *memory, u64 first, u64 count);
 struct virtax_apart;
 struct virtax_wants;
+struct virtax_waits;
 void *virtax_apart_new(void);
 void virtax_apart_free(struct virtax_apart *apart);
 bool virtax_apart_ended(struct virtax_apart *apart);
@@ -40,6 +41,7 @@ u32 virtax_apart_seen(struct virtax_apart *apart, u64 page);
 void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_user);
 bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, struct vm_fault *vmf);
 long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants);
+long virtax_apart_waits(struct virtax_apart *apart, struct virtax_waits *waits);
 int virtax_memory_part(void *memory, bool all_here);
 int virtax_memory_join(void *memory);
 void *virtax_memory_waits(void *memory);

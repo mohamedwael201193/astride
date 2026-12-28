@@ -22,6 +22,14 @@
  * long is gone, or as good as: the other side heard nothing of it either.
  */
 #define VIRTAX_UNASKED (10 * HZ)
+/* Of so many threads it is counted how long each waited: a machine's processors are at most half as many. */
+#define VIRTAX_WAITERS 512
+
+/* How long a thread waited for pages of this memory in all. */
+struct virtax_waiter {
+	pid_t thread;
+	atomic64_t waited;
+};
 
 struct virtax_apart {
 	spinlock_t lock;
@@ -37,6 +45,7 @@ struct virtax_apart {
 	wait_queue_head_t came[VIRTAX_CAME];
 	atomic_t arrivals[VIRTAX_CAME];
 	u64 ring[VIRTAX_WANTS];
+	struct virtax_waiter waiters[VIRTAX_WAITERS];
 };
 
 void *virtax_apart_new(void)
@@ -155,6 +164,46 @@ static void virtax_apart_unasked(struct virtax_apart *apart)
 		virtax_apart_lose(apart);
 }
 
+/* This thread waited since `since`: its vmm judges by that where a processor is best off. */
+static void virtax_apart_waited(struct virtax_apart *apart, u64 since)
+{
+	pid_t self = task_pid_nr(current);
+	u32 at, tried;
+
+	for (tried = 0, at = self % VIRTAX_WAITERS; tried < VIRTAX_WAITERS; tried++, at = (at + 1) % VIRTAX_WAITERS) {
+		struct virtax_waiter *waiter = &apart->waiters[at];
+		pid_t thread = READ_ONCE(waiter->thread);
+
+		if (!thread)
+			thread = cmpxchg(&waiter->thread, 0, self) ?: self;
+		if (thread == self) {
+			atomic64_add(ktime_get_ns() - since, &waiter->waited);
+			return;
+		}
+	}
+}
+
+/* How long each thread waited in all, as far as there is room for them in `entries`. */
+long virtax_apart_waits(struct virtax_apart *apart, struct virtax_waits *waits)
+{
+	struct virtax_wait __user *into = (void __user *)waits->entries;
+	u32 at, count = 0;
+
+	for (at = 0; at < VIRTAX_WAITERS && count < waits->capacity; at++) {
+		struct virtax_wait wait = {
+			.thread = READ_ONCE(apart->waiters[at].thread),
+			.waited = atomic64_read(&apart->waiters[at].waited),
+		};
+
+		if (!wait.thread)
+			continue;
+		if (copy_to_user(&into[count++], &wait, sizeof(wait)))
+			return -EFAULT;
+	}
+	waits->count = count;
+	return 0;
+}
+
 /*
  * Waits until a page of this page's queue came since `seen` was read, under
  * the page's bucket, or a second passed: the fault is then taken again. A
@@ -172,15 +221,19 @@ static void virtax_apart_unasked(struct virtax_apart *apart)
 void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_user)
 {
 	u32 at = page % VIRTAX_CAME;
+	u64 since = ktime_get_ns();
+	long left;
 
 	if (!by_user && signal_pending(current)) {
 		virtax_apart_wait_briefly(apart, page, seen, NULL);
 		return;
 	}
-	if (!wait_event_interruptible_timeout(apart->came[at],
+	left = wait_event_interruptible_timeout(apart->came[at],
 					      atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) ||
 						      READ_ONCE(apart->lost),
-					      HZ))
+					      HZ);
+	virtax_apart_waited(apart, since);
+	if (!left)
 		virtax_apart_unasked(apart);
 }
 
@@ -206,18 +259,24 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
 bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, struct vm_fault *vmf)
 {
 	u32 at = page % VIRTAX_CAME, left = vmf ? VIRTAX_BRIEFLY : VIRTAX_WANTED;
+	u64 since = ktime_get_ns();
+	bool came = false;
 
 	while (left--) {
 		if (!wait_event_hrtimeout(apart->came[at],
 					  atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) ||
 						  READ_ONCE(apart->lost),
-					  ms_to_ktime(1)))
-			return true;
+					  ms_to_ktime(1))) {
+			came = true;
+			break;
+		}
 		if (fatal_signal_pending(current) || (vmf && mmap_lock_is_contended(vmf->vma->vm_mm)))
 			break;
 	}
-	virtax_apart_unasked(apart);
-	return false;
+	virtax_apart_waited(apart, since);
+	if (!came)
+		virtax_apart_unasked(apart);
+	return came;
 }
 
 /* The pages asked for, oldest first: waits up to `wait_ms` for the first. */

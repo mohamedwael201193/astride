@@ -32,6 +32,9 @@ fn need_of(code: u32) -> anyhow::Result<Need> {
 /// Said with a page that is given: the other half has its bytes already, and
 /// gets the right to write them.
 const AS_IT_IS: u64 = 1;
+/// How long a processor that waited for a page is given for its first look at
+/// it, before the page is taken as old.
+const LOOKS_ONCE: Duration = Duration::from_micros(200);
 /// How the host module says that a page came for a fault that has not used it
 /// yet.
 const WAITED_FOR: u32 = 8 | 16;
@@ -55,6 +58,14 @@ pub(super) struct Left(Vec<(u64, usize, Instant)>);
 impl Left {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether the time of one is up.
+    pub fn is_due(&self) -> bool {
+        !self.0.is_empty() && {
+            let now = Instant::now();
+            self.0.iter().any(|(_, _, until)| *until <= now)
+        }
     }
 
     fn has(&self, page: u64, way: usize) -> bool {
@@ -605,8 +616,9 @@ impl Half {
                 }
                 // What came for a processor that waits for it is left until
                 // it had one look: this half hears nothing meanwhile, so it
-                // is a look before the writing.
-                let until = Instant::now() + LEFT_FOR;
+                // is a look before the writing. That is as long as a thread
+                // takes to wake, or never: all others here wait for it too.
+                let until = Instant::now() + LOOKS_ONCE;
                 while !self.is_still()
                     && talk.pages.has(page)? == Has::Read
                     && self.memory.look(page, &mut room.goes)? & WAITED_FOR == WAITED_FOR
