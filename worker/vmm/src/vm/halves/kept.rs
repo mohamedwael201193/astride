@@ -399,6 +399,7 @@ impl Half {
                     state
                 }
             };
+            tracing::trace!(id, at = arch::is_at(&state), "a processor in a lot");
             all.push(proto::HalvesLeft {
                 cpu: id as u32,
                 state: Some(state),

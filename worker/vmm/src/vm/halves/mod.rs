@@ -19,7 +19,8 @@
 //! - [`processors`]: how one goes over, and who gets its interrupts;
 //!   [`along`]: the pages it takes with it; [`follows`]: those that come after.
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
-//!   processors that are away, and what is fetched before it is needed.
+//!   processors that are away, and what is fetched before it is needed;
+//!   [`chains`]: what followed each page the last times.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
 //! - [`rooms`]: where each part of the memory has its place, and a machine with
 //!   more of it than any of its workers.
@@ -36,6 +37,7 @@
 
 mod ahead;
 mod along;
+mod chains;
 mod clock;
 mod devices;
 pub mod far;
@@ -331,6 +333,10 @@ pub struct Counts {
     pub bad_lots: AtomicU64,
     /// The pages it gave that home knew all of already.
     pub known: AtomicU64,
+    /// The pages asked for as they followed the last times, and those of them
+    /// that went again unused.
+    pub chained: AtomicU64,
+    pub in_vain: AtomicU64,
 }
 
 pub struct Half {

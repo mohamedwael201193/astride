@@ -39,7 +39,9 @@ const AS_KEPT: u64 = 2;
 const LOOKS_ONCE: Duration = Duration::from_micros(200);
 /// How the host module says that a page came for a fault that has not used it
 /// yet.
-const WAITED_FOR: u32 = 8 | 16;
+const WAITED_FOR: u32 = UNUSED | 16;
+/// Nothing has used it since it came.
+const UNUSED: u32 = 8;
 
 /// What came of an ask of the other half's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,9 +120,11 @@ impl Half {
                 continue;
             }
             self.waits_for_room();
+            let now = Instant::now();
+            let mut chained = Vec::new();
             self.step(|talk| {
                 for want in &wants[..count] {
-                    let (page, need) = (
+                    let (page, mut need) = (
                         want >> 1,
                         if want & 1 == 1 {
                             Need::Write
@@ -128,6 +132,13 @@ impl Half {
                             Need::Read
                         },
                     );
+                    // The ticks' pages are known to the rounds, which give them
+                    // back.
+                    if talk.during.is_none() {
+                        let (whole, next) = talk.chains.after(page, need, now);
+                        need = whole;
+                        chained.extend(next);
+                    }
                     self.need(talk, page, need)?;
                     if talk.pages.is_asked(page) {
                         talk.mine.insert(page);
@@ -138,6 +149,12 @@ impl Half {
                     }
                 }
                 // What is waited for is asked for first.
+                for (page, need) in chained.drain(..) {
+                    if !talk.twins.is_twin(page) && !talk.pages.has(page)?.allows(need) {
+                        self.counts.chained.fetch_add(1, Ordering::Relaxed);
+                        self.need(talk, page, need)?;
+                    }
+                }
                 for want in &wants[..count] {
                     let (page, need) = (
                         want >> 1,
@@ -290,6 +307,9 @@ impl Half {
             talk.kept.remove(&page);
         }
         if kept.has != Has::Nothing {
+            if need == Need::Write || kept.has == Has::Write {
+                self.was_guess(talk, page, room)?;
+            }
             let lent = self
                 .memory
                 .lend(page, need.into(), patient, room)
@@ -415,6 +435,7 @@ impl Half {
             anyhow::bail!("page {page:#x} is here and is not given");
         };
         self.counts.lent.fetch_add(1, Ordering::Relaxed);
+        tracing::trace!(page, way, ?need, is_known, "gives");
         let body: &[u8] = match lent {
             Lent::Bytes if bytes && !is_known => &room.0,
             _ => &[],
@@ -468,7 +489,8 @@ impl Half {
         let Some(says) = talk.pages.change(page, HOME, Page::put_back)? else {
             return Ok(None);
         };
-        let used = self.memory.look(page, room)? & 8 == 0;
+        let used = self.memory.look(page, room)? & UNUSED == 0;
+        talk.chains.was(page, used);
         let lent = self.memory.lend(page, Holds::Sole, false, room)?;
         let is_known = lent == Lent::Bytes && self.is_known(talk, page, room);
         talk.kept.remove(&page);
@@ -492,6 +514,24 @@ impl Half {
             false => talk.ways[HOME].tell(head, body),
         }
         Ok(Some(used))
+    }
+
+    /// The page goes from here. If it came for a guess, that was right if
+    /// anything used it.
+    fn was_guess(
+        &self,
+        talk: &mut Talk,
+        page: u64,
+        room: &mut PageBuffer,
+    ) -> anyhow::Result<()> {
+        if talk.chains.is_guess(page) {
+            let used = self.memory.look(page, room)? & UNUSED == 0;
+            self.counts
+                .in_vain
+                .fetch_add(u64::from(!used), Ordering::Relaxed);
+            talk.chains.was(page, used);
+        }
+        Ok(())
     }
 
     /// Answers the pages that were left for a moment, those whose time it is.
@@ -576,6 +616,7 @@ impl Half {
                     return Ok(());
                 }
                 let need = need_of(head.how)?;
+                tracing::trace!(page, way, ?need, "is asked");
                 if !home {
                     talk.habit.wanted(page);
                 }
@@ -674,6 +715,9 @@ impl Half {
                     std::hint::spin_loop();
                 }
                 let had = talk.pages.has(page)?;
+                if had != Has::Nothing {
+                    self.was_guess(talk, page, &mut room.goes)?;
+                }
                 talk.pages
                     .change(page, way, |page| page.hears(Says::Old, home))??;
                 if had != Has::Nothing {
@@ -795,6 +839,7 @@ impl Half {
         let now = Instant::now();
         if let Some(since) = talk.since.remove(&page) {
             let took = u64::try_from((now - since).as_micros()).unwrap_or(u64::MAX);
+            tracing::trace!(page, ?need, took, "came");
             self.counts.came.fetch_add(1, Ordering::Relaxed);
             self.counts.came_us.fetch_add(took, Ordering::Relaxed);
         }

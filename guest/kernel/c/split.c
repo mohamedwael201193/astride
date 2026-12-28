@@ -48,9 +48,13 @@
  *   another. A program that computes gains by running on the other worker; one
  *   that keeps the kernel busy, whose memory all processors share, or that
  *   sleeps and wakes all along, loses. The vmm judges by that whom to send.
- * - One processor's ticks move the time on for all, and which one it is changes
- *   as they fall idle. When it is a lent one, whose ticks are seldom, the next
- *   to tick at home takes that over.
+ * - One processor's ticks move the time on for all, a thousand times a second,
+ *   and write three pages that every processor reads whenever it is in the
+ *   kernel. One that is away waits for them anew each time. So while some are
+ *   away nobody has that duty. The kernel sees to it that the time does not
+ *   stand still for that: whoever finds it so at five ticks in a row moves it on
+ *   by all of them. What time it is stays exact, as that is read from the
+ *   processor's count.
  *
  * All of it hangs on tracepoints: what the scheduler says of a thread's load
  * (pelt_se), which it does on each tick before it looks whether a scan is due,
@@ -125,8 +129,9 @@ static bool may_wait(const struct hrtimer *timer)
 	       container_of(timer, struct sched_dl_entity, dl_timer)->dl_server;
 }
 
-/* Which processor's ticks move the time on for all: NULL if it is not known. */
+/* Which processor's ticks move the time on for all: NULL if it is not known. No processor has the last number. */
 static int *timekeeper;
+#define VIRTAX_NOBODY INT_MAX
 
 /*
  * Kprobes look a name up before they see that this one is no place in the code
@@ -141,15 +146,17 @@ static int *find_timekeeper(void)
 	return (int *)probe.addr;
 }
 
-/* On a tick at home. */
-static void keep_time(unsigned int cpu)
+/* On a tick at home while any are lent, or once none is. */
+static void keep_time(unsigned int cpu, bool any_lent)
 {
-	unsigned int keeper;
+	int keeper;
 
 	if (!timekeeper)
 		return;
 	keeper = READ_ONCE(*timekeeper);
-	if (keeper < nr_cpu_ids && cpumask_test_cpu(keeper, &lent))
+	if (any_lent && keeper >= 0 && keeper != VIRTAX_NOBODY)
+		WRITE_ONCE(*timekeeper, VIRTAX_NOBODY);
+	else if (!any_lent && keeper == VIRTAX_NOBODY)
 		WRITE_ONCE(*timekeeper, cpu);
 }
 
@@ -230,7 +237,7 @@ static void on_load(void *data, struct sched_entity *entity)
 #endif
 	if (!in_hardirq() || cpumask_test_cpu(cpu, &lent))
 		return;
-	keep_time(cpu);
+	keep_time(cpu, !cpumask_empty(&lent));
 	regs = get_irq_regs();
 	if (regs)
 		virtax_guest_ticked(page, cpu, user_mode(regs));
@@ -339,6 +346,9 @@ static int set_split(bool now)
 		error = hang();
 	else if (!now && split)
 		unhang();
+	/* No tick tells any more. */
+	if (!now)
+		keep_time(raw_smp_processor_id(), false);
 	if (!error)
 		split = now;
 	mutex_unlock(&splitting);
