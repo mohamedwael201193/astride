@@ -327,19 +327,22 @@ pub fn boot(
         Boot::Kernel { .. } => None,
         Boot::Firmware { .. } => Some(layout::ACPI_TIMER),
     };
-    acpi::write(memory, size, cpus, room, timer, far(size, cpus, room))?;
+    let far = far(size, cpus, room);
+    acpi::write(memory, size, cpus, room, timer, far)?;
     match how {
         Boot::Kernel {
             kernel,
             command_line,
             initramfs,
         } => {
+            let ticks = if far.is_some() { TICKS_ON } else { "" };
+            let command_line = format!("{command_line}{ticks}");
             let entry = boot::load(
                 memory,
                 size,
                 &boot::Kernel {
                     kernel,
-                    command_line,
+                    command_line: &command_line,
                     initramfs: initramfs.as_ref(),
                 },
             )?;
@@ -354,6 +357,13 @@ pub fn boot(
         }
     }
 }
+
+/// For a machine larger than its worker: its processors tick while they sleep
+/// too. A kernel that stops their ticks has one of them go round the queues of
+/// all that sleep, thirty times a second and for seconds after each work, and
+/// that crosses between the workers each time. Those that are away are woken
+/// for no such tick ([`crate::vm::halves`]).
+const TICKS_ON: &str = " nohz=off";
 
 /// How many processors this worker has.
 fn processors_here() -> usize {
