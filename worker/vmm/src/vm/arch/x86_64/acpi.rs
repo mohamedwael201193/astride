@@ -685,10 +685,12 @@ mod tests {
             .as_chunks::<40>()
             .0
             .iter()
-            .map(|one| (one[2], long(&one[8..16]) / GIB, long(&one[16..24]) / GIB))
+            .map(|one| (one[2], long(&one[8..16]), long(&one[16..24])))
             .collect();
-        // Three below the hole, and the rest from 4 GiB on.
-        assert_eq!(memory, [(0, 0, 3), (0, 4, 1), (1, 5, 4)]);
+        // What there is below the hole, and the rest from 4 GiB on.
+        let below = layout::ram(8 * GIB).next().unwrap().size;
+        let near = 4 * GIB - below;
+        assert_eq!(memory, [(0, 0, below), (0, 4 * GIB, near), (1, 4 * GIB + near, 4 * GIB)]);
     }
 
     #[test]
