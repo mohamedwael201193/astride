@@ -44,6 +44,12 @@ pub struct Talk {
     pub held: Option<Instant>,
     /// The pages that ticks are known to use: on the far side.
     pub habit: super::ahead::Habit,
+    /// At home, the pages that far may put back still while its copy is old;
+    /// on the far side, how many such words it heard.
+    pub olds: super::pages::Olds,
+    pub heard_olds: u64,
+    /// The other half was sent the code of the machine's kernel.
+    pub has_code: bool,
     /// Said in this step so far.
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
@@ -66,6 +72,9 @@ impl Talk {
             during: None,
             held: None,
             habit: super::ahead::Habit::default(),
+            olds: super::pages::Olds::default(),
+            heard_olds: 0,
+            has_code: false,
             said: Vec::new(),
             tells: false,
             queue: Vec::new(),

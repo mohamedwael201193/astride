@@ -161,6 +161,7 @@ impl Half {
             // before anything else can be said.
             Some(Says::Old) => {
                 self.counts.old.fetch_add(1, Ordering::Relaxed);
+                talk.olds.says(page);
                 talk.say(Head { at: page, ..Head::new(Kind::Old) }, &[]);
                 self.memory
                     .come(page, Holds::Sole, &Came::AsItIs)
@@ -339,11 +340,12 @@ impl Half {
                 talk.pages.change(page, |page| page.hears(Says::Ask(need), self.side == Side::Home))??;
                 self.owes(talk, page, left, room)
             }
-            Kind::Give | Kind::Back => {
+            Kind::Give | Kind::Back | Kind::Along => {
                 let need = need_of(head.how)?;
                 let had = talk.pages.get(page)?.has;
                 let (says, holds) = match head.kind {
                     Kind::Give => (Says::Give { need, bytes: head.more != AS_IT_IS }, need.into()),
+                    Kind::Along => (Says::Along(need), need.into()),
                     // Given back unasked, it is home's alone: with its bytes,
                     // unless both had it to read.
                     _ => (Says::Back { bytes: need == Need::Write }, Holds::Sole),
@@ -372,6 +374,7 @@ impl Half {
                 self.owes(talk, page, left, room)
             }
             Kind::Old => {
+                talk.heard_olds += 1;
                 if talk.twins.is_twin(page) {
                     return Ok(());
                 }

@@ -39,11 +39,13 @@ const PRESENT: u64 = 1;
 /// The entry maps memory itself, above the last level.
 const LEAF: u64 = 1 << 7;
 const WRITABLE: u64 = 1 << 1;
+const USER: u64 = 1 << 2;
+const NOT_RUN: u64 = 1 << 63;
 const USED: u64 = 1 << 5;
 const WRITTEN: u64 = 1 << 6;
 const MARKS: u64 = USED | WRITTEN;
 const HALF: usize = ENTRIES / 2;
-const FRAME: u64 = 0x000f_ffff_ffff_f000;
+pub const FRAME: u64 = 0x000f_ffff_ffff_f000;
 /// The asks for a table to write after which it becomes a twin.
 const HOT: u32 = 3;
 
@@ -81,6 +83,14 @@ impl Map {
         Some(table[usize::try_from(at >> 3).ok()? % ENTRIES].load(Ordering::Acquire))
     }
 
+    /// Some of the entries of the table in `page`, which is in this half.
+    pub fn entries(&self, page: u64, some: std::ops::Range<usize>) -> Vec<Entry> {
+        self.table(page)
+            .and_then(|table| table.get(some))
+            .map(|some| some.iter().map(|entry| Entry(entry.load(Ordering::Acquire))).collect())
+            .unwrap_or_default()
+    }
+
     /// The entries of the table in `page`, as the machine's processors see them.
     fn table(&self, page: u64) -> Option<&[AtomicU64; ENTRIES]> {
         let offset = page << 12;
@@ -92,6 +102,50 @@ impl Map {
         // SAFETY: the stretch is a live mapping of the machine's memory for as long as the half is, the page is
         // whole inside it, and its words are only ever read and written atomically here.
         Some(unsafe { &*std::ptr::with_exposed_provenance::<[AtomicU64; ENTRIES]>(here) })
+    }
+}
+
+/// One entry of a table, to look at.
+#[derive(Debug, Clone, Copy)]
+pub struct Entry(u64);
+
+impl Entry {
+    /// A processor went by it.
+    pub fn is_used(self) -> bool {
+        self.0 & USED != 0
+    }
+
+    pub fn is_written(self) -> bool {
+        self.0 & WRITTEN != 0
+    }
+
+    pub fn may_be_written(self) -> bool {
+        self.0 & WRITABLE != 0
+    }
+
+    /// What it maps is a program's, and not the kernel's alone.
+    pub fn is_programs(self) -> bool {
+        self.0 & USER != 0
+    }
+
+    /// What it maps may be run.
+    pub fn runs(self) -> bool {
+        self.0 & NOT_RUN == 0
+    }
+
+    /// Where the table is that it names, in a table of this level.
+    pub fn below(self, level: u8) -> Option<u64> {
+        below(level, self.0)
+    }
+
+    /// The machine's address of the memory it maps, in a table of this level,
+    /// and how many pages.
+    pub fn maps(self, level: u8) -> Option<(u64, u64)> {
+        if self.0 & PRESENT == 0 || (level > 1 && self.0 & LEAF == 0) {
+            return None;
+        }
+        let pages = 1u64 << (9 * u32::from(level - 1));
+        Some((self.0 & FRAME & !((pages << 12) - 1), pages))
     }
 }
 
@@ -298,6 +352,11 @@ impl Twins {
 
     pub fn count(&self) -> usize {
         self.twins.len()
+    }
+
+    /// How many levels the machine's tables have, once that is known.
+    pub fn levels(&self) -> Option<u8> {
+        self.tops.as_ref().map(|tops| tops.levels)
     }
 
     fn at(&self, page: u64) -> Option<usize> {

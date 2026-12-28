@@ -88,6 +88,11 @@ impl Half {
             tracing::debug!(id, %error, "how much the processor sleeps is not known");
         }
         if seat.dump.swap(false, Ordering::AcqRel) { let _ = self.dumps(id, seat, vcpu); } // DEBUG
+        if seat.says_top.swap(false, Ordering::AcqRel)
+            && let Ok(sregs) = vcpu.get_sregs()
+        {
+            seat.top.store(sregs.cr3, Ordering::Release);
+        }
         // The lock is let go before anything is done: KVM writes into the
         // machine's memory for some of it, and a page that has to come needs
         // the thread that hears the other half, which takes this lock.
@@ -115,6 +120,12 @@ impl Half {
                         return self.fall(&format!("processor {id} has no stand-in: {error:#}"));
                     }
                     seat.here.store(false, Ordering::Release);
+                    if !flag("bare") { // DEBUG
+                    if let Err(error) = self.sends_along(id, &state) {
+                        return self.fall(&format!("what processor {id} uses: {error:#}"));
+                    }
+                    } // DEBUG
+                    seat.top.store(0, Ordering::Release);
                     self.say(
                         Head {
                             cpu: id as u32,
@@ -298,6 +309,12 @@ impl Half {
     /// Makes these moves, all at once: what each took, or why it was not made.
     pub fn moves(self: &Arc<Self>, moves: &[need::Move]) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         let _moving = lock(&self.moving);
+        if moves.iter().any(|step| matches!(step, need::Move::Send(_))) && !flag("bare") {
+            self.learns_tops();
+            if let Err(error) = self.sends_code() {
+                self.fall(&format!("the kernel's code: {error:#}"));
+            }
+        }
         std::thread::scope(|scope| {
             let made: Vec<_> = moves
                 .iter()

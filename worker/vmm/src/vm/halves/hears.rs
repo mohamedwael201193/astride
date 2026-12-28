@@ -88,6 +88,7 @@ impl Half {
         match head.kind {
             Kind::Beat => {
                 let said = wire::body(from, head)?;
+                self.line.lock().olds.heard(head.more);
                 self.hear_did(&said);
             }
             Kind::Time => self.hear_of_time(head)?,

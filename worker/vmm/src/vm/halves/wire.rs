@@ -33,6 +33,8 @@ pub enum Kind {
     Old,
     /// Where the machine says when its processors' next timers are due.
     Timers,
+    /// A page that goes along with a processor, unasked.
+    Along,
 }
 
 impl Kind {
@@ -49,6 +51,7 @@ impl Kind {
                 | Self::Untwin
                 | Self::Changed
                 | Self::Alone
+                | Self::Along
         )
     }
 
@@ -76,6 +79,7 @@ impl Kind {
             20 => Self::Back,
             21 => Self::Old,
             22 => Self::Timers,
+            23 => Self::Along,
             _ => return None,
         })
     }
