@@ -24,7 +24,7 @@
 //! last test below goes through every short program of both halves for this.
 
 /// How a half has a page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub enum Has {
     #[default]
     Nothing,
@@ -313,7 +313,7 @@ pub struct Pages {
     asked: usize,
 }
 
-fn packed(page: Page) -> u8 {
+pub(super) fn packed(page: Page) -> u8 {
     let need = |need: Option<Need>| match need {
         None => 0,
         Some(Need::Read) => 1,
@@ -327,7 +327,7 @@ fn packed(page: Page) -> u8 {
     has | need(page.asked) << 2 | need(page.again) << 4 | need(page.owes) << 6
 }
 
-fn unpacked(byte: u8) -> Page {
+pub(super) fn unpacked(byte: u8) -> Page {
     let need = |at: u8| match byte >> at & 3 {
         0 => None,
         1 => Some(Need::Read),

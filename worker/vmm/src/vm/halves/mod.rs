@@ -39,6 +39,7 @@ mod rounds;
 mod standin;
 mod still;
 mod talk;
+pub mod star;
 pub mod twins;
 #[cfg(test)]
 mod two;
