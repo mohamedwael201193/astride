@@ -326,11 +326,6 @@ impl Half {
         if hurries {
             let _ = self.memory.hurry(false);
         }
-        for seat in inside() {
-            let task = seat.task.load(Ordering::Acquire);
-            let stack = std::fs::read_to_string(format!("/proc/self/task/{task}/stack"));
-            tracing::info!(task, took = ?since.elapsed(), stack = %stack.unwrap_or_default().lines().take(14).map(|line| line.trim_start_matches(|c| c != ']').trim_start_matches("] ")).collect::<Vec<_>>().join(" < "), "TRY it does not come out");
-        }
         inside().next().is_none()
     }
 
