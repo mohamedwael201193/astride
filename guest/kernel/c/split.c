@@ -74,9 +74,18 @@ static bool split;
 static struct cpumask lent;
 static struct virtax_page *page;
 
-/* When each processor's next timer is due, by its count of time: 0 for none. */
-static u64 *due;
-#define VIRTAX_DUES (PAGE_SIZE / sizeof(u64))
+/*
+ * When each processor's next timer is due, by its count of time: 0 for none.
+ * Each has a page of its own, that workers which have different ones wait for
+ * nothing of each other's.
+ */
+static u64 *dues;
+#define VIRTAX_DUES_SIZE ((size_t)nr_cpu_ids * PAGE_SIZE)
+
+static u64 *due_of(unsigned int cpu)
+{
+	return dues + cpu * (PAGE_SIZE / sizeof(u64));
+}
 
 static DEFINE_PER_CPU(struct virtax_wheel, wheels);
 static DEFINE_PER_CPU(raw_spinlock_t, wheel_locks);
@@ -164,11 +173,11 @@ static void is_due(unsigned int cpu, u64 at)
 {
 	u64 known;
 
-	if (cpu >= VIRTAX_DUES)
+	if (cpu >= nr_cpu_ids)
 		return;
-	known = READ_ONCE(due[cpu]);
+	known = READ_ONCE(*due_of(cpu));
 	if (!known || at < known || known < rdtsc())
-		WRITE_ONCE(due[cpu], at);
+		WRITE_ONCE(*due_of(cpu), at);
 }
 
 /*
@@ -183,8 +192,6 @@ static void say_next(struct hrtimer_cpu_base *base)
 	u64 wheel;
 	int at;
 
-	if (cpu >= VIRTAX_DUES)
-		return;
 	for (at = 0; at < HRTIMER_MAX_CLOCK_BASES; at++) {
 		struct timerqueue_node *node = timerqueue_getnext(&base->clock_base[at].active);
 
@@ -201,7 +208,7 @@ static void say_next(struct hrtimer_cpu_base *base)
 		next = min(next, now + (s64)(wheel - jiffies) * TICK_NSEC);
 	if (cpu == smp_processor_id() && !is_idle_task(current) && !single_task_running())
 		next = min(next, now + VIRTAX_TURN);
-	WRITE_ONCE(due[cpu], next == S64_MAX ? 0 : count_in(next - now));
+	WRITE_ONCE(*due_of(cpu), next == S64_MAX ? 0 : count_in(next - now));
 }
 
 static void on_load(void *data, struct sched_entity *entity)
@@ -389,8 +396,8 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 	int error;
 
 	page = shared;
-	due = (u64 *)get_zeroed_page(GFP_KERNEL);
-	if (!due)
+	dues = alloc_pages_exact(VIRTAX_DUES_SIZE, GFP_KERNEL | __GFP_ZERO);
+	if (!dues)
 		return -ENOMEM;
 	for_each_possible_cpu(cpu)
 		raw_spin_lock_init(per_cpu_ptr(&wheel_locks, cpu));
@@ -400,10 +407,10 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 	if (!error)
 		error = sysfs_create_file(directory, &lent_attribute.attr);
 	if (error) {
-		free_page((unsigned long)due);
+		free_pages_exact(dues, VIRTAX_DUES_SIZE);
 		return error;
 	}
-	virtax_guest_timers_at(page, virt_to_phys(due) >> PAGE_SHIFT);
+	virtax_guest_timers_at(page, virt_to_phys(dues) >> PAGE_SHIFT);
 	return 0;
 }
 
@@ -412,5 +419,5 @@ void virtax_split_exit(void)
 {
 	set_split(false);
 	virtax_guest_timers_at(page, 0);
-	free_page((unsigned long)due);
+	free_pages_exact(dues, VIRTAX_DUES_SIZE);
 }

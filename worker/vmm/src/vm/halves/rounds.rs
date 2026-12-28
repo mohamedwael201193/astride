@@ -166,7 +166,6 @@ impl Half {
             let now = Instant::now();
             let mut wake = now + LOOK;
             let mut due = false;
-            let timers = self.next_timers(&mut room)?;
             let count = self.time.count();
             for (id, ((seat, halted), pace)) in self
                 .seats
@@ -187,17 +186,13 @@ impl Half {
                     pace.woken(now);
                 }
                 // It may have changed while the processor sleeps.
-                let said = timers.get(id).copied();
+                let said = self.next_timer(id, &mut room)?;
                 let was = std::mem::replace(&mut *lock(&seat.clock.said), said);
                 let changed = was != said && seat.clock.is_asleep();
                 // A timer of the machine's own, said by its count of time. One
                 // that is said still after the tick it was due with is not
                 // waited for again.
-                if let Some(at) = timers
-                    .get(id)
-                    .copied()
-                    .filter(|at| *at != 0 && *at != told[id])
-                {
+                if let Some(at) = said.filter(|at| *at != 0 && *at != told[id]) {
                     let ahead = at.saturating_sub(count) / per_us.max(1);
                     pace.said(now + Duration::from_micros(ahead));
                     if ahead == 0 {
@@ -255,26 +250,19 @@ impl Half {
         Ok(())
     }
 
-    /// When the next timer of each processor is due, as the machine says: by
-    /// its count of time, 0 for one that has none.
-    fn next_timers(&self, room: &mut Room) -> anyhow::Result<Vec<u64>> {
-        let page = self.timers.load(Ordering::Acquire);
-        if page == 0 {
-            return Ok(Vec::new());
-        }
+    /// When the next timer of this processor is due, as the machine says: by
+    /// its count of time, 0 if it has none. The machine has a page for each.
+    fn next_timer(&self, id: usize, room: &mut Room) -> anyhow::Result<Option<u64>> {
+        let page = match self.timers.load(Ordering::Acquire) {
+            0 => return Ok(None),
+            first => first + id as u64,
+        };
         if self.memory.look(page, &mut room.goes)? & 1 == 0 {
             // A processor at home set a timer of one that is here.
             self.line.step(|talk| self.need(talk, page, Need::Read))?;
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        Ok(room
-            .goes
-            .0
-            .as_chunks()
-            .0
-            .iter()
-            .map(|at| u64::from_le_bytes(*at))
-            .collect())
+        Ok(room.goes.0.first_chunk().map(|at| u64::from_le_bytes(*at)))
     }
 
     /// No processor is here: what this half alone has of the memory goes home
