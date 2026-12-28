@@ -47,10 +47,11 @@ const WAKES: [u8; 2] = [0xfb, 0xfd];
 const EMPTY_FOR: Duration = Duration::from_millis(300);
 const LOOKED_AT: u64 = 16_384;
 const GIVEN: u32 = 64;
-/// How often a processor that sleeps ticks where it is there to stay: a kernel
-/// has one with nothing to do take over what waits for another, and it looks for
-/// that as it ticks.
-const LOOKS_ROUND: Duration = Duration::from_millis(250);
+/// How often a processor that sleeps here ticks: a kernel has one with nothing
+/// to do take over what waits for another, and it looks for that as it ticks.
+/// At first, and at the most while none of them falls asleep or wakes.
+const LOOKS_ROUND: Duration = Duration::from_millis(100);
+const LOOKS_SELDOM: Duration = Duration::from_millis(800);
 /// How often it is looked whether a processor has slept since.
 const LOOK: Duration = Duration::from_millis(2);
 /// How long the pages of a tick are waited for before it is sent anyway.
@@ -144,13 +145,22 @@ impl Half {
         let mut room = Room::new();
         let (mut empty, mut next) = (None, 0);
         let mut told = vec![0; self.seats.len()];
-        let mut looked_round = Instant::now();
+        let (mut looked_round, mut looks_every) = (Instant::now(), LOOKS_ROUND);
+        let mut slept_then = Vec::new();
         let mut tries = lost::Tries::new();
         while !self.is_done() {
             self.tries_account(&mut tries, &mut room)?;
-            let looks_round = self.is_housed() && looked_round.elapsed() > LOOKS_ROUND;
+            let looks_round = looked_round.elapsed() > looks_every;
             if looks_round {
                 looked_round = Instant::now();
+                let sleep: Vec<bool> = (self.seats.iter().flatten())
+                    .map(|seat| seat.here.load(Ordering::Acquire) && seat.clock.is_asleep())
+                    .collect();
+                looks_every = match sleep == slept_then {
+                    true => (looks_every * 2).min(LOOKS_SELDOM),
+                    false => LOOKS_ROUND,
+                };
+                slept_then = sleep;
             }
             self.keeps_time_together();
             let now = Instant::now();

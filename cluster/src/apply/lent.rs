@@ -30,7 +30,8 @@ use super::{
     Answer, Applied, Refusal, change_machine, machine_at, malformed, model, proto, worker_at,
 };
 use crate::state::{
-    MachineLentBy, Machines, MemberTakingMachines, Members, State, is_worker, member_name,
+    MachineLentBy, Machines, MemberLendingNoMore, MemberTakingMachines, Members, State, is_worker,
+    member_name,
 };
 
 mod parts;
@@ -57,10 +58,11 @@ fn covers(member: &proto::Member, need: &Need) -> bool {
 }
 
 /// The most processors `member` may lend a machine of `need`: as many as it
-/// has. None when it may lend it nothing: it takes no machines, does not cover
-/// what the machine needs of a worker, or has no room for all of the machine's
-/// memory, which may come to it page by page. One that lends to the machine
-/// already, as `now` says, has what it was given of that memory before.
+/// has. None when it may lend it nothing: it takes no machines, has not said yet
+/// how many processors it has, as one that has just joined, does not cover what
+/// the machine needs of a worker, or has no room for all of the machine's memory,
+/// which may come to it page by page. One that lends to the machine already, as
+/// `now` says, has what it was given of that memory before.
 fn may_lend(
     state: &State,
     member: &proto::Member,
@@ -71,8 +73,10 @@ fn may_lend(
         Some(lent) => holds_memory(state, member, need.memory.saturating_sub(lent.room)),
         None => holds_memory(state, member, need.memory),
     };
-    (takes_machines(member) && covers(member, need) && room)
-        .then(|| member.cpus.unwrap_or(u32::MAX))
+    member
+        .cpus
+        .or(now.map(|lent| lent.cpus))
+        .filter(|_| takes_machines(member) && covers(member, need) && room)
 }
 
 /// The workers that take machines, those with the most processors first, and
@@ -276,7 +280,10 @@ fn spread(state: &State, workers: &[&proto::Member], asked: &str, need: &Need) -
         return None;
     }
     let has = |member: &proto::Member| {
-        covers(member, need) && member.memory_total.is_none_or(|total| need.memory <= total)
+        covers(member, need)
+            && member
+                .memory_total
+                .is_some_and(|total| need.memory <= total)
     };
     // One that takes no machines just now is waited for all the same. All are
     // looked at only for a machine that none of those that do is as large as.
@@ -291,10 +298,10 @@ fn spread(state: &State, workers: &[&proto::Member], asked: &str, need: &Need) -
     let able: Vec<(&str, Could)> = workers
         .iter()
         .copied()
-        .filter(|member| covers(member, need))
+        .filter(|member| member.memory_total.is_some() && covers(member, need))
         .filter_map(|member| {
             let could = Could {
-                cpus: member.cpus.unwrap_or(need.cpus),
+                cpus: member.cpus?,
                 memory: room_left(state, member),
             };
             // Less than that is the place of nothing.
@@ -526,8 +533,17 @@ pub fn settle(state: &mut State, id: &str) -> Result<(), Refusal> {
     }
     let machine = machine_at(state, id)?;
     let lent = wished(state, machine)?;
-    if machine.lent != lent {
-        change_machine(state, id, |machine| machine.lent = lent)?;
+    let stays = machine
+        .waiting
+        .as_ref()
+        .is_some_and(|why| why.starts_with(LENDER_STAYS));
+    if machine.lent != lent || stays {
+        change_machine(state, id, |machine| {
+            machine.lent = lent;
+            if stays {
+                machine.waiting = None;
+            }
+        })?;
     }
     Ok(())
 }
@@ -566,12 +582,14 @@ pub const LENDER_STAYS: &str = "its processors stay lent while their worker drai
 /// the worker drains no further until it can.
 pub fn drains(state: &mut State, node: &str) {
     for id in lent_by(state, node) {
-        if let Err(refusal) = settle(state, &id) {
-            let why: Option<model::NoRoom> = refusal.decode().ok();
-            let why = why.and_then(|why| why.why).unwrap_or(refusal.reason);
-            let _ = change_machine(state, &id, |machine| {
-                machine.waiting = Some(format!("{LENDER_STAYS}{why}"));
-            });
+        let Err(refusal) = settle(state, &id) else {
+            continue;
+        };
+        let why: Option<model::NoRoom> = refusal.decode().ok();
+        let why = why.and_then(|why| why.why).unwrap_or(refusal.reason);
+        let why = format!("{LENDER_STAYS}{why}");
+        if machine_at(state, &id).is_ok_and(|machine| machine.waiting.as_ref() != Some(&why)) {
+            let _ = change_machine(state, &id, |machine| machine.waiting = Some(why));
         }
     }
 }
@@ -579,20 +597,44 @@ pub fn drains(state: &mut State, node: &str) {
 /// A worker found dead lends nothing: each machine it lent processors is lent
 /// them by others. One that they cannot lend as many keeps it as its lender,
 /// for when it is back: a worker is found dead for a moment too.
-pub fn died(state: &mut State, node: &str) {
-    if !crate::rules::fourteenth(state) {
-        return;
-    }
+fn died(state: &mut State, node: &str) {
     for id in lent_by(state, node) {
         let Ok(machine) = machine_at(state, &id) else {
             continue;
         };
         if let Ok(lent) = wished(state, machine)
+            && lent != machine.lent
             && cpus_of(&lent) >= cpus_of(&machine.lent)
         {
             let _ = change_machine(state, &id, |machine| machine.lent = lent);
         }
     }
+}
+
+/// After every change, as it may have made room somewhere: for what workers
+/// that died or drain still lend, others are looked for once more.
+pub fn looked_again(state: &mut State) {
+    if !crate::rules::fourteenth(state) {
+        return;
+    }
+    let members = state.table::<Members>();
+    if members.count::<MemberLendingNoMore>(&true) == 0 {
+        return;
+    }
+    let going: Vec<(String, bool)> = members
+        .by_in_order::<MemberLendingNoMore>(true..=true)
+        .filter_map(|member| {
+            let drains = member.membership() == proto::Membership::Draining;
+            Some((String::from(member_name(member)?), drains))
+        })
+        .collect();
+    for (node, draining) in going {
+        match draining {
+            true => drains(state, &node),
+            false => died(state, &node),
+        }
+    }
+    super::settle_drains(state);
 }
 
 /// How many of `cpus` processors each of the workers `by` lends: the first as

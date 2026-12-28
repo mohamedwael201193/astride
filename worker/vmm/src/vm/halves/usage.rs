@@ -333,6 +333,11 @@ impl Half {
                 .filter(|cpu| is_up && is_home(cpu))
                 .map(Move::Send)
                 .collect()
+        } else if self.is_larger {
+            match self.up.load(Ordering::Acquire) {
+                true => judge.look_at_larger(since.elapsed(), &self.may_go(), &home, &away),
+                false => Vec::new(),
+            }
         } else {
             judge.look(since.elapsed(), most, &self.may_go(), &home, &away, room)
         };

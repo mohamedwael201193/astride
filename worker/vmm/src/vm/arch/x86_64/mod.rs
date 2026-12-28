@@ -380,7 +380,14 @@ pub fn boot(
 /// common, so with small pages a program that fills its memory on several
 /// workers waits for the others at every 4 KiB. A kernel that was built
 /// without such pages passes the word over.
-const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always ";
+///
+/// The last two keep the kernel from its housekeeping on processors that are
+/// away: twice a second it would look on each node whether free memory is to be
+/// packed together before anybody asks for it, and once a second on each
+/// processor bring its counts of pages up to date. A program there is put off
+/// for that, and as likely as not another processor takes it over.
+const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always \
+    sysctl.vm.compaction_proactiveness=0 sysctl.vm.stat_interval=120 ";
 
 pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {
     let mut shown = cpu::cpuid(kvm, u32::from(id), u32::from(count))?;

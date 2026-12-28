@@ -22,6 +22,13 @@
 //!   it did before they went: what those that are away gain, those at home may
 //!   lose by it. How much it gets done is how long its programs run, all
 //!   processors together and without the time in the kernel.
+//!
+//! A machine that has more processors than its worker is another matter
+//! ([`Judge::look_at_larger`]). The worker has none for those that belong to
+//! the others, and not even for their sleep: each ticks a thousand times a
+//! second at home, and away only when it asked to be woken. So they are away
+//! unless they lose by it, and what a program needs of them is there when it
+//! begins.
 
 use std::time::Duration;
 
@@ -256,14 +263,7 @@ impl Judge {
             back = away.iter().map(|(cpu, _)| *cpu).collect();
             lose = back.len();
         }
-        if lose > 0 {
-            // Once for all that came back at this look.
-            let most_lose = lose * 2 > warm;
-            self.until = now + if most_lose { self.rest } else { REST };
-            if most_lose {
-                self.rest = (self.rest * 2).min(LONGEST_REST);
-            }
-        }
+        self.rests_after(now, lose, warm);
         // More are away than may be: the last that went come back.
         let over = (away.len() - back.len()).saturating_sub(most);
         let last = away.iter().rev().map(|(cpu, _)| *cpu);
@@ -281,6 +281,98 @@ impl Judge {
             return Vec::new();
         }
         sent.into_iter().map(Move::Send).collect()
+    }
+
+    /// As [`Judge::look`], for a machine with more processors than its worker,
+    /// of which those that `may_go` belong to other workers.
+    pub fn look_at_larger(
+        &mut self,
+        now: Duration,
+        may_go: &[u32],
+        home: &[(usize, Did)],
+        away: &[(usize, Did)],
+    ) -> Vec<Move> {
+        let (back, lose, warm) = self.losers(now, away);
+        self.rests_after(now, lose, warm);
+        if !back.is_empty() {
+            return back.into_iter().map(Move::Fetch).collect();
+        }
+        self.avoided.retain(|(_, until)| *until > now);
+        if now < self.until {
+            return Vec::new();
+        }
+        let is_avoided = |cpu: usize| self.avoided.iter().any(|(avoided, _)| *avoided == cpu);
+        // One that keeps the kernel busy goes once it is through with that.
+        let may = |cpu: usize, did: &Did| {
+            may_go.contains(&(cpu as u32))
+                && !is_avoided(cpu)
+                && (did.wants() < 0.1 || did.kernel <= KERNEL && did.switches <= SWITCHES)
+        };
+        home.iter()
+            .filter(|(cpu, did)| may(*cpu, did))
+            .map(|(cpu, _)| Move::Send(*cpu))
+            .collect()
+    }
+
+    /// Those of the ones away that lose by it, how many of them were not worth
+    /// sending, and how many are there for long enough to tell.
+    fn losers(&mut self, now: Duration, away: &[(usize, Did)]) -> (Vec<usize>, usize, usize) {
+        self.away
+            .retain(|kept| away.iter().any(|(cpu, _)| *cpu == kept.cpu));
+        let mut back = Vec::new();
+        let (mut warm, mut lose) = (0, 0);
+        for (cpu, did) in away {
+            let at = match self.away.iter().position(|kept| kept.cpu == *cpu) {
+                Some(at) => at,
+                None => {
+                    self.away.push(Away {
+                        cpu: *cpu,
+                        since: now,
+                        ..Away::default()
+                    });
+                    self.away.len() - 1
+                }
+            };
+            let kept = &mut self.away[at];
+            let here = now.saturating_sub(kept.since);
+            let slept = kept.sleeps.for_how_long(now, did.wants() < 0.1);
+            if slept >= SLEPT_FOR {
+                // What it runs next is another program, and begins anew there.
+                kept.since = now;
+                kept.gained = Duration::ZERO;
+            }
+            let lost = kept
+                .loses
+                .for_how_long(now, here >= WARMS && did.paged > 0.4);
+            if did.ran > 0.7 {
+                kept.gained += now.saturating_sub(kept.looked.max(kept.since));
+            }
+            kept.looked = now;
+            warm += usize::from(here >= WARMS);
+            if lost >= LOST_FOR {
+                back.push(*cpu);
+                if kept.gained < WORTH {
+                    lose += 1;
+                    self.avoided.push((*cpu, now + AVOIDED_FOR));
+                }
+            } else if here >= GAINS_AFTER && lost.is_zero() {
+                self.rest = REST;
+            }
+        }
+        (back, lose, warm)
+    }
+
+    /// `lose` of the `warm` ones came back at this look, as they lost.
+    fn rests_after(&mut self, now: Duration, lose: usize, warm: usize) {
+        if lose == 0 {
+            return;
+        }
+        // Once for all that came back at this look.
+        let most_lose = lose * 2 > warm;
+        self.until = now + if most_lose { self.rest } else { REST };
+        if most_lose {
+            self.rest = (self.rest * 2).min(LONGEST_REST);
+        }
     }
 
     /// Whether the machine gets no more done than it did while it was whole,
@@ -445,6 +537,7 @@ mod tests {
         programs: Vec<Did>,
         away: Vec<usize>,
         moves: usize,
+        is_larger: bool,
     }
 
     impl World {
@@ -458,6 +551,18 @@ mod tests {
                 programs,
                 away: Vec::new(),
                 moves: 0,
+                is_larger: false,
+            }
+        }
+
+        /// A machine that has more processors than its worker: the last `most`
+        /// belong to others.
+        fn larger(cpus: usize, programs: Vec<Did>) -> Self {
+            let all = programs.len();
+            Self {
+                may_go: (cpus as u32..all as u32).collect(),
+                is_larger: true,
+                ..Self::new(cpus, all - cpus, programs)
             }
         }
 
@@ -502,9 +607,14 @@ mod tests {
                 .map(|cpu| (*cpu, self.programs[*cpu]))
                 .collect();
             let room = (self.cpus - wants).max(0.0);
-            let moves = self
-                .judge
-                .look(self.now, self.most, &self.may_go, &home, &away, room);
+            let moves = match self.is_larger {
+                true => self
+                    .judge
+                    .look_at_larger(self.now, &self.may_go, &home, &away),
+                false => self
+                    .judge
+                    .look(self.now, self.most, &self.may_go, &home, &away, room),
+            };
             for step in moves {
                 self.moves += 1;
                 match step {
@@ -530,6 +640,39 @@ mod tests {
         assert!(!world.away.contains(&0));
         assert!(world.looks(60) > 23.9);
         assert_eq!(world.moves, 8, "and they stay");
+    }
+
+    #[test]
+    fn processors_that_belong_to_other_workers_are_there_asleep_and_awake() {
+        let mut world = World::larger(2, vec![SLEEPS; 8]);
+        world.looks(5);
+        assert_eq!((world.away.len(), world.moves), (6, 6));
+        for work in [COMPUTES, SLEEPS, COMPUTES] {
+            world.programs.fill(work);
+            world.looks(20);
+        }
+        assert_eq!((world.away.len(), world.moves), (6, 6), "they stay");
+        assert!(world.looks(10) > 7.9, "and none is waited for");
+    }
+
+    #[test]
+    fn those_of_a_larger_machine_that_lose_are_home_most_of_the_time() {
+        let mut world = World::larger(2, vec![LOSES; 8]);
+        world.looks(600);
+        assert!(world.moves < 200, "{}", world.moves);
+        let away = |world: &mut World| {
+            let looks = (0..1200).filter(|_| {
+                world.look();
+                !world.away.is_empty()
+            });
+            looks.count()
+        };
+        let many = away(&mut world);
+        assert!(many < 120, "away at {many} of 1200 looks");
+        // What comes after them computes, and has all of its processors soon.
+        world.programs.fill(COMPUTES);
+        world.looks(90);
+        assert!(world.looks(10) > 7.9);
     }
 
     #[test]

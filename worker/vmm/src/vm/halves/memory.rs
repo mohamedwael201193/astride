@@ -190,6 +190,7 @@ impl Half {
             match says {
                 Says::Ask(need) => {
                     self.counts.asked.fetch_add(1, Ordering::Relaxed);
+                    tracing::trace!(page, ?need, "asks");
                     talk.since.insert(page, Instant::now());
                     let head = Head {
                         how: Holds::from(need).code(),

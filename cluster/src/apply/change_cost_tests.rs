@@ -297,9 +297,11 @@ fn a_change_costs_the_same_on_a_cluster_ten_times_larger_but_where_held() {
     for (costs, shape) in [(&nightly, NIGHTLY), (&larger, LARGER)] {
         let carried = count(shape.machines / 10);
         let machines = count(shape.machines);
+        // One read of each is whether a worker that lends to machines has died
+        // or drains (apply::lent::looked_again).
         for (at, name, counted) in [
-            (0, "a no-op include", (3, 1, 0)),
-            (1, "a phase change", (5, 1, 1)),
+            (0, "a no-op include", (4, 1, 0)),
+            (1, "a phase change", (6, 1, 1)),
         ] {
             assert_eq!(
                 (costs[at].1.read, costs[at].1.walks, costs[at].1.written),
@@ -313,8 +315,8 @@ fn a_change_costs_the_same_on_a_cluster_ten_times_larger_but_where_held() {
             );
         }
         assert_eq!(
-            costs[1].1.read, 5,
-            "a phase change reads five rows, as counted on a run of this test"
+            costs[1].1.read, 6,
+            "a phase change reads six rows, as counted on a run of this test"
         );
         assert_eq!(
             costs[2].2.read,
@@ -333,7 +335,7 @@ fn a_change_costs_the_same_on_a_cluster_ten_times_larger_but_where_held() {
                 costs[2].1.walks,
                 costs[2].1.written
             ),
-            (3, 3, 1),
+            (4, 3, 1),
             "a report that changes a worker's memory, the pool pass's reads aside, as counted on a run of this test"
         );
     }

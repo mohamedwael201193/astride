@@ -44,16 +44,18 @@ use super::*;
 /// How long the far half leaves the pages it was given before it looks whether
 /// it can give an account, and how long it waits at the most while pages keep
 /// coming.
-const QUIET: Duration = Duration::from_millis(10);
-const AT_LEAST: Duration = Duration::from_millis(100);
+const QUIET: Duration = Duration::from_millis(2);
+const AT_LEAST: Duration = Duration::from_millis(50);
 /// How soon it is tried again when a processor was in the kernel, at first and
 /// at the most.
-const AGAIN: Duration = Duration::from_millis(4);
-const LATEST_AGAIN: Duration = Duration::from_millis(64);
+const AGAIN: Duration = Duration::from_millis(1);
+const LATEST_AGAIN: Duration = Duration::from_millis(32);
 /// How long the processors are given to say what they are at.
 const SAID_WITHIN: Duration = Duration::from_millis(2);
 /// How many pages go home in one step, and with the processors held out.
 const STEP: usize = 64;
+/// How often in a row it is tried, when a great deal is to go home first.
+const BULKS: usize = 4;
 /// The most pages given since an account that home keeps in mind.
 const MOST: usize = 1 << 20;
 /// How long the machine's guest module is given for each question.
@@ -384,26 +386,55 @@ impl Half {
         {
             return Ok(false);
         }
-        // Most of what goes home goes before anything is held up for it.
-        let tops: Vec<u64> = seats
-            .iter()
-            .map(|seat| seat.top.load(Ordering::Acquire))
-            .filter(|top| *top != 0)
-            .collect();
-        for _ in 0..64 {
-            let went = self.line.step(|talk| {
+        // Nothing goes home before it is known what each of them is at: one that
+        // is in the kernel would ask for all of it again at once, and so would
+        // a program that nobody knew to run here.
+        for _ in 0..BULKS {
+            let held = self.still.hold();
+            let Some(left) = self.are_at(&seats)? else {
+                return Ok(false);
+            };
+            let tops = tops_of(&left)?;
+            // From here on each interrupt from home is counted after this account.
+            let interrupts = lock(&self.accounts.interrupts);
+            let (went, is_given) = self.line.step(|talk| {
                 let kept = self.of_programs(talk, &tops);
-                self.gives_the_rest(talk, &kept, STEP, room)
+                let went = self.gives_the_rest(talk, &kept, STEP, room)?;
+                if went == STEP {
+                    return Ok((went, false));
+                }
+                let account = proto::HalvesAccount {
+                    left,
+                    given: talk.ways[HOME].heard_given,
+                    interrupts: *interrupts,
+                };
+                talk.ways[HOME].tell(Head::new(Kind::Account), &account.encode_to_vec());
+                self.counts.accounts.fetch_add(1, Ordering::Relaxed);
+                Ok((went, true))
             })?;
-            if went < STEP {
-                break;
+            drop((interrupts, held));
+            if is_given {
+                return Ok(true);
+            }
+            // There is a great deal to go: it goes while they compute on.
+            let mut more = went;
+            while more == STEP {
+                more = self.line.step(|talk| {
+                    let kept = self.of_programs(talk, &tops);
+                    self.gives_the_rest(talk, &kept, STEP, room)
+                })?;
             }
         }
-        for seat in &seats {
+        Ok(false)
+    }
+
+    /// What each of these processors is at, which are held out: none when one
+    /// is in the kernel.
+    fn are_at(&self, seats: &[&Seat]) -> anyhow::Result<Option<Vec<proto::HalvesLeft>>> {
+        for seat in seats {
             *lock(&seat.said) = Said::Nothing;
         }
         self.accounts.asked.store(true, Ordering::Release);
-        let _held = self.still.hold();
         seats.iter().for_each(|seat| seat.nudge());
         let since = Instant::now();
         let silent = || {
@@ -411,41 +442,27 @@ impl Half {
                 .iter()
                 .any(|seat| matches!(&*lock(&seat.said), Said::Nothing))
         };
+        // This thread goes before theirs: it has to leave them the worker's
+        // processors to say it on.
         while silent() && since.elapsed() < SAID_WITHIN {
-            std::hint::spin_loop();
+            std::thread::sleep(Duration::from_micros(5));
         }
         self.accounts.asked.store(false, Ordering::Release);
-        // From here on each interrupt from home is counted after this account.
-        let interrupts = lock(&self.accounts.interrupts);
         let mut left = Vec::new();
-        for seat in &seats {
+        for seat in seats {
             match std::mem::take(&mut *lock(&seat.said)) {
                 Said::At(at) => left.push(*at),
                 Said::Nothing => {
                     tracing::trace!("a processor does not say what it is at");
-                    return Ok(false);
+                    return Ok(None);
                 }
                 Said::InTheKernel => {
                     tracing::trace!("a processor is in the kernel");
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
         }
-        let tops = tops_of(&left)?;
-        self.line.step(|talk| {
-            let kept = self.of_programs(talk, &tops);
-            if self.gives_the_rest(talk, &kept, 4 * STEP, room)? == 4 * STEP {
-                return Ok(false);
-            }
-            let account = proto::HalvesAccount {
-                left,
-                given: talk.ways[HOME].heard_given,
-                interrupts: *interrupts,
-            };
-            talk.ways[HOME].tell(Head::new(Kind::Account), &account.encode_to_vec());
-            self.counts.accounts.fetch_add(1, Ordering::Relaxed);
-            Ok(true)
-        })
+        Ok(Some(left))
     }
 
     /// The pages that the programs whose tables begin at these tops may write.
@@ -774,9 +791,9 @@ mod tests {
         let mut tries = Tries::new();
         assert!(!tries.is_due(0, after(1)), "nothing is new");
         assert!(!tries.is_due(5, after(2)));
-        assert!(!tries.is_due(5, after(8)));
-        assert!(tries.is_due(5, after(13)));
-        tries.tried(Some(5), after(13));
+        assert!(!tries.is_due(5, after(3)), "more may come");
+        assert!(tries.is_due(5, after(5)));
+        tries.tried(Some(5), after(5));
         assert!(!tries.is_due(5, after(500)));
         tries.at_once();
         assert!(!tries.is_due(5, after(500)), "nothing is new");
@@ -785,12 +802,12 @@ mod tests {
         tries.tried(Some(6), after(500));
         // Something is new at each look.
         let first = (501..).find(|ms| tries.is_due(*ms, after(*ms)));
-        assert_eq!(first, Some(600), "the last one was long ago");
-        tries.tried(None, after(600));
+        assert_eq!(first, Some(550), "the last one was long ago");
+        tries.tried(None, after(550));
         assert!(
-            !tries.is_due(600, after(504)),
+            !tries.is_due(600, after(551)),
             "a processor was in the kernel"
         );
-        assert!((505..700).any(|ms| tries.is_due(600, after(ms))));
+        assert!((552..600).any(|ms| tries.is_due(600, after(ms))));
     }
 }

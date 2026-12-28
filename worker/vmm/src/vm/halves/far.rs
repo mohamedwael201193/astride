@@ -469,6 +469,7 @@ impl Made {
             map,
             time_offset: offset,
             rooms,
+            is_larger: false,
         };
         let fallen = Box::new(move |why: &str| {
             let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
