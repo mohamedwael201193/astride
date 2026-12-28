@@ -691,6 +691,8 @@ struct Running {
     lenders: lent::Lenders,
     /// Whether it could not be brought together for others the last time.
     stays_apart: Option<lent::StaysApart>,
+    /// When it restarted itself of late.
+    restarts: restarts::Restarts,
 }
 
 /// The asks of how an oci machine's command ended, made of its init while
@@ -2460,6 +2462,7 @@ fn found_running(
         replaced: Arc::default(),
         lenders: lent::Lenders::NotKnown,
         stays_apart: None,
+        restarts: restarts::Restarts::default(),
     }
 }
 
@@ -3691,6 +3694,18 @@ fn say_reset(id: &MachineId, reset: &[String]) {
         tracing::warn!(%id, ?reset, "{why}");
     }
     waiting::says(id, waiting::Source::Reset, why);
+}
+
+/// Says that a machine starts over and over, for as long as it does.
+fn say_restarts(id: &MachineId, why: Option<&'static str>) {
+    let Some(why) = why else {
+        waiting::over(id, waiting::Source::Restarts);
+        return;
+    };
+    if waiting::reason(id, waiting::Source::Restarts).as_deref() != Some(why) {
+        tracing::warn!(%id, "{why}");
+    }
+    waiting::says(id, waiting::Source::Restarts, why);
 }
 
 /// A vmm asked what it holds gave no answer at all: no reply within
@@ -9009,6 +9024,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 }
                 say_lost(id, &lost);
                 say_reset(id, &reset);
+                let now = Instant::now();
+                running
+                    .restarts
+                    .more(boots.saturating_sub(running.boots), now);
+                say_restarts(id, running.restarts.why(now));
                 if boots != running.boots {
                     tracing::info!(%id, boots, "the machine restarted itself; init is told everything again");
                     running.boots = boots;
@@ -11464,6 +11484,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             replaced: Arc::default(),
             lenders: lent::Lenders::default(),
             stays_apart: None,
+            restarts: restarts::Restarts::default(),
         })
     }
 
@@ -11601,6 +11622,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 replaced: Arc::default(),
                 lenders: lent::Lenders::default(),
                 stays_apart: None,
+                restarts: restarts::Restarts::default(),
             }),
             Err(error) => {
                 socket.end().await?;
@@ -14597,6 +14619,7 @@ mod lent;
 pub use lent::gather;
 mod module_calls;
 mod redirect;
+mod restarts;
 pub mod runs;
 mod stopping;
 mod straight;
