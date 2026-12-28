@@ -218,7 +218,7 @@ function Card({ side, world: w, act, busy }: { side: number; world?: World; act:
           </>
         ) : (
           <button className="half__join" onClick={act((all) => all.joins(side), false)} disabled={!w || w.over}>
-            Bring a new server
+            A new server
           </button>
         )}
       </div>

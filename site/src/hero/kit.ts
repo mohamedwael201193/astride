@@ -31,7 +31,7 @@ export class Stage {
   /** Smoothed lean, in radians. Use it on the object, not on the camera. */
   readonly lean = { x: 0, z: 0 };
   private frames: ((dt: number) => void)[] = [];
-  private presses: (() => void)[] = [];
+  private presses: ((at: { x: number; y: number }) => void)[] = [];
   private raf = 0;
   private last = 0;
   private seen = true;
@@ -71,7 +71,8 @@ export class Stage {
     this.frames.push(run);
   }
 
-  onTap(run: () => void) {
+  /** With where, from -1 to 1 in the scene, as a ray wants it. */
+  onTap(run: (at: { x: number; y: number }) => void) {
     this.presses.push(run);
   }
 
@@ -111,8 +112,9 @@ export class Stage {
     this.pointer.x = 0;
     this.pointer.y = 0;
   };
-  private onPress = () => {
-    for (const run of this.presses) run();
+  private onPress = (e: PointerEvent) => {
+    this.onMove(e);
+    for (const run of this.presses) run({ x: this.pointer.x, y: -this.pointer.y });
   };
 
   private tick = (now: number) => {
