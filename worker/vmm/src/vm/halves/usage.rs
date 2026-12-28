@@ -181,8 +181,10 @@ impl Half {
         }
         let word = |bytes: &[u8]| bytes.iter().rev().fold(0, |word, byte| word << 8 | u64::from(*byte));
         let counts = page.0[TICKS_AT..]
-            .chunks_exact(8)
-            .zip(page.0[SWITCHES_AT..TICKS_AT].chunks_exact(4))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .zip(page.0[SWITCHES_AT..TICKS_AT].as_chunks::<4>().0)
             .map(|(ticks, switches)| Counted {
                 program: word(&ticks[..4]) as u32,
                 kernel: word(&ticks[4..]) as u32,

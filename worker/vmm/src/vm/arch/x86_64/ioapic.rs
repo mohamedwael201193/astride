@@ -142,8 +142,10 @@ mod tests {
 
     #[test]
     fn it_says_how_many_lines_it_has_and_ignores_registers_it_has_not() {
-        let mut state = kvm_ioapic_state::default();
-        state.ioregsel = VERSION;
+        let mut state = kvm_ioapic_state {
+            ioregsel: VERSION,
+            ..Default::default()
+        };
         assert_eq!(read(&mut state, AT + WINDOW), 0x17_0011);
         for register in [VERSION, 0x7f, 0xff] {
             state.ioregsel = register;

@@ -303,17 +303,31 @@ pub struct Half {
     fallen: Box<dyn Fn(&str) + Send + Sync>,
 }
 
+/// What a half is begun with.
+struct Begun<'a> {
+    side: Side,
+    vm: Arc<VmFd>,
+    memory: Arc<Memory>,
+    /// Which of the machine's processors there are, by their numbers.
+    present: &'a [bool],
+    stream: TcpStream,
+    twins: twins::Twins,
+    /// How far ahead of this host's count of time the machine's is.
+    time_offset: u64,
+}
+
 impl Half {
-    fn new(
-        side: Side,
-        vm: Arc<VmFd>,
-        memory: Arc<Memory>,
-        present: &[bool],
-        stream: TcpStream,
-        twins: twins::Twins,
-        offset: u64,
-        fallen: Box<dyn Fn(&str) + Send + Sync>,
-    ) -> anyhow::Result<Self> {
+    /// `fallen` is told once if the other half is lost, and why.
+    fn new(begun: Begun<'_>, fallen: Box<dyn Fn(&str) + Send + Sync>) -> anyhow::Result<Self> {
+        let Begun {
+            side,
+            vm,
+            memory,
+            present,
+            stream,
+            twins,
+            time_offset,
+        } = begun;
         let slot = standin::Slot::new(&vm)?;
         let each = match side {
             Side::Home => pages::Page::home(),
@@ -340,7 +354,7 @@ impl Half {
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
             still: still::Still::default(),
-            time: clock::Time::new(offset),
+            time: clock::Time::new(time_offset),
             usage: Mutex::default(),
             own: AtomicU64::new(0),
             moving: Mutex::default(),

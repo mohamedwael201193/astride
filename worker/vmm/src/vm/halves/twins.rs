@@ -666,23 +666,23 @@ mod tests {
     use super::*;
 
     /// A memory of `pages` pages at the machine's address 0.
-    fn memory(pages: usize) -> (Vec<[AtomicU64; ENTRIES]>, Map) {
+    fn memory(pages: usize) -> Map {
         #[repr(align(4096))]
-        struct Page([AtomicU64; ENTRIES]);
+        struct Page {
+            _entries: [AtomicU64; ENTRIES],
+        }
         let made: Vec<Page> = (0..pages)
-            .map(|_| Page(std::array::from_fn(|_| AtomicU64::new(0))))
+            .map(|_| Page {
+                _entries: std::array::from_fn(|_| AtomicU64::new(0)),
+            })
             .collect();
-        let here = made.as_ptr().expose_provenance();
-        std::mem::forget(made);
-        (
-            Vec::new(),
-            Map(vec![Stretch {
-                at: 0,
-                size: (pages as u64) << 12,
-                offset: 0,
-                here,
-            }]),
-        )
+        let here = made.leak().as_ptr().expose_provenance();
+        Map(vec![Stretch {
+            at: 0,
+            size: (pages as u64) << 12,
+            offset: 0,
+            here,
+        }])
     }
 
     fn set(map: &Map, page: u64, at: usize, value: u64) {
@@ -697,7 +697,7 @@ mod tests {
     /// under the other at 2, 3 and 4.
     fn halves() -> (Map, Twins, Map, Twins) {
         let build = || {
-            let (_, map) = memory(16);
+            let map = memory(16);
             set(&map, 12, 511, 2 << 12 | 3);
             set(&map, 12, 5, 9 << 12 | 7);
             set(&map, 2, 0, 3 << 12 | 3);
@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn the_kernels_own_top_is_one_though_no_program_has_it() {
-        let (_, a) = memory(16);
+        let a = memory(16);
         // The last entry names the table in page 8; the own top is two before.
         for (page, user) in [(6, 0), (2, 0), (3, 9 << 12 | 7)] {
             set(&a, page, 511, 8 << 12 | 3);

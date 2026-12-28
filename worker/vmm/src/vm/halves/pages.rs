@@ -836,7 +836,7 @@ mod tests {
         // right, both would read on before either heard.
         let both = |side: usize| {
             let mut page = Page::with(Has::Read);
-            assert_eq!(page.need(Need::Write, side == 0).is_some(), true);
+            assert!(page.need(Need::Write, side == 0).is_some());
             page.has
         };
         assert_eq!((both(0), both(1)), (Has::Write, Has::Read), "home may, far asks");

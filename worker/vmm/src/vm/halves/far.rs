@@ -18,7 +18,7 @@ use vm_memory::FileOffset;
 use vm_memory::mmap::MmapRegion;
 
 use super::wire::{self, Head, Kind};
-use super::{Half, PATIENCE, Side, clock, standin, twins};
+use super::{Begun, Half, PATIENCE, Side, clock, standin, twins};
 use crate::proto;
 use crate::vm::arch;
 
@@ -372,18 +372,19 @@ fn hosted(stream: &mut TcpStream, setup: proto::HalvesSetup) -> anyhow::Result<(
     tracing::info!(way_and_back = way, "the machine's time is known here");
     let (fell, falls) = mpsc::channel::<String>();
     let fell = Mutex::new(fell);
-    let half = Arc::new(Half::new(
-        Side::Far,
-        vm.clone(),
-        memory.clone(),
-        &present,
-        stream.try_clone()?,
-        twins::Twins::new(map, tops, tables),
-        offset,
-        Box::new(move |why| {
-            let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
-        }),
-    )?);
+    let begun = Begun {
+        side: Side::Far,
+        vm: vm.clone(),
+        memory: memory.clone(),
+        present: &present,
+        stream: stream.try_clone()?,
+        twins: twins::Twins::new(map, tops, tables),
+        time_offset: offset,
+    };
+    let fallen = Box::new(move |why: &str| {
+        let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
+    });
+    let half = Arc::new(Half::new(begun, fallen)?);
     for (id, vcpu) in &vcpus {
         arch::see_breakpoints(vcpu, true)?;
         standin::stand_in(vcpu, *id)?;
@@ -498,7 +499,6 @@ mod tests {
 
     fn setup() -> proto::HalvesSetup {
         proto::HalvesSetup {
-            key: "k".repeat(64),
             memory: MEMORY,
             stretches: vec![proto::HalvesStretch {
                 at: 0,
@@ -523,7 +523,8 @@ mod tests {
     #[test]
     fn a_machine_that_holds_together_is_taken_in_and_nothing_else() {
         assert!(fits(&setup(), MEMORY).is_ok());
-        let spoil: [(&str, fn(&mut proto::HalvesSetup)); 14] = [
+        type Spoil = fn(&mut proto::HalvesSetup);
+        let spoil: [(&str, Spoil); 14] = [
             ("more memory than agreed", |setup| setup.memory *= 2),
             ("no memory", |setup| setup.stretches.clear()),
             ("past the memory's end", |setup| setup.stretches[0].offset = 4096),

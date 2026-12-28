@@ -31,6 +31,7 @@ const IDT: u32 = 0x2000;
 const GDT: u32 = 0x3000;
 const STACKS: u32 = 0x4000;
 const STACK: u32 = 0x80;
+const _: () = assert!(STACKS + 256 * STACK <= SIZE);
 /// The port a stand-in says a vector on, and the one it says that its halt
 /// ended with no interrupt on: another processor of the machine kicked it
 /// through KVM (KVM_HC_KICK_CPU).
@@ -385,10 +386,5 @@ mod tests {
             assert_eq!(libc::ioctl(fd, 0xc020_aa00, register.as_mut_ptr()), 0);
         }
         faults
-    }
-
-    #[test]
-    fn the_last_processors_stack_ends_inside_the_slot() {
-        assert!(STACKS + 255 * STACK <= SIZE);
     }
 }

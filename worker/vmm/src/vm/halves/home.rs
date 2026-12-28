@@ -121,16 +121,16 @@ impl Half {
                 other => anyhow::bail!("{other:?} before a welcome"),
             }
         }
-        let half = Arc::new(Self::new(
-            Side::Home,
-            home.vm,
-            home.memory.clone(),
-            &home.present,
-            stream.try_clone()?,
-            twins::Twins::new(map, tops, tables),
-            home.time_offset,
-            fallen,
-        )?);
+        let begun = Begun {
+            side: Side::Home,
+            vm: home.vm,
+            memory: home.memory.clone(),
+            present: &home.present,
+            stream: stream.try_clone()?,
+            twins: twins::Twins::new(map, tops, tables),
+            time_offset: home.time_offset,
+        };
+        let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
         home.memory
             .part(true)
@@ -276,9 +276,7 @@ impl Half {
         self.over.store(true, Ordering::Release);
         self.serves_no_more();
         // No stand-in runs any more: their slot goes.
-        if let Some(slot) = lock(&self.slot).take() {
-            slot.close(&self.vm)?;
-        }
-        Ok(())
+        let slot = lock(&self.slot).take();
+        slot.map_or(Ok(()), |slot| slot.close(&self.vm))
     }
 }
