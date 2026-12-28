@@ -250,7 +250,7 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
         }
     }
     let before = machine.lent.clone();
-    let lent = (change.cpus > 0).then(|| proto::Lent {
+    let lent = (change.cpus > 0).then_some(proto::Lent {
         by,
         cpus: change.cpus,
         asked: true,

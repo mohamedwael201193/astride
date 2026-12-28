@@ -186,10 +186,11 @@ def where():
     model = re.search(r"model name\s*: (.*)", Path("/proc/cpuinfo").read_text())[1]
     ping = run(["ping", "-c", "50", "-i", "0.02", "-q", OTHER.split("@")[-1]])[0]
     trip = re.search(r"= [\d.]+/([\d.]+)/", ping)
-    commit = run(["git", "-C", HERE, "rev-parse", "--short", "HEAD"])[0].strip() or "?"
+    # Of the sources and not of a commit: it is the same in every commit that leaves them as they are.
+    tree = os.environ.get("TREE") or run(["git", "-C", HERE, "rev-parse", "HEAD:worker/vmm"])[0].strip() or "?"
     vmm = run(["sh", "-c", "sha256sum $(command -v virtax-vmm) | cut -c1-12"])[0].strip()
     said(f"# {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} UTC; two servers, each {CPUS} processors of an {model}, "
-         f"Linux {os.uname().release}, {trip[1] if trip else '?'} ms there and back; tree {commit}, vmm {vmm}")
+         f"Linux {os.uname().release}, {trip[1] if trip else '?'} ms there and back; worker/vmm is the tree {tree[:12]}, its program {vmm}")
 
 
 def refused(given):
