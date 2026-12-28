@@ -919,8 +919,9 @@ impl World {
                     let mut world = self.clone();
                     world.free.moves -= 1;
                     let state = std::mem::take(&mut world.cpus[cpu]);
-                    world.sent[cpu] =
-                        Some(state).filter(|_| scene.wrong != Some(Mistake::SendsAndForgets));
+                    if scene.wrong != Some(Mistake::SendsAndForgets) {
+                        world.sent[cpu] = Some(state);
+                    }
                     world.place[cpu] = Place::Nowhere;
                     world.with[cpu] = far as u8 + 1;
                     world.to[far].push(Word::Processor(cpu, state));
@@ -1277,9 +1278,9 @@ impl World {
     /// them where they are now.
     fn sends_again(&mut self, far: usize, to: impl Fn(usize) -> bool) {
         let since = std::mem::take(&mut self.since[far]);
-        let (again, rest) = since.into_iter().partition(|(_, cpu, _)| to(*cpu));
+        let (again, rest): (Vec<_>, Vec<_>) = since.into_iter().partition(|(_, cpu, _)| to(*cpu));
         self.since[far] = rest;
-        for (_, cpu, kind) in Vec::from(again) {
+        for (_, cpu, kind) in again {
             self.interrupts(cpu, kind);
         }
     }
@@ -1834,7 +1835,7 @@ fn every_short_program_finds_with_a_loss_what_it_could_in_one_memory() {
 }
 
 /// The scenes with more of all that nothing calls for: some 200,000 states for
-/// most of them, and 6,367,236 in all.
+/// most of them, and 6,581,988 in all.
 #[test]
 #[ignore = "6 million states: a minute when optimised, and half a gigabyte"]
 fn nothing_is_lost_with_more_at_once() {
