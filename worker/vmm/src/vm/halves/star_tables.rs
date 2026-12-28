@@ -1184,8 +1184,11 @@ impl<const FAR: usize> Step<'_, FAR> {
     fn hears_ask(&mut self, way: usize, need: Need) -> Result<(), Broken> {
         let home = self.is_home();
         self.change(way, |page| page.hears(Says::Ask(need), home))?;
-        let other = (0..self.ways()).find(|at| *at != way && self.page(*at).owes.is_some());
-        self.world.first = other.unwrap_or(way) as u8;
+        if home {
+            let owes = |at: &usize| *at != way && self.page(*at).owes.is_some();
+            let before = (0..self.ways()).find(owes);
+            self.world.first = before.unwrap_or(way) as u8;
+        }
         self.owes()
     }
 
