@@ -122,17 +122,17 @@ fn around(memory: *Memory, region: *Region, offset: u64, index: u64, fault: *ker
 }
 
 /// The page is mapped here to be read, as the other half has it too, and is to
-/// be written: the right to is asked for and waited for where the fault is, a
-/// moment at most, and the page stays mapped meanwhile. Unmapping it to fault
-/// again, as `elsewhere` does, has every processor of the machine called out
-/// of it. Whether it may be written now, its bucket held again.
-fn awaited(halves: *Apart, region: *Region, bucket: u32, page: u64) bool {
+/// be written: the right to is asked for and waited for where the fault is,
+/// and the page stays mapped meanwhile. Unmapping it to fault again, as
+/// `elsewhere` does, has every processor of the machine called out of it.
+/// Whether it may be written now, its bucket held again.
+fn awaited(halves: *Apart, region: *Region, bucket: u32, page: u64, fault: *kernel.VmFault) bool {
     var tries: u32 = 0;
-    while (tries < 4) : (tries += 1) {
+    while (tries < 32) : (tries += 1) {
         const seen = kernel.apart.seen(halves.waits, page);
         halves.ask(page, true);
         kernel.lock.releaseBucket(region.table, bucket);
-        const came = kernel.apart.waitBriefly(halves.waits, page, seen);
+        const came = kernel.apart.waitBriefly(halves.waits, page, seen, fault);
         kernel.lock.holdBucket(region.table, bucket);
         if (halves.allows(page, true)) return true;
         // Another page of its queue came, or this one went on.
@@ -167,9 +167,9 @@ fn elsewhere(halves: *Apart, region: *Region, bucket: u32, index: u64, page: u64
             // time. The page takes about as long as a switch: it is waited
             // for here, the caller's lock of the process held. Whoever brings
             // the page may need that lock, behind one that waits to write
-            // under it: so only for a moment, and then the fault says that it
-            // would wait, which has the caller let go of the lock.
-            if (kernel.apart.waitBriefly(waits, page, seen)) return @intCast(kernel.fault.nopage());
+            // under it: once one does, the fault says that it would wait,
+            // which has the caller let go of the lock.
+            if (kernel.apart.waitBriefly(waits, page, seen, fault)) return @intCast(kernel.fault.nopage());
             return @intCast(kernel.fault.retry());
         },
         .after_release => {
@@ -194,7 +194,7 @@ export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, wri
     kernel.lock.holdBucket(region.table, bucket);
     const apart = @atomicLoad(?*Apart, &memory.apart, .acquire);
     if (apart) |halves| if (!halves.allows(offset, write) and !halves.isGiven(offset, fault)) {
-        if (current == null or !awaited(halves, region, bucket, offset)) return elsewhere(halves, region, bucket, index, offset, fault, write, current);
+        if (current == null or !awaited(halves, region, bucket, offset, fault)) return elsewhere(halves, region, bucket, index, offset, fault, write, current);
     };
     if (Away.limited()) {
         const need = needed(region, index, write);

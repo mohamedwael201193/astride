@@ -1,4 +1,5 @@
 #include <linux/ktime.h>
+#include <linux/mm.h>
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -173,7 +174,7 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
 	u32 at = page % VIRTAX_CAME;
 
 	if (!by_user && signal_pending(current)) {
-		virtax_apart_wait_briefly(apart, page, seen);
+		virtax_apart_wait_briefly(apart, page, seen, NULL);
 		return;
 	}
 	if (!wait_event_interruptible_timeout(apart->came[at],
@@ -183,25 +184,40 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
 		virtax_apart_unasked(apart);
 }
 
-/*
- * As virtax_apart_wait, for a fault whose caller holds a lock of the process
- * and was told not to wait: 4 ms at most. Whether a page came. Only the end of
- * the program cuts it short: KVM takes a wait given up for a page that has to
- * be read from somewhere, and tells the machine's kernel to run something else
- * meanwhile. A processor's thread that is wanted for something else is had a
- * moment later, when the page is here.
- */
-bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen)
-{
-	u32 at = page % VIRTAX_CAME;
-	long left = wait_event_killable_timeout(apart->came[at],
-						atomic_read(&apart->arrivals[at]) != seen ||
-							READ_ONCE(apart->ended) || READ_ONCE(apart->lost),
-						msecs_to_jiffies(4));
+/* How long a wait under the lock of the process goes on, and one of a thread that is wanted elsewhere. */
+#define VIRTAX_BRIEFLY 1000
+#define VIRTAX_WANTED 4
 
-	if (!left)
-		virtax_apart_unasked(apart);
-	return left > 0;
+/*
+ * As virtax_apart_wait, for a fault whose caller holds the lock of its
+ * process's memory (`vmf`) and was told not to wait: it waits all the same,
+ * until something else needs that lock to write under it. That may be the vmm
+ * itself, which brings the page. Whether a page came.
+ *
+ * To give up is dear: KVM then has a thread of its own fetch the page, always
+ * to be written, so that one that both halves only read is taken from the
+ * other, and meanwhile it tells the machine's kernel to run something else.
+ *
+ * Without `vmf` it is a wait of a thread that a signal is pending for, a few
+ * milliseconds long. Only the end of the program cuts either short: a
+ * processor's thread that is wanted for something else is had a moment later,
+ * when the page is here.
+ */
+bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, struct vm_fault *vmf)
+{
+	u32 at = page % VIRTAX_CAME, left = vmf ? VIRTAX_BRIEFLY : VIRTAX_WANTED;
+
+	while (left--) {
+		if (!wait_event_hrtimeout(apart->came[at],
+					  atomic_read(&apart->arrivals[at]) != seen || READ_ONCE(apart->ended) ||
+						  READ_ONCE(apart->lost),
+					  ms_to_ktime(1)))
+			return true;
+		if (fatal_signal_pending(current) || (vmf && mmap_lock_is_contended(vmf->vma->vm_mm)))
+			break;
+	}
+	virtax_apart_unasked(apart);
+	return false;
 }
 
 /* The pages asked for, oldest first: waits up to `wait_ms` for the first. */

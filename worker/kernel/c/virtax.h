@@ -38,7 +38,7 @@ bool virtax_apart_want(struct virtax_apart *apart, u64 want);
 void virtax_apart_came(struct virtax_apart *apart, u64 page);
 u32 virtax_apart_seen(struct virtax_apart *apart, u64 page);
 void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_user);
-bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen);
+bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, struct vm_fault *vmf);
 long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants);
 int virtax_memory_part(void *memory, bool all_here);
 int virtax_memory_join(void *memory);

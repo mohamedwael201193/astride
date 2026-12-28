@@ -224,7 +224,7 @@ pub const apart = struct {
     pub const came = virtax_apart_came;
     pub const seen = virtax_apart_seen;
     pub const wait = virtax_apart_wait;
-    extern fn virtax_apart_wait_briefly(of: *Waits, page: u64, seen: u32) bool;
+    extern fn virtax_apart_wait_briefly(of: *Waits, page: u64, seen: u32, fault: ?*VmFault) bool;
     pub const waitBriefly = virtax_apart_wait_briefly;
 };
 
