@@ -89,6 +89,45 @@ impl Runs {
     }
 }
 
+/// What a processor uses that has just come here goes over one page at a time,
+/// each a way there and back, and it stands still meanwhile: the kernel's code
+/// above all, a page of this function and a page of that. So with the first
+/// look at a page the pages beside it are asked for, those that nothing here
+/// asked for yet. Each page only once: from then on it is known what is used.
+#[derive(Default)]
+pub struct Around {
+    /// A bit for each page that was asked for once.
+    seen: Vec<u64>,
+}
+
+impl Around {
+    /// How many pages lie together, where the first begins at a multiple.
+    const TOGETHER: u64 = 16;
+
+    /// Whether this is the first time.
+    fn sees(&mut self, page: u64) -> bool {
+        let (word, bit) = ((page / 64) as usize, 1 << (page % 64));
+        if self.seen.len() <= word {
+            self.seen.resize(word + 1, 0);
+        }
+        let first = self.seen[word] & bit == 0;
+        self.seen[word] |= bit;
+        first
+    }
+
+    /// A fault needs `page`: the pages to ask for with it, of the `many` there
+    /// are.
+    pub fn after(&mut self, page: u64, need: Need, many: u64) -> Vec<u64> {
+        if !self.sees(page) || need == Need::Write {
+            return Vec::new();
+        }
+        let from = page - page % Self::TOGETHER;
+        (from..(from + Self::TOGETHER).min(many))
+            .filter(|page| self.sees(*page))
+            .collect()
+    }
+}
+
 /// The pages that the ticks of the processors which are away read and write:
 /// the time, and what the machine's kernel counts for each processor. They
 /// are home's, whose processors write them at every tick of their own. Which
@@ -244,6 +283,17 @@ mod tests {
         for page in [7u64, 900, 33, 901, 5000, 41, 902, 901, 12_345, 600] {
             assert!(runs.after(page, Need::Read, 1 << 20).is_empty());
         }
+    }
+
+    #[test]
+    fn what_lies_beside_a_page_comes_with_its_first_look_and_each_once() {
+        let mut around = Around::default();
+        assert!(around.after(35, Need::Write, 100).is_empty(), "one writes its own");
+        let beside: Vec<u64> = (32..48).filter(|page| ![33, 35].contains(page)).collect();
+        assert_eq!(around.after(33, Need::Read, 100), beside);
+        assert!(around.after(33, Need::Read, 100).is_empty());
+        assert!(around.after(40, Need::Read, 100).is_empty(), "it came with 33");
+        assert_eq!(around.after(98, Need::Read, 100), [96, 97, 99]);
     }
 
     #[test]

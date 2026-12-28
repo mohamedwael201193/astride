@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::time::Instant;
 
-use super::ahead::Runs;
+use super::ahead::{Around, Runs};
 use super::pages::{Has, Need, Page, Says};
 use super::*;
 
@@ -72,15 +72,20 @@ impl Half {
     pub(super) fn ask(&self) -> anyhow::Result<()> {
         let mut wants = [0u64; 64];
         let mut runs = Runs::default();
-        let mut beat = Instant::now();
+        let mut around = Around::default();
+        let (mut beat, mut said) = (Instant::now(), Instant::now());
         let mut seen: std::collections::HashMap<u64, [u32; 3]> = Default::default(); let mut told = Instant::now(); // DEBUG
         while !self.is_done() {
-            if told.elapsed() > Duration::from_secs(2) { told = Instant::now(); let mut all: Vec<_> = seen.drain().collect(); all.sort_by_key(|(_, n)| std::cmp::Reverse(n.iter().sum::<u32>())); let sum = |at: usize| all.iter().map(|(_, n)| n[at]).sum::<u32>(); let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed); let (came, us) = (take(&self.counts.came), take(&self.counts.came_us)); let why = rounds::WHY.swap(0, Ordering::Relaxed); eprintln!("HOT {:?} [changed {} call {} resched {}] pages {} read {} write {} in ticks {} | came {came} each {} us rounds {} missed {} old {} habit {} | {}", self.side, why >> 40, why & 0xfffff, why >> 20 & 0xfffff, all.len(), sum(0), sum(1), sum(2), us / came.max(1), take(&self.counts.rounds), take(&self.counts.missed), take(&self.counts.old), self.line.lock().habit.pages().len(), all.iter().take(30).map(|(page, n)| format!("{page:x}:{}r{}w{}t", n[0], n[1], n[2])).collect::<Vec<_>>().join(" ")); } // DEBUG
+            if told.elapsed() > Duration::from_secs(2) { told = Instant::now(); let mut all: Vec<_> = seen.drain().collect(); all.sort_by_key(|(_, n)| std::cmp::Reverse(n.iter().sum::<u32>())); let sum = |at: usize| all.iter().map(|(_, n)| n[at]).sum::<u32>(); let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed); let (came, us) = (take(&self.counts.came), take(&self.counts.came_us)); let why = rounds::WHY.swap(0, Ordering::Relaxed); eprintln!("CLOCK {:?} flags {:x}", self.side, self.vm.get_clock().map_or(99, |clock| clock.flags)); eprintln!("HOT {:?} [changed {} call {} resched {}] pages {} read {} write {} in ticks {} | came {came} each {} us rounds {} missed {} old {} habit {} | {}", self.side, why >> 40, why & 0xfffff, why >> 20 & 0xfffff, all.len(), sum(0), sum(1), sum(2), us / came.max(1), take(&self.counts.rounds), take(&self.counts.missed), take(&self.counts.old), self.line.lock().habit.pages().len(), all.iter().take(30).map(|(page, n)| format!("{page:x}:{}r{}w{}t", n[0], n[1], n[2])).collect::<Vec<_>>().join(" ")); } // DEBUG
+            if self.side == Side::Far && said.elapsed() >= SAYS {
+                said = Instant::now();
+                self.say_did()?;
+            }
             if beat.elapsed() > BEATS {
                 beat = Instant::now();
                 self.beat()?;
             }
-            let count = match self.memory.wants(&mut wants, Duration::from_millis(100), self.awake_for()) {
+            let count = match self.memory.wants(&mut wants, SAYS / 4, self.awake_for()) {
                 Ok(count) => count,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error).context("the host module gives no asks"),
@@ -104,7 +109,12 @@ impl Half {
                 // What is waited for is asked for first.
                 for want in &wants[..count] {
                     let (page, need) = (want >> 1, if want & 1 == 1 { Need::Write } else { Need::Read });
-                    for ahead in runs.after(page, need, self.memory.size().0 >> 12) {
+                    let many = self.memory.size().0 >> 12;
+                    let mut next = runs.after(page, need, many);
+                    if self.side == Side::Far {
+                        next.extend(around.after(page, need, many));
+                    }
+                    for ahead in next {
                         if talk.pages.get(ahead)?.has == Has::Nothing {
                             self.need(talk, ahead, need)?;
                         }
