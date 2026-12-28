@@ -289,11 +289,13 @@ message MoveMachine {
   string draining = 4;
 }
 
-// Has `by`, or whichever worker can when none is named, lend the machine this
-// many of its processors, whatever it was lent before; 0 gives them back.
+// Has the workers `by`, or whichever can when none is named, lend the machine
+// this many of its processors between them, whatever it was lent before; 0
+// gives them back. Of those named the first lends as many as it has, then the
+// second, and so on.
 message LendProcessors {
   string machine = 1;
-  string by = 2;
+  repeated string by = 2;
   uint32 cpus = 3;
 }
 

@@ -42,9 +42,11 @@ service Workers {
 message LendRequest {
   string machine = 1;
   string from = 2;
-  // The machine's memory, all of which may come here.
+  // The machine's memory, any of which may come here.
   uint64 memory = 3;
   virtax.vmm.AsBuilt built = 4;
+  // The most of it that is to be here at a time, in bytes: 0 for all of it.
+  uint64 room = 5;
 }
 
 message LendAnswer {

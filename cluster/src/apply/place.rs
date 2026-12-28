@@ -142,7 +142,7 @@ impl Need {
     /// processors another worker lends it, it does not need of its own.
     pub fn of_machine(state: &State, machine: &proto::Placed) -> Self {
         let whole = Self::of(machine.shape.as_ref());
-        let lent = machine.lent.as_ref().map_or(0, |lent| lent.cpus);
+        let lent = super::lent::cpus_of(&machine.lent);
         Self {
             cpus: whole.cpus.saturating_sub(lent),
             needs: crate::rules::eighth(state).then(|| super::architecture::needs_of(machine)),
@@ -245,7 +245,10 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
             matches!(machine.wanted(), Phase::Running | Phase::Paused)
                 && machine.on.as_deref() != Some(worker)
                 && machine.moving.as_deref() != Some(worker)
-        });
+        })
+        .flat_map(|machine| &machine.lent)
+        .filter(|lent| lent.by == worker)
+        .map(|lent| lent.room);
     let on = machines.on::<MachineOn>(&named).filter(|machine| {
         matches!(machine.wanted(), Phase::Running | Phase::Paused)
             || machine.moving.as_deref() == Some(worker)
@@ -253,11 +256,14 @@ pub fn given_to_walked(state: &State, worker: &str) -> u64 {
     let moving = machines
         .on::<MachineMoving>(&named)
         .filter(|machine| machine.on.as_deref() != Some(worker));
-    on.chain(moving)
-        .chain(lent)
-        .filter_map(|machine| machine.shape.as_ref())
-        .map(|shape| shape.memory)
-        .fold(0, u64::saturating_add)
+    let whole = |machine: &proto::Placed| machine.shape.as_ref().map_or(0, |shape| shape.memory);
+    on.map(|machine| match (machine.wanted(), machine.kept) {
+        (Phase::Running | Phase::Paused, kept @ 1..) => kept,
+        _ => whole(machine),
+    })
+    .chain(moving.map(whole))
+    .chain(lent)
+    .fold(0, u64::saturating_add)
 }
 
 fn ratio(member: &proto::Member) -> Option<f64> {

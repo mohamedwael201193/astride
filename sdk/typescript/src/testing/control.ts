@@ -1380,9 +1380,19 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
         return m;
       }
       if (cpus >= m["shape"]["cpus"]) throw new Failed("invalid", "a machine keeps one of its processors at home", { machine: m["id"] });
-      const by = request["from"] ?? ["worker-1", "worker-2"].find((worker) => worker !== m["on"]);
-      if (by === m["on"]) throw new Failed("conflict", "the machine is on that worker itself", { machine: m["id"], node: by });
-      m["lent"] = { by, cpus, asked: true };
+      const named: string[] = request["from"] ?? [];
+      if (named.includes(m["on"])) throw new Failed("conflict", "the machine is on that worker itself", { machine: m["id"], node: m["on"] });
+      const from = named.length > 0 ? named : ["worker-1", "worker-2"].filter((worker) => worker !== m["on"]);
+      // The first lends as many as it has, then the next, each of them a worker of this fake or one of 8 processors.
+      let left = cpus;
+      const lent = from.map((by) => {
+        const has = state.members.find((member: W) => member["node"]?.["worker"]?.["name"] === by)?.["cpus"] ?? 8;
+        const gives = Math.min(left, has);
+        left -= gives;
+        return { by, cpus: gives, asked: true, room: m["shape"]["memory"] };
+      });
+      if (left > 0) throw new Failed("exhausted", "no room for the machine", { why: `they lend ${cpus - left} processors at most` });
+      m["lent"] = lent.filter((one) => one.cpus > 0);
       return m;
     },
     "Machine.Plug": ({ request }) => {

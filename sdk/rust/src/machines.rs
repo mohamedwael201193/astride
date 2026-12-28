@@ -505,15 +505,15 @@ impl MachineHandle {
         }
     }
 
-    /// Has another worker run this many of the machine's processors, while it runs: the one the cluster picks, unless
-    /// [`Lend::from`] names it. The machine sees nothing of it. Its memory comes and goes between the two workers as
-    /// its processors use it, so what gains by it computes on data of its own; and the machine ends if either worker
-    /// does. 0 brings them back.
+    /// Has other workers run this many of the machine's processors between them, while it runs: those the cluster
+    /// picks, unless [`Lend::from`] names them. The machine sees nothing of it. Its memory comes and goes between the
+    /// workers as its processors use it, so what gains by it computes on data of its own; and the machine ends if a
+    /// worker does that has something of it. 0 brings them back.
     pub fn lend(&self, cpus: u32) -> Lend {
         Lend {
             client: self.client.clone(),
             id: self.id.clone(),
-            from: None,
+            from: Vec::new(),
             cpus,
         }
     }
@@ -1486,20 +1486,20 @@ sends!(Resize => Machine, |this| {
     Machine::from_wire(placed.into_inner())
 });
 
-/// Has another worker run some of a machine's processors: [`MachineHandle::lend`].
+/// Has other workers run some of a machine's processors: [`MachineHandle::lend`].
 #[derive(Clone, Debug)]
 #[must_use = "nothing is lent until this is awaited"]
 pub struct Lend {
     client: Client,
     id: MachineId,
-    from: Option<NodeName>,
+    from: Vec<NodeName>,
     cpus: u32,
 }
 
 impl Lend {
-    /// The worker that lends them.
+    /// A worker that lends them. Said again, one more: the first lends as many as it has, then the next.
     pub fn from(mut self, worker: impl Into<NodeName>) -> Self {
-        self.from = Some(worker.into());
+        self.from.push(worker.into());
         self
     }
 }
@@ -1507,7 +1507,7 @@ impl Lend {
 sends!(Lend => Machine, |this| {
     let request = api::LendRequest {
         machine: this.id.into(),
-        from: this.from.map(String::from),
+        from: this.from.into_iter().map(String::from).collect(),
         cpus: this.cpus,
     };
     let placed = this.client.services.machine.clone().lend(request).await?;

@@ -113,12 +113,17 @@ fn create(state: &mut State, id: &str, cpus: u32, memory: u64, on: &str) -> Outc
     )
 }
 
+/// The names in `by`, which has a space between any two.
+fn named(by: &str) -> Vec<String> {
+    by.split_whitespace().map(String::from).collect()
+}
+
 fn lend(state: &mut State, machine: &str, by: &str, cpus: u32) -> Outcome {
     apply_to(
         state,
         change(Change::LendProcessors(proto::LendProcessors {
             machine: String::from(machine),
-            by: String::from(by),
+            by: named(by),
             cpus,
         })),
     )
@@ -164,8 +169,8 @@ fn lent(state: &State, machine: &str) -> Option<(String, u32, bool)> {
     machine_at(state, machine)
         .unwrap()
         .lent
-        .clone()
-        .map(|lent| (lent.by, lent.cpus, lent.asked))
+        .first()
+        .map(|lent| (lent.by.clone(), lent.cpus, lent.asked))
 }
 
 fn by(name: &str, cpus: u32, asked: bool) -> Option<(String, u32, bool)> {

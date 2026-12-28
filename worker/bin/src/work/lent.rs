@@ -66,7 +66,7 @@ async fn halves(orders: &mut Orders, order: Order) -> anyhow::Result<Option<orde
 /// here.
 pub(super) fn nodes(wanted: &Machine) -> Vec<orders::Node> {
     let here = std::thread::available_parallelism().map_or(usize::MAX, usize::from);
-    match &wanted.lent {
+    match wanted.lent.first() {
         Some(lent) if wanted.shape.cpus as usize > here => {
             let own = wanted.shape.cpus.saturating_sub(lent.cpus);
             [own, lent.cpus]
@@ -128,7 +128,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if running.phase != Phase::Running
             || wanted.wanted != Phase::Running
             || wanted.moving.is_some()
-            || wanted.lent.is_none() && running.lender == Lender::Nobody
+            || wanted.lent.is_empty() && running.lender == Lender::Nobody
         {
             return Ok(());
         }
@@ -137,10 +137,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if !parted {
             running.lender = Lender::Nobody;
         }
-        if now.as_ref().is_some_and(|now| now.starting) && wanted.lent.is_some() {
+        if now.as_ref().is_some_and(|now| now.starting) && !wanted.lent.is_empty() {
             return Err(Starting.into());
         }
-        let Some(lent) = &wanted.lent else {
+        let Some(lent) = wanted.lent.first() else {
             return running.together(id).await;
         };
         if now.is_none() {
@@ -190,6 +190,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     built.memory.saturating_add(built.room_memory)
                 }),
                 built,
+                room: lent.room,
             })
             .await
             .map_err(|status| {
@@ -209,9 +210,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     with: format!("{}:{}", answer.at, answer.port),
                     key: answer.key,
                     most: lent.cpus,
-                    room: 0,
+                    room: lent.room,
                 }],
-                room: 0,
+                room: wanted.kept,
             }),
         )
         .await
@@ -231,6 +232,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         self: &Arc<Self>,
         machine: &MachineId,
         memory: u64,
+        room: u64,
     ) -> anyhow::Result<crate::proto::LendAnswer> {
         if let Some(why) = self.parts.cluster.held() {
             bail!("it cannot follow the cluster: {why}");
@@ -246,7 +248,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 machine: machine.0.clone(),
                 at: at.to_string(),
                 memory,
-                room: 0,
+                room,
             })
             .await;
         let shared = Arc::clone(self);

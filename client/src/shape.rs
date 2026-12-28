@@ -1197,7 +1197,8 @@ mod tests {
             called_off: None,
             from: None,
             moving: None,
-            lent: None,
+            lent: Vec::new(),
+            kept: 0,
             gently: None,
             shape: Some(machine::Shape {
                 cpus: 2,

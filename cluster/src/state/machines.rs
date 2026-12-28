@@ -27,26 +27,32 @@ impl Kind for Machines {
     }
 }
 
-/// The workers a machine is given memory on and how much: the one it is on
-/// and the one that lends it processors while it is wanted running or paused,
-/// and the one it moves to.
-pub(super) fn given(machine: &proto::Placed) -> impl Iterator<Item = (String, u64)> {
+/// The workers a machine is given memory on and how much: the one it is on,
+/// all of its memory or as much as that one keeps of it, and those that lend it
+/// processors, the most that each holds of it, while it is wanted running or
+/// paused; and the one it moves to, all of it.
+pub(crate) fn given(machine: &proto::Placed) -> impl Iterator<Item = (String, u64)> {
     let memory = machine.shape.as_ref().map_or(0, |shape| shape.memory);
+    let kept = match machine.kept {
+        0 => memory,
+        kept => kept,
+    };
     let up = matches!(machine.wanted(), Phase::Running | Phase::Paused);
     let on = machine.on.clone().filter(|_| up);
     let moving = machine
         .moving
         .clone()
         .filter(|moving| on.as_ref() != Some(moving));
-    let lends = machine
+    let lends: Vec<(String, u64)> = machine
         .lent
-        .as_ref()
-        .map(|lent| lent.by.clone())
-        .filter(|by| up && on.as_ref() != Some(by) && moving.as_ref() != Some(by));
-    on.into_iter()
-        .chain(moving)
+        .iter()
+        .filter(|lent| up && on.as_ref() != Some(&lent.by) && moving.as_ref() != Some(&lent.by))
+        .map(|lent| (lent.by.clone(), lent.room))
+        .collect();
+    on.map(|on| (on, kept))
+        .into_iter()
+        .chain(moving.map(|moving| (moving, memory)))
         .chain(lends)
-        .map(move |worker| (worker, memory))
 }
 
 crate::ordered!(Machines => "machines_taken"; feeds itself);
@@ -84,8 +90,8 @@ crate::index!(
     pub MachineMoving on Machines: String = |machine: &proto::Placed| machine.moving.clone()
 );
 crate::index!(
-    /// The machines by the worker that lends them processors.
-    pub MachineLentBy on Machines: String = |machine: &proto::Placed| machine.lent.as_ref().map(|lent| lent.by.clone())
+    /// The machines by each worker that lends them processors.
+    pub MachineLentBy on Machines: String = |machine: &proto::Placed| machine.lent.iter().map(|lent| lent.by.clone())
 );
 crate::index!(
     /// The machines by the point they carry on from.

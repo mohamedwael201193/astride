@@ -3505,9 +3505,9 @@ fn create_machine(state: &mut State, change: proto::CreateMachine) -> Applied {
         _ => place::near(state, &change.on, &need, open, from),
     };
     let (on, lent) = match placed {
-        Ok(on) => (on, None),
+        Ok(on) => (on, Vec::new()),
         Err(refusal) => match lent::across(state, &change.on, &need) {
-            Some((on, lent)) => (on, Some(lent)),
+            Some((on, lent)) => (on, lent),
             None => return Err(refusal),
         },
     };

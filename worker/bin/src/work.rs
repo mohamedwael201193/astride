@@ -4216,9 +4216,10 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
             Asked::Lend {
                 machine,
                 memory,
+                room,
                 lent,
             } => Box::pin(async move {
-                let done = shared.lends(&machine, memory).await;
+                let done = shared.lends(&machine, memory, room).await;
                 let _ = lent.send(done.map_err(|error| format!("{error:#}")));
             }),
             Asked::Carry { request, carried } => Box::pin(async move {

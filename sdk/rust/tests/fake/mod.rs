@@ -879,11 +879,15 @@ impl m::machine_server::Machine for Fake {
         let request = request.into_inner();
         self.state
             .change(&request.machine, |placed| {
-                placed.lent = (request.cpus > 0).then(|| cluster::Lent {
-                    by: request.from.clone().unwrap_or_else(|| "worker-2".into()),
+                // This fake's workers lend as many as they are asked for: the first named lends all.
+                let by = request.from.first().cloned();
+                let lent = cluster::Lent {
+                    by: by.unwrap_or_else(|| "worker-2".into()),
                     cpus: request.cpus,
                     asked: true,
-                });
+                    ..Default::default()
+                };
+                placed.lent = (request.cpus > 0).then_some(lent).into_iter().collect();
             })
             .map(Response::new)
             .ok_or_else(|| not_found(&request.machine))

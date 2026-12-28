@@ -17,6 +17,12 @@ use super::{
 };
 use crate::state::{MachineLentBy, Machines, MemberTakingMachines, Members, State, member_name};
 
+/// How many of a machine's processors other workers run.
+pub fn cpus_of(lent: &[proto::Lent]) -> u32 {
+    lent.iter()
+        .fold(0, |cpus, lent| cpus.saturating_add(lent.cpus))
+}
+
 fn no_room(why: String) -> Refusal {
     model::NoRoom {
         why: Some(why),
@@ -72,7 +78,7 @@ fn lender(state: &State, home: &str, need: &Need, cpus: u32, now: Option<&str>) 
 /// for it: on `asked`, or on the one with the most, with the rest lent by
 /// another. None when no two have enough, or when it is not processors it is
 /// short of.
-pub fn across(state: &State, asked: &str, need: &Need) -> Option<(String, proto::Lent)> {
+pub fn across(state: &State, asked: &str, need: &Need) -> Option<(String, Vec<proto::Lent>)> {
     if !crate::rules::fourteenth(state) {
         return None;
     }
@@ -97,18 +103,20 @@ pub fn across(state: &State, asked: &str, need: &Need) -> Option<(String, proto:
             let by = lender(state, home, need, rest, None)?;
             Some((
                 String::from(home),
-                proto::Lent {
+                vec![proto::Lent {
                     by,
                     cpus: rest,
                     asked: false,
-                },
+                    memory: 0,
+                    room: need.memory,
+                }],
             ))
         })
 }
 
 /// What `machine` is to be lent where it is now: what was asked for, no less
 /// than it has more than its worker, and always less than all it has.
-fn wished(state: &State, machine: &proto::Placed) -> Result<Option<proto::Lent>, Refusal> {
+fn wished(state: &State, machine: &proto::Placed) -> Result<Vec<proto::Lent>, Refusal> {
     let Some(home) = machine.on.as_deref() else {
         return Ok(machine.lent.clone());
     };
@@ -119,22 +127,24 @@ fn wished(state: &State, machine: &proto::Placed) -> Result<Option<proto::Lent>,
     let over = worker_at(state, home)?
         .cpus
         .map_or(0, |has| need.cpus.saturating_sub(has));
-    let asked = machine.lent.as_ref().filter(|lent| lent.asked);
+    let asked = machine.lent.first().filter(|lent| lent.asked);
     let cpus = asked
         .map_or(0, |lent| lent.cpus.min(need.cpus.saturating_sub(1)))
         .max(over);
     if cpus == 0 {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let now = machine.lent.as_ref().map(|lent| lent.by.as_str());
+    let now = machine.lent.first().map(|lent| lent.by.as_str());
     match lender(state, home, &need, cpus, now) {
-        Some(by) => Ok(Some(proto::Lent {
+        Some(by) => Ok(vec![proto::Lent {
             by,
             cpus,
             asked: asked.is_some(),
-        })),
+            memory: 0,
+            room: need.memory,
+        }]),
         // What was asked for is given up; what it cannot do without is not.
-        None if over == 0 => Ok(None),
+        None if over == 0 => Ok(Vec::new()),
         None => Err(no_room(format!(
             "the machine has {over} processors more than {home}, and no other worker can lend it as many"
         ))),
@@ -217,7 +227,7 @@ pub fn drains(state: &mut State, node: &str) {
 /// it was lent before; none gives them back.
 pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
     let machine = machine_at(state, &change.machine)?;
-    let mut by = change.by.clone();
+    let mut by = change.by.first().cloned().unwrap_or_default();
     if change.cpus > 0 {
         let need = Need {
             cpus: machine.shape.as_ref().map_or(0, |shape| shape.cpus),
@@ -228,7 +238,7 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
                 "fewer processors than the machine has: it keeps one of its own at least",
             ));
         }
-        let now = machine.lent.as_ref().map(|lent| lent.by.as_str());
+        let now = machine.lent.first().map(|lent| lent.by.as_str());
         if by.is_empty() {
             let home = machine.on.as_deref().unwrap_or_default();
             by = lender(state, home, &need, change.cpus, now).ok_or_else(|| {
@@ -251,11 +261,17 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
         }
     }
     let before = machine.lent.clone();
-    let lent = (change.cpus > 0).then_some(proto::Lent {
-        by,
-        cpus: change.cpus,
-        asked: true,
-    });
+    let memory = machine.shape.as_ref().map_or(0, |shape| shape.memory);
+    let lent: Vec<proto::Lent> = (change.cpus > 0)
+        .then_some(proto::Lent {
+            by,
+            cpus: change.cpus,
+            asked: true,
+            memory: 0,
+            room: memory,
+        })
+        .into_iter()
+        .collect();
     change_machine(state, &change.machine, |machine| machine.lent = lent)?;
     if let Err(refusal) = settle(state, &change.machine) {
         change_machine(state, &change.machine, |machine| machine.lent = before)?;

@@ -287,7 +287,8 @@ impl Serialize for Machine {
         out.maybe("gently", self.gently.map(Seconds))?;
         out.maybe("calledOff", self.called_off.as_ref())?;
         out.field("needs", &self.needs)?;
-        out.maybe("lent", self.lent.as_ref())?;
+        out.field("lent", &self.lent)?;
+        out.field("kept", &self.kept)?;
         out.end()
     }
 }
@@ -486,13 +487,15 @@ impl Serialize for Point {
     }
 }
 
-/// The processors another worker runs for a machine, as JSON.
+/// The processors one other worker runs for a machine, as JSON.
 impl Serialize for Lent {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut out = object(serializer)?;
         out.field("by", &self.by)?;
         out.field("cpus", &self.cpus)?;
         out.field("asked", &self.asked)?;
+        out.field("memory", &self.memory)?;
+        out.field("room", &self.room)?;
         out.end()
     }
 }

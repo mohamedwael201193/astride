@@ -273,8 +273,15 @@ message Placed {
   // From rules 8: what the machine needs of a worker, fixed when it was
   // made; x86-64 when absent, as for every machine made before rules 8.
   optional virtax.machine.Needs needs = 21;
-  // From rules 14: the processors another worker runs for the machine.
-  optional Lent lent = 22;
+  // From rules 14: what other workers run and hold of the machine. Its last
+  // processors are the ones they run: those of the first of these come before
+  // those of the second, and so on to the last processor it has. So these are,
+  // after the worker it is on, the nodes its kernel is told of.
+  repeated Lent lent = 22;
+  // From rules 14: the most of the machine's memory that the worker it is on
+  // holds, in bytes, which is what it is given there; 0 for all of it. Only a
+  // machine some of whose memory has its place at a lender has less than all.
+  uint64 kept = 23;
 }
 
 // A machine on one worker has some of its processors run by another, which
@@ -282,9 +289,15 @@ message Placed {
 message Lent {
   string by = 1;
   uint32 cpus = 2;
-  // Someone asked for it; else the machine has more processors than its worker,
-  // and it lasts as long as that does.
+  // Someone asked for it; else the machine has more processors or memory than
+  // its worker, and it lasts as long as that does.
   bool asked = 3;
+  // How much of the machine's memory has its place with this lender, in bytes:
+  // 0 for a machine all of whose memory fits the worker it is on.
+  uint64 memory = 4;
+  // The most of the machine's memory this lender holds at a time, in bytes,
+  // which is what it is given of it.
+  uint64 room = 5;
 }
 
 // The last move or hibernation of a machine that was called off, why and

@@ -269,9 +269,13 @@ pub struct Machine {
     /// gic-v3 for an x86-64 machine, whose vmm takes no other.
     #[serde(default)]
     pub interrupt_controller: InterruptController,
-    /// The processors another worker is to run for the machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lent: Option<Lent>,
+    /// What other workers are to run and hold of the machine, in the order its
+    /// kernel is told of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lent: Vec<Lent>,
+    /// The most of the machine's memory that this worker holds: 0 for all.
+    #[serde(default)]
+    pub kept: u64,
 }
 
 /// Processors of a machine that the worker `by` runs, while the rest of it is
@@ -280,6 +284,13 @@ pub struct Machine {
 pub struct Lent {
     pub by: NodeName,
     pub cpus: u32,
+    /// How much of the machine's memory has its place there: 0 when all of it
+    /// fits the machine's own worker.
+    #[serde(default)]
+    pub memory: u64,
+    /// The most of the machine's memory it holds at a time.
+    #[serde(default)]
+    pub room: u64,
 }
 
 /// An arm64 machine's interrupt controller, fixed for its life.
@@ -2463,7 +2474,8 @@ mod tests {
             regions: Vec::new(),
             moving: None,
             gently: None,
-            lent: None,
+            lent: Vec::new(),
+            kept: 0,
             held_still_at_most: None,
             ended: None,
             arriving: None,

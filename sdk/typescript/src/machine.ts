@@ -63,6 +63,20 @@ export interface Needs {
 /** An arm64 machine's interrupt controller: `gic-v3`, a GICv3 with its ITS; `gic-v2`, a GICv2 with no ITS, for a machine of at most 8 processors. A machine runs only on a worker that gives it. */
 export type InterruptController = "gic-v3" | "gic-v2";
 
+/** Processors that one other worker runs for a machine (`lend`). */
+export interface Lent {
+  /** The worker that lends them. */
+  readonly by: NodeName;
+  /** How many of the machine's processors it runs. */
+  readonly cpus: number;
+  /** Whether someone asked for it; else the machine has more processors or memory than the worker it is on. */
+  readonly asked: boolean;
+  /** How much of the machine's memory has its place there, in bytes: 0 when all of it fits the worker the machine is on. */
+  readonly memory: number;
+  /** The most of the machine's memory that worker holds at a time, in bytes, which is what it is given of it. */
+  readonly room: number;
+}
+
 /** What a worker has of what a machine can need, key by key, in the shape of `Needs`. */
 export interface Has {
   /** The architecture of the worker's host. */
@@ -133,8 +147,10 @@ interface MachineCommon extends Described {
   readonly moving?: NodeName;
   /** There from the change that moved the machine to the worker it is on until that worker says it runs, or is paused, there: the worker it came from still holds it still, whole, and it may still be brought back (`back`). */
   readonly arriving?: { readonly from: NodeName };
-  /** The processors another worker runs for it (`lend`): `asked` when someone asked for it, else the machine has more processors than the worker it is on. */
-  readonly lent?: { readonly by: NodeName; readonly cpus: number; readonly asked: boolean };
+  /** The processors other workers run for it (`lend`), those of each worker: its last ones, in this order. */
+  readonly lent: readonly Lent[];
+  /** The most of its memory that the worker it is on holds at a time, in bytes: there only while some of its memory has its place at a lender. */
+  readonly kept?: number;
   /** While it is moving, when the move asked for a span of its own: the longest it may be held still for the switch, in milliseconds. */
   readonly heldStillAtMost?: number;
 }
@@ -372,12 +388,12 @@ export interface Machines {
   /** Gives a running machine this many processors, this much memory or both, with the one call `resize`: memory changes in steps of 128 MiB from what it started with, and never past what the machine may be grown to (`over-most`). */
   resize(machine: Ref<Machine>, size: { cpus?: number; memory?: Bytes }): Promise<Machine>;
   /**
-   * Has another worker run up to this many of a machine's processors, while the rest of it stays where it is: the
-   * worker the cluster picks, unless `from` names it. They go there when the machine has more to compute than its own
-   * worker has room for, and come back by themselves. A machine whose processors are there ends when that worker is
-   * lost. 0 brings them back for good.
+   * Has other workers run up to this many of a machine's processors between them, while the rest of it stays where it
+   * is: the workers the cluster picks, unless `from` names one or several, of which the first runs as many as it has,
+   * then the next. They go there when the machine has more to compute than its own worker has room for, and come back
+   * by themselves. A machine that has something at a worker ends when that worker is lost. 0 brings them back for good.
    */
-  lend(machine: Ref<Machine>, cpus: number, options?: { from?: NodeName }): Promise<Machine>;
+  lend(machine: Ref<Machine>, cpus: number, options?: { from?: NodeName | readonly NodeName[] }): Promise<Machine>;
   addCpu(machine: Ref<Machine>, count?: number): Promise<Machine>;
   addMemory(machine: Ref<Machine>, amount: Bytes): Promise<Machine>;
   removeCpu(machine: Ref<Machine>, count?: number): Promise<Machine>;

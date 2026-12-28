@@ -267,7 +267,8 @@ export function machineOut(wire: W): Machine {
     on: wire["on"] ?? "",
     ...(present(wire, "moving") && wire["moving"] ? { moving: wire["moving"] } : {}),
     ...(wire["arriving"]?.["from"] ? { arriving: { from: wire["arriving"]["from"] } } : {}),
-    ...(wire["lent"]?.["by"] ? { lent: { by: wire["lent"]["by"], cpus: wire["lent"]["cpus"] ?? 0, asked: wire["lent"]["asked"] ?? false } } : {}),
+    lent: ((wire["lent"] ?? []) as W[]).map((lent) => ({ by: lent["by"], cpus: lent["cpus"] ?? 0, asked: lent["asked"] ?? false, memory: Number(lent["memory"] ?? 0), room: Number(lent["room"] ?? 0) })),
+    ...(Number(wire["kept"] ?? 0) > 0 ? { kept: Number(wire["kept"]) } : {}),
     ...(present(wire, "held_still_at_most") ? { heldStillAtMost: Number(wire["held_still_at_most"]) } : {}),
     phase: phaseOut(wire["phase"]),
     wanted: phaseOut(wire["wanted"]),
@@ -738,9 +739,9 @@ export class Machines$ implements Machines {
     return this.out(await this.wire.unary("Machine", "Resize", request));
   }
 
-  async lend(machine: Ref<Machine>, cpus: number, options: { from?: NodeName } = {}): Promise<Machine> {
+  async lend(machine: Ref<Machine>, cpus: number, options: { from?: NodeName | readonly NodeName[] } = {}): Promise<Machine> {
     const request: W = { machine: inward("machine", ref(machine)), cpus };
-    if (options.from !== undefined) request["from"] = options.from;
+    if (options.from !== undefined) request["from"] = typeof options.from === "string" ? [options.from] : [...options.from];
     return this.out(await this.wire.unary("Machine", "Lend", request));
   }
 
