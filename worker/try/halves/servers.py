@@ -334,7 +334,7 @@ class Machine:
         return lines[marks[-1] + 1:] if marks else ["THE LOG DOES NOT GO BACK SO FAR"]
 
 
-FAULT = re.compile(r"bug:|bad page|stall|lockup|corrupt|watchdog|oops|warning: cpu|ext4-fs error|i/o error|hung task|general protection|segfault|DOES NOT GO BACK", re.I)
+FAULT = re.compile(r"bug:|bad page|\bstall|lockup|corrupt|watchdog|oops|warning: cpu|ext4-fs error|i/o error|hung task|general protection|segfault|DOES NOT GO BACK", re.I)
 
 
 def faults(lines):
