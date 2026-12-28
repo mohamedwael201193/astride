@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Plants one mistake at a time in the code that keeps a machine in two halves,
+and runs the tests that go with it: each mistake must fail one of them.
+
+    worker/try/halves/mistakes [NAME ...]
+
+It works in a copy of the tree, and needs root by sudo, /dev/kvm and this
+tree's host module loaded for the tests that run both halves on real pages. The
+mistakes in the module itself (those named module-...) are planted in a module
+that is built and loaded for the while: they are run only when named, or with
+`modules`, on a machine where no worker runs."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HALVES = "worker/vmm/src/vm/halves/"
+X86 = "worker/vmm/src/vm/arch/x86_64/"
+MODULE = "worker/kernel/"
+
+# The rules alone, gone through in every order; the units beside them; both
+# halves in one process on real pages; processors on KVM.
+RULES, UNITS, TWO, KVM = "halves::pages", "halves::", "halves::two", "halves::standin"
+
+# name, what it is, file, what stands there, what is put there, the tests.
+MISTAKES = [
+    ("old-ignored", "far goes on reading a copy that home said is old",
+     HALVES + "pages.rs", "                self.has = Has::Nothing;\n                Ok(Does::default())",
+     "                Ok(Does::default())", RULES),
+    ("keeps-writing", "a half that lets the other read goes on writing",
+     HALVES + "pages.rs", "                self.has = Has::Read;\n                Says::Give {", "                Says::Give {", RULES),
+    ("bytes-left-out", "a page is given without its bytes though only this half has them",
+     HALVES + "pages.rs", "                self.has = Has::Nothing;\n                Says::Give {\n                    need,\n                    bytes: had == Has::Write,",
+     "                self.has = Has::Nothing;\n                Says::Give {\n                    need,\n                    bytes: false,", RULES),
+    ("both-go-first", "home answers an ask while its own is out",
+     HALVES + "pages.rs", "self.owes.is_some() && !(home && self.asked.is_some())", "self.owes.is_some() && (home || !home)", RULES),
+    ("sent-too-soon", "a page goes along with a processor while far may be putting it back",
+     HALVES + "pages.rs", "if crossed || self.has != Has::Write", "if (crossed && false) || self.has != Has::Write", RULES),
+    ("asks-once", "what was needed while an ask was out is forgotten",
+     HALVES + "pages.rs", "            self.again = self.again.max(Some(need));\n", "", RULES),
+    ("puts-back-asked", "far puts a page back that it has asked for more of",
+     HALVES + "pages.rs", "if self.has == Has::Nothing || self.asked.is_some() || self.owes.is_some() {\n            return None;\n        }\n        let bytes",
+     "if self.has == Has::Nothing || self.owes.is_some() {\n            return None;\n        }\n        let bytes", RULES),
+    ("far-writes-too", "far writes what both read without waiting, as home does",
+     HALVES + "pages.rs", "if home && self.has == Has::Read {", "if (home || !home) && self.has == Has::Read {", RULES),
+    ("old-not-zapped", "the rules hear that a copy is old, and the real page stays mapped",
+     HALVES + "memory.rs", "                if had != Has::Nothing {\n                    self.memory.lend(page, Holds::Sole, false, &mut room.goes)?;\n                }",
+     "                let _ = had;", TWO),
+    ("bytes-not-laid", "a page that came is said to be here, and its bytes are not laid",
+     HALVES + "memory.rs", "                    .come(page, holds, &what)", "                    .come(page, holds, &if holds == Holds::Sole { Came::AsItIs } else { what })", TWO),
+    ("twin-untold", "what one half changed in a page table is never said to the other",
+     HALVES + "talk.rs", "if std::mem::take(&mut self.tells) {", "if std::mem::take(&mut self.tells) && self.queue.capacity() == usize::MAX {", TWO),
+    ("twin-said-late", "it is said, but after what the other half may learn of it by",
+     HALVES + "talk.rs", "                        wire::put(&mut self.queue, Head { at: page, ..Head::new(Kind::Changed) }, &body);",
+     "                        self.late.push((page, body));", TWO),
+    ("twin-forgets-marks", "a change from the other half takes away that a page was written here",
+     HALVES + "twins.rs", "(true, true) => MARKS,", "(true, true) => 0,", UNITS),
+    ("twin-of-anything", "a page is kept as a table though no table names it any more",
+     HALVES + "twins.rs", "        let Some(above) = table.above else {\n            return true;\n        };", "        let Some(above) = table.above.filter(|above| *above == u64::MAX) else {\n            return true;\n        };", UNITS),
+    ("tables-not-forgotten", "a table that was let go of is still known as one",
+     HALVES + "twins.rs", "        for page in gone {\n            self.forget(page);\n        }\n        self.learn(\n            page,\n            &known,", "        drop(gone);\n        self.learn(\n            page,\n            &known,", UNITS),
+    ("not-held-still", "a processor goes into the machine while its half is held still",
+     HALVES + "still.rs", "            if held == 0 {\n                return;\n            }", "            if held == 0 || held != 0 {\n                return;\n            }", UNITS),
+    ("half-a-message", "a message is taken for whole once its head is here",
+     HALVES + "hears.rs", "Ok(self.buffer().len() >= whole || whole > self.bytes.len())", "Ok(self.buffer().len() >= whole.min(wire::HEAD))", UNITS),
+    ("any-key", "whoever comes first is let in",
+     HALVES + "far.rs", "head.kind == Kind::Hello && head.bytes as usize == shown.len() && same", "head.kind == Kind::Hello && (same || !same)", UNITS),
+    ("any-machine", "a stretch of memory past the end is taken in",
+     HALVES + "far.rs", "&& ends(stretch.offset).is_some_and(|end| end <= setup.memory)", "&& ends(stretch.offset).is_some()", UNITS),
+    ("timer-dropped", "a timer that KVM dropped is taken for one the machine stopped",
+     HALVES + "clock.rs", "        0 if drops => now,\n", "        0 if drops => 0,\n", UNITS),
+    ("tick-put-off", "a tick that is due waits as long as the last one took",
+     HALVES + "clock.rs", "        Some(_) if round && !asleep => Due::Now,\n", "", UNITS),
+    ("time-goes-back", "a processor sees its count of time go back",
+     HALVES + "clock.rs", "off.max(-STEP)", "off", UNITS),
+    ("first-goes-too", "the first processor is lent, with what interrupts it alone",
+     HALVES + "need.rs", "may_go.iter().any(|may| *may as usize == *cpu)", "may_go.iter().any(|may| *may as usize == *cpu || *cpu == 0)", UNITS),
+    ("stand-in-asleep", "a processor's stand-in stays in the sleep the processor was in",
+     HALVES + "standin.rs", '        wake(&vm, 0).expect("and is woken");\n', "", KVM),
+    ("stand-in-deaf", "a processor arrives with its local APIC switched off",
+     X86 + "state.rs", "const APIC_KEPT: [usize; 9] = [0xf0, ", "const APIC_KEPT: [usize; 8] = [", KVM),
+    ("module-keeps-mapping", "a page given up stays mapped here",
+     MODULE + "zig/Apart.zig", "        put(apart.here, page, false);\n        region.zap(index, 1);\n", "        put(apart.here, page, false);\n", TWO),
+    ("module-keeps-writable", "a page both read stays writable here",
+     MODULE + "zig/Apart.zig", "    } else {\n        region.zap(index, 1);\n    }\n    return 0;", "    }\n    return 0;", TWO),
+    ("module-lets-write", "a fault may write what both read",
+     MODULE + "zig/Apart.zig", "if (!has(if (write) apart.sole else apart.here, page)) return false;", "_ = write;\n    if (!has(apart.here, page)) return false;", TWO),
+    ("module-wakes-nobody", "whoever waits for a page is not told that it came",
+     MODULE + "zig/Apart.zig", "    kernel.lock.releaseBucket(region.table, bucket);\n    kernel.apart.came(apart.waits, page);", "    kernel.lock.releaseBucket(region.table, bucket);", "parted"),
+]
+
+
+def more(name, tree):
+    """What a mistake needs beside the one place it is planted in."""
+    if name == "twin-said-late":
+        talk = tree / HALVES / "talk.rs"
+        text = talk.read_text()
+        text = text.replace("    queue: Vec<u8>,", "    late: Vec<(u64, Vec<u8>)>,\n    queue: Vec<u8>,", 1)
+        text = re.sub(r"(\n\s+)queue: Vec::new\(\),", r"\1late: Vec::new(),\1queue: Vec::new(),", text, count=1)
+        text = text.replace("    pub fn compose(&mut self) {\n", "    pub fn compose(&mut self) {\n        for (page, body) in std::mem::take(&mut self.late) {\n            wire::put(&mut self.queue, Head { at: page, ..Head::new(Kind::Changed) }, &body);\n        }\n", 1)
+        talk.write_text(text)
+
+
+def main():
+    root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+    named = sys.argv[1:]
+    unknown = set(named) - {mistake[0] for mistake in MISTAKES} - {"modules"}
+    if unknown:
+        sys.exit(f"mistakes: no such mistake: {', '.join(sorted(unknown))}")
+    tree = Path(os.environ.get("MISTAKES_TREE") or tempfile.mkdtemp(prefix="mistakes-"))
+    environment = dict(os.environ, CARGO_TARGET_DIR=str(tree / "target"), CARGO_PROFILE_DEV_DEBUG="0")
+    unseen = []
+    for name, what, file, stands, planted, tests in MISTAKES:
+        module = name.startswith("module-")
+        if (named and name not in named and not (module and "modules" in named)) or (module and not named):
+            continue
+        subprocess.run(["rsync", "-a", "--delete", "--exclude=/target", "--exclude=.git", f"{root}/", f"{tree}/"], check=True)
+        place = tree / file
+        text = place.read_text()
+        if text.count(stands) != 1:
+            sys.exit(f"mistakes: {name}: what it changes stands {text.count(stands)} times in {file}")
+        place.write_text(text.replace(stands, planted))
+        more(name, tree)
+        began = time.time()
+        found, how = tried(tree, environment, tests, module)
+        print(f"{'found' if found else 'NOT FOUND':9} {name:22} {what} [{how}, {time.time() - began:.0f} s]", flush=True)
+        if not found:
+            unseen.append(name)
+    if "MISTAKES_TREE" not in os.environ:
+        shutil.rmtree(tree, ignore_errors=True)
+    if unseen:
+        sys.exit(f"mistakes: no test found {', '.join(unseen)}")
+
+
+def tried(tree, environment, tests, module):
+    """Whether a test fails with the mistake in, and which."""
+    if module:
+        subprocess.run([str(tree / "worker/try/halves/module"), "load"], cwd=tree, env=environment, check=True)
+    package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", "virtax-vmm", "--lib"]
+    built = subprocess.run(["cargo", "test", *package, "--no-run", "--message-format=json"], cwd=tree, env=environment, capture_output=True, text=True)
+    if built.returncode:
+        errors = re.findall(r'"rendered":"(error.*?)\\n', built.stdout)
+        sys.exit("mistakes: it does not build: " + "; ".join(errors[:3]) + built.stderr[-300:])
+    program = re.findall(r'"executable":"([^"]+)"', built.stdout)[-1]
+    real = tests in (TWO, KVM, "parted")
+    command = [program, tests] + (["--ignored", "--test-threads=1"] if real else [])
+    if real:
+        command = ["sudo", *command]
+    try:
+        ran = subprocess.run(["timeout", "-k", "5", "300", *command], capture_output=True, text=True)
+    finally:
+        if module:
+            subprocess.run([str(tree / "worker/try/halves/module"), "back"], cwd=tree, env=environment, check=True)
+    failed = re.findall(r"^test (\S+) \.\.\. FAILED", ran.stdout, re.M)
+    if ran.returncode == 124:
+        return True, "it hangs"
+    if failed:
+        return True, failed[0].rsplit("::", 1)[-1]
+    if ran.returncode not in (0, 101):
+        return True, f"it ends with {ran.returncode}"
+    return ran.returncode != 0, "no test failed"
+
+
+if __name__ == "__main__":
+    main()

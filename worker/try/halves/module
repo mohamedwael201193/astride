@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# module load: builds this tree's host module for the kernel that runs and puts
+# it in the place of the one loaded; module back: puts that one back. For tests
+# of the module alone, on a machine where no worker and no storage server runs.
+set -euo pipefail
+kept=/var/tmp/virtax_host.kept.ko
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+out() {
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        lsmod | grep -q '^virtax_host ' || return 0
+        sudo rmmod virtax_host 2>/dev/null || sleep 0.5
+    done
+    echo "module: the host module is in use" >&2
+    exit 1
+}
+case ${1:-} in
+load)
+    built=$(mktemp -d)
+    trap 'rm -rf "$built"' EXIT
+    cp -r "$root"/worker/kernel/{Makefile,compiler,Kbuild,c,zig-kernel,zig.c,zig} "$built"
+    # shellcheck disable=SC2046
+    (cd "$built" && zig $(grep -v '^#' "$root/worker/kernel/zig-as-c") -femit-bin=host.c zig/host.zig \
+        && make "KERNELDIR=/lib/modules/$(uname -r)/build" VIRTAX_TEST_HOOKS= modules >log 2>&1) || { tail -5 "$built/log" >&2; exit 1; }
+    [ -f "$kept" ] || cp "${VIRTAX_HOST_MODULE:?the module that is loaded now, to put back}" "$kept"
+    out
+    sudo insmod "$built/virtax_host.ko"
+    ;;
+back)
+    out
+    sudo insmod "$kept"
+    rm -f "$kept"
+    ;;
+*)
+    echo "usage: module load|back" >&2
+    exit 2
+    ;;
+esac
