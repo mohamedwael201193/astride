@@ -20,7 +20,7 @@ pub(super) struct Usage {
     /// What the machine's guest module counted of each processor.
     counts: Vec<Counted>,
     /// The page of the processors' next timers, as the far half was told.
-    timers: u64,
+    timers: (u64, u64, u64),
     /// What each other half said of the processors it runs, and when.
     away: HashMap<usize, (Instant, Vec<(usize, Did)>)>,
 }
@@ -32,6 +32,7 @@ pub(super) struct Usage {
 const TICKS_AT: usize = 2048;
 const SWITCHES_AT: usize = 1024;
 const TIMERS_AT: usize = 512;
+const PAGES_AT: usize = 520;
 
 /// How often a tick found a processor in a program, and how often in the
 /// kernel, and how often it went from one thread to another.
@@ -197,16 +198,17 @@ impl Half {
         lock(&self.usage).away.insert(way, (Instant::now(), said));
     }
 
-    /// What the machine's guest module counted, and the page of the
-    /// processors' next timers: none where its module does neither.
-    fn counted(&self) -> (Vec<Counted>, u64) {
+    /// What the machine's guest module counted, the page of the processors' next
+    /// timers, and where its kernel keeps what it knows of each page: none where
+    /// its module says none of it.
+    fn counted(&self) -> (Vec<Counted>, (u64, u64, u64)) {
         let mut page = Box::new(PageBuffer([0; wire::PAGE]));
         let looked = self
             .map
             .page(arch::COMEBACK)
             .map(|at| self.memory.look(at, &mut page));
         if !matches!(looked, Some(Ok(_))) {
-            return (Vec::new(), 0);
+            return (Vec::new(), (0, 0, 0));
         }
         let word = |bytes: &[u8]| {
             bytes
@@ -227,7 +229,9 @@ impl Half {
             .take(self.seats.len())
             .collect();
         let frame = word(&page.0[TIMERS_AT..TIMERS_AT + 8]);
-        (counts, kept_in(&self.map, frame))
+        let pages = word(&page.0[PAGES_AT..PAGES_AT + 8]);
+        let shape = word(&page.0[PAGES_AT + 8..PAGES_AT + 16]);
+        (counts, (kept_in(&self.map, frame), pages, shape))
     }
 
     /// At home: what to move now, that at most `most` processors are away.
@@ -238,11 +242,14 @@ impl Half {
         let (counts, timers) = self.counted();
         let mut usage = lock(&self.usage);
         if std::mem::replace(&mut usage.timers, timers) != timers {
+            let (at, more, how) = timers;
             let head = Head {
-                at: timers,
+                at,
+                more,
                 ..Head::new(Kind::Timers)
             };
-            (0..self.ways).for_each(|way| self.say(way, head, &[]));
+            let how = how.to_le_bytes();
+            (0..self.ways).for_each(|way| self.say(way, head, &how));
         }
         for (cpu, did) in &mut home {
             if let (Some(now), Some(was)) = (counts.get(*cpu), usage.counts.get(*cpu)) {

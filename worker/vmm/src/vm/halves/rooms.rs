@@ -1,14 +1,19 @@
-//! A machine with more memory than any of its workers has room for.
+//! Where each part of a machine's memory has its place, and a machine with more
+//! memory than any of its workers has room for.
 //!
-//! Its memory is laid out whole in every half, and takes room there only where
+//! The memory is laid out whole in every half, and takes room there only where
 //! there are pages. Each part of it has its house in one half, the one that
 //! runs the processors of the same node: a kernel that is told of nodes gives
-//! a program memory of the node it runs on. A half has room for all of its own
-//! part and for so many pages of the others'. What it borrows beyond that, it
-//! gives back.
+//! a program memory of the node it runs on.
 //!
 //! - Before the machine uses them, all pages go to their houses: those that
-//!   nothing has written with no more than a bit for each.
+//!   nothing has written with no more than a bit for each. A program that
+//!   begins there finds its memory there, and waits for none of it.
+//!
+//! That is all where home has room for everything ([`Rooms::whole`]). Else a
+//! half has room for all of its own part and for so many pages of the others'.
+//! What it borrows beyond that, it gives back:
+//!
 //! - A page of another's that comes is listed. Once there are nearly too many,
 //!   they are gone through, the one that came first at the beginning: its
 //!   mapping is taken away and the page stays. If the machine uses it again,
@@ -40,6 +45,9 @@ const STEP: usize = 64;
 const FULL: (usize, usize) = (7, 8);
 /// How long one that has more than its room lets the other halves wait.
 const WAITS: Duration = Duration::from_millis(20);
+/// How many of the pages of another's part that the machine had written before
+/// it was on several workers go there unasked, at the most: 64 MiB.
+const FOLLOW: usize = 16_384;
 /// How long it waits when nothing could go.
 const LOOKS_AGAIN: Duration = Duration::from_micros(300);
 
@@ -51,6 +59,9 @@ pub struct Rooms {
     pub theirs: Vec<Range<u64>>,
     /// How many pages of the others may be here.
     pub others: usize,
+    /// Home has room for all of the memory: nothing has to go, and home keeps
+    /// the bytes of what is elsewhere.
+    pub whole: bool,
 }
 
 impl Rooms {
@@ -111,7 +122,9 @@ impl Others {
 impl Half {
     /// A page is here from now on: whether it is one of the others'.
     pub(super) fn lodges(&self, talk: &mut Talk, page: u64) {
-        let Some(rooms) = &self.rooms else { return };
+        let Some(rooms) = self.little_room() else {
+            return;
+        };
         if rooms.own.contains(&page) {
             return;
         }
@@ -121,16 +134,23 @@ impl Half {
         }
     }
 
+    /// The houses, if there is not room for all of the memory in one half.
+    fn little_room(&self) -> Option<&Rooms> {
+        self.rooms.as_ref().filter(|rooms| !rooms.whole)
+    }
+
     /// Whether the memory has its houses, and is on no worker whole.
     pub fn is_housed(&self) -> bool {
-        self.rooms.is_some()
+        self.little_room().is_some()
     }
 
     /// Waits for a moment while there are more pages of the others here than
     /// there is room for, so that no more come than go: what can, goes
     /// meanwhile. With no lock held.
     pub(super) fn waits_for_room(&self) {
-        let Some(rooms) = &self.rooms else { return };
+        let Some(rooms) = self.little_room() else {
+            return;
+        };
         let until = Instant::now() + WAITS;
         while self.line.lock().others.many() > rooms.others
             && Instant::now() < until
@@ -148,6 +168,9 @@ impl Half {
         };
         if self.side == Side::Home {
             self.moves_in(rooms)?;
+        }
+        if rooms.whole {
+            return Ok(());
         }
         let mut room = Room::new();
         while !self.is_done() {
@@ -244,6 +267,7 @@ impl Half {
         let (mut untouched, mut written) = (0u64, Vec::new());
         for (way, part) in rooms.theirs.iter().enumerate() {
             let mut from = part.start;
+            let before = written.len();
             while from < part.end && !self.is_done() {
                 let many = Untouched::MANY.min(part.end - from);
                 self.step(|talk| {
@@ -279,6 +303,9 @@ impl Half {
                 })?;
                 from += many;
             }
+            if rooms.whole {
+                self.follows_in(way, &written[before..])?;
+            }
         }
         // The rest is listed as any page of another's, and goes when there is
         // no room for it: what the kernel wrote as it began is little.
@@ -299,16 +326,70 @@ impl Half {
         Ok(())
     }
 
-    /// On the far side: home gave these pages, which nothing has written.
+    /// What the machine's kernel wrote of that half's part as it began, what it
+    /// keeps for each processor of that node above all, goes after the rest.
+    fn follows_in(&self, way: usize, written: &[u64]) -> anyhow::Result<()> {
+        for some in written[..written.len().min(FOLLOW)].chunks(STEP) {
+            while !self.is_done() && !self.line.lock().ways[way].has_room(follows::ON_ITS_WAY) {
+                std::thread::sleep(LOOKS_AGAIN);
+            }
+            if self.is_done() {
+                break;
+            }
+            let some: Vec<(u64, Need)> = some.iter().map(|page| (*page, Need::Write)).collect();
+            self.send_all(way, &some)?;
+        }
+        Ok(())
+    }
+
+    /// On the far side, as the machine is brought together: what nothing has
+    /// written goes home as it came, with a bit for each page.
+    pub(super) fn moves_out(&self) -> anyhow::Result<()> {
+        let own = self.rooms.as_ref().map_or(0..0, |rooms| rooms.own.clone());
+        let mut from = own.start;
+        while from < own.end && !self.is_done() {
+            let many = Untouched::MANY.min(own.end - from);
+            self.step(|talk| {
+                let mut some = Untouched::none();
+                for at in 0..many {
+                    let page = from + at;
+                    if talk.pages.with(page, HOME)? == Page::home() && !talk.twins.is_twin(page) {
+                        some.put(at);
+                    }
+                }
+                self.memory.pass_untouched(from, &mut some, true)?;
+                for page in (0..many).filter(|at| some.has(*at)).map(|at| from + at) {
+                    let says = talk.pages.change(page, HOME, Page::put_back)?;
+                    anyhow::ensure!(says.is_some(), "a page went that could not go");
+                    talk.told.leaves(page);
+                    talk.kept.remove(&page);
+                }
+                let head = Head {
+                    at: from,
+                    ..Head::new(Kind::Untouched)
+                };
+                let body: Vec<u8> = some.0.iter().flat_map(|word| word.to_le_bytes()).collect();
+                talk.ways[HOME].tell(head, &body);
+                Ok(())
+            })?;
+            from += many;
+        }
+        self.say(HOME, Head::new(Kind::MovedOut), &[]);
+        Ok(())
+    }
+
+    /// The other half gave these pages, which nothing has written.
     pub(super) fn hear_of_untouched(
         &self,
         talk: &mut Talk,
+        way: usize,
         from: u64,
         body: &[u8],
     ) -> anyhow::Result<()> {
+        let home = self.side == Side::Home;
         let mut some = Untouched::none();
         anyhow::ensure!(
-            self.side == Side::Far && body.len() == size_of_val(&some.0),
+            body.len() == size_of_val(&some.0),
             "pages that nothing wrote, said in {} bytes",
             body.len()
         );
@@ -319,9 +400,15 @@ impl Half {
             .filter(|at| some.has(*at))
             .map(|at| from.saturating_add(at))
         {
-            talk.pages.change(page, HOME, |page| {
-                page.hears(Says::Along(Need::Write), false)
-            })??;
+            let says = match home {
+                true => Says::Back { bytes: true },
+                false => Says::Along(Need::Write),
+            };
+            talk.pages
+                .change(page, way, |page| page.hears(says, home))??;
+            if home {
+                talk.ways[way].known.has_kept(page);
+            }
         }
         self.memory
             .pass_untouched(from, &mut some, false)
@@ -339,6 +426,7 @@ mod tests {
             own: 0..100,
             theirs: vec![100..180, 180..200],
             others: 40,
+            whole: false,
         };
         assert_eq!(rooms.full(), 35);
         let houses: Vec<_> = [0, 99, 100, 179, 180, 199, 200]

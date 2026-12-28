@@ -8,6 +8,7 @@
 #include <linux/kobject.h>
 #include <linux/kprobes.h>
 #include <linux/math64.h>
+#include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/percpu.h>
@@ -66,6 +67,7 @@ bool virtax_guest_puts_off(u64 now, u64 *next, u64 second);
 void virtax_guest_ticked(struct virtax_page *page, u32 cpu, bool user);
 void virtax_guest_switched(struct virtax_page *page, u32 cpu);
 void virtax_guest_timers_at(struct virtax_page *page, u64 frame);
+void virtax_guest_pages_at(struct virtax_page *page, u64 first, u64 how);
 void virtax_guest_wheel_adds(struct virtax_wheel *wheel, u64 at);
 u64 virtax_guest_wheel_next(struct virtax_wheel *wheel, u64 now);
 
@@ -411,6 +413,11 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 		return error;
 	}
 	virtax_guest_timers_at(page, virt_to_phys(dues) >> PAGE_SHIFT);
+	virtax_guest_pages_at(page, (unsigned long)pfn_to_page(0),
+			      sizeof(struct page) | offsetof(struct page, mapping) << 8 |
+				      offsetof(struct page, compound_head) << 16 |
+				      offsetof(struct page, page_type) << 24 |
+				      (u64)offsetof(struct page, private) << 32 | (u64)PGTY_buddy << 40);
 	return 0;
 }
 

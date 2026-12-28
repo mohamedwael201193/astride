@@ -35,8 +35,8 @@ pub struct Home<'a> {
     pub nodes: Vec<u64>,
 }
 
-/// Where each part of the memory has its house: none when all of it has room in
-/// every half. Home's, and what each of the others is told.
+/// Where each part of the memory has its house, for a machine that has nodes:
+/// home's, and what each of the others is told.
 fn houses(
     home: &Home<'_>,
     lenders: &[Lender],
@@ -44,11 +44,13 @@ fn houses(
     const PAGE: u64 = wire::PAGE as u64;
     let all = home.memory.size().0;
     let is_whole = |room: u64| room == 0 || room >= all;
-    if is_whole(home.room) && lenders.iter().all(|lender| is_whole(lender.room)) {
+    let whole = is_whole(home.room) && lenders.iter().all(|lender| is_whole(lender.room));
+    let has_nodes = home.nodes.len() == lenders.len() + 1;
+    if whole && !has_nodes {
         return Ok(None);
     }
     anyhow::ensure!(
-        home.nodes.len() == lenders.len() + 1,
+        has_nodes,
         "a machine with {} nodes of its own has no place for its memory on {} workers",
         home.nodes.len(),
         lenders.len() + 1
@@ -68,6 +70,7 @@ fn houses(
             from: *from,
             bytes,
             others,
+            whole,
         });
     }
     let part = |house: &proto::HalvesHouse| house.from / PAGE..(house.from + house.bytes) / PAGE;
@@ -76,6 +79,7 @@ fn houses(
         own: part(&own),
         theirs: houses.iter().map(part).collect(),
         others: usize::try_from(own.others / PAGE).unwrap_or(usize::MAX),
+        whole,
     };
     Ok(Some((rooms, houses)))
 }
@@ -413,6 +417,7 @@ impl Half {
         for (_, made) in self.moved(&back) {
             made?;
         }
+        self.empties_houses()?;
         let mut brought = 0;
         loop {
             let mut from = 0;
@@ -443,6 +448,33 @@ impl Half {
             self.line.lock().ways[way].close();
         }
         Ok(brought)
+    }
+
+    /// Has what nothing has written of the memory come home from where it has
+    /// its place, all at once: most of it, perhaps.
+    fn empties_houses(&self) -> anyhow::Result<()> {
+        if self.rooms.is_none() {
+            return Ok(());
+        }
+        let mut talk = self.line.lock();
+        for way in &mut talk.ways {
+            way.moved_out = false;
+            way.say(Head::new(Kind::MoveOut), &[]);
+        }
+        self.ends(talk);
+        let since = Instant::now();
+        let waits = |way: &Way| way.is_there() && !way.moved_out;
+        while self.line.lock().ways.iter().any(waits) {
+            anyhow::ensure!(
+                since.elapsed() < PATIENCE,
+                "a half does not give back what nothing has written"
+            );
+            if let Some(why) = self.fallen() {
+                anyhow::bail!("{why}");
+            }
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        Ok(())
     }
 
     /// Every page is here alone: the memory is whole.

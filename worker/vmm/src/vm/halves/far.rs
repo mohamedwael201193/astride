@@ -444,6 +444,7 @@ fn make(
             own: house.from / PAGE..(house.from + house.bytes) / PAGE,
             theirs: Vec::new(),
             others: usize::try_from(house.others / PAGE).unwrap_or(usize::MAX),
+            whole: house.whole,
         }),
     })
 }

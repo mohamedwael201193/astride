@@ -88,7 +88,13 @@ fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64
 }
 
 /// The page at the kernel's address `at`, if the tables to it are here.
-fn page_at(map: &Map, top: u64, levels: u8, at: u64, here: &dyn Fn(u64) -> bool) -> Option<u64> {
+pub(super) fn page_at(
+    map: &Map,
+    top: u64,
+    levels: u8,
+    at: u64,
+    here: &dyn Fn(u64) -> bool,
+) -> Option<u64> {
     let mut table = top;
     for level in (1..=levels).rev() {
         let page = map.page(table & twins::FRAME).filter(|page| here(*page))?;
@@ -154,7 +160,7 @@ fn writable(
 pub(super) struct Seen(Vec<u64>);
 
 impl Seen {
-    fn of(map: &Map) -> Self {
+    pub(super) fn of(map: &Map) -> Self {
         let end = map
             .0
             .iter()
@@ -169,8 +175,33 @@ impl Seen {
             .is_some_and(|word| word >> (page % 64) & 1 == 1)
     }
 
+    /// All of them, in their order.
+    pub(super) fn pages(&self) -> impl Iterator<Item = u64> {
+        let words = self.0.iter().enumerate().filter(|(_, word)| **word != 0);
+        words.flat_map(|(at, word)| {
+            let bits = (0..64).filter(move |bit| word >> bit & 1 == 1);
+            bits.map(move |bit| at as u64 * 64 + bit)
+        })
+    }
+
+    /// Those of them that are not among the others.
+    pub(super) fn without(&self, others: &Self) -> Vec<u64> {
+        let left = self.0.iter().zip(&others.0);
+        let left = Self(left.map(|(own, other)| own & !other).collect());
+        left.pages().collect()
+    }
+
+    /// Whether it was among them.
+    pub(super) fn remove(&mut self, page: u64) -> bool {
+        let had = self.has(page);
+        if let Some(word) = self.0.get_mut((page / 64) as usize) {
+            *word &= !(1 << (page % 64));
+        }
+        had
+    }
+
     /// Whether it is new.
-    fn insert(&mut self, page: u64) -> bool {
+    pub(super) fn insert(&mut self, page: u64) -> bool {
         let Some(word) = self.0.get_mut((page / 64) as usize) else {
             return false;
         };

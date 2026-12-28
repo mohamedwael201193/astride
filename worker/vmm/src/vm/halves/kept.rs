@@ -12,8 +12,8 @@
 //! - what every page that the half has alone holds at that instant, if it was
 //!   written since the last lot. Home lays it into its own memory, where nothing
 //!   can reach it for as long as the page is the other half's;
-//! - which of those pages are left out, as more was written than a lot carries.
-//!   They are programs' own, and lost with the half until a later lot has them.
+//! - which of those pages are left out, as their program writes more than the line
+//!   has room for ([`super::unkept`]): it would be lost with the half, alone.
 //!
 //! Home does not throw away what a page holds as it gives the page. So of each
 //! page that is elsewhere it has what the page held at the last lot, or as home
@@ -51,23 +51,15 @@ const CALLS_EVERY: Duration = Duration::from_micros(200);
 const EVERY: Duration = Duration::from_millis(50);
 /// How soon after one that home cannot go on from another is tried.
 const SOON: Duration = Duration::from_millis(1);
-/// How many pages of programs a lot carries at the most: 8 MiB. When more were
-/// written they are left out, and go with later ones as there is room.
-const MOST_KEPT: f64 = 2048.0;
-/// And how many in a second, when each has to be protected for it: 32 MiB.
-const KEPT_PER_S: f64 = 8192.0;
-/// How long those that are left out are left out at least, at first and at the
-/// most.
-const REST: Duration = Duration::from_secs(1);
-const LONGEST_REST: Duration = Duration::from_secs(30);
 /// How many pages are looked at for each lot rather than protected.
-const LOOKED_AT: usize = 256;
+const LOOKED_AT: usize = 4096;
+/// What the next write to a page costs that is protected: a fault of the
+/// machine's and of this worker's.
+const FAULT: Duration = Duration::from_micros(30);
 /// How the host module says that nothing has used a page yet since it came.
 const UNUSED: u32 = 8;
 /// Of how many pages it is remembered what home was told.
-const REMEMBERED: usize = 4 * LOOKED_AT;
-/// How much of a list goes in one message.
-const MOST_SAID: usize = 1 << 20;
+const REMEMBERED: usize = 2 * LOOKED_AT;
 /// The largest lot.
 const MOST_LOT: u32 = 1 << 30;
 
@@ -82,6 +74,9 @@ pub(super) struct Keeper {
     /// What home was told of each that the last account named.
     told: Mutex<Vec<Option<saved::Processor>>>,
     last: Mutex<Last>,
+    /// How long it took to look at pages that were as home was told, since all
+    /// were protected last.
+    in_vain: Mutex<Duration>,
     /// What was written is not known any more, as the host module failed.
     broken: AtomicBool,
 }
@@ -112,6 +107,7 @@ impl Keeper {
                 slept: Vec::new(),
             }),
             vcpus,
+            in_vain: Mutex::default(),
             broken: AtomicBool::new(false),
         }
     }
@@ -119,14 +115,13 @@ impl Keeper {
     /// The pages that may have been written since the last lot.
     ///
     /// To be told of the next write to a page costs a protect now and a fault
-    /// then, and what the machine's kernel writes it writes again and again. So
-    /// while there are few they are left as they are, and each is looked at for
-    /// every lot whether it is as home was told ([`Told`]). Only once there are
-    /// many are all protected, and it begins anew. That is done before they are
-    /// named here, so that a write after it is told of the next time.
-    ///
-    /// Whether they were protected is said with them.
-    fn written(&self) -> anyhow::Result<(Vec<u64>, bool)> {
+    /// then, and what is written is written again and again, most often. So the
+    /// pages are left as they are, and each is looked at for every lot whether it
+    /// is as home was told ([`Told`]). Only once there are many, or that has
+    /// taken as long in vain as the faults would, all are protected, and it
+    /// begins anew. That is done before they are named here, so that a write
+    /// after it is told of the next time.
+    fn written(&self) -> anyhow::Result<Vec<u64>> {
         const PAGE: u64 = wire::PAGE as u64;
         let failed = |error| anyhow::anyhow!("{error:?}");
         let few = self
@@ -134,103 +129,20 @@ impl Keeper {
             .looks_written(&self.region, LOOKED_AT)?
             .map_err(failed)?;
         let many: u64 = few.runs.iter().map(|run| run.size.0 / PAGE).sum();
-        let is_few = few.next.is_none() && many <= LOOKED_AT as u64;
-        let runs = match is_few {
+        let is_worth_it = *lock(&self.in_vain) < FAULT.mul_f64(many as f64);
+        let runs = match is_worth_it && few.next.is_none() && many <= LOOKED_AT as u64 {
             true => few.runs,
-            false => self
-                .control
-                .written(&self.region, self.size)?
-                .map_err(failed)?,
+            false => {
+                *lock(&self.in_vain) = Duration::ZERO;
+                self.control
+                    .written(&self.region, self.size)?
+                    .map_err(failed)?
+            }
         };
-        let pages = runs
+        Ok(runs
             .iter()
             .flat_map(|run| run.from.0 / PAGE..(run.from.0 + run.size.0) / PAGE)
-            .collect();
-        Ok((pages, !is_few))
-    }
-}
-
-/// On the far side: the pages of programs that are left out of the lots, as the
-/// programs write more than the line has room for beside all else. What such a
-/// program has there is lost with this half.
-pub struct Unkept {
-    /// By where the tables begin of the program that has them. Nothing looks
-    /// whether they are written, which would cost the program a fault for each
-    /// page and lot.
-    pages: HashMap<u64, Vec<u64>>,
-    /// How many pages of programs there is room for now, by when.
-    room: f64,
-    since: Instant,
-    /// When it is tried again whether what was left out fits, and how long after
-    /// that once it did not.
-    until: Instant,
-    rest: Duration,
-}
-
-impl Default for Unkept {
-    fn default() -> Self {
-        let now = Instant::now();
-        Self {
-            pages: HashMap::new(),
-            room: MOST_KEPT,
-            since: now,
-            until: now,
-            rest: REST,
-        }
-    }
-}
-
-impl Unkept {
-    /// Whether so many go with this lot.
-    fn has_room(&mut self, pages: usize) -> bool {
-        let now = Instant::now();
-        let more = (now - self.since).as_secs_f64() * KEPT_PER_S;
-        self.room = (self.room + more).min(MOST_KEPT);
-        self.since = now;
-        let has = pages as f64 <= self.room;
-        if has {
-            self.room -= pages as f64;
-        }
-        has
-    }
-
-    fn extends(&mut self, top: u64, pages: Vec<u64>) {
-        let now = Instant::now();
-        if self.pages.is_empty() && now > self.until + LONGEST_REST {
-            self.rest = REST;
-        } else if now >= self.until {
-            self.rest = (self.rest * 2).min(LONGEST_REST);
-        }
-        self.pages.entry(top).or_default().extend(pages);
-        self.until = now + self.rest;
-    }
-
-    /// Once it is time, some of them are told as written again, and go with
-    /// this lot or are left out anew. And at any time each that is its program's
-    /// no more: the kernel may have it by now, and write it. `owns` says whether
-    /// a program still has a page.
-    fn tries_again(
-        &mut self,
-        memory: &Memory,
-        owns: impl Fn(u64) -> Box<dyn Fn(u64) -> bool>,
-    ) -> std::io::Result<()> {
-        let mut again = Vec::new();
-        for (top, pages) in &mut self.pages {
-            let owns = owns(*top);
-            pages.retain(|page| {
-                let is_its = owns(*page);
-                if !is_its {
-                    again.push(*page);
-                }
-                is_its
-            });
-            if Instant::now() >= self.until {
-                let many = pages.len().min(MOST_KEPT as usize / 2);
-                again.extend(pages.drain(pages.len() - many..));
-            }
-        }
-        self.pages.retain(|_, pages| !pages.is_empty());
-        memory.leave(&again, false)
+            .collect())
     }
 }
 
@@ -448,7 +360,10 @@ impl Half {
     fn are_at(&self, keeper: &Keeper) -> anyhow::Result<Option<Vec<proto::HalvesLeft>>> {
         let since = Instant::now();
         if !self.are_out(since) {
-            return Ok(None);
+            return {
+                tracing::info!("TRY none by 1");
+                Ok(None)
+            };
         }
         let mut all = Vec::new();
         for (id, seat) in self.seats.iter().enumerate() {
@@ -456,7 +371,12 @@ impl Half {
             let own = loop {
                 match seat.own_state.try_lock() {
                     Ok(own) => break own,
-                    Err(_) if since.elapsed() > OUT_WITHIN => return Ok(None),
+                    Err(_) if since.elapsed() > OUT_WITHIN => {
+                        return {
+                            tracing::info!("TRY none by 2");
+                            Ok(None)
+                        };
+                    }
                     Err(_) => std::thread::sleep(Duration::from_micros(2)),
                 }
             };
@@ -467,7 +387,10 @@ impl Half {
                     let vcpu = keeper.vcpus.get(id).and_then(Option::as_ref);
                     let vcpu = vcpu.context("a processor that cannot be read")?;
                     let Some(mut state) = arch::watch_processor(vcpu, &self.host)? else {
-                        return Ok(None);
+                        return {
+                            tracing::info!("TRY none by 3");
+                            Ok(None)
+                        };
                     };
                     self.gives_timer_back(seat, &mut state);
                     lock(&seat.written_for).given(&mut state);
@@ -485,19 +408,18 @@ impl Half {
         Ok(Some(all))
     }
 
-    /// Calls the processors here out of the machine, where they are held.
+    /// Calls the processors here out of the machine, where they are held. Each
+    /// has to be seen outside once: from then on it only looks whether it may go
+    /// in again, and says for that moment that it is inside.
     fn are_out(&self, since: Instant) -> bool {
-        let inside = || {
-            let seats = self.seats.iter().flatten();
-            seats.filter(|seat| {
-                seat.inside.load(Ordering::SeqCst) && seat.here.load(Ordering::Acquire)
-            })
-        };
+        let is_inside =
+            |seat: &&Seat| seat.inside.load(Ordering::SeqCst) && seat.here.load(Ordering::Acquire);
+        let mut inside: Vec<&Seat> = self.seats.iter().flatten().filter(is_inside).collect();
         let mut called = None;
         let mut hurries = false;
-        while inside().next().is_some() && since.elapsed() < OUT_WITHIN {
+        while !inside.is_empty() && since.elapsed() < OUT_WITHIN {
             if called.is_none_or(|called: Instant| called.elapsed() > CALLS_EVERY) {
-                inside().for_each(Seat::nudge);
+                inside.iter().for_each(|seat| seat.nudge());
                 called = Some(Instant::now());
                 if hurries {
                     let _ = self.memory.hurry(true);
@@ -513,11 +435,12 @@ impl Half {
                 // worker's processors to come out on.
                 false => std::thread::sleep(Duration::from_micros(3)),
             }
+            inside.retain(is_inside);
         }
         if hurries {
             let _ = self.memory.hurry(false);
         }
-        inside().next().is_none()
+        inside.is_empty()
     }
 
     /// Puts into the lot what the pages hold that were written since the last
@@ -529,16 +452,10 @@ impl Half {
         left: &[proto::HalvesLeft],
         lot: &mut Vec<u8>,
     ) -> anyhow::Result<()> {
-        let mut unkept = std::mem::take(&mut talk.unkept);
-        unkept.tries_again(&self.memory, |top| {
-            let page = self.map.page(top & twins::FRAME);
-            let is_one =
-                page.is_some_and(|page| talk.is_here(page) && talk.twins.is_still_top(page));
-            let own = is_one.then(|| self.of_programs(talk, &[top]));
-            Box::new(move |page| own.as_ref().is_some_and(|own| own.has(page)))
-        })?;
-        talk.unkept = unkept;
-        let (mut written, is_much) = keeper.written()?;
+        let gone = self.takes_up(talk)?;
+        let began = Instant::now();
+        let mut written = keeper.written()?;
+        let (many, asked) = (written.len(), began.elapsed());
         // What a page holds that was a table until now was never told of.
         written.extend(talk.untold.drain());
         written.sort_unstable();
@@ -564,29 +481,13 @@ impl Half {
                 alone.push(page);
             }
         }
-        // What little is written goes with each lot. Of more it is asked whose
-        // it is, and how much of that there is room for.
-        if is_much {
-            for top in lost::tops_of(left)? {
-                let program = self.of_programs(talk, &[top]);
-                let (own, rest): (Vec<u64>, Vec<u64>) =
-                    alone.iter().partition(|page| program.has(**page));
-                if talk.unkept.has_room(own.len()) {
-                    continue;
-                }
-                self.memory.leave(&own, true)?;
-                let said: Vec<u8> = own.iter().flat_map(|page| page.to_le_bytes()).collect();
-                for said in said.chunks(MOST_SAID) {
-                    let head = Head {
-                        at: top,
-                        ..Head::new(Kind::Unkept)
-                    };
-                    wire::put(lot, head, said);
-                }
-                own.iter().for_each(|page| talk.told.leaves(*page));
-                talk.unkept.extends(top, own);
-                alone = rest;
-            }
+        let differ = alone.len();
+        let in_vain = (many - differ) as f64 / many.max(1) as f64;
+        *lock(&keeper.in_vain) += (began.elapsed() - asked).mul_f64(in_vain);
+        let out = self.judges_unkept(talk, &alone, lot)?;
+        alone.retain(|page| out.binary_search(page).is_err());
+        if differ > unkept::FEW {
+            alone = self.leaves_out(talk, alone, &lost::tops_of(left)?, &gone, lot)?;
         }
         for page in &alone {
             let holds = self.map.table(*page).context("a page of no memory")?;
@@ -601,6 +502,17 @@ impl Half {
                 false => unsafe { std::slice::from_raw_parts(holds.as_ptr().cast(), wire::PAGE) },
             };
             wire::put(lot, head, body);
+        }
+        if differ > unkept::FEW {
+            tracing::debug!(
+                written = many,
+                differ,
+                goes = alone.len(),
+                bytes = lot.len(),
+                ?asked,
+                took = ?began.elapsed(),
+                "a lot with many pages"
+            );
         }
         self.counts
             .kept
@@ -726,9 +638,15 @@ impl Known {
         self.unkept.remove(&page);
     }
 
+    /// Home has not the bytes of these pages, which the program has whose tables
+    /// begin at `top`. Or nobody has them, with 0, and none are missed.
     pub fn is_unkept(&mut self, top: u64, pages: impl IntoIterator<Item = u64>) {
-        self.unkept
-            .extend(pages.into_iter().map(|page| (page, top)));
+        for page in pages {
+            match top {
+                0 => self.unkept.remove(&page),
+                top => self.unkept.insert(page, top),
+            };
+        }
     }
 
     pub fn unkept(&self) -> &HashMap<u64, u64> {
