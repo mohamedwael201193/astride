@@ -86,6 +86,34 @@ fn halves(pages: usize) -> [Whose; 2] {
     })
 }
 
+/// Ends the tests if one waits for ever: a page that never comes holds up
+/// threads that nothing can call back.
+struct InTime(Arc<AtomicBool>);
+
+impl InTime {
+    fn new() -> Self {
+        let over = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&over);
+        std::thread::spawn(move || {
+            let until = Instant::now() + 10 * FOR;
+            while !seen.load(Ordering::Relaxed) {
+                if Instant::now() > until {
+                    eprintln!("a thread waits for ever");
+                    std::process::abort();
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        Self(over)
+    }
+}
+
+impl Drop for InTime {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Has all of the memory be at home again, and both halves end.
 fn ends(sides: &[Whose; 2]) {
     let [home, far] = sides;
@@ -118,6 +146,7 @@ impl Dice {
 fn what_threads_of_both_halves_do_to_one_memory_is_all_there() {
     const PAGES: usize = 40;
     const WORDS: usize = 4;
+    let _in_time = InTime::new();
     let sides = halves(DATA + PAGES);
     let added: Vec<[AtomicU64; WORDS]> = std::iter::repeat_with(Default::default).take(PAGES).collect();
     let (changes, until) = (AtomicU64::new(0), Instant::now() + FOR);
@@ -221,6 +250,7 @@ const SHAPES: [Shape; 5] =
 #[ignore = "needs /dev/kvm and the host module"]
 fn processors_of_both_halves_see_each_others_writes_in_an_order_x86_allows() {
     const PAGES: usize = 6;
+    let _in_time = InTime::new();
     let sides = halves(DATA + PAGES);
     let begins = Barrier::new(4);
     let found: [[AtomicU64; 2]; 4] = Default::default();

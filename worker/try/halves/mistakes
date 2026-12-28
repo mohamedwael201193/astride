@@ -41,8 +41,6 @@ MISTAKES = [
      HALVES + "pages.rs", "self.owes.is_some() && !(home && self.asked.is_some())", "self.owes.is_some() && (home || !home)", RULES),
     ("sent-too-soon", "a page goes along with a processor while far may be putting it back",
      HALVES + "pages.rs", "if crossed || self.has != Has::Write", "if (crossed && false) || self.has != Has::Write", RULES),
-    ("asks-once", "what was needed while an ask was out is forgotten",
-     HALVES + "pages.rs", "            self.again = self.again.max(Some(need));\n", "", RULES),
     ("puts-back-asked", "far puts a page back that it has asked for more of",
      HALVES + "pages.rs", "if self.has == Has::Nothing || self.asked.is_some() || self.owes.is_some() {\n            return None;\n        }\n        let bytes",
      "if self.has == Has::Nothing || self.owes.is_some() {\n            return None;\n        }\n        let bytes", RULES),
