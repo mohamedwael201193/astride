@@ -584,7 +584,7 @@ def asked_of(given, say, every):
     say("A program counts on every processor of a machine that is on several servers. Then the machine is asked for what any machine can be asked, and")
     say("it is looked at whether it was done, whether the same program went on on each processor, and how long it took: until vx came back, until what was")
     say("asked for is so, and until the machine is on the other servers again. The control is a stop and a start, which has to be seen as another kernel.\n")
-    done, failed, refusals = 0, 0, 0
+    done, failed, refusals, control, controls = 0, 0, 0, True, 0
 
     def step(machine, what, words, on, came=lambda: True):
         nonlocal done, failed, refusals
@@ -680,12 +680,17 @@ def asked_of(given, say, every):
                 say(f"    it is now on {machine.state().get('on')}, lent by {[one['by'] for one in machine.state().get('lent') or []]}")
             before = Inside(machine)
             vx("machine", "stop", machine.id, "--force", "--wait")
-            vx("machine", "start", machine.id)
+            out, code = tried("machine", "start", machine.id)
+            if code != 0:
+                refusals, failed = refusals + 1, failed + 1
+                say(f"  stop and start: NOT AS IT SHOULD BE: it ran as it is, and once stopped it is not started: {re.sub(r'\s+', ' ', out)[:600]}\n")
+                continue
             machine.up()
-            control = bool(Inside(machine).went_on(before))
+            control = control and bool(Inside(machine).went_on(before))
+            controls += 1
             say(f"  control: {'found' if control else 'NOT FOUND'}: a stop and a start is seen as {Inside(machine).went_on(before) or 'the same machine'}\n")
-    say.ends(asked=done + refusals, done=done, refused=refusals, not_as_they_should_be=failed, control="found" if control else "NOT FOUND", servers=len(every))
-    return control and not failed
+    say.ends(asked=done + refusals, done=done, refused=refusals, not_as_they_should_be=failed, control="found" if control and controls else "NOT FOUND", servers=len(every))
+    return bool(control and controls and not failed)
 
 
 def flight(given, say, every):
