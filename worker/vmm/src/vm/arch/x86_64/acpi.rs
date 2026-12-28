@@ -489,7 +489,7 @@ impl Far {
         let first = u8::try_from(worker)
             .ok()
             .filter(|first| *first > 0 && *first < cpus)?;
-        let memory = size / u64::from(cpus) * u64::from(first) / SECTION * SECTION;
+        let memory = size * u64::from(first) / u64::from(cpus) / SECTION * SECTION;
         (room.cpus <= cpus && room.memory == 0 && memory > 0 && memory < size)
             .then_some(Self { first, memory })
     }
