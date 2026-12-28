@@ -225,12 +225,6 @@ pub(super) struct Own {
     pub leaves: Option<Box<saved::Processor>>,
 }
 
-fn tock(at: &AtomicU64, since: &mut Instant) {
-    let now = Instant::now();
-    at.fetch_add((now - *since).as_nanos() as u64 / 100, Ordering::Relaxed);
-    *since = now;
-}
-
 impl Half {
     /// One step: whatever `step` gives up and says, together, and with what
     /// home needs to go on without this half.
@@ -359,11 +353,9 @@ impl Half {
     /// of them is in the machine: none when one does not come out.
     fn are_at(&self, keeper: &Keeper) -> anyhow::Result<Option<Vec<proto::HalvesLeft>>> {
         let since = Instant::now();
-        let mut tick = since;
         if !self.are_out(since) {
             return Ok(None);
         }
-        tock(&self.counts.t[0], &mut tick);
         let mut all = Vec::new();
         for (id, seat) in self.seats.iter().enumerate() {
             let Some(seat) = seat else { continue };
@@ -396,7 +388,6 @@ impl Half {
                 leaves: own.leaves.is_some(),
             });
         }
-        tock(&self.counts.t[1], &mut tick);
         Ok(Some(all))
     }
 
@@ -444,9 +435,7 @@ impl Half {
         left: &[proto::HalvesLeft],
         lot: &mut Vec<u8>,
     ) -> anyhow::Result<()> {
-        let mut tick = Instant::now();
         let mut written = keeper.written()?;
-        tock(&self.counts.t[2], &mut tick);
         // What a page holds that was a table until now was never told of.
         written.extend(talk.untold.drain());
         written.sort_unstable();
@@ -504,7 +493,6 @@ impl Half {
                 alone.push(page);
             }
         }
-        tock(&self.counts.t[3], &mut tick);
         for page in &alone {
             let holds = self.map.table(*page).context("a page of no memory")?;
             let holds = talk.told.now(*page, holds);
@@ -519,7 +507,6 @@ impl Half {
             };
             wire::put(lot, head, body);
         }
-        tock(&self.counts.t[4], &mut tick);
         self.counts
             .kept
             .fetch_add(alone.len() as u64, Ordering::Relaxed);

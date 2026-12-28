@@ -327,7 +327,6 @@ pub struct Counts {
     pub bad_lots: AtomicU64,
     /// The pages it gave that home knew all of already.
     pub known: AtomicU64,
-    pub t: [AtomicU64; 8],
 }
 
 pub struct Half {
