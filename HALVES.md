@@ -102,6 +102,7 @@ asked as virtax always did, and is lent its processors again after. So none of t
 |---|---|
 | Every order of a page's life, and every short program | `cargo test -p virtax-vmm --lib halves::pages` |
 | Both halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
+| A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
 | The cluster's old states and logs still give the same state | `cargo test -p virtax-cluster` |
 | Mistakes planted one at a time, each must be found | `worker/try/halves/mistakes` |
 | On two real servers: speed, order of memory, moves under checks, killed vmms, a cut cable, real programs | `worker/try/halves/measure` |
