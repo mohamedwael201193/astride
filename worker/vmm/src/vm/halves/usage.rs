@@ -112,8 +112,9 @@ impl Half {
             let time = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
             for (id, (ran, waited, halts)) in &after {
                 if let Some(before) = usage.before.get(id) {
-                    let halts = halts.wrapping_sub(before.2)
-                        + u64::from(self.seat(*id).is_ok_and(|seat| seat.clock.is_asleep()));
+                    // One that slept all along halted no more often than before.
+                    let sleeps = |seat: &Seat| seat.clock.is_asleep() || seat.clock.is_halted();
+                    let halts = halts.wrapping_sub(before.2) + u64::from(self.seat(*id).is_ok_and(sleeps));
                     all.push((
                         *id,
                         did(ran.wrapping_sub(before.0), waited.wrapping_sub(before.1), halts, time),
@@ -143,7 +144,8 @@ impl Half {
             .flatten()
             .collect();
         self.line.step(|talk| {
-            talk.say(Head::new(Kind::Beat), &body);
+            let head = Head { more: talk.heard_olds, ..Head::new(Kind::Beat) };
+            talk.say(head, &body);
             Ok(())
         })
     }

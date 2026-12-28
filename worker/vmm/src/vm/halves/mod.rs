@@ -17,6 +17,7 @@
 //! - [`home`], [`far`]: how each half begins and ends.
 
 mod ahead;
+mod along;
 mod devices;
 pub mod far;
 mod hears;
@@ -39,7 +40,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use kvm_bindings::{kvm_mp_state, kvm_msi};
+use kvm_bindings::kvm_msi;
 use kvm_ioctls::{VcpuFd, VmFd};
 use prost::Message;
 use virtax_host_module::{Came, Holds, Lent, Memory, PageBuffer};
@@ -168,6 +169,10 @@ struct Seat {
     task: AtomicI32,
     asked_where: std::sync::atomic::AtomicU32, // DEBUG
     dump: AtomicBool, // DEBUG
+    /// Where the page tables begin of the memory it ran in when that was last
+    /// looked at, and whether it is to say so: 0 when it ran in none.
+    top: AtomicU64,
+    says_top: AtomicBool,
     ring: Mutex<std::collections::VecDeque<(Instant, &'static str, u32)>>, // DEBUG
     /// The processor is in the machine, or as good as.
     inside: AtomicBool,
@@ -188,6 +193,8 @@ impl Seat {
             task: AtomicI32::new(0),
             asked_where: Default::default(), // DEBUG
             dump: Default::default(), // DEBUG
+            top: AtomicU64::new(0),
+            says_top: AtomicBool::new(false),
             ring: Default::default(), // DEBUG
             inside: AtomicBool::new(false),
             clock: rounds::Clock::default(),
@@ -214,6 +221,8 @@ pub struct Counts {
     /// The pages home wrote without asking, that far had read.
     pub old: AtomicU64,
     pub lent: AtomicU64,
+    /// The pages that went along with a processor, unasked.
+    pub along: AtomicU64,
     pub interrupts: AtomicU64,
     pub accesses: AtomicU64,
     pub twins: AtomicU64,

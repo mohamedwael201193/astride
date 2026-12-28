@@ -237,6 +237,7 @@ impl Timer {
             Due::Now => {
                 if round == TICK {
                     let sregs = vcpu.get_sregs()?;
+                    half.seat(id)?.top.store(sregs.cr3, Ordering::Release);
                     // A thread of the kernel's own, which has no memory of
                     // its own to find by fs, does its little and is gone: no
                     // other program.

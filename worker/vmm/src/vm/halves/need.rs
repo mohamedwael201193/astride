@@ -15,7 +15,9 @@
 //!   the same memory as the programs at home waits for pages most of its time.
 //!   The machine is left whole then for a while, and for longer each time that
 //!   happens again, so that a machine whose programs all do so is as fast as
-//!   if nothing were lent to it, but for a short try now and then.
+//!   if nothing were lent to it, but for a short try now and then. While most
+//!   of those that are away gain, others go soon in the place of the few that
+//!   lost.
 
 use std::time::Duration;
 
@@ -155,7 +157,7 @@ impl Judge {
         self.away
             .retain(|kept| away.iter().any(|(cpu, _)| *cpu == kept.cpu));
         let mut back = Vec::new();
-        let mut lose = false;
+        let (mut warm, mut lose) = (0, 0);
         for (cpu, did) in away {
             let at = match self.away.iter().position(|kept| kept.cpu == *cpu) {
                 Some(at) => at,
@@ -176,10 +178,11 @@ impl Judge {
                 kept.gained += now.saturating_sub(kept.looked.max(kept.since));
             }
             kept.looked = now;
+            warm += usize::from(here >= WARMS);
             if lost >= LOST_FOR {
                 back.push(*cpu);
                 if kept.gained < WORTH {
-                    lose = true;
+                    lose += 1;
                     self.avoided.push((*cpu, now + AVOIDED_FOR));
                 }
             } else if slept >= SLEPT_FOR {
@@ -188,10 +191,13 @@ impl Judge {
                 self.rest = REST;
             }
         }
-        if lose {
+        if lose > 0 {
             // Once for all that came back at this look.
-            self.until = now + self.rest;
-            self.rest = (self.rest * 2).min(LONGEST_REST);
+            let most_lose = lose * 2 > warm;
+            self.until = now + if most_lose { self.rest } else { REST };
+            if most_lose {
+                self.rest = (self.rest * 2).min(LONGEST_REST);
+            }
         }
         // More are away than may be: the last that went come back.
         let over = (away.len() - back.len()).saturating_sub(most);
@@ -479,6 +485,21 @@ mod tests {
             world.programs.fill(SLEEPS);
             world.looks(1);
         }
+        assert_eq!(world.judge.rest, REST);
+    }
+
+    /// Some of the programs write what those at home do, the others compute
+    /// alone: the room is theirs within seconds, and stays.
+    #[test]
+    fn others_go_soon_in_the_place_of_a_few_that_lose() {
+        let mut programs = vec![COMPUTES; 32];
+        programs[27..].fill(LOSES);
+        let mut world = World::new(16, 16, programs);
+        world.looks(2);
+        assert!(world.away.iter().any(|cpu| *cpu >= 27), "{:?}", world.away);
+        world.looks(7);
+        assert_eq!(world.away.len(), 16);
+        assert!(world.away.iter().all(|cpu| *cpu < 27), "{:?}", world.away);
         assert_eq!(world.judge.rest, REST);
     }
 
