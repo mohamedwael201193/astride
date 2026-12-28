@@ -388,6 +388,9 @@ mod tests {
         pages: [Page; 2],
         /// What each half still needs the page for.
         needs: [Option<Need>; 2],
+        /// The host module has said what is needed, and says no more of the page
+        /// until something of it comes: whoever waits is not heard again.
+        told: [bool; 2],
         /// Which writing each half's bytes are of, and the last there was.
         bytes: [u8; 2],
         last: u8,
@@ -409,6 +412,7 @@ mod tests {
             Self {
                 pages: [Page::home(), Page::far()],
                 needs: [None; 2],
+                told: [false; 2],
                 bytes: [0; 2],
                 last: 0,
                 wires: [VecDeque::new(), VecDeque::new()],
@@ -420,6 +424,16 @@ mod tests {
         fn say(&mut self, side: usize, says: Says) {
             self.olds += u8::from(says == Says::Old);
             self.wires[side].push_back((Some(says), self.bytes[side]));
+        }
+
+        /// A fault of this side finds the page not here as it needs it.
+        fn tells(&mut self, side: usize, need: Need) {
+            self.told[side] = true;
+            if let Some(says) = self.pages[side].need(need, side == 0) {
+                self.say(side, says);
+            }
+            // Home writes what both read at once.
+            self.told[side] &= !self.pages[side].has.allows(need);
         }
 
         fn check(&self) {
@@ -457,8 +471,8 @@ mod tests {
                     if self.needs[side].is_none() {
                         let mut world = self.clone();
                         world.needs[side] = Some(need);
-                        if let Some(says) = world.pages[side].need(need, side == 0) {
-                            world.say(side, says);
+                        if !world.told[side] && !world.pages[side].has.allows(need) {
+                            world.tells(side, need);
                         }
                         all.push((format!("{side} needs it to {need:?}"), world));
                     }
@@ -474,14 +488,21 @@ mod tests {
                     }
                     all.push((format!("{side} uses it"), world));
                 }
-                // The page went before what needs it used it: it asks again.
+                // It came for less, or went before what needs it used it.
                 if let Some(need) = self.needs[side]
+                    && !self.told[side]
                     && !self.pages[side].has.allows(need)
                 {
                     let mut world = self.clone();
-                    if let Some(says) = world.pages[side].need(need, side == 0) {
+                    world.tells(side, need);
+                    all.push((format!("{side} asks again"), world));
+                }
+                // The half looks ahead: it asks for what nobody waits for.
+                if self.pages[side].has == Has::Nothing && self.pages[side].asked.is_none() {
+                    let mut world = self.clone();
+                    if let Some(says) = world.pages[side].need(Need::Read, side == 0) {
                         world.say(side, says);
-                        all.push((format!("{side} asks again"), world));
+                        all.push((format!("{side} asks ahead"), world));
                     }
                 }
                 if self.pages[side].may_answer(side == 0) {
@@ -503,6 +524,7 @@ mod tests {
                     if matches!(says, Says::Give { bytes: true, .. } | Says::Back { bytes: true } | Says::Along(_)) {
                         world.bytes[side] = bytes;
                     }
+                    world.told[side] &= !does.came;
                     if let Some(says) = does.says {
                         world.say(side, says);
                     }
