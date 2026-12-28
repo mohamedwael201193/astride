@@ -1556,6 +1556,7 @@ impl vmm_server::Vmm for Orders {
             let guest = far::Guest {
                 key: key.clone(),
                 memory: request.memory,
+                room: request.room,
             };
             let (lends, machine) = (shared.clone(), request.machine.clone());
             std::thread::Builder::new()

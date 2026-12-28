@@ -17,21 +17,24 @@ struct Flags {
     order: What,
 }
 
-/// Another worker, and how many processors may be there.
+/// Another worker, and how many processors and how many MiB may be there.
 #[derive(Clone)]
 struct Other {
     with: String,
     most: u32,
+    room: u64,
 }
 
 impl std::str::FromStr for Other {
     type Err = std::num::ParseIntError;
 
     fn from_str(given: &str) -> Result<Self, Self::Err> {
-        let (with, most) = given.split_once('=').unwrap_or((given, "0"));
+        let (with, may) = given.split_once('=').unwrap_or((given, "0"));
+        let (most, room) = may.split_once(',').unwrap_or((may, "0"));
         Ok(Self {
             with: with.to_owned(),
             most: most.parse()?,
+            room: room.parse()?,
         })
     }
 }
@@ -52,9 +55,14 @@ enum What {
         machine: String,
         /// Where each of them waits, as ADDRESS:PORT, or as ADDRESS:PORT=MOST
         /// for how many of the machine's processors may go there: its last
-        /// ones, those that go to the first worker before the others.
+        /// ones, those that go to the first worker before the others. And as
+        /// ADDRESS:PORT=MOST,MIB for how much of its memory at the most.
         #[arg(required = true)]
         with: Vec<Other>,
+        /// How much of its memory this worker is to hold at the most, in MiB,
+        /// for a machine with more than it has room for.
+        #[arg(long, default_value_t = 0)]
+        room: u64,
     },
     /// Send these of its processors over, while the others run. From now on
     /// none is moved but by such an order.
@@ -182,6 +190,7 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                 let guest = virtax_vmm::vm::halves::far::Guest {
                     key: key.clone(),
                     memory: u64::MAX,
+                    room: 0,
                 };
                 match virtax_vmm::vm::halves::far::lend(&listener, &guest) {
                     Ok(()) => println!("the machine is whole at home again"),
@@ -193,7 +202,11 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                 }
             }
         }
-        What::Part { machine, with } => {
+        What::Part {
+            machine,
+            with,
+            room,
+        } => {
             let key = key()?;
             let lenders = with
                 .into_iter()
@@ -201,10 +214,11 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                     with: other.with,
                     key: key.clone(),
                     most: other.most,
-                    room: 0,
+                    room: other.room << 20,
                 })
                 .collect();
-            (machine, Order::Part(proto::HalvesPart { lenders, room: 0 }))
+            let room = room << 20;
+            (machine, Order::Part(proto::HalvesPart { lenders, room }))
         }
         What::Send { machine, cpus } => (
             machine,
