@@ -15,7 +15,7 @@ const COSTS = [
   ['Home needs room for all of the memory.', 'Only then does the loss of another server cost nothing. A machine with more memory than any server has ends with each server it is on, and says why.'],
   ['What shares memory gains nothing.', `Nor does a build that starts a hundred short processes. What they share crosses the network${crossing ? `, ${crossing} µs there and back` : ''}. The machine sees it and keeps them at home.`],
   ['Everyday work is slower.', 'Starting a process touches what all processors share. Eight programs that begin at once and write their output line by line hold everything up for a second or two.'],
-  ['AMD only, so far.', 'And four small virtual servers at the most. Larger ones, faster networks and longer days are not known.'],
+  ['Small servers, so far.', 'Four virtual ones at the most, with AMD processors and for less long with Intel ones, never both under one machine. Larger ones and faster networks are not known.'],
 ] as const;
 
 export function Costs() {
@@ -67,7 +67,7 @@ export function Close() {
         </div>
         <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
         <p className="close__fork">
-          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
+          A fork of <a href={brand.virtax}>virtax</a> 0.1.26 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
         </p>
         <a className="close__up" href="#top">
           Back to the top

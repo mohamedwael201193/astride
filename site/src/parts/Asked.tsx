@@ -9,31 +9,31 @@ const MORE = [
   ['Nobody reads along.', 'What goes between the servers is encrypted, with keys made for that connection alone.'],
 ] as const;
 
-/** The same request to two builds, on the same two servers. The words are what they printed. */
+/** The same request to two builds, on the same four servers. The words are what they printed. */
 export function Asked() {
   return (
     <section className="asked" aria-labelledby="asked-title">
       <div className="wrap">
         <div id="asked-title">
-          <Rise text={'Eight processors,\nand no server has more than four.'} />
+          <Rise text={'Eight processors,\nand no server has more than two.'} />
         </div>
         <div className="asked__two">
           <Reveal>
             <figure className="term">
-              <figcaption>virtax 0.1.25, on two servers</figcaption>
+              <figcaption>virtax 0.1.26, on four servers</figcaption>
               <pre>
                 <b>$ {COMMAND}</b>
-                {'\n'}error: no worker has room for the machine{'\n'}  why: every worker lacks processors:{'\n'}  worker-0 has 4 processors and the{'\n'}  machine needs 8; worker-1 has 4{'\n'}  processors and the machine needs 8
+                {'\n'}error: no worker has room for the machine{'\n'}  why: every worker lacks processors:{'\n'}  worker-0 has 2 processors and the{'\n'}  machine needs 8; worker-1 has 2{'\n'}  processors and the machine needs 8; …
               </pre>
             </figure>
             <p>Right, for a machine that has to be in one server.</p>
           </Reveal>
           <Reveal delay={0.12}>
             <figure className="term term--on">
-              <figcaption>Astride, on the same two</figcaption>
+              <figcaption>Astride, on the same four</figcaption>
               <pre>
                 <b>$ {COMMAND}</b>
-                {'\n'}       Phase: running{'\n'}      Worker: worker-0{'\n'}  Processors: 8 of at most 8{'\n'}        <mark>Lent: 4 on worker-1</mark>
+                {'\n'}       Phase: running{'\n'}      Worker: worker-0{'\n'}  Processors: 8 of at most 8{'\n'}        <mark>Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3</mark>
               </pre>
             </figure>
             <p>Inside is an ordinary Linux with eight processors and one memory.</p>
