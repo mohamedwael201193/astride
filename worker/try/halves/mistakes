@@ -24,12 +24,15 @@ from pathlib import Path
 
 HALVES = "worker/vmm/src/vm/halves/"
 X86 = "worker/vmm/src/vm/arch/x86_64/"
+GUEST = "guest/kernel/zig/guest.zig"
 MODULE = "worker/kernel/"
 
 # The rules alone, gone through in every order, for two halves and for several;
 # the units beside them; all halves in one process on real pages; processors on
 # KVM.
 RULES, STAR, UNITS, TWO, KVM = "halves::pages", "halves::star::", "halves::", "halves::two", "halves::standin"
+# The stand-in's program, without KVM; and the guest module's own tests, by Zig.
+STUBS, ZIG = "halves::standin::tests::each_vector", "zig"
 
 # name, what it is, file, what stands there, what is put there, the tests.
 MISTAKES = [
@@ -100,6 +103,140 @@ MISTAKES = [
      HALVES + "standin.rs", '        wake(&vm, 0).expect("and is woken");\n', "", KVM),
     ("stand-in-deaf", "a processor arrives with its local APIC switched off",
      X86 + "state.rs", "const APIC_KEPT: [usize; 9] = [0xf0, ", "const APIC_KEPT: [usize; 8] = [", KVM),
+    ("goes-on-as-sent", "what a processor was sent with outlasts a newer account of it",
+     HALVES + "kept.rs", "            self.sent.remove(&now.cpu);\n", "", "halves::kept::"),
+    ("only-the-change", "the part of a processor that changed is taken for all of it",
+     HALVES + "kept.rs", "                    arch::change(&mut state, changed);", "                    state = changed;", "halves::kept::"),
+    ("bad-account-empties", "an account that home cannot go on from takes away what it knew before",
+     HALVES + "kept.rs", "        if account.unknown {\n            return;\n        }\n", "", "halves::kept::"),
+    ("interrupt-off-by-one", "the last interrupt that an account counts is kept, to be sent again",
+     HALVES + "kept.rs", "*number > account.interrupts || !ran(cpu)", "*number >= account.interrupts || !ran(cpu)", "halves::kept::"),
+    ("back-interrupt-stays", "an interrupt stays kept after its processor came back with it",
+     HALVES + "kept.rs", "            !is_its\n        });", "            true\n        });", "halves::kept::"),
+    ("told-after-leaving", "home is thought to know a page still after the page went to another",
+     HALVES + "kept.rs", "        self.pages.remove(&page);\n        self.came.remove(&page);", "        self.came.remove(&page);", "halves::kept::"),
+    ("lot-of-any-size", "a lot is taken in however large it says it is",
+     HALVES + "kept.rs", "    anyhow::ensure!(head.bytes <= MOST_LOT, \"a lot of {} bytes\", head.bytes);\n", "", "halves::kept::"),
+    ("old-not-said", "home writes what far reads and does not say that the copy is old",
+     HALVES + "pages.rs", "            return Some(Says::Old);", "            return None;", RULES),
+    ("asks-twice", "a half asks again while its ask is out",
+     HALVES + "pages.rs", "            self.again = self.again.max(Some(need));\n            return None;", "            self.again = self.again.max(Some(need));", RULES),
+    ("later-need-lost", "what was needed while an ask was out is never asked for",
+     HALVES + "pages.rs", "        let says = self.again.take().and_then(|need| self.need(need, home));", "        let says = self.again.take().and_then(|_| None);", RULES),
+    ("along-keeps-write", "home goes on writing a page it sent along to be read",
+     HALVES + "pages.rs", "            Need::Read => Has::Read,\n            Need::Write => Has::Nothing,", "            Need::Read => Has::Write,\n            Need::Write => Has::Nothing,", RULES),
+    ("heard-one-too-many", "a word is taken for heard before far has heard it",
+     HALVES + "pages.rs", ".filter(|(number, _)| *number <= many)", ".filter(|(number, _)| *number <= many + 1)", "halves::pages"),
+    ("old-said-again", "the first hearing of an old copy forgets that it was said once more",
+     HALVES + "pages.rs", "if self.last.get(&page) == Some(&number) {", "if self.last.contains_key(&page) {", "halves::pages"),
+    ("most-of-any", "a half may do with a page what it may by any one of the others",
+     HALVES + "pages.rs", ".min()\n            .unwrap_or(Has::Write))", ".max()\n            .unwrap_or(Has::Write))", RULES),
+    ("another-ways-pages", "the pages of one half that is lost are taken for those of another",
+     HALVES + "pages.rs", "self.each.iter().skip(way).step_by(self.ways)", "self.each.iter().step_by(self.ways)", RULES),
+    ("page-past-the-end", "a page past the machine's memory is looked up",
+     HALVES + "pages.rs", "            .filter(|place| place.end <= self.each.len())\n", "", RULES),
+    ("eight-skips-one", "the search for pages that are alone steps over one in every eight",
+     HALVES + "pages.rs", "                    at += 8;", "                    at += 9;", RULES),
+    ("along-while-asked", "a page goes along to one far half while another has asked for it",
+     HALVES + "star.rs", " && page.asked.is_none() && page.owes.is_none()", " && page.owes.is_none()", STAR),
+    ("along-while-owed", "a page goes along to one far half while another waits for an answer",
+     HALVES + "star.rs", " && page.asked.is_none() && page.owes.is_none()", " && page.asked.is_none()", STAR),
+    ("last-one-decides", "whether a page is free is asked of the last other half alone",
+     HALVES + "star.rs", "        free &= page.has.allows(wants);", "        free = page.has.allows(wants);", STAR),
+    ("idle-bit-stays", "a bit once set is never cleared, so a page that came again counts as unused",
+     HALVES + "rooms.rs", "self.0[at] & !(1 << (page % 64)) | u64::from(to) << (page % 64)", "self.0[at] | u64::from(to) << (page % 64)", "halves::rooms::"),
+    ("listed-twice", "a page that comes again is listed once more",
+     HALVES + "rooms.rs", "        if !self.is_listed.has(page) {", "        if true {", "halves::rooms::"),
+    ("kept-not-of-a-page", "what a kept page holds is not taken for a message about a page",
+     HALVES + "wire.rs", "                | Self::Untouched\n                | Self::Kept\n", "                | Self::Untouched\n", "halves::wire::"),
+    ("long-cut-short", "the upper half of a long number is put one bit low",
+     HALVES + "wire.rs", "u64::from(word(at + 4)) << 32", "u64::from(word(at + 4)) << 31", "halves::wire::"),
+    ("body-of-any-size", "a body is taken in however large it says it is",
+     HALVES + "wire.rs", "    if head.bytes > MOST {", "    if false {", "halves::wire::"),
+    ("recall-not-counted", "the pages a half is told are old do not count among those it gives up",
+     HALVES + "hears.rs", "matches!(kind, Kind::Want | Kind::Old)", "matches!(kind, Kind::Want)", "halves::hears::"),
+    ("one-message-counted", "only the first of the messages that came together is looked at",
+     HALVES + "hears.rs", "        body = head.bytes as usize;\n        rest = after;", "        body = usize::MAX;\n        rest = after;", "halves::hears::"),
+    ("number-used-twice", "every record is sealed with the same number",
+     HALVES + "sealed.rs", "        self.many += 1;\n        Ok(", "        Ok(", "halves::sealed::"),
+    ("key-never-changed", "one key seals without end",
+     HALVES + "sealed.rs", "self.many.is_multiple_of(RECORDS) {", "self.many.is_multiple_of(u64::MAX) {", "halves::sealed::"),
+    ("one-key-both-ways", "both directions are sealed with the same key",
+     HALVES + "sealed.rs", "                    end.name(),\n                    b\" says of \",", "                    b\" says of \",", "halves::sealed::"),
+    ("any-line", "a line made for one thing is taken for another",
+     HALVES + "sealed.rs", "[end.name(), b\" of \", what.as_bytes(), b\"\\n\", home, lender]", "[end.name(), b\" of \", b\"\\n\", home, lender]", "halves::sealed::"),
+    ("heard-twice", "what was heard is heard once more with what comes next",
+     HALVES + "sealed.rs", "            self.opened.drain(..self.heard);\n", "", "halves::sealed::"),
+    ("no-deadline", "one that says little by little is waited for",
+     HALVES + "sealed.rs", "        self.stream\n            .set_read_timeout(Some(left.max(Duration::from_millis(1))))?;\n", "        let _ = left;\n", "halves::sealed::"),
+    ("any-record-size", "a record longer than any there is is waited for",
+     HALVES + "sealed.rs", "        if length == 0 || length > MOST {", "        if length == 0 {", "halves::sealed::"),
+    ("lot-not-whole", "what goes with an account is said loose, to be acted on one by one",
+     HALVES + "talk.rs", "            wire::put(&mut self.queue, Head::new(Kind::Lot), &all);", "            self.queue = all;", "halves::talk::"),
+    ("account-before-news", "what a lot says goes behind the account that counts on it",
+     HALVES + "talk.rs", "            all.append(&mut lot);", "            lot.append(&mut all);\n            all = lot;", "halves::talk::"),
+    ("untwinned-not-kept", "a page that was a table until now is never told of as a page",
+     HALVES + "talk.rs", "                self.untold.insert(*page);", "                let _ = page;", "halves::talk::"),
+    ("sent-twice", "what the connection took of a sending is sent again",
+     HALVES + "talk.rs", "        self.sealed.drain(..sent);\n", "", "halves::talk::"),
+    ("best-kept-too-long", "an answer of the time that was gone by is gone by again",
+     HALVES + "clock.rs", "        self.best.take()\n", "        self.best\n", "halves::clock::"),
+    ("slow-never-again", "once many answers were slow each one after is gone by",
+     HALVES + "clock.rs", "        self.slow = 0;\n        self.best.take()", "        self.best.take()", "halves::clock::"),
+    ("passed-timer-waits", "a tick that is past its time waits for the rest",
+     HALVES + "clock.rs", "        None | Some(0) if sleeps || round => Due::Now,", "        Some(0) if sleeps || round => Due::Now,", "halves::clock::"),
+    ("way-not-allowed-for", "the offset of the clock follows every small error of an answer",
+     HALVES + "clock.rs", "    match off.unsigned_abs() > way / 4 {", "    match off.unsigned_abs() > 0 {", "halves::clock::"),
+    ("last-vector-no-gate", "the last vector has no handler in the stand-in",
+     HALVES + "standin.rs", "    for vector in 0..=255u8 {", "    for vector in 0..255u8 {", STUBS),
+    ("stub-jumps-short", "each handler jumps one byte past where it is to",
+     HALVES + "standin.rs", "COMMON.wrapping_sub(at + 7)", "COMMON.wrapping_sub(at + 6)", STUBS),
+    ("nmi-ended", "an NMI ends an interrupt that was not its own",
+     HALVES + "standin.rs", "        0x3c, NMI, 0x74, 0x0b,", "        0x3c, NMI + 1, 0x74, 0x0b,", STUBS),
+    ("old-asks-joined", "asks long apart are taken for a chain",
+     HALVES + "chains.rs", "        self.last.retain(|(_, since)| now - *since < WITHIN);\n", "", "halves::chains::"),
+    ("vain-guess-stays", "a page asked for in vain goes on being asked for",
+     HALVES + "chains.rs", "                false => next.sure - IN_VAIN,", "                false => next.sure,", "halves::chains::"),
+    ("chain-without-end", "one ask brings a chain of any length with it",
+     HALVES + "chains.rs", "        while at < found.len() && found.len() <= AT_ONCE {", "        while at < found.len() {", "halves::chains::"),
+    ("short-not-forgotten", "a worker that was short a while ago is short at once again",
+     HALVES + "need.rs", "            false => {\n                self.0 = None;\n", "            false => {\n", "halves::need::"),
+    ("avoided-for-ever", "a program that lost once is never sent again",
+     HALVES + "need.rs", "        self.avoided.retain(|(_, until)| *until > now);\n        if now < self.until {", "        if now < self.until {", "halves::need::"),
+    ("rest-without-end", "the rest after what lost grows without a bound",
+     HALVES + "need.rs", "(self.rest * 2).min(LONGEST_REST)", "(self.rest * 2)", "halves::need::"),
+    ("house-outside", "a house past the end of the memory is taken in",
+     HALVES + "far.rs", "                && end.is_some_and(|end| end <= setup.memory),", "                && end.is_some(),", "halves::far::"),
+    ("table-above-outside", "a table under a page that is not in the machine is taken in",
+     HALVES + "far.rs", "                    && table.above.is_none_or(|above| above < setup.memory / PAGE)\n", "", "halves::far::"),
+    ("let-go-too-soon", "the first who lets go of the processors lets go for all",
+     HALVES + "still.rs", "        if self.0.0.fetch_sub(1, Ordering::SeqCst) == 1 {", "        if self.0.0.swap(0, Ordering::SeqCst) != 0 {", "halves::still::"),
+    ("lost-half-still-told", "what was to be said to a lost half is kept for the next",
+     HALVES + "twins.rs", "        self.untold[way] = Untold::default();\n", "", "halves::twins::"),
+    ("said-back", "a change is said back to the half that made it",
+     HALVES + "twins.rs", "each(twin.with & !(1 << way))", "each(twin.with)", "halves::twins::"),
+    ("written-mark-not-told", "that a program wrote a page is not said to the other half",
+     HALVES + "twins.rs", "            true => USED,\n            false => MARKS,", "            true => MARKS,\n            false => MARKS,", "halves::twins::"),
+    ("asked-long-ago", "a table asked for now and then over a long time counts as often",
+     HALVES + "twins.rs", "            *asks = 0;\n", "", "halves::twins::"),
+    ("too-many-moved-unseen", "more tables changed than are remembered, and it is not said",
+     HALVES + "twins.rs", "(moved.len() < MOVED).then_some(moved)", "(moved.len() <= MOVED).then_some(moved)", "halves::twins::"),
+    ("moved-twin-misplaced", "a twin that took another's place is looked for at its old one",
+     HALVES + "twins.rs", "            self.places.insert(moved.page, at);", "            let _ = moved.page;", "halves::twins::"),
+    ("seed-left-in-page", "the random bytes stay in the shared page after they are taken",
+     GUEST, "        page.random[at] = 0;\n", "", ZIG),
+    ("resumes-mixed", "the time of the last resume is given as how many there were",
+     GUEST, "    taken.resumed = page.resumed;", "    taken.resumed = page.resumes;", ZIG),
+    ("any-version", "a page of any version is taken for this one",
+     GUEST, "    return @intFromBool(page.version == version);", "    return 1;", ZIG),
+    ("free-taken-twice", "a processor with nothing to do is given to every thread that asks",
+     GUEST, "@atomicRmw(u64, word, .And, ~bit, .acquire) & bit", "@atomicLoad(u64, word, .acquire) & bit", ZIG),
+    ("latest-never-goes", "a full list of timers gives up the soonest for a new one",
+     GUEST, "        if (before(due[latest], other)) latest = place;", "        if (before(other, due[latest])) latest = place;", ZIG),
+    ("home-asked-each-tick", "every tick after an ask home takes it for a new one",
+     GUEST, "    return @atomicRmw(u64, seen, .Xchg, asked, .monotonic) != asked;", "    return true;", ZIG),
+    ("forgets-all-it-knows", "forgetting slots forgets resumes too",
+     GUEST, "    page.knows &= ~knows_slots;", "    page.knows = 0;", ZIG),
     ("module-keeps-mapping", "a page given up stays mapped here",
      MODULE + "zig/Apart.zig", "        put(apart.here, page, false);\n        region.zap(index, 1);\n", "        put(apart.here, page, false);\n", TWO),
     ("module-keeps-writable", "a page both read stays writable here",
@@ -154,6 +291,8 @@ def main():
 
 def tried(tree, environment, tests, module):
     """The tests that fail with what is in the tree now."""
+    if tests == ZIG:
+        return zig(tree)
     if module:
         subprocess.run([str(tree / "worker/try/halves/module"), "load"], cwd=tree, env=environment, check=True)
     package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", "virtax-vmm", "--lib"]
@@ -178,6 +317,26 @@ def tried(tree, environment, tests, module):
         return {f"it ends with {ran.returncode}"}
     if "running 0 tests" in ran.stdout:
         sys.exit(f"mistakes: there is no test in {tests}")
+    return failed
+
+
+def zig(tree):
+    """The same, of the guest module's tests."""
+    program = tree / "target" / "guest-tests"
+    program.parent.mkdir(exist_ok=True)
+    built = subprocess.run(["zig", "test", GUEST, "--test-no-exec", f"-femit-bin={program}"], cwd=tree, capture_output=True, text=True)
+    if built.returncode:
+        sys.exit("mistakes: it does not build: " + built.stderr[-600:])
+    try:
+        ran = subprocess.run(["timeout", "-k", "5", "300", str(program)], capture_output=True, text=True)
+    finally:
+        program.unlink(missing_ok=True)
+    said = ran.stdout + ran.stderr
+    failed = set(re.findall(r"^\d+/\d+ \S*?test\.(.*?)\.\.\.(?!OK|SKIP)", said, re.M))
+    if ran.returncode == 124:
+        return failed | {"it hangs"}
+    if ran.returncode and not failed:
+        return {f"it ends with {ran.returncode}"}
     return failed
 
 
