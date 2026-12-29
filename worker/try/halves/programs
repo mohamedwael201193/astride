@@ -12,6 +12,13 @@
 # wake each other all along, or start other programs. None is left out of the
 # results, whatever comes of it. How much work each does was set by how long it
 # took on one server alone.
+#
+# Since 29 December it also says what each one made: a digest of its pictures, archives
+# and numbers, which has to be the same wherever the machine runs. A picture has the
+# time in its head, so its points alone are taken. And `programs touch` writes all of the
+# machine's memory once, to be run before: the first touch of a page costs a server that
+# is a virtual machine itself 90 microseconds, on one server as on several, and a machine
+# with four times the jobs at once touches four times as many.
 set -eu
 
 all="openssl:gains primesieve:gains john:gains povray:gains x265:gains 7zip:gains xz:gains zstd:gains openblas:gains
@@ -26,6 +33,20 @@ if [ "${1:-}" = list ]; then
     for each in $all; do echo "$each"; done
     exit
 fi
+
+if [ "${1:-}" = touch ]; then
+    exec python3 -c 'import mmap, os
+some = int(os.sysconf("SC_AVPHYS_PAGES") * 0.9 / 2) * 4096
+for half in range(2):
+    if os.fork() == 0:
+        memory = mmap.mmap(-1, some)
+        for at in range(0, some, 4096): memory[at] = 1
+        os._exit(0)
+ends = [os.wait()[1] for half in range(2)]
+raise SystemExit(any(ends))'
+fi
+
+digest() { md5sum | cut -c1-12; }
 
 what=$1
 threads=$2
@@ -84,30 +105,31 @@ CC
 # One job of a queue, number $2.
 job() {
     case $1 in
-    primesieve) primesieve 3e10 --threads=1 --quiet ;;
-    povray) povray +I"$kept/scene.pov" +O/dev/null +FN +W800 +H450 +A0.1 +R3 +WT1 -D >/dev/null 2>&1 ;;
+    primesieve) primesieve 3e10 --threads=1 --quiet --count ;;
+    povray) povray +I"$kept/scene.pov" +O- +FP +W800 +H450 +A0.1 +R3 +WT1 -D 2>/dev/null | tail -c 1080000 ;;
     x265)
         ffmpeg -loglevel error -threads 1 -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 60 -c:v libx265 \
-            -x265-params "pools=none:frame-threads=1:log-level=error" -f null - 2>/dev/null
+            -x265-params "pools=none:frame-threads=1:log-level=error" -f hevc - 2>/dev/null
         ;;
-    7zip) 7z a -mmt1 -mx7 -si -so -txz none <"$kept/part$2" >/dev/null 2>&1 ;;
-    xz) xz -T1 -6 -c "$kept/part$2" >/dev/null ;;
-    zstd) zstd -q -T1 -17 -c "$kept/part$2" >/dev/null ;;
+    7zip) 7z a -mmt1 -mx7 -si -so -txz none <"$kept/part$2" 2>/dev/null ;;
+    xz) xz -T1 -6 -c "$kept/part$2" ;;
+    zstd) zstd -q -T1 -17 -c "$kept/part$2" ;;
     openblas) OPENBLAS_NUM_THREADS=1 python3 -c 'import numpy
-one = numpy.random.default_rng(1).random((4500, 4500)); print((one @ (one + 1)).trace())' >/dev/null ;;
-    stockfish) stockfish bench 64 1 17 >/dev/null 2>&1 ;;
+one = numpy.random.default_rng(1).random((4500, 4500)); print("%.6g" % (one @ (one + 1)).trace())' ;;
+    stockfish) stockfish bench 64 1 17 2>&1 | grep "^Nodes searched" ;;
     # What a test suite does: objects made, sorted, joined and hashed.
     python) python3 -c 'import hashlib, json
 for turn in range(60):
     all = [{"id": at * turn % 7919, "name": str(at), "of": [at, at + 1]} for at in range(20000)]
     all.sort(key=lambda one: (one["id"], one["name"]))
-    hashlib.sha256(json.dumps(all).encode()).hexdigest()' ;;
-    gcc) for more in 1 2 3; do g++ -std=c++20 -O2 -c "$kept/sources/$(($2 * 3 - more + 1)).cc" -o "$kept/sources/$2.o"; done ;;
+    made = hashlib.sha256(json.dumps(all).encode()).hexdigest()
+print(made)' ;;
+    gcc) for more in 1 2 3; do g++ -std=c++20 -O2 -c "$kept/sources/$(($2 * 3 - more + 1)).cc" -o "$kept/sources/$2.o"; cat "$kept/sources/$2.o"; done ;;
     esac
 }
 
 if [ "$what" = job ]; then
-    job "$2" "$3"
+    job "$2" "$3" | digest >"$kept/made.$3"
     exit
 fi
 case $what in
@@ -124,6 +146,7 @@ redis)
     sleep 1
     ;;
 esac
+rm -f "$kept"/made.*
 sync
 
 began=$(date +%s%N)
@@ -156,7 +179,7 @@ stockfish) stockfish bench 256 "$threads" 20 >/dev/null 2>&1 ;;
 gcc) seq 48 | xargs -P "$threads" -I @ g++ -std=c++20 -O2 -c "$kept/sources/@.cc" -o "$kept/sources/@.o" ;;
 sysbench-threads) sysbench threads --threads="$threads" --events=1000000 --time=0 --thread-yields=100 --thread-locks=4 run >/dev/null ;;
 redis) redis-benchmark -q -n 1000000 -c 50 --threads "$threads" -t set,get >/dev/null ;;
-*-jobs) seq 16 | xargs -P "$threads" -I @ sh "$0" job "${what%-jobs}" @ ;;
+*-jobs) seq 16 | if [ "${3:-}" = swapped ]; then sed 's/^16$/15/'; else cat; fi | xargs -P "$threads" -I @ sh "$0" job "${what%-jobs}" @ ;;
 *)
     echo "programs: no program $what" >&2
     exit 2
@@ -164,6 +187,9 @@ redis) redis-benchmark -q -n 1000000 -c 50 --threads "$threads" -t set,get >/dev
 esac
 took=$((($(date +%s%N) - began) / 1000000))
 
+case $what in
+*-jobs) echo "made $(cat "$kept"/made.* | digest) in $(ls "$kept"/made.* | wc -l) jobs" ;;
+esac
 case $what in
 openssl) echo "$said" | awk '{ sub("k", "", $NF); printf "%.3f\n", 400 / ($NF / 1e6) }' ;;
 john) echo "$said" | awk '{ n = $2; if (sub("K", "", n)) n *= 1000; printf "%.3f\n", 100000 / n }' ;;

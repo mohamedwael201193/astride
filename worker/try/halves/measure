@@ -592,6 +592,11 @@ def secret(given, say, every):
     return bool(good)
 
 
+def made_of(out):
+    """The digest of what a queue of jobs made, as `programs` says it: none for one that says none."""
+    return next((line.split()[1] for line in out.splitlines() if line.startswith("made ")), None)
+
+
 def programs(given, say, every):
     listed = [line.split(":") for line in run([str(HERE / "programs"), "list"], check=True)[0].split()]
     each, most = every[0].cpus, every[0].cpus * len(every)
@@ -599,9 +604,10 @@ def programs(given, say, every):
     singles = every[: given.alone]
     places = [(one.name, one, each) for one in singles] + [("all", None, most)]
     say(f"Real programs, each on a machine of {each} processors on {'every server' if len(singles) == len(every) else ', '.join(one.name for one in singles)} alone and on one machine of {most} on all {len(every)}. All have {given.memory} of memory. Only the machine")
-    say("that is measured runs: it is started, does its work and is stopped, and the order of the places turns round with each round. Seconds, less is")
-    say("better. The control is a program that fails, which must not get a time.\n")
-    machines = {}
+    say("that is measured runs: it is started, writes all of its memory once, does its work and is stopped, and the order of the places turns round with each round.")
+    say("Seconds, less is better. What the jobs of a queue made has to be the same in every place and round. The controls are a program that fails, which")
+    say("must not get a time, and a queue in which one job is given another part, which must not count as the same.\n")
+    machines, made = {}, {}
     try:
         for name, server, processors in places:
             machines[name] = Machine(processors, given.memory, on=server, disk=named("disk", disk), files=[HERE / "programs"])
@@ -611,7 +617,11 @@ def programs(given, say, every):
         said.up()
         _, code = said.do("sh", "/programs", "no-such-program", each)
         control = code not in (0, None)
-        say(f"control: {'found' if control else 'NOT FOUND'}: a program that fails is said to have failed\n")
+        say(f"control: {'found' if control else 'NOT FOUND'}: a program that fails is said to have failed")
+        digests = [made_of(said.do("sh", "/programs", *words, seconds=600)[0]) for words in (("zstd-jobs", each), ("zstd-jobs", each, "swapped"))]
+        differs = None not in digests and digests[0] != digests[1]
+        control = control and differs
+        say(f"control: {'found' if differs else 'NOT FOUND'}: with one part of sixteen exchanged for another a queue makes {digests[1]} and not {digests[0]}\n")
         vx("machine", "stop", said.id, "--wait")
         began, rounds, unreached = time.time(), 0, []
         for round_ in range(1, given.rounds + 1):
@@ -632,10 +642,14 @@ def programs(given, say, every):
                     machine.up()
                     if place == "all":
                         machine.spread(len(every) - 1)
+                    machine.do("sh", "/programs", "touch", seconds=600)
                     out, code = machine.do("sh", "/programs", name, processors, seconds=1200)
-                    seconds = float(out.split()[-1]) if code == 0 else None
+                    seconds, digest = float(out.split()[-1]) if code == 0 else None, made_of(out)
+                    if digest and made.setdefault(name, digest) != digest:
+                        seconds = None
+                        say(f"round {round_}, {name}, {place}: IT MADE {digest} AND NOT {made[name]}")
                     took.setdefault((name, place), []).append(seconds)
-                    say(f"round {round_}, {name}, {place}: {f'{seconds} s' if seconds else 'FAILED'}")
+                    say(f"round {round_}, {name}, {place}: {f'{seconds} s' if seconds else 'FAILED'}{f', made {digest}' if digest else ''}")
                     vx("machine", "stop", machine.id, "--wait")
             rounds = round_
     finally:
@@ -659,7 +673,7 @@ def programs(given, say, every):
     if unreached:
         say(f"NOT REACHED in the {given.hours:g} hours: {', '.join(unreached)}")
     say.ends(programs=len(rows) + len(failed), gain=sum(row[0] > 1.05 for row in rows), the_same=sum(0.95 <= row[0] <= 1.05 for row in rows), lose=sum(row[0] < 0.95 for row in rows),
-             failed=len(failed), not_reached=len(unreached), best_times=f"{max((row[0] for row in rows), default=0):.2f}", servers_alone=len(singles), worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=rounds,
+             failed=len(failed), not_reached=len(unreached), same_made=len(made), best_times=f"{max((row[0] for row in rows), default=0):.2f}", servers_alone=len(singles), worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=rounds,
              control="found" if control else "NOT FOUND", servers=len(every))
     return control and not failed
 
