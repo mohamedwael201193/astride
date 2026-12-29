@@ -817,6 +817,40 @@ async fn programs_on_three_halves_add_to_the_same_words_and_none_is_lost() {
     );
 }
 
+/// Two programs begin on processor 2 and may go to 3, while each processor at home
+/// has a program of its own and no time to look for others. Then it says which
+/// ones the two are on, as the machine's kernel has it, ten times a second.
+const TWO_SHARE: &str = r#"
+for mask in 1 2 4 4; do taskset $mask sh -c 'while :; do :; done' & all="$all $!"; [ $mask = 4 ] && two="$two $!"; done
+sleep 1
+for p in $two; do taskset -p c $p > /dev/null; done
+for look in $(seq 100); do
+    on=; for p in $two; do read stat < /proc/$p/stat; set -- $stat; on="$on ${39}"; done
+    echo $on; sleep 0.1
+done
+kill $all"#;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
+    let mut machine = Machine::new(SMALL).await;
+    machine.sends(&[2, 3]).await;
+    // What looks stays at home: a processor that it left would look for something to do.
+    let looks = machine
+        .ran(&["taskset", "3", "sh", "-c", TWO_SHARE])
+        .await
+        .output;
+    let share = |look: &str| look.split(' ').next() == look.split(' ').nth(1);
+    let looks: Vec<_> = looks.lines().map(share).collect();
+    assert_eq!(looks.len(), 100, "it looked as often");
+    let shared = looks.iter().filter(|share| **share).count();
+    did(
+        "two programs share a lent processor while another has nothing to do and home is busy",
+        &format!("they part: of ten seconds they shared it for {} ms", shared * 100),
+    );
+    assert!(shared <= 20, "they shared it for {shared} looks of 100");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn control_the_same_program_without_its_locks_is_found_wrong() {
