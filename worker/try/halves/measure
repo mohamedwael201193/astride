@@ -122,7 +122,9 @@ def speed(given, say, every):
     odd += [("control: none sent", None, most, most, -1)]
     say(f"Programs that compute, each on 16 KiB of its own, for {seconds} s from a standing start: a machine of {each} processors on each server alone, one machine on 2 to {len(every)}")
     say(f"servers with the processors of all of them and as many programs, and that machine with {each}, {2 * most} and {4 * most} programs. The control is the machine of all servers' size")
-    say("with every processor kept at home: it has to be no faster than one server. Thousand passes a second, by the clock on the wall.")
+    say("with every processor kept at home: it has to be no faster than one server. Thousand passes a second.")
+    say("The whole run is timed by the clock of this server, outside the machine, from the order to begin to the end of the last program: so a machine whose own clock")
+    say("ran slow would gain nothing by it. The seconds and tenths of seconds within a run are the machine's.")
     say(f"Programs begin at home and go to the other servers one after another once they have computed for a while. That is the ramp, and it is said: the whole run has it in it,")
     say(f"and `after it` is the middle tenth of a second of all from {seconds // 3} s on.\n")
     for round_ in range(1, given.rounds + 1):
@@ -134,15 +136,17 @@ def speed(given, say, every):
                 if others < 0:
                     machine.fetched()
                 time.sleep(3)
+                began = time.time()
                 out, _ = machine.do("/rate", programs_, seconds, seconds=seconds + 60)
+                out_here = time.time() - began
             did = tenths(out)
             if len(did) != seconds * 10:
                 raise Stops(f"{place}: rate said {len(did)} tenths of {seconds} s: {out[-200:]}")
             level = statistics.median(did[len(did) // 3:])
-            one = {"whole": passes(out), "after": level, "first 3 s": statistics.mean(did[:30]), "ramp": ramp(did, level)}
+            one = {"whole": passes(out) * seconds / out_here, "after": level, "first 3 s": statistics.mean(did[:30]), "ramp": ramp(did, level)}
             made.setdefault(place, []).append(one)
             by_second = " ".join(f"{statistics.mean(did[at:at + 10]):.0f}" for at in range(0, len(did), 10))
-            say(f"round {round_}, {place}, {processors} processors, {programs_} programs: the whole run {one['whole']:.1f}, after the ramp {level:.1f}, slowest tenth after it {min(did[len(did) // 3:]):.0f}; second by second: {by_second}")
+            say(f"round {round_}, {place}, {processors} processors, {programs_} programs: the whole run {one['whole']:.1f}, for the {seconds} s of the machine were {out_here:.2f} s out here; after the ramp {level:.1f}, slowest tenth after it {min(did[len(did) // 3:]):.0f}; second by second: {by_second}")
     middle = {place: {what: statistics.median(one[what] for one in ones) for what in ("whole", "after", "first 3 s")} for place, ones in made.items()}
     best = {what: max(middle[one.name][what] for one in every) for what in ("whole", "after", "first 3 s")}
     numbers = {"rounds": given.rounds, "servers": len(every), "seconds": seconds, "one_server": f"{best['whole']:.1f}"}
