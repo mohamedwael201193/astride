@@ -3,7 +3,7 @@ import '@fontsource-variable/big-shoulders';
 import '@fontsource-variable/red-hat-text';
 import './styles/base.css';
 
-import { MotionConfig } from 'framer-motion';
+import { domAnimation, LazyMotion, MotionConfig } from 'framer-motion';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -15,8 +15,9 @@ const here = ['/', '/index.html'].includes(location.pathname);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <MotionConfig reducedMotion="user">
-      {here ? <Landing /> : <NotFound />}
-    </MotionConfig>
+    {/* Only what the page animates: no layout or drag code. */}
+    <LazyMotion features={domAnimation} strict>
+      <MotionConfig reducedMotion="user">{here ? <Landing /> : <NotFound />}</MotionConfig>
+    </LazyMotion>
   </StrictMode>,
 );

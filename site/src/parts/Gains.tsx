@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from 'framer-motion';
+import { m, useReducedMotion } from 'framer-motion';
 import { useState, type ReactNode } from 'react';
 import { Code } from '../ui/Code';
 
@@ -79,7 +79,7 @@ function Lane({ width, one, faint }: { width: number; one: number; faint?: boole
   const still = useReducedMotion();
   return (
     <span className="speed__lane" data-faint={faint || undefined} style={{ '--one': `${one}%` } as never} aria-hidden>
-      <motion.i style={{ width: `${width}%`, originX: 0 }} initial={still ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, ease: EASE }} />
+      <m.i style={{ width: `${width}%`, originX: 0 }} initial={still ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, ease: EASE }} />
     </span>
   );
 }
@@ -249,7 +249,7 @@ function Bar({ row, scale, at }: { row: Row; scale: { one: number; of: number };
         <small>{row.what}</small>
       </span>
       <span className="bars__lane" aria-hidden>
-        <motion.i style={{ left: `${left}%`, width: `${Math.max(width, 0.4)}%`, originX: row.times >= 1 ? 0 : 1 }} initial={still ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, delay: (at % 12) * 0.03, ease: EASE }} />
+        <m.i style={{ left: `${left}%`, width: `${Math.max(width, 0.4)}%`, originX: row.times >= 1 ? 0 : 1 }} initial={still ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, delay: (at % 12) * 0.03, ease: EASE }} />
       </span>
       <b className="num">{row.times.toFixed(2)}×</b>
       <small className="bars__secs num">

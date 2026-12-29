@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { Code } from '../ui/Code';
 
@@ -185,13 +185,13 @@ function Card({ side, world: w, act, busy }: { side: number; world?: World; act:
         <span className="page__tab">{lives ? HAS[has] : 'Gone'}</span>
         <AnimatePresence mode="popLayout" initial={false}>
           {has ? (
-            <motion.b key={busy ? 'busy' : one!.written} className="num" initial={busy ? false : { y: 26, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
+            <m.b key={busy ? 'busy' : one!.written} className="num" initial={busy ? false : { y: 26, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
               {thousands(one!.written)}
-            </motion.b>
+            </m.b>
           ) : (
-            <motion.b key="none" className="page__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <m.b key="none" className="page__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               {lives ? 'away' : 'lost'}
-            </motion.b>
+            </m.b>
           )}
         </AnimatePresence>
         <small>{under}</small>
@@ -238,11 +238,11 @@ function Wire({ far, way, world: w, still, through }: { far: number; way: 'to' |
       <ul aria-label={way === 'to' ? `On their way to ${place(far)}` : `On their way from ${place(far)}`}>
         <AnimatePresence initial={false}>
           {words.slice(0, 3).map((one, i) => (
-            <motion.li key={one.id} layout={!still} initial={still ? false : { x: sign * 90, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={still ? { opacity: 0, transition: { duration: 0 } } : { x: -sign * 90, opacity: 0, transition: { duration: 0.2 } }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}>
+            <m.li key={one.id} initial={still ? false : { x: sign * 90, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={still ? { opacity: 0, transition: { duration: 0 } } : { x: -sign * 90, opacity: 0, transition: { duration: 0.2 } }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}>
               <button onClick={through} disabled={i > 0 || w?.over} title={i ? 'Words arrive in the order they were sent' : 'Let it through'}>
                 {says(one)}
               </button>
-            </motion.li>
+            </m.li>
           ))}
         </AnimatePresence>
         {words.length > 3 && <li className="wire__more num">and {words.length - 3} more</li>}

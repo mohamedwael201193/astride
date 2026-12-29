@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 
 import type { Receipt, Receipts } from '../data/measured';
@@ -88,7 +88,7 @@ export function Printer({ of }: { of: Receipts }) {
           <div className="printer__mouth">
             <AnimatePresence initial={false}>
               {one && (
-                <motion.div
+                <m.div
                   key={one.loss}
                   className="printer__feed"
                   initial={{ y: '-101%' }}
@@ -96,7 +96,7 @@ export function Printer({ of }: { of: Receipts }) {
                   exit={{ y: 46, x: 70, rotate: 7, opacity: 0, transition: { duration: 0.42, ease: [0.5, 0, 1, 1] } }}
                 >
                   <Paper one={one} of={of} />
-                </motion.div>
+                </m.div>
               )}
             </AnimatePresence>
           </div>
