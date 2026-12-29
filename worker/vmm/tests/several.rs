@@ -21,7 +21,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use prost::Message;
 use tokio_stream::StreamExt as _;
@@ -1042,18 +1042,18 @@ async fn a_half_that_is_held_still_is_taken_for_gone_and_nothing_is_lost() {
     machine.sends(&[2, 3]).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     machine.others[1].holds_still();
+    let held = day_ms(SystemTime::now());
     // It is not taken for gone yet: the control for what silence looks like.
     let came = machine.comes_of_it(Duration::from_millis(150)).await;
     assert_eq!(came, Came::Silence);
-    let since = Instant::now();
     assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
-    let took = since.elapsed();
     is_right(&calls.ends().await);
+    let on = said_at(&machine.log_line("go on here"));
+    let took = on.checked_sub(held).expect("before midnight");
     did(
         "a half is held still and says nothing, as a server without power",
         &format!(
-            "after 150 ms there is silence, and {} ms later the machine went on without it and nothing was lost ({})",
-            took.as_millis(),
+            "after 150 ms there is silence, and {took} ms after it was stopped its processors went on at home, with nothing lost ({})",
             told(&machine)
         ),
     );
@@ -1077,6 +1077,19 @@ async fn two_halves_are_killed_at_once_and_every_program_goes_on() {
             "every program goes on: 2000 rounds of each are the same as those at home, each once, and so are {ON_DISK} that were written to the disk from there with fsync; the longest wait of one was {longest} ms"
         ),
     );
+}
+
+/// Milliseconds since midnight.
+fn day_ms(at: SystemTime) -> u128 {
+    let since = at.duration_since(UNIX_EPOCH).expect("after 1970");
+    since.as_millis() % (24 * 60 * 60 * 1000)
+}
+
+/// The same of a line of a log, which begins with when it was said.
+fn said_at(line: &str) -> u128 {
+    let time = line.split_once('T').expect("a time").1;
+    let part = |at: std::ops::Range<usize>| time[at].parse::<u128>().expect("a number");
+    ((part(0..2) * 60 + part(3..5)) * 60 + part(6..8)) * 1000 + part(9..12)
 }
 
 /// How many pages of a file are whole, lost, and neither.
