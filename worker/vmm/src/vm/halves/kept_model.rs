@@ -67,6 +67,10 @@ const DEVICE: u8 = 2;
 enum Op {
     Write(usize),
     Read(usize),
+    /// Writes what every other of these writes, as who takes a lock does.
+    Lock(usize),
+    /// Writes the page full of zeros again.
+    Unlock(usize),
     /// Has the device count one more: a write of it.
     Add,
     /// Has it count, and reads how far it is.
@@ -79,7 +83,7 @@ enum Op {
     /// Goes by that table, as it is where the processor is.
     Look,
 }
-use Op::{Add, Await, Look, Read, Swap, Take, Wake, Write};
+use Op::{Add, Await, Lock, Look, Read, Swap, Take, Unlock, Wake, Write};
 
 /// An access of a device that a processor is in the middle of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -120,6 +124,8 @@ enum Place {
     Arrives(usize),
     /// It runs no more, and its state is still to be said.
     Leaves(usize),
+    /// It came home from this half, which may be lost before it runs there.
+    Comes(usize),
 }
 
 /// What home needs of the processors of a half to have them go on without it.
@@ -211,6 +217,9 @@ struct World {
     /// What each side has in the page's place. At home that is what it keeps of
     /// a page that is a far half's alone.
     holds: [[u16; SIDES]; PAGES],
+    /// On each far side: what home was told of a page that is that half's alone, or
+    /// told it.
+    told: [[Option<u16>; PAGES]; FARS],
     /// The table as each side has it, and whether each half changed it since its
     /// last lot.
     table: [u16; SIDES],
@@ -328,6 +337,10 @@ enum Mistake {
     DropsTheBytesOfABadLot,
     /// Home goes by the account before such a lot.
     GoesBackBeforeABadLot,
+    /// A far half remembers what home was told of a page that went as zeros.
+    RemembersWhatWentAsZeros,
+    /// Home looks for one that has come among those that were lost.
+    LooksForOneThatCame,
 }
 
 /// A machine and what its processors run.
@@ -395,6 +408,19 @@ fn value(cpu: usize, state: &Cpu) -> u16 {
     (sum ^ (sum >> 16)) as u16 | 1
 }
 
+/// What the operation leaves in its page.
+fn writes(op: Op, cpu: usize, state: &Cpu) -> Option<u16> {
+    match op {
+        Write(_) => Some(value(cpu, state)),
+        Lock(_) => Some(LOCKED),
+        Unlock(_) => Some(0),
+        _ => None,
+    }
+}
+
+const LOCKED: u16 = 0x10c4;
+/// In the place of a page's bytes: that home has them already.
+const AS_KEPT: u16 = 0x5a3e;
 /// The bytes of a page that was thrown away: no write writes this.
 const NO_BYTES: u16 = 0xdeac;
 
@@ -430,6 +456,7 @@ impl World {
             home: scene.lies.map(|lies| each(lies, Has::Nothing, Has::Write)),
             far: scene.lies.map(|lies| each(lies, Has::Write, Has::Nothing)),
             holds: [[0; SIDES]; PAGES],
+            told: Default::default(),
             table: [0; SIDES],
             changed: [false; FARS],
             written: [0; FARS],
@@ -480,7 +507,7 @@ impl World {
     fn is_at(&self, cpu: usize, far: usize) -> bool {
         match self.place[cpu] {
             Place::Far(at) | Place::Arrives(at) | Place::Leaves(at) => at == far,
-            Place::Nowhere | Place::Home => false,
+            Place::Nowhere | Place::Home | Place::Comes(_) => false,
         }
     }
 
@@ -537,6 +564,11 @@ impl World {
             self.cpus[cpu].pending |= kind;
             return;
         };
+        if matches!(self.place[cpu], Place::Comes(_)) {
+            // It is held for it until it runs.
+            self.cpus[cpu].pending |= kind;
+            return;
+        }
         self.interrupted[far] += 1;
         self.since[far].push((self.interrupted[far], cpu, kind));
         if self.is_there(far) {
@@ -634,7 +666,7 @@ impl World {
                     then(Event::WakesUp(cpu), world);
                 }
             }
-            Read(page) | Write(page) | Await(page) => {
+            Read(page) | Write(page) | Lock(page) | Unlock(page) | Await(page) => {
                 let need = need_of(op);
                 if !self.has(side, page).allows(need) {
                     world.needs(side, page, need);
@@ -646,8 +678,8 @@ impl World {
                 let holds = &mut world.holds[page][side];
                 let after = &mut world.cpus[cpu];
                 match op {
-                    Write(_) => {
-                        *holds = value(cpu, &state);
+                    Write(_) | Lock(_) | Unlock(_) => {
+                        *holds = writes(op, cpu, &state).unwrap_or_default();
                         if side > 0 {
                             world.written[side - 1] |= 1 << page;
                         }
@@ -707,11 +739,26 @@ impl World {
                 Some(Mistake::LeavesOneOut) => kept.iter().any(Option::is_some),
                 _ => false,
             };
-            if unpacked(self.far[page][far]).has == Has::Write && !is_left_out {
-                kept[page] = Some(self.holds[page][far + 1]);
+            let holds = Some(self.holds[page][far + 1]);
+            let is_alone = unpacked(self.far[page][far]).has == Has::Write;
+            if is_alone && !is_left_out && self.told[far][page] != holds {
+                (kept[page], self.told[far][page]) = (holds, holds);
             }
         }
         kept
+    }
+
+    /// The page goes home: what is said of what it holds.
+    fn leaves(&mut self, scene: &Scene, far: usize, page: usize) -> u16 {
+        let holds = self.holds[page][far + 1];
+        let told = self.told[far][page];
+        if holds != 0 || scene.wrong != Some(Mistake::RemembersWhatWentAsZeros) {
+            self.told[far][page] = None;
+        }
+        match holds != 0 && told == Some(holds) {
+            true => AS_KEPT,
+            false => holds,
+        }
     }
 
     /// Every processor of the half whose state home was not told, but one that has
@@ -948,6 +995,11 @@ impl World {
                 }
                 then(Event::Arrives(cpu), world);
             }
+            Place::Comes(_) => {
+                world.place[cpu] = Place::Home;
+                world.with[cpu] = 0;
+                then(Event::Arrives(cpu), world);
+            }
             Place::Leaves(far) => {
                 let says = |world: &mut Self| {
                     let mut state = std::mem::take(&mut world.cpus[cpu]);
@@ -1061,7 +1113,7 @@ impl World {
         let event = Event::FarAnswers(far, page);
         let says = |world: &mut Self| {
             let says = world.at_far(far, page, Page::answer);
-            let holds = world.holds[page][far + 1];
+            let holds = world.leaves(scene, far, page);
             Word::Page(page, says.unwrap_or(Says::Gone), holds)
         };
         if kept.has == Has::Nothing && scene.wrong != Some(Mistake::GoneInALot) {
@@ -1087,7 +1139,7 @@ impl World {
         if unpacked(self.far[page][far]).put_back().is_some() {
             let says = |world: &mut Self| {
                 let says = world.at_far(far, page, Page::put_back);
-                let holds = world.holds[page][far + 1];
+                let holds = world.leaves(scene, far, page);
                 Word::Page(page, says.unwrap_or(Says::Gone), holds)
             };
             less.says_in_a_lot(scene, far, Some(&says), Event::PutsBack(far, page), then);
@@ -1134,6 +1186,10 @@ impl World {
                     .map_err(broken)?;
                 if brings(says) {
                     self.holds[page][far + 1] = holds;
+                    let is_alone = unpacked(self.far[page][far]).has == Has::Write;
+                    if is_alone && holds != 0 {
+                        self.told[far][page] = Some(holds);
+                    }
                 }
                 if let Some(says) = does.says {
                     self.from[far].push(Word::Page(page, says, 0));
@@ -1185,7 +1241,7 @@ impl World {
     fn hears_word(&mut self, scene: &Scene, far: usize, word: Word) -> Result<(), String> {
         match word {
             Word::Page(page, says, holds) => {
-                if brings(says) {
+                if brings(says) && holds != AS_KEPT {
                     self.holds[page][0] = holds;
                 }
                 self.at_home(page, |each, to| {
@@ -1203,8 +1259,7 @@ impl World {
             Word::Io(cpu, number, handles) => self.queue.push((cpu, number, handles)),
             Word::Processor(cpu, state) => {
                 self.cpus[cpu] = state;
-                self.place[cpu] = Place::Home;
-                self.with[cpu] = 0;
+                self.place[cpu] = Place::Comes(far);
                 self.sent[cpu] = None;
                 if scene.wrong != Some(Mistake::SendsOnlyThere) {
                     // It may have left before it heard of these.
@@ -1301,6 +1356,7 @@ impl World {
             self.far[page][far] = packed(Page::far());
             self.holds[page][far + 1] = 0;
         }
+        self.told[far] = [None; PAGES];
         self.table[far + 1] = 0;
         self.changed[far] = false;
         self.written[far] = 0;
@@ -1328,7 +1384,11 @@ impl World {
         while !self.queue.is_empty() && scene.wrong != Some(Mistake::ForgetsTheQueue) {
             self.makes_access();
         }
-        let there = self.with.map(|with| usize::from(with) == far + 1);
+        let there: [bool; CPUS] = std::array::from_fn(|cpu| {
+            let has_come = self.place[cpu] == Place::Comes(far)
+                && scene.wrong != Some(Mistake::LooksForOneThatCame);
+            usize::from(self.with[cpu]) == far + 1 && !has_come
+        });
         for cpu in (0..scene.programs.len()).filter(|cpu| there[*cpu]) {
             let sent = self.sent[cpu].take();
             let left = account.left[cpu];
@@ -1454,7 +1514,7 @@ impl World {
 
 fn need_of(op: Op) -> Need {
     match op {
-        Write(_) => Need::Write,
+        Write(_) | Lock(_) | Unlock(_) => Need::Write,
         _ => Need::Read,
     }
 }
@@ -1488,7 +1548,9 @@ fn in_one_memory(scene: &Scene) -> HashSet<Found> {
             match program.get(at).copied() {
                 None => continue,
                 Some(Await(page)) if world.0[page] == 0 => continue,
-                Some(Write(page)) => world.0[page] = value(cpu, &state),
+                Some(op @ (Write(page) | Lock(page) | Unlock(page))) => {
+                    world.0[page] = writes(op, cpu, &state).unwrap_or_default();
+                }
                 Some(Read(page) | Await(page)) => after.found[at] = world.0[page],
                 Some(Add) => world.1[0] += 1,
                 Some(Take) => {
@@ -1719,6 +1781,11 @@ fn scenes() -> Vec<(&'static str, Scene)> {
     let told: [&[Op]; 2] = [&[Take, Read(0), Read(1)], &[Write(0), Write(1), Take]];
     let later: [&[Op]; 2] = [&[Take, Read(0)], &[Write(0), Read(1), Take]];
     let takes: [&[Op]; 2] = [&[Read(0)], &[Take, Write(0), Take]];
+    // Who saw what is written last sees the lock taken.
+    let lock: [&[Op]; 2] = [
+        &[Read(0), Read(1), Read(0)],
+        &[Lock(0), Unlock(0), Lock(0), Write(1)],
+    ];
     let adds: [&[Op]; 2] = [&[Take], &[Add, Add]];
     let goes: [&[Op]; 2] = [&[Read(0)], &[Take, Write(0)]];
     let wakes: [&[Op]; 2] = [&[Await(0), Take], &[Write(0), Wake(0)]];
@@ -1777,6 +1844,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("wait and are lost", Scene::new(&crossed, APART, both)),
         ("one writes", Scene::new(&reading, TO_READ, both)),
         ("reads what is old", Scene::new(&old, TO_READ, both)),
+        ("a lock", Scene::new(&lock, HERE, lots)),
     ]
 }
 
@@ -1922,6 +1990,8 @@ fn whatever_is_done_wrong_goes_wrong_in_some_order() {
         (GoneInALot, "asks cross", EVER),
         (DropsTheBytesOfABadLot, "cannot go on", NEVER),
         (GoesBackBeforeABadLot, "cannot go on once", NEVER),
+        (RemembersWhatWentAsZeros, "a lock", NEVER),
+        (LooksForOneThatCame, "leaves", NOBODY),
     ];
     for (wrong, name, why) in mistakes {
         match walk(&of(name).wrong(wrong)) {

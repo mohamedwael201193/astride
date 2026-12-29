@@ -160,7 +160,7 @@ than its worker runs on it whole for that moment, slowly.
 | What | Where |
 |---|---|
 | Every order of a page's life for two and for several halves, and every short program | `cargo test -p virtax-vmm --lib halves::` |
-| A loss at every point of what home is told, 34 planted mistakes found; every three short programs with two losses with `--ignored` | `... halves::kept_model` |
+| A loss at every point of what home is told, 36 planted mistakes found; every three short programs with two losses with `--ignored` | `... halves::kept_model` |
 | Halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
 | A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
 | The cluster's old states and logs still give the same state | `cargo test -p virtax-cluster` |
