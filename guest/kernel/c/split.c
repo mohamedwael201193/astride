@@ -21,6 +21,7 @@
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
 #include <linux/sched/task_stack.h>
+#include <linux/version.h>
 #include <linux/sched/stat.h>
 #include <linux/sysfs.h>
 #include <linux/task_work.h>
@@ -446,7 +447,7 @@ struct virtax_turns {
 	unsigned long seen, until;
 };
 
-#define VIRTAX_TURNS_WITHIN (HZ / 20)
+#define VIRTAX_TURNS_WITHIN (HZ / 4)
 
 static DEFINE_PER_CPU(struct virtax_turns, turns);
 
@@ -624,13 +625,45 @@ static void go_away(const struct task_struct *thread, bool is_lent)
 	WRITE_ONCE(sent_last, jiffies);
 }
 
+/*
+ * Those that compute take turns of a tenth of a second and not of three milliseconds. A
+ * machine that has more processors than its server is given more at once, and while they are
+ * all at home, eight programs share two processors: each found the caches full of what the
+ * others use, and with a hundred megabytes each they took a quarter longer than one after
+ * the other. Whoever sleeps and wakes has short turns, and goes first by that.
+ */
+#define VIRTAX_LONG_TURN (100 * NSEC_PER_MSEC)
+
+static void has_long_turns(struct task_struct *thread)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+	if (!thread->se.custom_slice) {
+		thread->se.slice = VIRTAX_LONG_TURN;
+		thread->se.custom_slice = 1;
+	}
+#endif
+}
+
+/* The kernel gives it the turns of all others again. One that asked for its own keeps them. */
+static void has_short_turns(struct task_struct *thread)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+	if (thread->se.custom_slice && thread->se.slice == VIRTAX_LONG_TURN)
+		thread->se.custom_slice = 0;
+#endif
+}
+
 /* A tick found this one in its program, on a processor at home. */
 static void take_turns(struct task_struct *thread)
 {
 	struct virtax_turns *here = this_cpu_ptr(&turns);
 
-	if (!computes(thread))
+	if (!computes(thread)) {
+		has_short_turns(thread);
 		return;
+	}
+	if (!cpumask_empty(&lent))
+		has_long_turns(thread);
 	computes_at(thread, smp_processor_id());
 	if (here->last && here->last != thread && time_before(jiffies, here->seen + VIRTAX_TURNS_WITHIN))
 		here->until = jiffies + VIRTAX_TURNS_WITHIN;
@@ -827,8 +860,10 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 	bool is_lent = cpumask_test_cpu(cpu, &lent);
 
 	__this_cpu_write(idles, is_idle_task(after));
-	if (!preempt && state && !is_idle_task(before) && !computes(before))
+	if (!preempt && state && !is_idle_task(before) && !computes(before)) {
+		has_short_turns(before);
 		wakes_where_it_belongs(before, is_lent);
+	}
 	if (!is_lent) {
 		virtax_guest_switched(page, cpu);
 		return;
