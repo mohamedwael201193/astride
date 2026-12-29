@@ -261,6 +261,11 @@ impl Lent {
             let keeper = Arc::new(Mutex::new(Keeper::new(Here::new())));
             loop {
                 let (number, word) = says.borrow_and_update().clone();
+                // Nothing can be told to a kernel whose files are not there yet, and
+                // whoever said this has no answer until it is done.
+                while !Here::new().is_there() {
+                    tokio::time::sleep(LOOKS_EVERY).await;
+                }
                 let keeper = Arc::clone(&keeper);
                 let _ = tokio::task::spawn_blocking(move || {
                     keeper.lock().unwrap_or_else(PoisonError::into_inner).lent(
@@ -312,10 +317,19 @@ struct Here {
     settings: Option<OwnedFd>,
 }
 
+/// How often it is looked whether the kernel's files are there.
+const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// The kernel's flag of a thread of its own (PF_KTHREAD).
 const OWN: u64 = 0x0020_0000;
 
 impl Here {
+    /// Whether the kernel can be told: its files are there once the machine's disk is
+    /// mounted, a while after init first answers.
+    fn is_there(&self) -> bool {
+        self.proc.join("irq").exists() && self.module.parent().is_some_and(Path::exists)
+    }
+
     fn new() -> Self {
         Self {
             proc: "/proc".into(),
@@ -555,6 +569,22 @@ mod tests {
         shared: Vec<bool>,
         said: RefCell<String>,
         kept: Cell<bool>,
+    }
+
+    #[test]
+    fn a_kernel_is_there_once_both_of_its_file_systems_are() {
+        let root = tempfile::tempdir().unwrap();
+        let here = Here {
+            proc: root.path().join("proc"),
+            module: root.path().join("sys/kernel/virtax"),
+            ..Here::new()
+        };
+        assert!(!here.is_there());
+        std::fs::create_dir_all(root.path().join("proc/irq")).unwrap();
+        assert!(!here.is_there(), "no /sys");
+        // One without the guest module is told what there is to tell it.
+        std::fs::create_dir_all(root.path().join("sys/kernel")).unwrap();
+        assert!(here.is_there());
     }
 
     fn set(processors: impl IntoIterator<Item = u32>) -> Processors {
