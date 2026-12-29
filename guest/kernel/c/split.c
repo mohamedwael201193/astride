@@ -3,6 +3,7 @@
 #include <linux/cpumask.h>
 #include <linux/gfp.h>
 #include <linux/delay.h>
+#include <linux/hash.h>
 #include <linux/hrtimer.h>
 #include <linux/jiffies.h>
 #include <linux/kallsyms.h>
@@ -10,12 +11,16 @@
 #include <linux/kprobes.h>
 #include <linux/math64.h>
 #include <linux/mm.h>
+#include <linux/mmzone.h>
+#include <linux/nodemask.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/percpu.h>
 #include <linux/rcupdate.h>
 #include <linux/resume_user_mode.h>
 #include <linux/sched.h>
+#include <linux/sched/signal.h>
+#include <linux/sched/task_stack.h>
 #include <linux/sched/stat.h>
 #include <linux/sysfs.h>
 #include <linux/task_work.h>
@@ -283,12 +288,152 @@ static bool stays_home(const struct task_struct *thread)
 	return READ_ONCE(stay->thread) == thread && time_before(jiffies, READ_ONCE(stay->until));
 }
 
+/*
+ * What threads had done a while ago, found as those that stay: one is judged by what
+ * it does of late as well. A program may have the kernel work for seconds as it begins,
+ * and compute for an hour after that.
+ */
+static struct virtax_past {
+	const struct task_struct *thread;
+	unsigned long since;
+	u64 user, in_kernel, ran, slept, took;
+} pasts[1024];
+
+/*
+ * Whether it takes memory from the kernel all along: so many times in a millisecond of
+ * its own, or more. Each is a page counted, and the counts are what all processors have
+ * in common. A program that makes and throws away objects does so twenty times as often,
+ * and one that works on what it has a hundred times less.
+ */
+static bool takes_memory(u64 user, u64 took)
+{
+	return took > 512 && took * NSEC_PER_MSEC > 2 * user;
+}
+
+/*
+ * Whether it computed for as long as it takes to have its program's memory there and home
+ * again. A page goes in 15 microseconds, and those at home wait for what they need
+ * meanwhile: all in all it costs the machine about a tenth of a millisecond, measured with
+ * compressors and encoders. As a tenth of a second is for one with little memory, that is
+ * worth it for one that goes on for as long as it did by now.
+ */
+#define VIRTAX_PAGE_MOVES (100 * NSEC_PER_USEC)
+
+static bool is_worth_its_memory(const struct task_struct *thread, u64 user)
+{
+	/* Another's memory may be gone at any moment. */
+	return thread != current || !thread->mm ||
+	       user >= get_mm_rss(thread->mm) * VIRTAX_PAGE_MOVES;
+}
+
+#define VIRTAX_OF_LATE (2 * HZ)
+
 static bool computes(const struct task_struct *thread)
 {
-	return !(thread->flags & PF_KTHREAD) && !stays_home(thread) &&
-	       virtax_guest_computes(READ_ONCE(thread->utime), READ_ONCE(thread->stime),
-				     READ_ONCE(thread->se.sum_exec_runtime),
-				     READ_ONCE(thread->nvcsw));
+	struct virtax_past *past = &pasts[(unsigned int)thread->pid % ARRAY_SIZE(pasts)];
+	u64 user = READ_ONCE(thread->utime), in_kernel = READ_ONCE(thread->stime);
+	u64 ran = READ_ONCE(thread->se.sum_exec_runtime), slept = READ_ONCE(thread->nvcsw);
+	u64 took = READ_ONCE(thread->min_flt);
+	bool is_known, does;
+
+	if (thread->flags & PF_KTHREAD || stays_home(thread) || !is_worth_its_memory(thread, user))
+		return false;
+	if (virtax_guest_computes(user, in_kernel, ran, slept) && !takes_memory(user, took))
+		return true;
+	is_known = READ_ONCE(past->thread) == thread && user >= READ_ONCE(past->user) &&
+		   in_kernel >= READ_ONCE(past->in_kernel) && ran >= READ_ONCE(past->ran) &&
+		   slept >= READ_ONCE(past->slept);
+	does = is_known && virtax_guest_computes(user - READ_ONCE(past->user),
+						 in_kernel - READ_ONCE(past->in_kernel),
+						 ran - READ_ONCE(past->ran),
+						 slept - READ_ONCE(past->slept)) &&
+	       !takes_memory(user - READ_ONCE(past->user), took - READ_ONCE(past->took));
+	if (!is_known || time_after(jiffies, READ_ONCE(past->since) + VIRTAX_OF_LATE)) {
+		WRITE_ONCE(past->thread, thread);
+		WRITE_ONCE(past->since, jiffies);
+		WRITE_ONCE(past->user, user);
+		WRITE_ONCE(past->in_kernel, in_kernel);
+		WRITE_ONCE(past->ran, ran);
+		WRITE_ONCE(past->slept, slept);
+		WRITE_ONCE(past->took, took);
+	}
+	return does;
+}
+
+/*
+ * Which lent processor computes for a program, by its memory. Its other threads, which
+ * wait for what that one does and tell others of it, write and read the same pages: they
+ * wake there as well, and the pages stay. Not so if threads of it compute in two places,
+ * as they are nearer to neither then. What is found here may be another program's that
+ * is gone: that costs a thread a way there and home again.
+ */
+static struct virtax_place {
+	const struct mm_struct *mm;
+	/* The one that computes. */
+	const struct task_struct *thread;
+	unsigned int cpu;
+	unsigned long seen, apart;
+} places[256];
+
+#define VIRTAX_SEEN_WITHIN (3 * HZ)
+
+static struct virtax_place *place_of(const struct mm_struct *mm)
+{
+	return &places[hash_ptr(mm, ilog2(ARRAY_SIZE(places)))];
+}
+
+/* Threads of it that compute there count as one, on processors that share their memory. */
+static bool is_same_place(unsigned int one, unsigned int other)
+{
+	return one == other || (cpumask_test_cpu(one, &lent) && cpumask_test_cpu(other, &lent) &&
+				cpu_to_node(one) == cpu_to_node(other) && nr_node_ids > 1);
+}
+
+/* The thread computes on this processor, or is about to. */
+static void computes_at(const struct task_struct *thread, unsigned int cpu)
+{
+	struct virtax_place *place = place_of(thread->mm);
+	bool is_known = READ_ONCE(place->mm) == thread->mm &&
+			time_before(jiffies, READ_ONCE(place->seen) + VIRTAX_SEEN_WITHIN);
+	bool is_other = is_known && READ_ONCE(place->thread) != thread;
+
+	if (is_other && !is_same_place(READ_ONCE(place->cpu), cpu)) {
+		WRITE_ONCE(place->apart, jiffies + VIRTAX_SEEN_WITHIN);
+	} else if (cpumask_test_cpu(cpu, &lent)) {
+		if (!is_known)
+			WRITE_ONCE(place->apart, jiffies);
+		WRITE_ONCE(place->thread, thread);
+		WRITE_ONCE(place->cpu, cpu);
+		WRITE_ONCE(place->seen, jiffies);
+		WRITE_ONCE(place->mm, thread->mm);
+	}
+}
+
+/* Nothing of the program computes there any more. */
+static void computes_no_more(const struct mm_struct *mm)
+{
+	struct virtax_place *place = place_of(mm);
+
+	if (READ_ONCE(place->mm) == mm)
+		WRITE_ONCE(place->mm, NULL);
+}
+
+/* The lent processor that computes for the program of this thread: -1 for none. */
+static int computes_for(const struct task_struct *thread)
+{
+	const struct virtax_place *place;
+	unsigned int cpu;
+
+	if (!thread->mm || thread->flags & (PF_KTHREAD | PF_EXITING) || stays_home(thread))
+		return -1;
+	place = place_of(thread->mm);
+	cpu = READ_ONCE(place->cpu);
+	if (READ_ONCE(place->mm) != thread->mm ||
+	    time_after(jiffies, READ_ONCE(place->seen) + VIRTAX_SEEN_WITHIN) ||
+	    time_before(jiffies, READ_ONCE(place->apart)) || !cpumask_test_cpu(cpu, &lent) ||
+	    !cpumask_test_cpu(cpu, thread->cpus_ptr))
+		return -1;
+	return cpu;
 }
 
 /*
@@ -357,6 +502,36 @@ static void wake_up_at(unsigned int cpu)
 	destroy_hrtimer_on_stack(&nap.timer);
 }
 
+/*
+ * The vmm is told that this thread goes to a lent processor, while all it uses is here
+ * still: its program's tables name its memory, and that goes ahead of it. Once it runs
+ * there it has taken the tables with it, and asks for the rest a page at a time.
+ *
+ * Where it goes, and in the next bit whether another thread of the program runs, which
+ * uses the memory on; and in registers where the kernel keeps what is this thread's: a
+ * vmm that does not know of this hears a word on a port that is nobody's.
+ */
+#define VIRTAX_GOES 0xe9
+#define VIRTAX_GOES_SHARES (1U << 16)
+
+static void says_goes(unsigned int to)
+{
+	const struct task_struct *other;
+	unsigned int says = to;
+	int most = 256;
+
+	rcu_read_lock();
+	for_each_thread(current, other)
+		if (other != current && (READ_ONCE(other->on_rq) || !most--)) {
+			says |= VIRTAX_GOES_SHARES;
+			break;
+		}
+	rcu_read_unlock();
+	asm volatile("outl %0, %w1"
+		     : : "a"(says), "d"(VIRTAX_GOES), "b"(current), "c"(current->mm),
+			 "S"(task_stack_page(current)), "D"(current->signal));
+}
+
 static void take_step(struct callback_head *work)
 {
 	struct virtax_step *step = container_of(work, struct virtax_step, work);
@@ -366,8 +541,11 @@ static void take_step(struct callback_head *work)
 	bool is_lent = cpumask_test_cpu(from, &lent), goes_to_lent = cpumask_test_cpu(to, &lent);
 	bool is_right = step->is_among ? is_lent && goes_to_lent && to != from : is_lent != goes_to_lent;
 
-	if (is_right && !(current->flags & PF_EXITING) && cpumask_test_cpu(to, current->cpus_ptr))
+	if (is_right && !(current->flags & PF_EXITING) && cpumask_test_cpu(to, current->cpus_ptr)) {
+		if (goes_to_lent && !is_lent)
+			says_goes(to);
 		wake_up_at(to);
+	}
 	smp_store_release(&step->taken, false);
 }
 
@@ -409,6 +587,23 @@ static unsigned long sent[256];
 #define VIRTAX_SENT_EVERY (HZ / 8)
 static unsigned long sent_last;
 
+/* Those of its program that sleep now wake where it is going, if it is the one that computes. */
+static void takes_along(const struct task_struct *thread, unsigned int to)
+{
+	struct task_struct *other;
+	int most = 64;
+
+	rcu_read_lock();
+	for_each_thread(thread, other) {
+		if (!most--)
+			break;
+		if (other != thread && !READ_ONCE(other->on_rq) && computes_for(other) == to &&
+		    !computes(other))
+			WRITE_ONCE(other->wake_cpu, to);
+	}
+	rcu_read_unlock();
+}
+
 /* The thread runs here, in a tick. */
 static void go_away(const struct task_struct *thread, bool is_lent)
 {
@@ -421,6 +616,8 @@ static void go_away(const struct task_struct *thread, bool is_lent)
 	if (to < 0 || to >= ARRAY_SIZE(sent) || !cpumask_test_cpu(to, &lent) ||
 	    time_before(jiffies, sent[to] + VIRTAX_SENT_WITHIN) || !has_to_step(to, is_lent))
 		return;
+	computes_at(thread, to);
+	takes_along(thread, to);
 	/* What was to be sent home from there was something else. */
 	WRITE_ONCE(due_of(to)->sends_home, 0);
 	sent[to] = jiffies;
@@ -434,6 +631,7 @@ static void take_turns(struct task_struct *thread)
 
 	if (!computes(thread))
 		return;
+	computes_at(thread, smp_processor_id());
 	if (here->last && here->last != thread && time_before(jiffies, here->seen + VIRTAX_TURNS_WITHIN))
 		here->until = jiffies + VIRTAX_TURNS_WITHIN;
 	here->last = thread;
@@ -474,16 +672,19 @@ static int idle_home_of(const struct task_struct *thread)
 }
 
 /*
- * A thread that is about to sleep on a lent processor is to wake at home: the
- * kernel begins to look for a place where this says it was last. It is still on
- * its processor, so nothing wakes it at this moment.
+ * Where a thread that is about to sleep and does not compute is to wake: with the one
+ * that computes for its program, and else at home. The kernel begins to look for a place
+ * where this says it was last. The thread is still on its processor, so nothing wakes it
+ * at this moment.
  */
-static void wakes_at_home(struct task_struct *thread)
+static void wakes_where_it_belongs(struct task_struct *thread, bool is_lent)
 {
-	int home = home_of(thread);
+	int to = computes_for(thread);
 
-	if (home >= 0)
-		WRITE_ONCE(thread->wake_cpu, home);
+	if (to < 0 && is_lent)
+		to = home_of(thread);
+	if (to >= 0)
+		WRITE_ONCE(thread->wake_cpu, to);
 }
 
 /* On a tick of a lent processor: what it runs goes home, to this one, and stays there for a while. */
@@ -495,6 +696,7 @@ static void send_home(int home)
 
 	if (home < 0 || !has_to_step(home, false))
 		return;
+	computes_no_more(current->mm);
 	WRITE_ONCE(stay->length, virtax_guest_stays_for(again ? READ_ONCE(stay->length) : 0,
 							again && time_after(jiffies, until) ?
 								jiffies - until : 0, HZ));
@@ -537,6 +739,8 @@ static void on_load(void *data, struct sched_entity *entity)
 		return;
 	if (cpumask_test_cpu(cpu, &lent)) {
 		regs = get_irq_regs();
+		if (regs && user_mode(regs) && computes(current))
+			computes_at(current, cpu);
 		/*
 		 * One that this finds in the kernel takes no step before it comes out,
 		 * and may sleep there first. One that asks all along is out soon. It
@@ -545,6 +749,9 @@ static void on_load(void *data, struct sched_entity *entity)
 		 */
 		if (virtax_guest_asks_kernel(READ_ONCE(current->utime), READ_ONCE(current->stime)))
 			send_home(idle_home_of(current));
+		else if (regs && user_mode(regs) && !computes(current) &&
+			 takes_memory(READ_ONCE(current->utime), READ_ONCE(current->min_flt)))
+			send_home(home_of(current));
 		else if (READ_ONCE(due_of(cpu)->sends_home) && regs && user_mode(regs)) {
 			WRITE_ONCE(due_of(cpu)->sends_home, 0);
 			send_home(home_of(current));
@@ -617,18 +824,59 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 		      struct task_struct *after, unsigned int state)
 {
 	unsigned int cpu = smp_processor_id();
+	bool is_lent = cpumask_test_cpu(cpu, &lent);
 
 	__this_cpu_write(idles, is_idle_task(after));
-	if (!cpumask_test_cpu(cpu, &lent)) {
+	if (!preempt && state && !is_idle_task(before) && !computes(before))
+		wakes_where_it_belongs(before, is_lent);
+	if (!is_lent) {
 		virtax_guest_switched(page, cpu);
 		return;
 	}
-	if (!preempt && state && !is_idle_task(before) && !computes(before))
-		wakes_at_home(before);
 	if (is_idle_task(after))
 		WRITE_ONCE(due_of(cpu)->sends_home, 0);
 	begin_turn(cpu, after);
 }
+
+/*
+ * The kernel has each processor look now and then whether another has more to run than
+ * it has, and take some of that. One that is lent would take half a dozen threads at
+ * once, whatever they are: those of a program that has just begun, each step of which
+ * is the kernel's, and a page to be fetched. So a lent one takes nothing by itself, and
+ * go_away sends it what is worth it. Those at home look as ever, also for what waits
+ * on a lent one. A kernel whose function has another name goes on as it did.
+ */
+static int takes_nothing(struct kprobe *probe, struct pt_regs *regs)
+{
+	unsigned int cpu = regs->di;
+
+	if (cpu >= nr_cpu_ids || !cpumask_test_cpu(cpu, &lent))
+		return 0;
+	/* It has done nothing yet: back to where it was called, with none taken. */
+	regs->ax = 0;
+	regs->ip = *(unsigned long *)regs->sp;
+	regs->sp += sizeof(unsigned long);
+	return 1;
+}
+NOKPROBE_SYMBOL(takes_nothing);
+
+/*
+ * A probe that the kernel makes a jump of goes on where it was whatever its handler
+ * says, and one with something to do after it is none. One by way of ftrace is the
+ * other way round.
+ */
+static void __maybe_unused has_after(struct kprobe *probe, struct pt_regs *regs, unsigned long flags)
+{
+}
+
+static struct kprobe balances = {
+	.symbol_name = "sched_balance_rq",
+	.pre_handler = takes_nothing,
+#ifndef CONFIG_KPROBES_ON_FTRACE
+	.post_handler = has_after,
+#endif
+};
+static bool is_balanced_here;
 
 /* The kernel has these and gives modules no name for them. */
 static struct {
@@ -662,6 +910,9 @@ static void unhang(void)
 		if (hooks[at].point)
 			tracepoint_probe_unregister(hooks[at].point, hooks[at].probe, NULL);
 	tracepoint_synchronize_unregister();
+	if (is_balanced_here)
+		unregister_kprobe(&balances);
+	is_balanced_here = false;
 }
 
 static int hang(void)
@@ -671,9 +922,48 @@ static int hang(void)
 	for (at = 0; at < ARRAY_SIZE(hooks) && !error; at++)
 		if (hooks[at].point)
 			error = tracepoint_probe_register(hooks[at].point, hooks[at].probe, NULL);
-	if (error)
+	if (error) {
 		unhang();
-	return error;
+		return error;
+	}
+	/* A probe that was taken away is not taken again as it is. */
+	balances.addr = NULL;
+	balances.flags = 0;
+	is_balanced_here = !register_kprobe(&balances);
+	if (!is_balanced_here)
+		pr_info("processors that are lent take over threads by themselves\n");
+	return 0;
+}
+
+/*
+ * The kernel counts its pages of each kind for each processor, and adds that to the count
+ * all have in common once it is more than so much: 32 on a machine of a few gigabytes. A
+ * program that takes memory and gives it back writes that count hundreds of times a
+ * second then, and so do all others. This is the most that the kernel ever sets.
+ */
+#define VIRTAX_COUNTS_APART 125
+
+static void count_apart(void)
+{
+	struct pglist_data *node;
+	unsigned int cpu;
+	int id, at;
+
+	for_each_online_node(id) {
+		node = NODE_DATA(id);
+		for_each_online_cpu(cpu) {
+			if (node->per_cpu_nodestats)
+				WRITE_ONCE(per_cpu_ptr(node->per_cpu_nodestats, cpu)->stat_threshold,
+					   VIRTAX_COUNTS_APART);
+			for (at = 0; at < MAX_NR_ZONES; at++) {
+				struct zone *zone = &node->node_zones[at];
+
+				if (populated_zone(zone))
+					WRITE_ONCE(per_cpu_ptr(zone->per_cpu_zonestats, cpu)->stat_threshold,
+						   VIRTAX_COUNTS_APART);
+			}
+		}
+	}
 }
 
 static int set_split(bool now)
@@ -685,6 +975,8 @@ static int set_split(bool now)
 		error = hang();
 	else if (!now && split)
 		unhang();
+	if (now && !error)
+		count_apart();
 	/* No tick tells any more. */
 	if (!now)
 		keep_time(raw_smp_processor_id(), false);
