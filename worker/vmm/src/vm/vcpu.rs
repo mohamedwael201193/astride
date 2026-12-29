@@ -160,6 +160,11 @@ impl Buses {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
+
+    /// Whether the machine runs on several workers now.
+    pub fn is_on_several(&self) -> bool {
+        self.halves().is_some()
+    }
 }
 
 /// Has this thread run `vcpu` from now on: what interrupts the thread
@@ -374,13 +379,30 @@ impl Drop for Processors {
 }
 
 pub fn settle(vcpu: &mut VcpuFd) {
-    vcpu.set_kvm_immediate_exit(1);
-    match vcpu.run() {
-        Err(error) if error.errno() == libc::EINTR => {}
-        Ok(exit) => tracing::debug!(?exit, "a processor left while settling"),
-        Err(error) => tracing::warn!(%error, "a processor cannot settle"),
+    if let Some(more) = settled(vcpu) {
+        tracing::debug!(at = more.1, "a processor left while settling");
     }
+}
+
+/// As [`settle`]: what the instruction that ends so writes to a device beyond
+/// what it has, as whether it is a port, where, and what.
+pub fn settled(vcpu: &mut VcpuFd) -> Option<(bool, u64, Vec<u8>)> {
+    vcpu.set_kvm_immediate_exit(1);
+    let more = match vcpu.run() {
+        Err(error) if error.errno() == libc::EINTR => None,
+        Ok(VcpuExit::MmioWrite(at, data)) => Some((false, at, data.to_vec())),
+        Ok(VcpuExit::IoOut(port, data)) => Some((true, u64::from(port), data.to_vec())),
+        Ok(exit) => {
+            tracing::debug!(?exit, "a processor left while settling");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "a processor cannot settle");
+            None
+        }
+    };
     vcpu.set_kvm_immediate_exit(0);
+    more
 }
 
 fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSender<Ending>) {
@@ -417,7 +439,7 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
                 continue;
             }
             half.before_run(id, &mut vcpu);
-            half.goes_in(id, &vcpu);
+            half.goes_in(id);
             #[cfg(target_arch = "x86_64")]
             half.looks_again(id, &vcpu);
         }
@@ -433,9 +455,23 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
                     half.said(id, port, data.first().copied().unwrap_or(0));
                 }
             }
-            Ok(VcpuExit::IoIn(port, data)) => buses.ports.read(u64::from(port), data),
+            Ok(VcpuExit::IoIn(port, data)) => {
+                let again = |half: &Arc<super::halves::Half>, data: &mut [u8]| {
+                    half.reads_again(id, true, u64::from(port), data)
+                };
+                if !halves.as_ref().is_some_and(|half| again(half, data)) {
+                    buses.ports.read(u64::from(port), data);
+                }
+            }
             Ok(VcpuExit::IoOut(port, data)) => buses.ports.write(u64::from(port), data),
-            Ok(VcpuExit::MmioRead(address, data)) => buses.memory.read(address, data),
+            Ok(VcpuExit::MmioRead(address, data)) => {
+                let again = |half: &Arc<super::halves::Half>, data: &mut [u8]| {
+                    half.reads_again(id, false, address, data)
+                };
+                if !halves.as_ref().is_some_and(|half| again(half, data)) {
+                    buses.memory.read(address, data);
+                }
+            }
             Ok(VcpuExit::MmioWrite(address, data)) => buses.memory.write(address, data),
             #[cfg(target_arch = "x86_64")]
             Ok(VcpuExit::Debug(met)) => {

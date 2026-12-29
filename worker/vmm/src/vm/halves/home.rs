@@ -35,8 +35,8 @@ pub struct Home<'a> {
     pub nodes: Vec<u64>,
 }
 
-/// Where each part of the memory has its house: none when all of it has room in
-/// every half. Home's, and what each of the others is told.
+/// Where each part of the memory has its house, for a machine that has nodes:
+/// home's, and what each of the others is told.
 fn houses(
     home: &Home<'_>,
     lenders: &[Lender],
@@ -44,11 +44,13 @@ fn houses(
     const PAGE: u64 = wire::PAGE as u64;
     let all = home.memory.size().0;
     let is_whole = |room: u64| room == 0 || room >= all;
-    if is_whole(home.room) && lenders.iter().all(|lender| is_whole(lender.room)) {
+    let whole = is_whole(home.room) && lenders.iter().all(|lender| is_whole(lender.room));
+    let has_nodes = home.nodes.len() == lenders.len() + 1;
+    if whole && !has_nodes {
         return Ok(None);
     }
     anyhow::ensure!(
-        home.nodes.len() == lenders.len() + 1,
+        has_nodes,
         "a machine with {} nodes of its own has no place for its memory on {} workers",
         home.nodes.len(),
         lenders.len() + 1
@@ -68,6 +70,7 @@ fn houses(
             from: *from,
             bytes,
             others,
+            whole,
         });
     }
     let part = |house: &proto::HalvesHouse| house.from / PAGE..(house.from + house.bytes) / PAGE;
@@ -76,6 +79,7 @@ fn houses(
         own: part(&own),
         theirs: houses.iter().map(part).collect(),
         others: usize::try_from(own.others / PAGE).unwrap_or(usize::MAX),
+        whole,
     };
     Ok(Some((rooms, houses)))
 }
@@ -231,15 +235,20 @@ impl Half {
             ways,
             twins: twins::Twins::new(map.clone(), tops, tables, heard.len()),
             map,
+            mapped: Box::new(home.guest.clone()),
             time_offset: home.time_offset,
             rooms,
             is_larger: home.nodes.len() > 1,
         };
         let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
-        home.memory
-            .part(true)
-            .context("this worker's host module cannot keep a memory in halves")?;
+        // What it gives up stays, for the day the half that has it is lost,
+        // unless there is no room for all of it here.
+        match half.is_housed() {
+            true => home.memory.part(true),
+            false => home.memory.part_and_keep(),
+        }
+        .context("this worker's host module cannot keep a memory in halves")?;
         half.start(heard)?;
         half.runs("virtax-code", |half| {
             // The machine's kernel may be starting still.
@@ -267,17 +276,18 @@ impl Half {
         }
         let talk = self.line.lock();
         let waits = talk.pages.asked() > 0;
+        // One that was lost before, and that the machine goes on without, has
+        // nothing of it.
+        let answers = |way: &Way| way.is_there() || way.is_seen_to;
         anyhow::ensure!(
-            !waits || talk.ways.iter().all(Way::is_there),
+            !waits || talk.ways.iter().all(answers),
             "a half was lost while the machine was brought together"
         );
         Ok(())
     }
 
     /// The half at the other end of `way` is gone, for `why`: the machine goes on
-    /// without if it lost nothing by that, and ends if it did.
-    /// Between the two lies a machine whose processors there did nothing but
-    /// compute: it goes on without the programs that ran there ([`lost`]).
+    /// without ([`lost`]), and ends if home has not all that it needs for that.
     pub(super) fn loses(self: &Arc<Self>, way: usize, why: &anyhow::Error) {
         let found = self.line.lock().ways[way].why.take();
         let why = match found {
@@ -354,7 +364,7 @@ impl Half {
         let mut from = 0;
         while let Some(page) = self.memory.next_not_sole(from)? {
             from = page + 1;
-            self.line.step(|talk| {
+            self.step(|talk| {
                 let had = talk.pages.has(page)?;
                 talk.pages
                     .change(page, way, |page| *page = pages::Page::home())?;
@@ -371,7 +381,7 @@ impl Half {
         // The others may have asked for what it was to give first.
         let (mut left, mut room) = (memory::Left::default(), memory::Room::new());
         while !waits.is_empty() || !left.is_empty() {
-            self.line.step(|talk| {
+            self.step(|talk| {
                 std::mem::take(&mut waits)
                     .into_iter()
                     .try_for_each(|page| self.owes(talk, page, &mut left, &mut room))?;
@@ -408,6 +418,7 @@ impl Half {
         for (_, made) in self.moved(&back) {
             made?;
         }
+        self.empties_houses()?;
         let mut brought = 0;
         loop {
             let mut from = 0;
@@ -415,7 +426,7 @@ impl Half {
             while let Some(page) = self.memory.next_not_sole(from)? {
                 self.are_all_there()?;
                 from = page + 1;
-                let waits = self.line.step(|talk| {
+                let waits = self.step(|talk| {
                     if !talk.pages.is_asked(page) {
                         self.need(talk, page, pages::Need::Write)?;
                         asked += 1;
@@ -438,6 +449,33 @@ impl Half {
             self.line.lock().ways[way].close();
         }
         Ok(brought)
+    }
+
+    /// Has what nothing has written of the memory come home from where it has
+    /// its place, all at once: most of it, perhaps.
+    fn empties_houses(&self) -> anyhow::Result<()> {
+        if self.rooms.is_none() {
+            return Ok(());
+        }
+        let mut talk = self.line.lock();
+        for way in &mut talk.ways {
+            way.moved_out = false;
+            way.say(Head::new(Kind::MoveOut), &[]);
+        }
+        self.ends(talk);
+        let since = Instant::now();
+        let waits = |way: &Way| way.is_there() && !way.moved_out;
+        while self.line.lock().ways.iter().any(waits) {
+            anyhow::ensure!(
+                since.elapsed() < PATIENCE,
+                "a half does not give back what nothing has written"
+            );
+            if let Some(why) = self.fallen() {
+                anyhow::bail!("{why}");
+            }
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        Ok(())
     }
 
     /// Every page is here alone: the memory is whole.

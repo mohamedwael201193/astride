@@ -19,24 +19,35 @@
 //! - [`processors`]: how one goes over, and who gets its interrupts;
 //!   [`along`]: the pages it takes with it; [`follows`]: those that come after.
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
-//!   processors that are away, and what is fetched before it is needed.
+//!   processors that are away, and what is fetched before it is needed;
+//!   [`chains`]: what followed each page the last times.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
-//! - [`rooms`]: a machine with more memory than any of its workers.
-//! - [`lost`]: a machine goes on without a worker that is lost.
+//! - [`rooms`]: where each part of the memory has its place, and a machine with
+//!   more of it than any of its workers.
+//! - [`kept`]: nobody sees anything of a far half that home could not go on from
+//!   without it, and [`unkept`], [`frames`]: whose memory is left out; [`lost`]:
+//!   how it goes on once a worker is lost.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
 //! [`Half::moving`], [`Half::usage`], the line's. That of a seat's turn is held
-//! alone, and nothing is waited for with it.
+//! alone, and nothing is waited for with it. Nor is the line's with that of
+//! what a processor is at on the far side (`Seat::own_state`), but the other
+//! way round.
 
 mod ahead;
 mod along;
+mod chains;
 mod clock;
 mod devices;
 pub mod far;
 mod follows;
+mod frames;
 mod hears;
 mod home;
+mod kept;
+#[cfg(test)]
+mod kept_model;
 mod lost;
 mod memory;
 pub mod need;
@@ -54,6 +65,7 @@ mod talk;
 pub mod twins;
 #[cfg(test)]
 mod two;
+mod unkept;
 mod usage;
 mod wire;
 
@@ -163,6 +175,9 @@ const TURN: Duration = Duration::from_micros(100);
 /// slice of one that computes to end. (A real-time class would do so too, but
 /// the kernel has none to give in a service's control group.)
 fn goes_first() {
+    // A sleep of it ends when it should, and not 50 us later.
+    // SAFETY: the call takes numbers alone.
+    unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1000) };
     if let Err(error) = has_turns(-20, TURN) {
         tracing::warn!(%error, "the threads that pass pages wait their turn");
     }
@@ -231,10 +246,22 @@ struct Seat {
     out: AtomicBool,
     answer: Mutex<Option<Vec<u8>>>,
     answered: Condvar,
-    /// On the far side: what it said it is at, for an account.
-    said: Mutex<lost::Said>,
-    /// And what KVM writes for it at home, and not there.
+    /// On the far side: what KVM writes for it at home, and not there.
     written_for: Mutex<arch::WrittenFor>,
+    /// Held while its thread changes what the processor is at, outside of the
+    /// machine.
+    own_state: Mutex<kept::Own>,
+    /// On the far side: how many accesses of devices it made, and which of them
+    /// it is reading in the middle of an instruction: 0 for none.
+    accesses: AtomicU64,
+    reads: AtomicU64,
+    /// And what it wrote to one that home has not been told of.
+    writes: Mutex<std::collections::VecDeque<proto::HalvesWrite>>,
+    /// At home: the read that it was in the middle of where it was lost, with
+    /// what home had read for it.
+    reads_again: Mutex<Option<Option<kept::Made>>>,
+    /// It has read it, and takes interrupts again before it next runs.
+    unblocks: AtomicBool,
 }
 
 impl Seat {
@@ -255,8 +282,13 @@ impl Seat {
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
             answered: Condvar::new(),
-            said: Mutex::default(),
             written_for: Mutex::default(),
+            own_state: Mutex::default(),
+            accesses: AtomicU64::new(0),
+            reads: AtomicU64::new(0),
+            writes: Mutex::default(),
+            reads_again: Mutex::default(),
+            unblocks: AtomicBool::new(false),
         }
     }
 
@@ -292,8 +324,23 @@ pub struct Counts {
     /// they had to wait for after all.
     pub rounds: AtomicU64,
     pub missed: AtomicU64,
-    /// How often the far half told home what the machine needs without it.
-    pub accounts: AtomicU64,
+    /// How often the far half told home what the machine needs without it, how
+    /// long that took in all, in microseconds, and how many pages went with it;
+    /// and how often a processor could not be called out for it.
+    pub lots: AtomicU64,
+    pub lots_us: AtomicU64,
+    pub kept: AtomicU64,
+    pub bad_lots: AtomicU64,
+    /// The pages it gave that home knew all of already.
+    pub known: AtomicU64,
+    /// The pages asked for as they followed the last times, and those of them
+    /// that went again unused.
+    pub chained: AtomicU64,
+    /// The faults that waited for a page, and those of them whose page had been
+    /// here before: another half took it back.
+    pub waits: AtomicU64,
+    pub again: AtomicU64,
+    pub in_vain: AtomicU64,
 }
 
 pub struct Half {
@@ -306,8 +353,10 @@ pub struct Half {
     line: Arc<Line>,
     /// How many other halves this one speaks to: the far one to home alone.
     ways: usize,
-    /// Where the machine's memory is in this vmm.
+    /// Where the machine's memory is in this vmm, and what keeps it there: the
+    /// half's threads read it until the last of them has ended.
     map: twins::Map,
+    _mapped: Mapped,
     /// The last page that a tick was waiting for came.
     all_came: Condvar,
     /// Where each part of the memory has its house, when no half has room for
@@ -325,8 +374,16 @@ pub struct Half {
     /// On the far side: the page in which the machine says when each of its
     /// processors' next timers is due, by its count of time. 0 for none.
     timers: AtomicU64,
+    /// Whether the machine's module sends the processors here what they are to
+    /// run: then none looks for it by itself.
+    is_sent_threads: AtomicBool,
+    /// And where its kernel keeps what it knows of each page.
+    frames: Mutex<Option<frames::Shape>>,
     still: still::Still,
-    accounts: lost::Accounts,
+    accounts: kept::Accounts,
+    /// On the far side of a machine whose memory all has room at home: what it
+    /// needs to tell home at any time how to go on without it.
+    keeper: std::sync::OnceLock<kept::Keeper>,
     follows: follows::Follows,
     /// How far ahead of this host's count of time the machine's is.
     time: clock::Time,
@@ -352,9 +409,12 @@ pub struct Half {
     cpus: usize,
     /// Runs the accesses that the other half's processors make of the
     /// devices, which are here.
-    accesses: Mutex<Option<std::sync::mpsc::Sender<(usize, Access)>>>,
+    accesses: Mutex<Option<std::sync::mpsc::Sender<devices::Turn>>>,
     fallen: Box<dyn Fn(&str) + Send + Sync>,
 }
+
+/// Whatever has the machine's memory mapped.
+type Mapped = Box<dyn std::any::Any + Send + Sync>;
 
 /// What a half is begun with.
 struct Begun<'a> {
@@ -367,6 +427,7 @@ struct Begun<'a> {
     ways: Vec<Way>,
     twins: twins::Twins,
     map: twins::Map,
+    mapped: Mapped,
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
     rooms: Option<rooms::Rooms>,
@@ -384,6 +445,7 @@ impl Half {
             ways,
             twins,
             map,
+            mapped,
             time_offset,
             rooms,
             is_larger,
@@ -408,6 +470,7 @@ impl Half {
             line: Arc::new(Line::new(Talk::new(pages, twins, ways))),
             ways: many,
             map,
+            _mapped: mapped,
             all_came: Condvar::new(),
             rooms,
             crowded: Condvar::new(),
@@ -417,8 +480,11 @@ impl Half {
             falling: AtomicBool::new(false),
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
+            is_sent_threads: AtomicBool::new(false),
+            frames: Mutex::default(),
             still: still::Still::default(),
-            accounts: lost::Accounts::default(),
+            accounts: kept::Accounts::default(),
+            keeper: std::sync::OnceLock::new(),
             follows: follows::Follows::default(),
             time: clock::Time::new(time_offset),
             usage: Mutex::default(),
@@ -443,7 +509,7 @@ impl Half {
         self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-follows", |half| half.follow())?;
-        if self.is_housed() {
+        if self.rooms.is_some() {
             self.runs("virtax-rooms", |half| half.keeps_room())?;
         }
         for (way, heard) in heard.into_iter().enumerate() {
@@ -681,6 +747,6 @@ impl Half {
     fn say(&self, way: usize, head: Head, body: &[u8]) {
         let mut talk = self.line.lock();
         talk.ways[way].tell(head, body);
-        self.line.end(talk);
+        self.ends(talk);
     }
 }

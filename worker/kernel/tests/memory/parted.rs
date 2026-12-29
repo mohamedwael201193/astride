@@ -135,6 +135,57 @@ fn a_page_of_the_other_half_is_waited_for_and_asked_for_once() {
     removed(&control, vec![(region, mapping)]);
 }
 
+/// What a page given up holds stays here, out of reach, and is what the other half said last once that one is lost.
+#[test]
+#[ignore = "needs the host module"]
+fn a_page_given_up_is_kept_as_the_other_half_has_it() {
+    let control = open().expect("the test machine can do this");
+    let (region, mapping) = mapped(&control, PAGES, &[], "parted-kept");
+    let memory = &mapping.memory;
+    let page = mapping.address();
+    memory.part_and_keep().expect("a memory may be parted");
+    page.write(1, 7);
+    page.write(2, 8);
+    for given in [1, 2] {
+        assert_eq!(fetched(memory, given), Lent::Bytes);
+        assert_eq!(fetched(memory, given), Lent::NotHere);
+    }
+    let mut bytes = Box::new(PageBuffer([0; PAGE as usize]));
+    bytes.0.fill(5);
+    memory
+        .keep(2, &Came::Bytes(&bytes))
+        .expect("what a page holds elsewhere may be kept");
+    assert!(
+        memory.keep(3, &Came::Bytes(&bytes)).is_err(),
+        "a page that is here is this half's to write"
+    );
+    std::thread::scope(|scope| {
+        let reads = scope.spawn(|| (page.read(1), page.read(2)).1);
+        for lost in [1, 2] {
+            assert_eq!(asked(memory), (lost, false), "it is out of reach");
+            memory
+                .come(lost, Holds::Sole, &Came::AsItIs)
+                .expect("a page may be this half's again");
+        }
+        assert_eq!(reads.join().expect("the reads end"), 5);
+    });
+    page.write(2, 9);
+    assert!(
+        mapping.page(1).contains(&7),
+        "as it was when it was given up"
+    );
+    assert!(mapping.page(2).contains(&9), "it may be written again");
+    memory.join().expect("a parted memory may be joined");
+    memory.part(true).expect("it may be parted once more");
+    assert_eq!(fetched(memory, 1), Lent::Bytes);
+    assert!(
+        memory.keep(1, &Came::Bytes(&bytes)).is_err(),
+        "nothing is kept that was not asked for"
+    );
+    memory.join().expect("a parted memory may be joined");
+    removed(&control, vec![(region, mapping)]);
+}
+
 #[test]
 #[ignore = "needs the host module"]
 fn a_shared_page_is_read_here_and_asked_for_again_to_be_written() {

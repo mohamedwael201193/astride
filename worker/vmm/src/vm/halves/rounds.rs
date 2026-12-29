@@ -30,10 +30,16 @@ use super::memory::Room;
 use super::pages::{Has, Need};
 use super::*;
 
+/// How much before the time that the machine says for it one ticks along with
+/// another: each of its ticks costs it several milliseconds.
+const TOGETHER: Duration = Duration::from_millis(5);
 /// How often the processors away that compute tick: while one of them has more
 /// than one program to run, and at least.
 const OFTEN: Duration = Duration::from_millis(20);
 const SELDOM: Duration = Duration::from_secs(4);
+/// The same where the machine says when each program's turn ends: what it says
+/// may be too old, as of a processor that left before the module knew.
+const ANYWAY: Duration = Duration::from_millis(200);
 /// How soon after another processor woke something on one that is away it
 /// ticks, whatever else it does: the scheduler looks at it then.
 const WOKEN: Duration = Duration::from_millis(10);
@@ -49,11 +55,15 @@ const LOOKED_AT: u64 = 16_384;
 const GIVEN: u32 = 64;
 /// How often a processor that sleeps here ticks: a kernel has one with nothing
 /// to do take over what waits for another, and it looks for that as it ticks.
-/// At first, and at the most while none of them falls asleep or wakes.
+/// At first, and at the most while none of them falls asleep or wakes. Not in a
+/// machine whose module sends them what they are to run.
 const LOOKS_ROUND: Duration = Duration::from_millis(100);
 const LOOKS_SELDOM: Duration = Duration::from_millis(800);
 /// How often it is looked whether a processor has slept since.
 const LOOK: Duration = Duration::from_millis(2);
+/// How often it is seen whether one that runs is in a program or in the kernel.
+/// Its ticks are too few to tell.
+const SEEN_EVERY: Duration = Duration::from_millis(20);
 /// How long the pages of a tick are waited for before it is sent anyway.
 const FETCHED_WITHIN: Duration = Duration::from_millis(2);
 /// How often it is looked whether a tick is over.
@@ -62,7 +72,7 @@ const LOOK_AT_TICK: Duration = Duration::from_micros(60);
 /// leaves to be done after it (softirqs) may ask for a page.
 const GOES_ON: Duration = Duration::from_micros(200);
 /// How long the ticks of a round may keep home's pages from it.
-const HELD_FOR: Duration = Duration::from_millis(3);
+const HELD_FOR: Duration = Duration::from_micros(500);
 /// How long one that has to wait for more pages is waited for: the first
 /// ones, whose pages nobody knows yet, wait for each.
 const TICKS_WITHIN: Duration = Duration::from_millis(15);
@@ -77,6 +87,8 @@ struct Pace {
     next: Instant,
     /// The next tick may wake something: another follows it.
     wakes: bool,
+    /// How much before its time it ticks along with others.
+    early: Duration,
 }
 
 impl Pace {
@@ -85,13 +97,14 @@ impl Pace {
             every: OFTEN,
             next: now + OFTEN,
             wakes: false,
+            early: OFTEN / 4,
         }
     }
 
     /// Whether it ticks in a round `now`: also a little before its time, for
     /// what one tick needs serves all that tick with it.
     fn is_due(&self, now: Instant) -> bool {
-        self.next <= now + self.every / 4
+        self.next <= now + self.early
     }
 
     /// It was too early for a tick that was due.
@@ -99,10 +112,18 @@ impl Pace {
         self.next = now + GIVES_WAY;
     }
 
-    fn ticked(&mut self, now: Instant, changed: bool) {
-        self.every = match changed {
-            true => OFTEN,
-            false => (self.every * 2).min(SELDOM),
+    /// `is_said`: the machine says itself when each program's turn ends.
+    fn ticked(&mut self, now: Instant, changed: bool, is_said: bool) {
+        self.every = match (changed, is_said) {
+            // As the machine says, and if it should not know.
+            (true, true) => ANYWAY,
+            (false, true) => (self.every * 2).clamp(ANYWAY, SELDOM),
+            (true, false) => OFTEN,
+            (false, false) => (self.every * 2).min(SELDOM),
+        };
+        self.early = match is_said {
+            true => TOGETHER,
+            false => self.every / 4,
         };
         self.next = now + self.every;
         if std::mem::take(&mut self.wakes) {
@@ -138,8 +159,6 @@ impl Half {
     /// On the far side, a thread of its own: sends the ticks.
     /// `per_us`: how many counts of time a microsecond has.
     pub(super) fn keep_time(self: &Arc<Self>, per_us: u64) -> anyhow::Result<()> {
-        // SAFETY: the call takes numbers alone. A sleep of this thread ends when it should, not 50 us later.
-        unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1000) };
         let mut paces: Vec<Option<Pace>> = vec![None; self.seats.len()];
         let mut halted = vec![0; self.seats.len()];
         let mut room = Room::new();
@@ -147,10 +166,11 @@ impl Half {
         let mut told = vec![0; self.seats.len()];
         let (mut looked_round, mut looks_every) = (Instant::now(), LOOKS_ROUND);
         let mut slept_then = Vec::new();
-        let mut tries = lost::Tries::new();
+        let mut seen = Instant::now();
         while !self.is_done() {
-            self.tries_account(&mut tries, &mut room)?;
-            let looks_round = looked_round.elapsed() > looks_every;
+            self.keeps_up()?;
+            let looks_round = !self.is_sent_threads.load(Ordering::Acquire)
+                && looked_round.elapsed() > looks_every;
             if looks_round {
                 looked_round = Instant::now();
                 let sleep: Vec<bool> = (self.seats.iter().flatten())
@@ -164,9 +184,12 @@ impl Half {
             }
             self.keeps_time_together();
             let now = Instant::now();
+            let is_seen = now - seen >= SEEN_EVERY;
+            if is_seen {
+                seen = now;
+            }
             let mut wake = now + LOOK;
             let mut due = false;
-            let timers = self.next_timers(&mut room)?;
             let count = self.time.count();
             for (id, ((seat, halted), pace)) in self
                 .seats
@@ -187,17 +210,13 @@ impl Half {
                     pace.woken(now);
                 }
                 // It may have changed while the processor sleeps.
-                let said = timers.get(id).copied();
+                let said = self.next_timer(id, &mut room)?;
                 let was = std::mem::replace(&mut *lock(&seat.clock.said), said);
                 let changed = was != said && seat.clock.is_asleep();
                 // A timer of the machine's own, said by its count of time. One
                 // that is said still after the tick it was due with is not
                 // waited for again.
-                if let Some(at) = timers
-                    .get(id)
-                    .copied()
-                    .filter(|at| *at != 0 && *at != told[id])
-                {
+                if let Some(at) = said.filter(|at| *at != 0 && *at != told[id]) {
                     let ahead = at.saturating_sub(count) / per_us.max(1);
                     pace.said(now + Duration::from_micros(ahead));
                     if ahead == 0 {
@@ -213,7 +232,16 @@ impl Half {
                 if looks_round {
                     seat.clock.looks_round.store(true, Ordering::Release);
                 }
-                if slept || changed || looks_round || next.is_some_and(|next| next <= now) {
+                let is_seen = is_seen && !seat.clock.is_asleep();
+                if is_seen {
+                    seat.clock.is_seen.store(true, Ordering::Release);
+                }
+                if slept
+                    || changed
+                    || looks_round
+                    || is_seen
+                    || next.is_some_and(|next| next <= now)
+                {
                     seat.clock.look.store(true, Ordering::Release);
                     seat.nudge();
                 } else if let Some(next) = next {
@@ -237,14 +265,12 @@ impl Half {
                     .collect();
                 let seats: Vec<&Seat> = ticks.iter().map(|(seat, _)| *seat).collect();
                 self.round(&seats, &mut room)?;
-                // What the ticks used is home again, and nothing else is new.
-                tries.at_once();
                 let now = Instant::now();
                 for (seat, pace) in ticks {
                     let changed = seat.clock.changed.swap(false, Ordering::AcqRel);
                     match seat.clock.early.swap(false, Ordering::AcqRel) {
                         true => pace.waits(now),
-                        false => pace.ticked(now, changed),
+                        false => pace.ticked(now, changed, lock(&seat.clock.said).is_some()),
                     }
                     tracing::trace!(changed, every = ?pace.every, "a processor ticked");
                 }
@@ -255,26 +281,22 @@ impl Half {
         Ok(())
     }
 
-    /// When the next timer of each processor is due, as the machine says: by
-    /// its count of time, 0 for one that has none.
-    fn next_timers(&self, room: &mut Room) -> anyhow::Result<Vec<u64>> {
-        let page = self.timers.load(Ordering::Acquire);
-        if page == 0 {
-            return Ok(Vec::new());
-        }
+    /// When the next timer of this processor is due or the turn of what it runs
+    /// ends, as the machine says: by its count of time, 0 for never. The machine
+    /// has a page for each.
+    fn next_timer(&self, id: usize, room: &mut Room) -> anyhow::Result<Option<u64>> {
+        let page = match self.timers.load(Ordering::Acquire) {
+            0 => return Ok(None),
+            first => first + id as u64,
+        };
         if self.memory.look(page, &mut room.goes)? & 1 == 0 {
             // A processor at home set a timer of one that is here.
-            self.line.step(|talk| self.need(talk, page, Need::Read))?;
-            return Ok(Vec::new());
+            self.step(|talk| self.need(talk, page, Need::Read))?;
+            return Ok(None);
         }
-        Ok(room
-            .goes
-            .0
-            .as_chunks()
-            .0
-            .iter()
-            .map(|at| u64::from_le_bytes(*at))
-            .collect())
+        let said = room.goes.0.as_chunks::<8>().0.iter().take(2);
+        let said = said.map(|at| u64::from_le_bytes(*at));
+        Ok(Some(said.filter(|at| *at != 0).min().unwrap_or(0)))
     }
 
     /// No processor is here: what this half alone has of the memory goes home
@@ -286,7 +308,7 @@ impl Half {
         if next >= many {
             return Ok(next);
         }
-        self.line.step(|talk| {
+        self.step(|talk| {
             let mut given = 0;
             for page in next..(next + LOOKED_AT).min(many) {
                 // What has its house here stays.
@@ -339,7 +361,7 @@ impl Half {
     /// Asks for the pages that ticks are known to use, all at once, and waits
     /// for them: for as long as is worth it, the processors go on computing.
     fn fetch_for_ticks(&self) -> anyhow::Result<Vec<(u64, Need)>> {
-        let fetched = self.line.step(|talk| {
+        let fetched = self.step(|talk| {
             talk.habit.next();
             talk.held = Some(Instant::now() + HELD_FOR);
             let pages = talk.habit.pages();
@@ -411,7 +433,7 @@ impl Half {
     /// Gives home its pages back before it asks for them, and learns from what
     /// the ticks used and what they still had to wait for.
     fn give_back(&self, fetched: &[(u64, Need)], room: &mut Room) -> anyhow::Result<()> {
-        self.line.step(|talk| {
+        self.step(|talk| {
             let many = fetched.len() + talk.during.as_ref().map_or(0, Vec::len) >= still::MANY;
             let _held = many.then(|| self.hold_still());
             let during = talk.during.take().unwrap_or_default();
@@ -444,7 +466,7 @@ mod tests {
         let now = Instant::now();
         let mut pace = Pace::new(now);
         let mut ticks = |changed| {
-            pace.ticked(now, changed);
+            pace.ticked(now, changed, false);
             (pace.next - now).as_millis()
         };
         assert_eq!(
@@ -452,6 +474,10 @@ mod tests {
             [40, 80, 160, 320, 640, 1280, 2560, 4000, 4000]
         );
         assert_eq!([true; 2].map(ticks), [20, 20]);
+        pace.ticked(now, true, true);
+        assert_eq!(pace.next, now + ANYWAY, "it says when");
+        pace.said(now + 3 * TOGETHER);
+        assert!(!pace.is_due(now) && pace.is_due(now + 2 * TOGETHER));
     }
 
     #[test]
@@ -459,19 +485,19 @@ mod tests {
         let now = Instant::now();
         let after = |ms| now + Duration::from_millis(ms);
         let mut pace = Pace::new(now);
-        (0..5).for_each(|_| pace.ticked(now, false));
+        (0..5).for_each(|_| pace.ticked(now, false, false));
         assert!(!pace.is_due(after(400)) && pace.is_due(after(500)));
         pace.woken(after(300));
         assert_eq!(pace.next, after(310));
         pace.woken(after(305));
         assert_eq!(pace.next, after(310), "the first time it is woken counts");
-        pace.ticked(after(310), false);
+        pace.ticked(after(310), false, false);
         assert_eq!(pace.next, after(315), "what was woken has its turn");
-        pace.ticked(after(315), false);
+        pace.ticked(after(315), false, false);
         assert_eq!(pace.next, after(315 + 2560));
         pace.said(after(400));
         assert_eq!(pace.next, after(400));
-        pace.ticked(after(400), false);
+        pace.ticked(after(400), false, false);
         assert_eq!(
             pace.next,
             after(4400),

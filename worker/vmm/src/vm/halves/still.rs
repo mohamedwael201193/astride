@@ -37,8 +37,7 @@ impl Still {
     /// is held out. Whoever holds them out counts first and looks who is
     /// inside after, and here it is the other way round: so one of the two
     /// sees the other.
-    /// `meanwhile` is what it does while it is held out, again and again.
-    fn enter(&self, inside: &AtomicBool, meanwhile: impl Fn()) {
+    fn enter(&self, inside: &AtomicBool) {
         let mut since = None;
         loop {
             inside.store(true, Ordering::SeqCst);
@@ -47,7 +46,6 @@ impl Still {
                 return;
             }
             inside.store(false, Ordering::SeqCst);
-            meanwhile();
             if since.get_or_insert_with(Instant::now).elapsed() < LOOKS_FOR {
                 std::hint::spin_loop();
             } else {
@@ -105,15 +103,16 @@ impl Drop for Held<'_> {
 
 impl Half {
     /// On the thread of a processor, right before it goes into the machine.
-    pub fn goes_in(&self, id: usize, vcpu: &VcpuFd) {
+    pub fn goes_in(&self, id: usize) {
         if let Ok(seat) = self.seat(id) {
-            self.still
-                .enter(&seat.inside, || self.says_what_it_is_at(id, vcpu));
+            self.still.enter(&seat.inside);
         }
     }
 
     pub fn comes_out(&self, id: usize) {
         if let Ok(seat) = self.seat(id) {
+            // What it was reading of a device is read, as it ran since.
+            seat.reads.store(0, Ordering::Release);
             seat.inside.store(false, Ordering::SeqCst);
         }
     }
@@ -158,7 +157,7 @@ mod tests {
         let (still, inside) = (Still::default(), AtomicBool::new(false));
         let (one, other) = (still.hold(), still.hold());
         std::thread::scope(|threads| {
-            let waits = threads.spawn(|| still.enter(&inside, || ()));
+            let waits = threads.spawn(|| still.enter(&inside));
             drop(one);
             std::thread::sleep(Duration::from_millis(10));
             assert!(!waits.is_finished(), "it is held still");
@@ -179,7 +178,7 @@ mod tests {
             for inside in &inside {
                 threads.spawn(|| {
                     while !over.load(Ordering::Relaxed) {
-                        still.enter(inside, || ());
+                        still.enter(inside);
                         seen.fetch_or(moves.load(Ordering::SeqCst), Ordering::Relaxed);
                         inside.store(false, Ordering::SeqCst);
                     }

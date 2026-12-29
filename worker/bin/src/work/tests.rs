@@ -7563,16 +7563,16 @@ async fn a_layer_of_memory_held_already_from_an_earlier_try_is_brought_again_who
 #[tokio::test]
 async fn a_machine_that_restarted_itself_is_begun_again() {
     let bench = Bench::new().await;
-    bench.create("m", "10.64.0.3").await;
+    bench.create("m-restarts", "10.64.0.3").await;
     bench
         .local
         .change(|state| {
-            if let Some(m) = state.machines.get_mut(&MachineId::from("m")) {
-                m.begin = Some(begin_of("m", &[]));
+            if let Some(m) = state.machines.get_mut(&MachineId::from("m-restarts")) {
+                m.begin = Some(begin_of("m-restarts", &[]));
             }
         })
         .unwrap();
-    want(&bench.local, phase_of("m", Phase::Running)).await;
+    want(&bench.local, phase_of("m-restarts", Phase::Running)).await;
     let vmm_of_m = || {
         bench
             .processes
@@ -7586,7 +7586,7 @@ async fn a_machine_that_restarted_itself_is_begun_again() {
                     .unwrap()
                     .holding
                     .as_ref()
-                    .is_some_and(|(machine, _)| machine.id == "m")
+                    .is_some_and(|(machine, _)| machine.id == "m-restarts")
             })
             .expect("m has a vmm")
     };
@@ -7620,6 +7620,18 @@ async fn a_machine_that_restarted_itself_is_begun_again() {
     })
     .await
     .expect("a machine that booted again is begun again");
+    let restarts =
+        || crate::waiting::reason(&MachineId::from("m-restarts"), waiting::Source::Restarts);
+    assert_eq!(restarts(), None, "once is its own affair");
+    held.lock().unwrap().boots += 5;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while restarts().is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a machine that starts over and over says so");
+    assert_eq!(bench.phase("m-restarts"), Phase::Running);
     bench.end().await;
 }
 

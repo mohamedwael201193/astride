@@ -20,7 +20,7 @@ use vm_memory::mmap::MmapRegion;
 use super::rooms::Rooms;
 use super::sealed::Sealed;
 use super::wire::{self, Head, Kind};
-use super::{Begun, Half, PATIENCE, Side, Way, clock, memory, standin, twins};
+use super::{Begun, Half, PATIENCE, Side, Way, clock, kept, memory, standin, twins};
 use crate::proto;
 use crate::vm::arch;
 
@@ -32,9 +32,12 @@ const PAGE: u64 = wire::PAGE as u64;
 pub(super) const PAGES: &str = "pages";
 pub(super) const TIME: &str = "time";
 
-/// What a region of the host module with such a half in it is named by, before
-/// the vmm that made it.
+/// What the layer of a region of the host module with such a half in it is named
+/// by, before the vmm that made it.
 const NAMED: &str = "half-";
+
+/// How long the threads of a half are given to let go of its memory.
+const LET_GO_WITHIN: Duration = Duration::from_secs(2);
 
 /// The memory of this half, made in the host module and taken out again.
 pub(super) struct Held {
@@ -69,6 +72,15 @@ impl Held {
     }
 }
 
+impl Held {
+    /// What tells of this memory which pages were written, for lots.
+    fn keeper(&self, vcpus: Vec<Option<VcpuFd>>) -> anyhow::Result<kept::Keeper> {
+        let size = self.memory.as_ref().context("no memory")?.size();
+        let memory = (self.region.clone(), size);
+        Ok(kept::Keeper::new(Control::open()?, memory, vcpus))
+    }
+}
+
 #[cfg(test)]
 impl Held {
     /// How many pages the host module has of it.
@@ -82,10 +94,18 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         self.memory = None;
-        match self.control.remove(&self.region) {
-            Ok(Ok(_)) => {}
-            other => {
-                tracing::warn!(?other, region = %self.region, "this half's memory stays in the host module")
+        // The half's threads let go of it as they end, one after another.
+        let since = Instant::now();
+        loop {
+            match self.control.remove(&self.region) {
+                Ok(Ok(_)) => return,
+                Ok(Err(_)) if since.elapsed() < LET_GO_WITHIN => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                other => {
+                    tracing::warn!(?other, region = %self.region, "this half's memory stays in the host module");
+                    return;
+                }
             }
         }
     }
@@ -106,15 +126,16 @@ fn clear_left(control: &Control) {
             return;
         }
     };
-    for region in listed.iter().map(|listed| &listed.region) {
-        let Some(vmm) = made_by(&region.to_string()) else {
+    for listed in &listed {
+        // The module names each region itself: what the vmm named is its layer.
+        let Some(vmm) = made_by(&listed.own.to_string()) else {
             continue;
         };
         if std::path::Path::new(&format!("/proc/{vmm}")).exists() {
             continue;
         }
-        let taken = control.remove(region);
-        tracing::info!(%region, ?taken, "the half of a machine that a vmm left as it was killed");
+        let taken = control.remove(&listed.region);
+        tracing::info!(region = %listed.region, ?taken, "the half of a machine that a vmm left as it was killed");
     }
 }
 
@@ -435,6 +456,7 @@ fn make(
             own: house.from / PAGE..(house.from + house.bytes) / PAGE,
             theirs: Vec::new(),
             others: usize::try_from(house.others / PAGE).unwrap_or(usize::MAX),
+            whole: house.whole,
         }),
     })
 }
@@ -467,6 +489,7 @@ impl Made {
             ways: vec![Way::new(stream, seals)],
             twins,
             map,
+            mapped: Box::new(kept),
             time_offset: offset,
             rooms,
             is_larger: false,
@@ -475,11 +498,19 @@ impl Made {
             let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
         });
         let half = Arc::new(Half::new(begun, fallen)?);
+        let mut again: Vec<Option<VcpuFd>> = present.iter().map(|_| None).collect();
         for (id, vcpu) in &vcpus {
             arch::see_breakpoints(vcpu, true)?;
             standin::stand_in(vcpu, *id)?;
+            if let Some(again) = again.get_mut(*id) {
+                *again = Some(once_more(&vm, vcpu)?);
+            }
         }
         half.say(memory::HOME, Head::new(Kind::Welcome), &[]);
+        if !half.is_housed() {
+            let _ = half.keeper.set(held.keeper(again)?);
+            half.line.lock().is_kept = true;
+        }
         let per_us = match vcpus.first() {
             Some((_, vcpu)) => u64::from(vcpu.get_tsc_khz()?) / 1000,
             None => 1,
@@ -515,12 +546,26 @@ impl Made {
         }
         tracing::info!(counts = ?half.counts, "the machine left");
         let why = half.fallen();
-        drop((kept, half, memory, held));
+        drop((half, memory, held));
         match why {
             Some(why) => anyhow::bail!("{why}"),
             None => Ok(()),
         }
     }
+}
+
+/// The same processor on another descriptor, for another thread.
+fn once_more(vm: &VmFd, vcpu: &VcpuFd) -> anyhow::Result<VcpuFd> {
+    use std::os::fd::{AsFd, IntoRawFd};
+    let again = vcpu_descriptor(vcpu).as_fd().try_clone_to_owned()?;
+    // SAFETY: the descriptor is a processor's of this VM, and nothing else owns it.
+    Ok(unsafe { vm.create_vcpu_from_rawfd(again.into_raw_fd()) }?)
+}
+
+fn vcpu_descriptor(vcpu: &VcpuFd) -> std::os::fd::BorrowedFd<'_> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the descriptor is open for as long as the processor is borrowed.
+    unsafe { std::os::fd::BorrowedFd::borrow_raw(vcpu.as_raw_fd()) }
 }
 
 fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
@@ -534,25 +579,36 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
             half.stops(&format!("the time of processor {id}: {error:#}"));
         }
         let away = half.is_away(id);
-        half.goes_in(id, &vcpu);
+        half.goes_in(id);
         half.looks_again(id, &vcpu);
         let ran = vcpu.run();
+        let written = match &ran {
+            Ok(VcpuExit::IoOut(port, data)) if !away => {
+                Some((true, u64::from(*port), data.to_vec()))
+            }
+            Ok(VcpuExit::MmioWrite(at, data)) => Some((false, *at, data.to_vec())),
+            _ => None,
+        };
+        if let Some(first) = written {
+            // The instruction is over before anybody reads what the processor
+            // is at: it is not run again, wherever the processor goes on.
+            let mut written = vec![first];
+            while let Some(more) = crate::vm::vcpu::settled(&mut vcpu) {
+                written.push(more);
+            }
+            half.has_written(id, written);
+            half.comes_out(id);
+            half.write(id);
+            continue;
+        }
         half.comes_out(id);
         let why = match ran {
-            Ok(VcpuExit::IoOut(port, data)) if away => {
-                half.said(id, port, data.first().copied().unwrap_or(0));
-                continue;
-            }
             Ok(VcpuExit::IoOut(port, data)) => {
-                half.write(id, true, u64::from(port), data);
+                half.said(id, port, data.first().copied().unwrap_or(0));
                 continue;
             }
             Ok(VcpuExit::IoIn(port, data)) => {
                 half.read(id, true, u64::from(port), data);
-                continue;
-            }
-            Ok(VcpuExit::MmioWrite(at, data)) => {
-                half.write(id, false, at, data);
                 continue;
             }
             Ok(VcpuExit::MmioRead(at, data)) => {

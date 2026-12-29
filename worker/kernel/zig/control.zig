@@ -212,7 +212,7 @@ fn writtenPages(argument: *abi.Written) c_int {
     defer region.unpin();
     region.beginListing();
     defer region.endListing();
-    const answer = written.list(region, argument.from, argument.runs, argument.capacity, &argument.count, &argument.next);
+    const answer = written.list(region, argument.from, argument.runs, argument.capacity, argument.look != 0, &argument.count, &argument.next);
     if (answer != 0) return answer;
     return done(argument);
 }

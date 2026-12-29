@@ -150,6 +150,29 @@ static long virtax_memory_pass_untouched(void *memory, void __user *argument)
 	return answer;
 }
 
+static long virtax_memory_leave_some(void *memory, void __user *argument)
+{
+	struct virtax_left left;
+	u64 pages[64];
+	u32 done, at, some;
+	int answer;
+
+	if (copy_from_user(&left, argument, sizeof(left)))
+		return -EFAULT;
+	for (done = 0; done < left.count; done += some) {
+		some = min_t(u32, left.count - done, ARRAY_SIZE(pages));
+		if (copy_from_user(pages, (u64 __user *)left.pages + done, some * sizeof(pages[0])))
+			return -EFAULT;
+		for (at = 0; at < some; at++) {
+			answer = virtax_memory_leave(memory, pages[at], left.leave);
+			if (answer)
+				return answer;
+		}
+		cond_resched();
+	}
+	return 0;
+}
+
 /* The calls of a memory in two halves, on the file that took it. */
 static long virtax_memory_halves(struct file *file, unsigned int command, void __user *argument)
 {
@@ -166,7 +189,7 @@ static long virtax_memory_halves(struct file *file, unsigned int command, void _
 	case VIRTAX_MEMORY_PART:
 		if (copy_from_user(&part, argument, sizeof(part)))
 			return -EFAULT;
-		answer = virtax_memory_part(memory, part.all_here);
+		answer = virtax_memory_part(memory, part.all_here, part.keeps);
 		if (!answer)
 			WRITE_ONCE(((struct virtax_taken *)file->private_data)->parted, current->files);
 		return answer;
@@ -192,6 +215,13 @@ static long virtax_memory_halves(struct file *file, unsigned int command, void _
 		if (answer)
 			return answer;
 		return copy_to_user(argument, &waits, sizeof(waits)) ? -EFAULT : 0;
+	case VIRTAX_MEMORY_HURRY:
+		if (!virtax_memory_waits(memory))
+			return -EINVAL;
+		virtax_apart_hurry(virtax_memory_waits(memory), !!argument);
+		return 0;
+	case VIRTAX_MEMORY_LEAVE:
+		return virtax_memory_leave_some(memory, argument);
 	case VIRTAX_MEMORY_LEND:
 		return virtax_memory_lend_out(memory, argument);
 	case VIRTAX_MEMORY_COME:

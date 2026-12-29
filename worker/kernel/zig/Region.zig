@@ -14,6 +14,9 @@ pages: u64,
 chain: *Chain,
 written: [*]u64,
 writable: [*]u64,
+/// The pages written() passes over, whatever writes them: they stay marked and
+/// writable until it is told not to.
+left: [*]u64,
 /// The pages the region may map read-only from a layer below its own: set
 /// by a read fault that maps one, cleared by the copy-up that gives the page
 /// to the own layer, and set for every page at a freeze, whose own pages are
@@ -63,7 +66,7 @@ pub fn create(under: []const *Layer, name: abi.Name, pages: u64) error{OutOfMemo
     const words = (pages + 63) / 64;
     const chain = kernel.heap.make(Chain) orelse return error.OutOfMemory;
     errdefer kernel.heap.free(chain);
-    const written = kernel.heap.words(3 * words) orelse return error.OutOfMemory;
+    const written = kernel.heap.words(4 * words) orelse return error.OutOfMemory;
     errdefer kernel.heap.free(written);
     const table = kernel.lock.newBuckets(buckets) orelse return error.OutOfMemory;
     errdefer kernel.lock.freeBuckets(table);
@@ -84,6 +87,7 @@ pub fn create(under: []const *Layer, name: abi.Name, pages: u64) error{OutOfMemo
         .written = written,
         .writable = written + words,
         .below = written + 2 * words,
+        .left = written + 3 * words,
         .words = words,
         .table = table,
         .memory = null,

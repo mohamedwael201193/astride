@@ -23,11 +23,12 @@ pub use layout::{COMEBACK, GENERATION, Stretch, ram};
 pub use legacy::{AcpiTimer as Timer, Clock};
 pub use shown::{NotShown, Shown};
 pub use state::{
-    Breakpoint, LatePages, WrittenFor, account_processor, arrive_processor, deadline,
-    forgets_breakpoint, hold_late_pages, hush_timer, is_breakpoint, is_busy, is_started,
-    leave_processor, let_timer, meets_breakpoint, own_area, page_tables, quiet_processor, runs_in,
-    seat_processor, see_breakpoints, set_deadline, set_time_offset, slept, tell_late_pages,
-    time_here, time_offset,
+    Breakpoint, LatePages, WrittenFor, arrive_processor, blocks_interrupts, change, changed,
+    cut_from_memory, deadline, forgets_breakpoint, go_on_processor, hold_late_pages, hush_timer,
+    is_at, is_breakpoint, is_busy, is_started, leave_processor, let_timer, meets_breakpoint,
+    own_area, page_tables, pending, quiet_processor, runs_in, seat_processor, see_breakpoints,
+    set_deadline, set_time_offset, slept, tell_late_pages, time_here, time_offset, was_in_kernel,
+    watch_processor,
 };
 pub use state::{
     Host, Still, msrs_carried, msrs_here, processor_as, restore_chips, restore_processor, run_on,
@@ -320,6 +321,10 @@ pub fn nodes(size: u64, cpus: u8, room: Room, each: &[crate::fitting::Node]) -> 
         .collect()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a machine boots with, as each architecture takes it"
+)]
 pub fn boot(
     memory: &GuestMemoryMmap,
     size: u64,
@@ -386,7 +391,12 @@ pub fn boot(
 /// packed together before anybody asks for it, and once a second on each
 /// processor bring its counts of pages up to date. A program there is put off
 /// for that, and as likely as not another processor takes it over.
-const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always \
+///
+/// `relax_domain_level`: a processor that falls idle takes over at once what
+/// waits for another one, but not from other nodes, which are other workers:
+/// there it would be a program that has just begun as well as one that computes.
+/// The machine's guest module sends those that are worth it.
+const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always relax_domain_level=2 \
     sysctl.vm.compaction_proactiveness=0 sysctl.vm.stat_interval=120 ";
 
 pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {

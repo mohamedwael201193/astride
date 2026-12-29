@@ -124,7 +124,8 @@ pub const Written = extern struct {
     from: u64,
     next: u64,
     failure: Failure,
-    reserved: u32,
+    /// Not 0: the pages are only told, and stay marked and writable.
+    look: u32,
 };
 
 pub const Receive = extern struct {
