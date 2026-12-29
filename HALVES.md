@@ -90,6 +90,13 @@ interrupt that had been sent and not yet taken has to come again. A half that is
 have no way to show anybody anything. `kept_model.rs` goes through all of that in every order, with a loss at every point,
 and finds each of the mistakes that were planted in it.
 
+A model says nothing of what is not in it. This one had been through 135 million states when someone who read the code found
+two faults that it could not know: a page that home has already is given with no bytes, and one that had been zeros in
+between was taken for the one it had been before; and a processor was looked for on a lost half though it had come home and
+only not begun to run. Both are in it now, and both are among the planted mistakes. A lock alone on its page is all zeros
+while it is free, so a real Linux showed the first one at once when asked for that (`worker/try/halves/locks.c`): nine
+counts of 635,487 lost, and none since.
+
 A lot costs a write of what changed, and nobody can be told anything before it has gone. So a program that writes more than the
 line takes cannot run at its full speed there and be kept whole as well: how far it is ahead of what home has would grow for
 as long as it runs. It is slowed, and it alone. The next lot goes once 8 MiB were written, and the processors that wrote the

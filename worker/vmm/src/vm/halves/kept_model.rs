@@ -1908,6 +1908,38 @@ fn every_three_short_programs_find_with_two_losses_what_they_could_in_one_memory
     some_short(1, 1);
 }
 
+/// One of so many of the pairs of programs of three steps that take and let go of a
+/// lock which is alone on its page, and pass something on by another page.
+fn some_with_locks(one_of: usize) {
+    const OPS: [Op; 5] = [Lock(0), Unlock(0), Read(0), Write(1), Read(1)];
+    let steps = |number: usize| [0, 1, 2].map(|step| OPS[number / OPS.len().pow(step) % 5]);
+    let many = OPS.len().pow(3);
+    let lots = Free { lots: 1, ..LOST };
+    let scenes: Vec<Scene> = (0..3 * many * many)
+        .step_by(one_of)
+        .map(|number| {
+            let programs = [steps(number / 3 % many), steps(number / 3 / many)];
+            Scene::new(&[&programs[0], &programs[1]], ANYWHERE[number % 3], lots)
+        })
+        .collect();
+    let states = all_hold(&scenes);
+    println!(
+        "{} times two programs with locks, {states} states",
+        scenes.len()
+    );
+}
+
+#[test]
+fn programs_with_locks_find_with_a_loss_what_they_could_in_one_memory() {
+    some_with_locks(199);
+}
+
+#[test]
+#[ignore = "tens of millions of states: some minutes when optimised"]
+fn every_two_programs_with_locks_find_with_a_loss_what_they_could_in_one_memory() {
+    some_with_locks(1);
+}
+
 /// The scenes with more of all that nothing calls for: some 200,000 states for
 /// most of them, and 6,581,988 in all.
 #[test]
