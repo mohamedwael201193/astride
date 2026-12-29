@@ -1,0 +1,70 @@
+# 2026-12-29 03:07:50 UTC, on one Intel(R) Core(TM) i7-14700HX, Linux 6.18.58.1-microsoft-standard-WSL2; worker/vmm is the git tree 2a406a7418e28bbe72cb4b24746937cc4eb225fc
+# made by: worker/try/halves/measure rules
+
+The rules by which servers pass a page and a page table are run by themselves, through every order in which things can happen, and what must
+never be is looked for in every state. These are the functions the vmm runs, and not a drawing of them. The control is a mistake planted in them.
+
+pages.rs, a page between two halves: 7 tests passed, 0 failed, 0 not run; 81 s
+    774 pairs of two steps, 927 of three, every order of each
+    18813 states, every one gone through
+
+star.rs, a page between home and several: 4 tests passed, 0 failed, 1 not run; 69 s
+    34276 states with one far half, 750294 with two, every one gone through
+    224 times three programs, every order of each
+
+twins.rs, the page tables, one at a time: 21 tests passed, 0 failed, 0 not run; 1 s
+
+star_tables.rs, a page table that several keep: 5 tests passed, 0 failed, 1 not run; 38 s
+    42521 worlds with 2 far, one that waits: every one gone through
+    155220 worlds with 2 far, one that waits, and both may be lost: every one gone through
+    478495 worlds with 2 far, asks of all: every one gone through
+    364385 worlds with 1 far, one that waits and all that goes unasked: every one gone through
+    5564 orders, in each of 498 states
+
+kept_model.rs, a server lost at any moment: 3 tests passed, 0 failed, 2 not run; 49 s
+    27 scenes, 339479 states, every one gone through
+    135 times some programs, 119360 states
+    32 times some programs, 603827 states
+    a mistake planted, AccountAfterThePages: found, for 'one memory never shows', in 323 states and after 12 events
+    a mistake planted, ActsOnHalfALot: found, for 'one memory never shows', in 379 states and after 12 events
+    a mistake planted, WritesAfterTheAccount: found, for 'one memory never shows', in 766 states and after 15 events
+    a mistake planted, BytesBeforeTheAccount: found, for 'one memory never shows', in 265 states and after 9 events
+    a mistake planted, NewsWithNoLot: found, for 'one memory never shows', in 4085 states and after 11 events
+    a mistake planted, LooksAfterTheAccount: found, for 'one memory never shows', in 4204 states and after 10 events
+    a mistake planted, ForgetsWhatItGave: found, for 'one memory never shows', in 346 states and after 13 events
+    a mistake planted, KeepsNothing: found, for 'one memory never shows', in 183 states and after 10 events
+    a mistake planted, LeavesOneOut: found, for 'one memory never shows', in 214 states and after 9 events
+    a mistake planted, LeavesInSilence: found, for 'nobody knows the state', in 283 states and after 4 events
+    a mistake planted, MissesOneThatCame: found, for 'accesses, not', in 2981 states and after 13 events
+    a mistake planted, DropsWhatItSent: found, for 'nobody knows the state', in 739 states and after 7 events
+    a mistake planted, SendsAndForgets: found, for 'nobody knows the state', in 87 states and after 2 events
+    a mistake planted, GoesByAnOldAccount: found, for 'accesses, not', in 1900 states and after 10 events
+    a mistake planted, MakesItAgain: found, for 'accesses, not', in 115 states and after 7 events
+    a mistake planted, DropsTheAnswer: found, for 'accesses, not', in 218 states and after 10 events
+    a mistake planted, AnswersTheFirst: found, for 'accesses, not', in 338 states and after 10 events
+    a mistake planted, WaitsForAWriteAgain: found, for 'accesses, not', in 96 states and after 6 events
+    a mistake planted, ForgetsTheQueue: found, for 'accesses, not', in 172 states and after 8 events
+    a mistake planted, SendsNothingAgain: found, for 'somebody waits for ever', in 1630 states and after 2 events
+    a mistake planted, SendsOnlyThere: found, for 'somebody waits for ever', in 49632 states and after 5 events
+    a mistake planted, ForgetsWhatIsCounted: found, for 'somebody waits for ever', in 33280 states and after 7 events
+    a mistake planted, TakesOneThatLeftForThere: found, for 'somebody waits for ever', in 46453 states and after 6 events
+    a mistake planted, ForgetsInTime: found, for 'somebody waits for ever', in 2212 states and after 3 events
+    a mistake planted, CountsLate: found, for 'somebody waits for ever', in 1992 states and after 4 events
+    a mistake planted, RunsBeforeItsHeld: found, for 'somebody waits for ever', in 42865 states and after 8 events
+    a mistake planted, LeavesThemBehind: found, for 'somebody waits for ever', in 48602 states and after 8 events
+    a mistake planted, WakesNobody: found, for 'somebody waits for ever', in 584 states and after 14 events
+    a mistake planted, TellsNotWhoReads: found, for 'in two hands', in 118 states and after 4 events
+    a mistake planted, TakesBackAnOld: found, for 'one memory never shows', in 646 states and after 13 events
+    a mistake planted, WaitsForWhoWaits: found, for 'somebody waits for ever', in 1323 states and after 2 events
+    a mistake planted, GoneInALot: found, for 'somebody waits for ever', in 222 states and after 3 events
+    a mistake planted, DropsTheBytesOfABadLot: found, for 'one memory never shows', in 1639 states and after 14 events
+    a mistake planted, GoesBackBeforeABadLot: found, for 'one memory never shows', in 1817 states and after 12 events
+
+kept.rs, what home goes on from: 3 tests passed, 0 failed, 0 not run; 0 s
+
+unkept.rs, a program that writes more than the line carries: 4 tests passed, 0 failed, 0 not run; 0 s
+
+The control, and the mistake:
+control   halves::pages          the code as it is: every test passes [156 s]
+found     old-ignored            far goes on reading a copy that home said is old [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 8 s]
+In numbers: tests: 47; states: 2906670; failed: none; control: found

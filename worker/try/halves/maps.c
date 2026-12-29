@@ -1,9 +1,10 @@
 /*
- * maps SECONDS THREADS: threads of one program, one on each processor, change
+ * maps SECONDS THREADS [wrong]: threads of one program, one on each processor, change
  * the program's page tables all along. Each maps 6 MiB, finds it empty, writes
  * it, gives half of it back and finds that half empty again, reads all of it
  * back and unmaps it; and reads pages that all of them share before it writes
  * them. Whatever is not as it should be is counted: ends with 1 if anything was.
+ * With `wrong` one thread leaves a word out now and then, which has to be found.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -22,6 +23,7 @@
 #define SHARED 1024
 
 static _Atomic int over;
+static int wrongly;
 static _Atomic uint64_t wrong, mapped, added;
 static _Atomic uint64_t *shared;
 
@@ -63,6 +65,8 @@ static void *run(void *which)
 		}
 		empty(id, memory, WORDS);
 		fill(memory, WORDS, key);
+		if (wrongly && id == 0 && round % 8 == 1)
+			memory[STEP] = 0;
 		if (round % 4 == 0) {
 			madvise(memory, SIZE / 2, MADV_DONTNEED);
 			empty(id, memory, WORDS / 2);
@@ -89,8 +93,10 @@ int main(int count, char **words)
 	pthread_t each[MOST];
 	uint64_t found = 0;
 
+	wrongly = count > 3;
+
 	if (seconds < 1 || threads < 1 || threads > MOST) {
-		fprintf(stderr, "usage: maps SECONDS THREADS\n");
+		fprintf(stderr, "usage: maps SECONDS THREADS [wrong]\n");
 		return 2;
 	}
 	shared = mmap(NULL, SHARED * 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);

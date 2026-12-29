@@ -1,11 +1,14 @@
 /*
- * check SECONDS THREADS: threads of one program, one on each processor, work on
+ * check SECONDS THREADS [wrong]: threads of one program, one on each processor, work on
  * the same memory all along, and every write that is lost, torn or read too old
  * is counted. Ends with 1 if there was any.
  *
  * Each thread, again and again: adds to words that all of them add to; takes a
  * lock that all of them take, and finds 64 words as whoever had it before left
  * them; writes a part of its own pages (74 of 512) and reads them back; and passes a turn on.
+ *
+ * With `wrong` the additions are a read and then a write, as a program with a
+ * mistake does them: some are lost, and a check that finds none finds nothing.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -30,7 +33,7 @@ struct did {
 
 static _Atomic uint64_t *shared;
 static uint64_t *own;
-static int threads;
+static int threads, wrongly;
 static _Atomic int over;
 static _Atomic uint64_t wrong, turn;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -52,7 +55,10 @@ static void *run(void *which)
 			dice ^= dice << 13;
 			dice ^= dice >> 7;
 			dice ^= dice << 17;
-			atomic_fetch_add(&shared[(dice >> 9) % SHARED], 1);
+			if (wrongly)
+				atomic_store(&shared[(dice >> 9) % 8], atomic_load(&shared[(dice >> 9) % 8]) + 1);
+			else
+				atomic_fetch_add(&shared[(dice >> 9) % SHARED], 1);
 		}
 		for (int more = 0; more < 20; more++, did[id].locked++) {
 			uint64_t before;
@@ -86,8 +92,9 @@ int main(int count, char **words)
 	uint64_t found = 0;
 
 	threads = count > 2 ? atoi(words[2]) : 0;
+	wrongly = count > 3;
 	if (seconds < 1 || threads < 1 || threads > MOST) {
-		fprintf(stderr, "usage: check SECONDS THREADS\n");
+		fprintf(stderr, "usage: check SECONDS THREADS [wrong]\n");
 		return 2;
 	}
 	shared = mmap(NULL, SHARED * 8, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);

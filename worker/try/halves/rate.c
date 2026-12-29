@@ -10,8 +10,11 @@
  * depends on what else the server does then.
  *
  * With `live` each tenth is printed as it ends, for a machine that may end in
- * the middle of it. Without, the programs keep their counts to themselves until
- * they are done, so that nothing is shared between processors.
+ * the middle of it: what all did, and then each program by itself. One that
+ * stands still as a tenth ends has not said yet what it did in it, so once all
+ * are done each says it all again, in a line of its own. Without `live` the
+ * programs keep their counts to themselves until they are done, so that nothing
+ * is shared between processors.
  *
  * They tell the time by the processor's own count. The kernel's clock is read
  * from a page that the kernel writes all along, which on a machine in two halves
@@ -39,6 +42,27 @@ static double clock_of(clockid_t which)
 	return at.tv_sec + at.tv_nsec / 1e9;
 }
 
+/* The kernel's clock and the processor's count at one moment: of some tries that
+ * with the least between the two counts around the clock. */
+static double both_at_once(uint64_t *ticks)
+{
+	uint64_t least = ~0ull;
+	double at = 0;
+
+	for (int more = 0; more < 200; more++) {
+		uint64_t before = __rdtsc();
+		double now = clock_of(CLOCK_MONOTONIC);
+		uint64_t after = __rdtsc();
+
+		if (after - before < least) {
+			least = after - before;
+			*ticks = before + least / 2;
+			at = now;
+		}
+	}
+	return at;
+}
+
 static uint32_t work(uint32_t *own)
 {
 	uint32_t hash = 0x9e3779b9;
@@ -61,7 +85,7 @@ int main(int count, char **words)
 	volatile uint32_t sink;
 	int live = count > 3;
 	double began, per_second, total = 0, wall;
-	uint64_t ticks;
+	uint64_t ticks, then;
 	float(*did)[TENTHS];
 
 	if (programs < 1 || tenths < 1 || tenths > TENTHS || !own) {
@@ -75,11 +99,10 @@ int main(int count, char **words)
 		return 2;
 	}
 
-	began = clock_of(CLOCK_MONOTONIC);
-	ticks = __rdtsc();
-	while (clock_of(CLOCK_MONOTONIC) - began < 0.05)
-		;
-	per_second = (__rdtsc() - ticks) / (clock_of(CLOCK_MONOTONIC) - began);
+	began = both_at_once(&ticks);
+	usleep(500000);
+	per_second = both_at_once(&then) - began;
+	per_second = (then - ticks) / per_second;
 
 	wall = clock_of(CLOCK_REALTIME);
 	began = clock_of(CLOCK_MONOTONIC);
@@ -111,7 +134,10 @@ int main(int count, char **words)
 			usleep(left * 1e6);
 		for (int which = 0; which < programs; which++)
 			all += did[which][at];
-		printf("%.1f\n", all / 100);
+		printf("%.1f", all / 100);
+		for (int which = 0; which < programs; which++)
+			printf(" %.2f", did[which][at] / 100);
+		printf("\n");
 		fflush(stdout);
 	}
 	while (wait(NULL) > 0)
@@ -122,6 +148,12 @@ int main(int count, char **words)
 			total += did[which][at];
 	printf("%d programs: %.1f thousand passes a second for %.1f s, and ended after %.2f s\n", programs,
 	       total / seconds / 1000, seconds, clock_of(CLOCK_MONOTONIC) - began);
+	for (int which = 0; live && which < programs; which++) {
+		printf("program %d:", which);
+		for (int at = 0; at < tenths; at++)
+			printf(" %.2f", did[which][at] / 100);
+		printf("\n");
+	}
 	if (live)
 		return 0;
 	printf("began %.3f\n", wall);

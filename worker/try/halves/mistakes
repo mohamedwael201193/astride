@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Plants one mistake at a time in the code that keeps a machine in two halves,
-and runs the tests that go with it: each mistake must fail one of them.
+"""Plants one mistake at a time in the code that keeps a machine on several
+workers, and runs the tests that go with it: each mistake must fail one of them.
 
     worker/try/halves/mistakes [NAME ...]
 
+The control is the code as it is: the same tests are run without a mistake
+first, and one that fails then as well finds nothing.
+
 It works in a copy of the tree, and needs root by sudo, /dev/kvm and this
-tree's host module loaded for the tests that run both halves on real pages. The
+tree's host module loaded for the tests that run all halves on real pages. The
 mistakes in the module itself (those named module-...) are planted in a module
 that is built and loaded for the while: they are run only when named, or with
 `modules`, on a machine where no worker runs."""
@@ -23,9 +26,10 @@ HALVES = "worker/vmm/src/vm/halves/"
 X86 = "worker/vmm/src/vm/arch/x86_64/"
 MODULE = "worker/kernel/"
 
-# The rules alone, gone through in every order; the units beside them; both
-# halves in one process on real pages; processors on KVM.
-RULES, UNITS, TWO, KVM = "halves::pages", "halves::", "halves::two", "halves::standin"
+# The rules alone, gone through in every order, for two halves and for several;
+# the units beside them; all halves in one process on real pages; processors on
+# KVM.
+RULES, STAR, UNITS, TWO, KVM = "halves::pages", "halves::star::", "halves::", "halves::two", "halves::standin"
 
 # name, what it is, file, what stands there, what is put there, the tests.
 MISTAKES = [
@@ -46,28 +50,42 @@ MISTAKES = [
      "if self.has == Has::Nothing || self.owes.is_some() {\n            return None;\n        }\n        let bytes", RULES),
     ("far-writes-too", "far writes what both read without waiting, as home does",
      HALVES + "pages.rs", "if home && self.has == Has::Read {", "if (home || !home) && self.has == Has::Read {", RULES),
+    ("one-is-not-told", "home writes what several read, and tells the first of them alone",
+     HALVES + "star.rs", "        if let Some(word) = page.need(need, true) {\n            says(far, word);", "        if let Some(word) = page.need(need, true).filter(|_| far == 0) {\n            says(far, word);", STAR),
+    ("given-too-soon", "a page is given to one while another still has it",
+     HALVES + "star.rs", "        free &= page.has.allows(wants);", "        free &= page.has.allows(wants) || other > 0;", STAR),
+    ("others-not-told", "one far half is given a page to write, and those that read it are not told",
+     HALVES + "star.rs", "            says(other, word);", "            let _ = (other, word);", STAR),
+    ("goes-on-from-old", "home goes on without a half though it is not known what a processor there was at",
+     HALVES + "kept.rs", "        if self.unknown {\n            let ago", "        if self.unknown && self.came.is_none() {\n            let ago", UNITS),
+    ("interrupt-too-soon", "an interrupt is forgotten though its processor was not there to take it",
+     HALVES + "kept.rs", "*number > account.interrupts || !ran(cpu)", "*number > account.interrupts || ran(cpu) && false", UNITS),
+    ("another-answer", "a processor that reads from a device is given what it read before",
+     HALVES + "kept.rs", "made.filter(|made| made.number == left.reads)", "made.filter(|made| made.number == left.reads || made.number > 0)", UNITS),
     ("old-not-zapped", "the rules hear that a copy is old, and the real page stays mapped",
      HALVES + "memory.rs", "                if had != Has::Nothing {\n                    self.memory.lend(page, Holds::Sole, false, &mut room.goes)?;\n                }",
      "                let _ = had;", TWO),
     ("bytes-not-laid", "a page that came is said to be here, and its bytes are not laid",
      HALVES + "memory.rs", "                    .come(page, holds, &what)", "                    .come(page, holds, &if holds == Holds::Sole { Came::AsItIs } else { what })", TWO),
-    ("twin-untold", "what one half changed in a page table is never said to the other",
-     HALVES + "talk.rs", "if std::mem::take(&mut self.tells) {", "if std::mem::take(&mut self.tells) && self.queue.capacity() == usize::MAX {", TWO),
+    ("twin-untold", "what one half changed in a page table is never said to the others",
+     HALVES + "talk.rs", "                true => self.news(at),\n", "                true => {\n                    drop(self.news(at));\n                    Vec::new()\n                }\n", TWO),
     ("twin-said-late", "it is said, but after what the other half may learn of it by",
-     HALVES + "talk.rs", "                        wire::put(\n                            &mut self.queue,\n                            Head {\n                                at: page,\n                                ..Head::new(Kind::Changed)\n                            },\n                            &body,\n                        );",
-     "                        self.late.push((page, body));", TWO),
+     HALVES + "talk.rs", "wire::put(&mut self.queue, head, &body);", "wire::put(&mut self.said, head, &body);", TWO),
     ("twin-forgets-marks", "a change from the other half takes away that a page was written here",
      HALVES + "twins.rs", "(true, true) => MARKS,", "(true, true) => 0,", UNITS),
     ("twin-of-anything", "a page is kept as a table though no table names it any more",
-     HALVES + "twins.rs", "        let Some(above) = table.above else {\n            return true;\n        };", "        let Some(above) = table.above.filter(|above| *above == u64::MAX) else {\n            return true;\n        };", UNITS),
-    ("tables-not-forgotten", "a table that was let go of is still known as one",
-     HALVES + "twins.rs", "        for page in gone {\n            self.forget(page);\n        }\n        self.learn(\n            page,\n            &known,", "        drop(gone);\n        self.learn(\n            page,\n            &known,", UNITS),
+     HALVES + "twins.rs", "    pub fn is_named(&self, page: u64, table: &Table) -> bool {\n        let Some(above) = table.above else {",
+     "    pub fn is_named(&self, page: u64, table: &Table) -> bool {\n        let Some(above) = table.above.filter(|above| *above == u64::MAX) else {", UNITS),
+    ("tables-not-forgotten", "what is under a table that was let go of is still known as tables",
+     HALVES + "twins.rs", "next.extend(self.under.remove(&page).unwrap_or_default());", "self.under.remove(&page);", UNITS),
     ("not-held-still", "a processor goes into the machine while its half is held still",
      HALVES + "still.rs", "            if held == 0 {\n                return;\n            }", "            if held == 0 || held != 0 {\n                return;\n            }", UNITS),
     ("half-a-message", "a message is taken for whole once its head is here",
-     HALVES + "hears.rs", "Ok(self.buffer().len() >= whole || whole > self.bytes.len())", "Ok(self.buffer().len() >= whole.min(wire::HEAD))", UNITS),
+     HALVES + "hears.rs", "Ok(from.buffer().len() >= whole || whole > AT_ONCE)", "Ok(from.buffer().len() >= whole.min(wire::HEAD) || whole > AT_ONCE)", UNITS),
     ("any-key", "whoever comes first is let in",
-     HALVES + "far.rs", "head.kind == Kind::Hello && head.bytes as usize == shown.len() && same", "head.kind == Kind::Hello && (same || !same)", UNITS),
+     HALVES + "sealed.rs", "            is_shown(&shown, End::Home)?;", "            let _ = is_shown(&shown, End::Home);", UNITS),
+    ("any-lender", "home takes whoever answers for its lender",
+     HALVES + "sealed.rs", "            is_shown(&shown, End::Lender)?;", "            let _ = is_shown(&shown, End::Lender);", UNITS),
     ("any-machine", "a stretch of memory past the end is taken in",
      HALVES + "far.rs", "&& ends(stretch.offset).is_some_and(|end| end <= setup.memory)", "&& ends(stretch.offset).is_some()", UNITS),
     ("timer-dropped", "a timer that KVM dropped is taken for one the machine stopped",
@@ -93,39 +111,36 @@ MISTAKES = [
 ]
 
 
-def more(name, tree):
-    """What a mistake needs beside the one place it is planted in."""
-    if name == "twin-said-late":
-        talk = tree / HALVES / "talk.rs"
-        text = talk.read_text()
-        text = text.replace("    queue: Vec<u8>,", "    late: Vec<(u64, Vec<u8>)>,\n    queue: Vec<u8>,", 1)
-        text = re.sub(r"(\n\s+)queue: Vec::new\(\),", r"\1late: Vec::new(),\1queue: Vec::new(),", text, count=1)
-        text = text.replace("    pub fn compose(&mut self) {\n", "    pub fn compose(&mut self) {\n        for (page, body) in std::mem::take(&mut self.late) {\n            wire::put(&mut self.queue, Head { at: page, ..Head::new(Kind::Changed) }, &body);\n        }\n", 1)
-        talk.write_text(text)
-
-
 def main():
-    root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+    root = Path(__file__).resolve().parent.parent.parent.parent
     named = sys.argv[1:]
     unknown = set(named) - {mistake[0] for mistake in MISTAKES} - {"modules"}
     if unknown:
         sys.exit(f"mistakes: no such mistake: {', '.join(sorted(unknown))}")
     tree = Path(os.environ.get("MISTAKES_TREE") or tempfile.mkdtemp(prefix="mistakes-"))
     environment = dict(os.environ, CARGO_TARGET_DIR=str(tree / "target"), CARGO_PROFILE_DEV_DEBUG="0")
-    unseen = []
-    for name, what, file, stands, planted, tests in MISTAKES:
+    chosen = [one for one in MISTAKES if (one[0] in named or not named or "modules" in named) and (named or not one[0].startswith("module-"))
+              and (one[0] in named or "modules" not in named or one[0].startswith("module-"))]
+    # A file that is put back has the time of now: with its old one cargo would
+    # take what it built with the mistake for what is there.
+    fresh = lambda: subprocess.run(["rsync", "-rlp", "--checksum", "--delete", "--exclude=/target", "--exclude=.git", f"{root}/", f"{tree}/"], check=True)
+    unseen, before = [], {}
+    for tests in dict.fromkeys(one[5] for one in chosen):
+        fresh()
+        began = time.time()
+        fails = before[tests] = tried(tree, environment, tests, tests == "parted" or all(one[0].startswith("module-") for one in chosen if one[5] == tests))
+        print(f"control   {tests:22} the code as it is: {'every test passes' if not fails else 'THESE FAIL WITHOUT A MISTAKE: ' + ', '.join(sorted(fails))} [{time.time() - began:.0f} s]", flush=True)
+    for name, what, file, stands, planted, tests in chosen:
         module = name.startswith("module-")
-        if (named and name not in named and not (module and "modules" in named)) or (module and not named):
-            continue
-        subprocess.run(["rsync", "-a", "--delete", "--exclude=/target", "--exclude=.git", f"{root}/", f"{tree}/"], check=True)
+        fresh()
         place = tree / file
         text = place.read_text()
         if text.count(stands) != 1:
             sys.exit(f"mistakes: {name}: what it changes stands {text.count(stands)} times in {file}")
         place.write_text(text.replace(stands, planted))
-        more(name, tree)
         began = time.time()
-        found, how = tried(tree, environment, tests, module)
+        fails = sorted(tried(tree, environment, tests, module) - before[tests])
+        found, how = bool(fails), fails[0] if fails else "no test failed"
         print(f"{'found' if found else 'NOT FOUND':9} {name:22} {what} [{how}, {time.time() - began:.0f} s]", flush=True)
         if not found:
             unseen.append(name)
@@ -133,10 +148,12 @@ def main():
         shutil.rmtree(tree, ignore_errors=True)
     if unseen:
         sys.exit(f"mistakes: no test found {', '.join(unseen)}")
+    if any(before.values()):
+        sys.exit("mistakes: some tests fail without a mistake")
 
 
 def tried(tree, environment, tests, module):
-    """Whether a test fails with the mistake in, and which."""
+    """The tests that fail with what is in the tree now."""
     if module:
         subprocess.run([str(tree / "worker/try/halves/module"), "load"], cwd=tree, env=environment, check=True)
     package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", "virtax-vmm", "--lib"]
@@ -154,14 +171,14 @@ def tried(tree, environment, tests, module):
     finally:
         if module:
             subprocess.run([str(tree / "worker/try/halves/module"), "back"], cwd=tree, env=environment, check=True)
-    failed = re.findall(r"^test (\S+) \.\.\. FAILED", ran.stdout, re.M)
+    failed = {one.rsplit("::", 1)[-1] for one in re.findall(r"^    (vm::\S+|\S*tests::\S+|[a-z_]+)$", ran.stdout.rpartition("failures:")[2], re.M)}
     if ran.returncode == 124:
-        return True, "it hangs"
-    if failed:
-        return True, failed[0].rsplit("::", 1)[-1]
-    if ran.returncode not in (0, 101):
-        return True, f"it ends with {ran.returncode}"
-    return ran.returncode != 0, "no test failed"
+        return failed | {"it hangs"}
+    if ran.returncode and not failed:
+        return {f"it ends with {ran.returncode}"}
+    if "running 0 tests" in ran.stdout:
+        sys.exit(f"mistakes: there is no test in {tests}")
+    return failed
 
 
 if __name__ == "__main__":
