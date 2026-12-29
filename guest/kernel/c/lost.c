@@ -88,6 +88,8 @@ static struct virtax_lost *lost;
 static struct mm_struct *memories[VIRTAX_LOST_MOST];
 /* So many are cut off, and so many are held for the question that is seen to. */
 static u32 cut, held;
+/* All of them are let go of, by a thread that has yet to come to its end. */
+static bool letting;
 
 static bool ran_there(const struct task_struct *thread)
 {
@@ -137,23 +139,22 @@ static void cut_off_here(void)
 }
 #endif
 
-/* Those that are held and not cut off, or not any more. */
+/* That may sleep. None is cut off any more, and none is held for another question before this is over. */
 static void let_go(struct work_struct *work)
 {
-	while (held > READ_ONCE(cut)) {
-		struct mm_struct *memory = memories[held - 1];
-
-		smp_store_release(&held, held - 1);
-		mmdrop(memory);
-	}
+	while (held)
+		mmput(memories[--held]);
+	smp_store_release(&letting, false);
 }
 
 static DECLARE_WORK(letting_go, let_go);
 
 /*
- * Holds the memory of the programs whose tables begin at these tops. Who has the
+ * Holds the memory of the programs whose tables begin at these tops, with all that
+ * is mapped in it: nothing of that is given back while it is looked at. Who has the
  * lock that a thread lets go of its memory under may be what this interrupts: then
- * it is not known now, and asked again.
+ * it is not known now, and asked again, and those that were found are held still.
+ * One that no thread has any more is being taken down, and misses nothing.
  */
 static bool hold_memories(u32 many)
 {
@@ -177,7 +178,7 @@ static bool hold_memories(u32 many)
 			for (at = 0; at < held && memories[at] != memory; at++)
 				;
 			if (at == held) {
-				mmgrab(memory);
+				mmget(memory);
 				memories[held++] = memory;
 			}
 		}
@@ -186,8 +187,6 @@ static bool hold_memories(u32 many)
 	known = true;
 out:
 	rcu_read_unlock();
-	if (!known)
-		queue_work(system_highpri_wq, &letting_go);
 	return known;
 }
 
@@ -248,6 +247,7 @@ static u64 still_there(void)
 	rcu_read_unlock();
 	if (!many && cut) {
 		smp_store_release(&cut, 0);
+		WRITE_ONCE(letting, true);
 		queue_work(system_highpri_wq, &letting_go);
 	}
 	return many;
@@ -270,7 +270,8 @@ static bool others_have(u64 frame)
 	 * What it held is gone, and whoever reads it by its place in the memory, as
 	 * a device does, cannot be told.
 	 */
-	if (folio_maybe_dma_pinned(folio))
+	if (folio_maybe_dma_pinned(folio) ||
+	    (folio_test_anon(folio) && folio_ref_count(folio) > folio_expected_ref_count(folio)))
 		lost->refused = VIRTAX_LOST_PINNED;
 	return folio_ref_count(folio) && !folio_test_anon(folio);
 }
@@ -327,7 +328,7 @@ static void answer(struct irq_work *work)
 			break;
 		case VIRTAX_LOST_PROGRAMS:
 			/* Those of the time before are let go of first. */
-			if (smp_load_acquire(&held) == cut && kill_programs(many))
+			if (!smp_load_acquire(&letting) && kill_programs(many))
 				smp_store_release(&lost->answered, asked);
 			break;
 		case VIRTAX_LOST_LOOK:
@@ -372,6 +373,7 @@ void virtax_lost_exit(struct virtax_page *page)
 	virtax_guest_forget_lost(page);
 	flush_work(&letting_go);
 	cut = 0;
+	/* No thread is cut off by this any more, nor looks. */
 	let_go(NULL);
 	lost = NULL;
 }
