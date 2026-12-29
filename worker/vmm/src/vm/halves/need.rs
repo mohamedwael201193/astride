@@ -41,6 +41,9 @@ pub struct Did {
     pub waited: f64,
     /// It waited for pages of the other half.
     pub paged: f64,
+    /// The share of the time that it waited for pages which had been there and
+    /// that another half had taken back.
+    pub again: f64,
     /// Of the time it ran, the share in the machine's kernel and not in a
     /// program: 0 where nobody counts it.
     pub kernel: f64,
@@ -102,6 +105,20 @@ const WARMS: Duration = Duration::from_millis(1500);
 const LARGER_WARMS: Duration = Duration::from_secs(4);
 const LARGER_LOST_FOR: Duration = Duration::from_secs(1);
 const LARGER_AVOIDED_FOR: Duration = Duration::from_secs(10);
+/// What such a machine's processor runs is brought home once the machine gains
+/// less than this by it, in processors, for so long: what it gets done in its
+/// program, without the time that those at home wait for pages on its account.
+/// Only if it waits for this much of its time for pages that go to and fro: what
+/// a program needs that has just gone there comes once.
+const GAINS: f64 = 0.1;
+const GAINS_NOT_FOR: Duration = Duration::from_millis(300);
+const TO_AND_FRO: f64 = 0.05;
+/// How much of what is known of it by then a look is.
+const EACH_LOOK: f64 = 0.25;
+/// None is sent anything more to run while those at home wait for pages for this
+/// much of their time: what is away already has them wait, and one more would
+/// gain less than it costs all of them.
+const HOME_WAITS: f64 = 0.2;
 /// One that gets less done than this is better off waiting at home.
 const NEXT_TO_NOTHING: f64 = 0.1;
 /// How long the machine is left whole once a program lost by being away, at
@@ -173,6 +190,9 @@ struct Away {
     since: Duration,
     sleeps: So,
     loses: So,
+    /// What the machine gains by what it runs, and since when that is nothing.
+    gains: Option<f64>,
+    shares: So,
     /// For how long, in all, it computed and waited for hardly any page.
     gained: Duration,
     looked: Duration,
@@ -192,6 +212,8 @@ pub struct Judge {
     whole: Mean,
     busy: usize,
     split: Mean,
+    /// The share of their time that those at home wait for pages, lately.
+    home_waits: f64,
     rest: Duration,
     /// None is sent before then.
     until: Duration,
@@ -208,6 +230,7 @@ impl Default for Judge {
             whole: Mean::default(),
             busy: 0,
             split: Mean::default(),
+            home_waits: 0.0,
             rest: REST,
             until: Duration::ZERO,
         }
@@ -326,6 +349,59 @@ impl Judge {
             .filter(|(cpu, did)| may(*cpu, did))
             .map(|(cpu, _)| Move::Send(*cpu))
             .collect()
+    }
+
+    /// Which of those that are away may be sent something to run: those that have
+    /// nothing to do, and none while those at home have to wait for pages a lot.
+    pub fn have_room_for_more(
+        &mut self,
+        home: &[(usize, Did)],
+        away: &[(usize, Did)],
+    ) -> Vec<usize> {
+        let waits: f64 = home.iter().map(|(_, did)| did.paged).sum();
+        let waits = waits / home.len().max(1) as f64;
+        self.home_waits += (waits - self.home_waits) * EACH_LOOK;
+        if self.home_waits > HOME_WAITS {
+            return Vec::new();
+        }
+        let sleeps = |(_, did): &&(usize, Did)| did.wants() < 0.1;
+        away.iter().filter(sleeps).map(|(cpu, _)| *cpu).collect()
+    }
+
+    /// Which of those that are away run something that uses what others change
+    /// all along, so much that the machine gains nothing by having it there. Each
+    /// is told once, and again after as long.
+    pub fn gain_nothing(
+        &mut self,
+        now: Duration,
+        home: &[(usize, Did)],
+        away: &[(usize, Did)],
+    ) -> Vec<usize> {
+        let home_waits: f64 = home.iter().map(|(_, did)| did.paged).sum();
+        let all: f64 = away.iter().map(|(_, did)| did.again).sum();
+        let mut found = Vec::new();
+        for (cpu, did) in away {
+            let Some(kept) = self.away.iter_mut().find(|kept| kept.cpu == *cpu) else {
+                continue;
+            };
+            if did.wants() < 0.1 {
+                (kept.gains, kept.shares) = (None, So::default());
+                continue;
+            }
+            let on_its_account = home_waits * did.again / all.max(f64::EPSILON);
+            let gains = did.gets_done() - on_its_account;
+            let gains = match kept.gains {
+                Some(known) => known + (gains - known) * EACH_LOOK,
+                None => gains,
+            };
+            kept.gains = Some(gains);
+            let is_so = gains < GAINS && did.again > TO_AND_FRO;
+            if kept.shares.for_how_long(now, is_so) >= GAINS_NOT_FOR {
+                (kept.gains, kept.shares) = (None, So::default());
+                found.push(*cpu);
+            }
+        }
+        found
     }
 
     /// Those of the ones away that lose by it, how many of them were not worth
@@ -508,6 +584,7 @@ mod tests {
         ran: 1.0,
         waited: 0.0,
         paged: 0.0,
+        again: 0.0,
         kernel: 0.02,
         switches: 2.0,
     };
@@ -515,6 +592,7 @@ mod tests {
         ran: 0.01,
         waited: 0.0,
         paged: 0.0,
+        again: 0.0,
         kernel: 0.5,
         switches: 5.0,
     };
@@ -522,6 +600,7 @@ mod tests {
         ran: 0.2,
         waited: 0.0,
         paged: 0.8,
+        again: 0.7,
         kernel: 0.02,
         switches: 2.0,
     };
@@ -530,6 +609,7 @@ mod tests {
         ran: 1.0,
         waited: 0.0,
         paged: 0.0,
+        again: 0.0,
         kernel: 0.6,
         switches: 40.0,
     };
@@ -538,6 +618,7 @@ mod tests {
         ran: 1.0,
         waited: 0.0,
         paged: 0.0,
+        again: 0.0,
         kernel: 0.05,
         switches: 300.0,
     };
@@ -853,6 +934,7 @@ mod tests {
                     ran,
                     waited: if away.contains(cpu) { 0.0 } else { 1.0 - ran },
                     paged: if away.contains(cpu) { 0.3 } else { 0.0 },
+                    again: 0.0,
                     kernel: if away.is_empty() { 0.05 } else { 0.4 },
                     switches: 4.0,
                 };
@@ -945,11 +1027,65 @@ mod tests {
 
     /// A program that waits for a page now and then, as any does, stays.
     #[test]
+    fn what_the_machine_gains_nothing_by_is_found_after_a_while_and_what_has_just_gone_is_not() {
+        let paged = |paged, again, kernel| Did {
+            ran: 1.0 - paged,
+            paged,
+            again,
+            kernel,
+            ..COMPUTES
+        };
+        // At which look it is found, at home so and away so.
+        let found = |home: Did, away: Did| {
+            let mut judge = Judge::default();
+            let (home, away) = ([(0, home), (1, home)], [(2, away), (3, COMPUTES)]);
+            (1..100u32).find(|look| {
+                let now = *look * TICK;
+                judge.look_at_larger(now, &[2, 3], &home, &away, 0.0);
+                match judge.gain_nothing(now, &home, &away).as_slice() {
+                    [] => false,
+                    found => {
+                        assert_eq!(found, [2]);
+                        true
+                    }
+                }
+            })
+        };
+        let chatty = paged(0.4, 0.4, 0.95);
+        assert_eq!(found(COMPUTES, chatty), Some(4), "it is in the kernel");
+        assert_eq!(
+            found(COMPUTES, paged(0.95, 0.0, 0.0)),
+            None,
+            "its memory comes"
+        );
+        let writes = paged(0.3, 0.3, 0.2);
+        assert_eq!(found(COMPUTES, writes), None, "it gains all the same");
+        let waits = paged(0.2, 0.0, 0.5);
+        assert_eq!(found(waits, writes), None, "more than those at home lose");
+        let waits = paged(0.5, 0.0, 0.5);
+        assert_eq!(found(waits, writes), Some(4), "they lose more");
+        assert_eq!(found(waits, COMPUTES), None, "not on its account");
+    }
+
+    #[test]
+    fn no_more_is_sent_away_while_those_at_home_wait_for_pages() {
+        let waits = |paged| Did { paged, ..COMPUTES };
+        let away = [(2, COMPUTES), (3, SLEEPS), (4, SLEEPS)];
+        let mut judge = Judge::default();
+        let mut free = |paged| judge.have_room_for_more(&[(0, waits(paged)), (1, COMPUTES)], &away);
+        assert_eq!(free(0.1), [3, 4], "those that sleep");
+        assert_eq!(free(0.9), [3, 4], "one look is little");
+        assert!((0..9).any(|_| free(0.9).is_empty()));
+        assert!((0..9).any(|_| free(0.0) == [3, 4]), "and goes by");
+    }
+
+    #[test]
     fn one_that_loses_a_little_stays() {
         let little = Did {
             ran: 0.8,
             waited: 0.0,
             paged: 0.2,
+            again: 0.0,
             kernel: 0.02,
             switches: 2.0,
         };

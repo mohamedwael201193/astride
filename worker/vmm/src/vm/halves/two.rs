@@ -63,6 +63,7 @@ fn housed(pages: usize, far: usize, others: Option<usize>) -> Vec<Whose> {
                     Side::Far => Vec::new(),
                 },
                 others,
+                whole: false,
             });
             half(side, lines, pages, rooms)
         })
@@ -109,6 +110,7 @@ fn half(
             (Way::new(stream, seals), heard)
         })
         .unzip();
+    let others = rooms.is_some();
     let begun = Begun {
         side,
         vm: Arc::new(vm),
@@ -122,6 +124,7 @@ fn half(
             heard.len(),
         ),
         map,
+        mapped: Box::new(()),
         time_offset: 0,
         rooms,
         is_larger: false,
@@ -134,7 +137,11 @@ fn half(
         region,
     };
     if side == Side::Home {
-        memory.part(true).expect("parted");
+        match others {
+            true => memory.part(true),
+            false => memory.part_and_keep(),
+        }
+        .expect("parted");
     }
     made.half.start(heard).expect("begun");
     made

@@ -133,6 +133,95 @@ export fn virtax_guest_timers_at(page: *volatile Page, frame: u64) callconv(.c) 
     at.* = frame;
 }
 
+// Where the vmm finds what the kernel keeps of each page of its memory: the
+// kernel's address of that of page 0, how large each is, where in it stand its
+// mapping, its head, its type and, for free ones that lie together, how many
+// they are, and the type of these: a byte each.
+const pages_at = 520;
+
+export fn virtax_guest_pages_at(page: *volatile Page, first: u64, how: u64) callconv(.c) void {
+    const at: *volatile u64 = @ptrFromInt(@intFromPtr(page) + pages_at);
+    const shape: *volatile u64 = @ptrFromInt(@intFromPtr(page) + pages_at + 8);
+    at.* = first;
+    shape.* = how;
+}
+
+// Whether the module sees to where the machine's threads run while some of its
+// processors are lent: then the vmm says what it needs for that, and has none
+// of these look for something to do by itself.
+const places_at = 536;
+
+export fn virtax_guest_places(page: *volatile Page, does: bool) callconv(.c) void {
+    const at: *volatile u32 = @ptrFromInt(@intFromPtr(page) + places_at);
+    at.* = @intFromBool(does);
+}
+
+// The lent processors that have nothing to do, as the vmm says anew some times a
+// second: a bit for each.
+const free_at = 584;
+
+// One of them, which is not free any more: -1 for none.
+export fn virtax_guest_takes_free(page: *Page) callconv(.c) i32 {
+    const free: *[ticks_most / 64]u64 = @ptrFromInt(@intFromPtr(page) + free_at);
+    for (free, 0..) |*word, at| {
+        var bits = @atomicLoad(u64, word, .monotonic);
+        while (bits != 0) : (bits &= bits - 1) {
+            const bit = bits & (~bits + 1);
+            if (@atomicRmw(u64, word, .And, ~bit, .acquire) & bit != 0)
+                return @intCast(at * 64 + @ctz(bit));
+        }
+    }
+    return -1;
+}
+
+// The vmm has the threads that run on some lent processors come home: a bit for
+// each of these, and a count that goes up each time (its halves/usage.rs).
+const home_at = 544;
+
+const Home = extern struct {
+    asked: u64,
+    whose: [ticks_most / 64]u64,
+};
+
+fn home_of(page: *Page) *Home {
+    return @ptrFromInt(@intFromPtr(page) + home_at);
+}
+
+// Whether it asked since `seen`, which is up to date from then on. Every tick at
+// home asks this: it writes nothing unless it is so, as `seen` may lie with what
+// lent processors read.
+export fn virtax_guest_asks_home(page: *Page, seen: *u64) callconv(.c) bool {
+    const asked = @atomicLoad(u64, &home_of(page).asked, .acquire);
+    if (@atomicLoad(u64, seen, .monotonic) == asked) return false;
+    return @atomicRmw(u64, seen, .Xchg, asked, .monotonic) != asked;
+}
+
+// Whether it asked so of this processor: once for each time.
+export fn virtax_guest_comes_home(page: *Page, cpu: u32) callconv(.c) bool {
+    if (cpu >= ticks_most) return false;
+    const bit = @as(u64, 1) << @intCast(cpu % 64);
+    return @atomicRmw(u64, &home_of(page).whose[cpu / 64], .And, ~bit, .acquire) & bit != 0;
+}
+
+// For how many ticks a thread that came home is to stay there, which had to stay
+// for `had` ticks, 0 for never, and could go again since `since` ticks: for
+// longer each time that it soon comes home again.
+export fn virtax_guest_stays_for(had: u64, since: u64, second: u64) callconv(.c) u64 {
+    if (had == 0 or since > 4 * had) return 5 * second;
+    return @min(2 * had, 80 * second);
+}
+
+// Whether a thread computes: it did for a tenth of a second at the least, and
+// hardly kept the kernel busy meanwhile or slept. Going to another worker costs
+// it about as long as that, and what costs as much as it has lived for by now is
+// worth it for one that lives on. `user` and `kernel`: how long it was in its
+// program and in the kernel, as the ticks found it; `ran`: how long it had a
+// processor in all; `slept`: how often it gave one up by itself. In nanoseconds.
+export fn virtax_guest_computes(user: u64, in_kernel: u64, ran: u64, slept: u64) callconv(.c) bool {
+    const ms = 1_000_000;
+    return user >= 100 * ms and user / 4 >= in_kernel and ran / (2 * ms) >= slept;
+}
+
 // The timers of one processor that the kernel keeps in its wheel, by when they
 // are due: the next ones of those started since the processor was lent. One
 // that was taken back is still here, and costs a tick for nothing.
@@ -267,12 +356,56 @@ test "ticks are counted past the page's fields and within the page" {
     virtax_guest_switched(@ptrCast(&bytes), 255);
     virtax_guest_switched(@ptrCast(&bytes), 256);
     virtax_guest_timers_at(@ptrCast(&bytes), 7);
+    virtax_guest_pages_at(@ptrCast(&bytes), 9, 5);
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2048..2052], .little));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4092..4096], .little));
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[1024..1028], .little));
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2044..2048], .little));
     try std.testing.expectEqual(@as(u64, 7), std.mem.readInt(u64, bytes[512..520], .little));
+    try std.testing.expectEqual(@as(u64, 9), std.mem.readInt(u64, bytes[520..528], .little));
+    try std.testing.expectEqual(@as(u64, 5), std.mem.readInt(u64, bytes[528..536], .little));
+    virtax_guest_places(@ptrCast(&bytes), true);
+    try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[536..540], .little));
+    const free: *[4]u64 = @ptrCast(@alignCast(bytes[584..616]));
+    free[0] = 0b1100;
+    free[3] = 1 << 63;
+    for ([_]i32{ 2, 3, 255, -1, -1 }) |cpu|
+        try std.testing.expectEqual(cpu, virtax_guest_takes_free(@ptrCast(&bytes)));
+    const home: *[5]u64 = @ptrCast(@alignCast(bytes[544..584]));
+    var seen: u64 = 0;
+    try std.testing.expect(!virtax_guest_asks_home(@ptrCast(&bytes), &seen));
+    home[0] = 1;
+    home[2] = 1 << 6;
+    try std.testing.expect(virtax_guest_asks_home(@ptrCast(&bytes), &seen));
+    try std.testing.expect(!virtax_guest_asks_home(@ptrCast(&bytes), &seen));
+    try std.testing.expect(!virtax_guest_comes_home(@ptrCast(&bytes), 6));
+    try std.testing.expect(virtax_guest_comes_home(@ptrCast(&bytes), 70));
+    try std.testing.expect(!virtax_guest_comes_home(@ptrCast(&bytes), 70));
+    try std.testing.expect(!virtax_guest_comes_home(@ptrCast(&bytes), 256));
+    home[0] = 0;
+    for (bytes[544..1024]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
     for (bytes[0..512]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+}
+
+test "one that computes has done so for a while, and seldom sleeps or asks the kernel" {
+    const std = @import("std");
+    const ms = 1_000_000;
+    try std.testing.expect(virtax_guest_computes(100 * ms, 5 * ms, 110 * ms, 3));
+    try std.testing.expect(!virtax_guest_computes(99 * ms, 0, 99 * ms, 0));
+    try std.testing.expect(!virtax_guest_computes(200 * ms, 60 * ms, 260 * ms, 0));
+    try std.testing.expect(!virtax_guest_computes(200 * ms, 0, 200 * ms, 101));
+    // One that is away ticks seldom: it is judged by how long it had a processor.
+    try std.testing.expect(virtax_guest_computes(200 * ms, 0, 9_000 * ms, 900));
+}
+
+test "one that soon comes home again stays there for longer each time" {
+    const std = @import("std");
+    var stays: u64 = 0;
+    for ([_]u64{ 5, 10, 20, 40, 80, 80 }) |seconds| {
+        stays = virtax_guest_stays_for(stays, 700, 1000);
+        try std.testing.expectEqual(seconds * 1000, stays);
+    }
+    try std.testing.expectEqual(@as(u64, 5000), virtax_guest_stays_for(10_000, 40_001, 1000));
 }
 
 test "a scan is put off once in some seconds, whatever the time is" {

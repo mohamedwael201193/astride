@@ -2257,6 +2257,12 @@ impl Vm {
         self.paused.subscribe()
     }
 
+    /// How long init's answers may take.
+    pub fn patience(&self) -> crate::call::Patience {
+        let buses = Arc::downgrade(&self.buses);
+        crate::call::patience(move || buses.upgrade().is_some_and(|buses| buses.is_on_several()))
+    }
+
     pub fn type_in(&self, bytes: &[u8]) -> usize {
         lock(&self.serial).type_in(bytes)
     }

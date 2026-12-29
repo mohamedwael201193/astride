@@ -68,7 +68,7 @@ impl Half {
 
     fn follows_one(&self, left: &Left) -> anyhow::Result<()> {
         let mut pages = Vec::new();
-        self.line.step(|talk| {
+        self.step(|talk| {
             pages = used(&self.map, left.top, left.levels, MOST, &|page| {
                 talk.is_here(page)
             });

@@ -155,25 +155,38 @@ message HalvesSetup {
   repeated uint64 kernel = 9;
   uint32 levels = 10;
   // The part of the memory that has its place on that worker, and how much of
-  // the rest may be there: unset when all of it has room there.
+  // the rest may be there: unset for a machine that has no nodes.
   HalvesHouse house = 11;
 }
 
-// What a machine would need to go on without that worker, as of a moment when
-// none of its processors there was in the kernel: from then on that worker has
-// nothing alone but memory of the programs that ran there.
+// What a machine's processors on that worker were at when it last said anything
+// that shows what they did: home goes on from there without it.
 message HalvesAccount {
+  // Every processor there, as it is at one instant.
   repeated HalvesLeft left = 1;
-  // How many pages to write, and how many interrupts, had come there by then.
-  uint64 given = 2;
-  uint64 interrupts = 3;
+  // How many interrupts had come there by then.
+  uint64 interrupts = 2;
+  // One of them could not be read: home could not go on from this.
+  bool unknown = 3;
 }
 
 message HalvesLeft {
   uint32 cpu = 1;
+  // Without what is as it was in the account before.
   virtax.vmm.saved.Processor state = 2;
-  // The interrupts that waited for it, by their vectors.
-  repeated uint32 pending = 3;
+  // Which of its accesses it is in the middle of, when that is a read: 0 for
+  // none.
+  uint64 reads = 3;
+  // What it has written to a device and nobody has made of it yet.
+  repeated HalvesWrite writes = 4;
+  // It is on its way home: what came for it since is not in its state.
+  bool leaves = 5;
+}
+
+message HalvesWrite {
+  bool port = 1;
+  uint64 at = 2;
+  bytes what = 3;
 }
 
 // In bytes, by the place in the memory.
@@ -181,6 +194,8 @@ message HalvesHouse {
   uint64 from = 1;
   uint64 bytes = 2;
   uint64 others = 3;
+  // All of the memory has room at home, whatever has its place here.
+  bool whole = 4;
 }
 
 message HalvesTable {

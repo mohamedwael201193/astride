@@ -88,7 +88,13 @@ fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64
 }
 
 /// The page at the kernel's address `at`, if the tables to it are here.
-fn page_at(map: &Map, top: u64, levels: u8, at: u64, here: &dyn Fn(u64) -> bool) -> Option<u64> {
+pub(super) fn page_at(
+    map: &Map,
+    top: u64,
+    levels: u8,
+    at: u64,
+    here: &dyn Fn(u64) -> bool,
+) -> Option<u64> {
     let mut table = top;
     for level in (1..=levels).rev() {
         let page = map.page(table & twins::FRAME).filter(|page| here(*page))?;
@@ -154,7 +160,7 @@ fn writable(
 pub(super) struct Seen(Vec<u64>);
 
 impl Seen {
-    fn of(map: &Map) -> Self {
+    pub(super) fn of(map: &Map) -> Self {
         let end = map
             .0
             .iter()
@@ -169,8 +175,33 @@ impl Seen {
             .is_some_and(|word| word >> (page % 64) & 1 == 1)
     }
 
+    /// All of them, in their order.
+    pub(super) fn pages(&self) -> impl Iterator<Item = u64> {
+        let words = self.0.iter().enumerate().filter(|(_, word)| **word != 0);
+        words.flat_map(|(at, word)| {
+            let bits = (0..64).filter(move |bit| word >> bit & 1 == 1);
+            bits.map(move |bit| at as u64 * 64 + bit)
+        })
+    }
+
+    /// Those of them that are not among the others.
+    pub(super) fn without(&self, others: &Self) -> Vec<u64> {
+        let left = self.0.iter().zip(&others.0);
+        let left = Self(left.map(|(own, other)| own & !other).collect());
+        left.pages().collect()
+    }
+
+    /// Whether it was among them.
+    pub(super) fn remove(&mut self, page: u64) -> bool {
+        let had = self.has(page);
+        if let Some(word) = self.0.get_mut((page / 64) as usize) {
+            *word &= !(1 << (page % 64));
+        }
+        had
+    }
+
     /// Whether it is new.
-    fn insert(&mut self, page: u64) -> bool {
+    pub(super) fn insert(&mut self, page: u64) -> bool {
         let Some(word) = self.0.get_mut((page / 64) as usize) else {
             return false;
         };
@@ -286,7 +317,7 @@ impl Half {
             .find(|top| *top != 0);
         let mut pages = Vec::new();
         let mut ways = 0;
-        self.line.step(|talk| {
+        self.step(|talk| {
             if let Some((top, levels)) = top.zip(talk.twins.levels()) {
                 pages = code(&self.map, top, levels, &|page| talk.is_here(page));
             }
@@ -323,7 +354,7 @@ impl Half {
         let (top, levels) = arch::page_tables(state)?;
         let shares = self.runs_elsewhere(id, top);
         let mut pages = Vec::new();
-        self.line.step(|talk| {
+        self.step(|talk| {
             pages = used(&self.map, top, levels, MOST, &|page| talk.is_here(page));
             if shares {
                 // Those that stay use them on: far keeps what it has, and home
@@ -341,7 +372,7 @@ impl Half {
     pub(super) fn send_all(&self, way: usize, pages: &[(u64, Need)]) -> anyhow::Result<()> {
         let mut room = Room::new();
         for some in pages.chunks(STEP) {
-            self.line.step(|talk| {
+            self.step(|talk| {
                 let _held = (some.len() >= still::MANY).then(|| self.hold_still());
                 for (page, need) in some {
                     match self.side {
@@ -391,9 +422,6 @@ impl Half {
                 "page {page:#x} is here by the rules and not in the host module ({other:?})"
             ),
         };
-        if need == Need::Write {
-            talk.ways[way].known.gives(page);
-        }
         if need == Need::Write && lent == Lent::Bytes {
             talk.twins.seen(page, &room.0);
         }

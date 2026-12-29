@@ -379,9 +379,10 @@ fn set_msr(vcpu: &VcpuFd, index: u32, data: u64) -> anyhow::Result<()> {
 
 /// The state of a processor that leaves alone while the others run, or none
 /// when it is in the middle of taking an interrupt or an exception: it is
-/// asked again a moment later. The interrupts pending in its local APIC stay
-/// there, for the stand-in that takes its place to pass on: none is lost
-/// between the reading and the stand-in's start.
+/// asked again a moment later. The interrupts pending in its local APIC go
+/// with it ([`pending`]) and stay there as well, for the stand-in that takes its
+/// place to pass on: none is lost between the reading and the stand-in's start,
+/// and none with this host. One that comes twice does no harm.
 pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<saved::Processor>> {
     if is_busy(vcpu)? {
         return Ok(None);
@@ -401,9 +402,6 @@ pub fn leave_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<save
         "the machine's processors do not use their local APIC as an x2APIC"
     );
     let mut saved = save_processor(vcpu, host)?;
-    if let Some(pending) = saved.lapic.get_mut(APIC_PENDING) {
-        pending.fill(0);
-    }
     let mut events: kvm_vcpu_events = read(&saved.events, "pending events")?;
     events.nmi.pending = 0;
     events.flags &= !kvm_bindings::KVM_VCPUEVENT_VALID_NMI_PENDING;
@@ -497,25 +495,64 @@ impl WrittenFor {
     }
 }
 
-/// What another host would need of a processor to have it go on without this
-/// one: its state and the interrupts that wait for it, by their vectors, while
-/// it stays here. None unless it is between two instructions of a program, or
-/// asleep: a processor that is in the kernel has done something there that
-/// only this host knows of.
-pub fn account_processor(
-    vcpu: &VcpuFd,
-    host: &Host,
-) -> anyhow::Result<Option<(saved::Processor, Vec<u8>)>> {
-    let sleeps = vcpu.get_mp_state()?.mp_state == kvm_bindings::KVM_MP_STATE_HALTED;
-    if !sleeps && vcpu.get_sregs()?.cs.dpl != 3 {
+/// What a processor is at that is out of the machine for a moment and stays
+/// here: all that another host needs to have it go on, wherever in a program or
+/// in the kernel it is, with what is being injected into it and the interrupts
+/// that wait for it. What the processor is shown is left out, and so is what
+/// [`arrive_processor`] takes from where it arrives. None when it may run a
+/// machine of its own, or its timer is not set by the count of time.
+pub fn watch_processor(vcpu: &VcpuFd, host: &Host) -> anyhow::Result<Option<saved::Processor>> {
+    let sregs = vcpu.get_sregs()?;
+    let lapic = vcpu.get_lapic()?;
+    if sregs.efer & EFER_SVME != 0 || sregs.cr4 & CR4_VMXE != 0 || !has_deadlines(&lapic) {
         return Ok(None);
     }
-    let pending = vectors(&vcpu.get_lapic()?.regs[APIC_PENDING]);
-    let nmi = vcpu.get_vcpu_events()?.nmi.pending != 0;
-    Ok(leave_processor(vcpu, host)?.map(|state| {
-        let nmi = nmi.then_some(crate::vm::halves::NMI);
-        (state, pending.into_iter().chain(nmi).collect())
+    let mut events = vcpu.get_vcpu_events()?;
+    nmi_cut_short(&mut events);
+    static READ: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    let indices = READ.get_or_init(|| {
+        let own = |index: &u32| !is_elsewheres(*index);
+        host.msrs.iter().copied().filter(own).collect()
+    });
+    let msrs = read_msrs(vcpu, indices)?;
+    Ok(Some(saved::Processor {
+        cpuid: Vec::new(),
+        mp_state: bytes(&vcpu.get_mp_state()?),
+        regs: bytes(&vcpu.get_regs()?),
+        sregs: bytes(&sregs),
+        xsave: bytes(&vcpu.get_xsave()?),
+        xcrs: bytes(&vcpu.get_xcrs()?),
+        debug_regs: bytes(&vcpu.get_debug_regs()?),
+        lapic: bytes(&lapic),
+        msrs: msrs
+            .iter()
+            .map(|entry| saved::Msr {
+                index: entry.index,
+                data: entry.data,
+            })
+            .collect(),
+        events: bytes(&events),
+        tsc_khz: 0,
+        registers: Vec::new(),
     }))
+}
+
+/// An MSR that a processor has where it runs, and does not bring: its count of
+/// time, its local APIC's registers, and what KVM writes of its clock.
+fn is_elsewheres(index: u32) -> bool {
+    index == TSC || X2APIC.contains(&index) || CLOCKS.contains(&index)
+}
+
+/// The interrupts that waited for a processor in such a state, by their
+/// vectors.
+pub fn pending(saved: &saved::Processor) -> anyhow::Result<Vec<u8>> {
+    let lapic: kvm_bindings::kvm_lapic_state = read(&saved.lapic, "local APIC")?;
+    let events: kvm_vcpu_events = read(&saved.events, "pending events")?;
+    let nmi = (events.nmi.pending != 0).then_some(crate::vm::halves::NMI);
+    Ok(vectors(&lapic.regs[APIC_PENDING])
+        .into_iter()
+        .chain(nmi)
+        .collect())
 }
 
 /// The vectors whose bits are set in such registers of a local APIC: 32 in each,
@@ -529,6 +566,135 @@ fn vectors(registers: &[std::os::raw::c_char]) -> Vec<u8> {
                 .is_some_and(|bits| *bits as u8 >> (vector % 8) & 1 == 1)
         })
         .collect()
+}
+
+/// Has the processor whose stand-in this was go on from where
+/// [`watch_processor`] saw it last: as one that arrives, and in the middle of
+/// an interrupt, if it was in one. What waits in the local APIC here goes on
+/// waiting, together with what waited there. With `reads` it takes no
+/// interrupt before it has made the access that it was in the middle of.
+pub fn go_on_processor(vcpu: &VcpuFd, saved: &saved::Processor, reads: bool) -> anyhow::Result<()> {
+    arrive_processor(vcpu, saved)?;
+    let there: kvm_bindings::kvm_lapic_state = read(&saved.lapic, "local APIC")?;
+    let mut here = vcpu.get_lapic()?;
+    here.regs[APIC_SERVICE].copy_from_slice(&there.regs[APIC_SERVICE]);
+    let pending = here.regs[APIC_PENDING].iter_mut();
+    for (here, there) in pending.zip(&there.regs[APIC_PENDING]) {
+        *here |= there;
+    }
+    vcpu.set_lapic(&here)
+        .context("this host does not take the machine's local APIC")?;
+    let deadline = saved.msrs.iter().find(|msr| msr.index == TSC_DEADLINE);
+    if let Some(deadline) = deadline {
+        set_msr(vcpu, TSC_DEADLINE, deadline.data)?;
+    }
+    let mut events: kvm_vcpu_events = read(&saved.events, "pending events")?;
+    nmi_cut_short(&mut events);
+    vcpu.set_vcpu_events(&events)
+        .context("this host does not take the machine's pending events")?;
+    blocks_interrupts(vcpu, reads)
+}
+
+/// Whether the processor takes no interrupt at all for now, whatever the
+/// machine has it do.
+pub fn blocks_interrupts(vcpu: &VcpuFd, blocks: bool) -> anyhow::Result<()> {
+    let block = match blocks {
+        true => kvm_bindings::KVM_GUESTDBG_BLOCKIRQ,
+        false => 0,
+    };
+    debugs(vcpu, SEES | block)
+}
+
+/// What of a processor's state is other than it was, the rest empty: of its
+/// MSRs those that changed.
+pub fn changed(now: &saved::Processor, was: &saved::Processor) -> saved::Processor {
+    let part = |now: &Vec<u8>, was: &Vec<u8>| match now == was {
+        true => Vec::new(),
+        false => now.clone(),
+    };
+    let msrs = match now.msrs.len() == was.msrs.len() {
+        true => {
+            let both = now.msrs.iter().zip(&was.msrs);
+            both.filter(|(now, was)| now != was)
+                .map(|(now, _)| *now)
+                .collect()
+        }
+        false => now.msrs.clone(),
+    };
+    saved::Processor {
+        cpuid: Vec::new(),
+        mp_state: part(&now.mp_state, &was.mp_state),
+        regs: part(&now.regs, &was.regs),
+        sregs: part(&now.sregs, &was.sregs),
+        xsave: part(&now.xsave, &was.xsave),
+        xcrs: part(&now.xcrs, &was.xcrs),
+        debug_regs: part(&now.debug_regs, &was.debug_regs),
+        lapic: part(&now.lapic, &was.lapic),
+        msrs,
+        events: part(&now.events, &was.events),
+        ..Default::default()
+    }
+}
+
+/// Puts what [`changed`] into the state that was.
+pub fn change(was: &mut saved::Processor, now: saved::Processor) {
+    let part = |was: &mut Vec<u8>, now: Vec<u8>| {
+        if !now.is_empty() {
+            *was = now;
+        }
+    };
+    part(&mut was.mp_state, now.mp_state);
+    part(&mut was.regs, now.regs);
+    part(&mut was.sregs, now.sregs);
+    part(&mut was.xsave, now.xsave);
+    part(&mut was.xcrs, now.xcrs);
+    part(&mut was.debug_regs, now.debug_regs);
+    part(&mut was.lapic, now.lapic);
+    part(&mut was.events, now.events);
+    for msr in now.msrs {
+        match was.msrs.iter_mut().find(|known| known.index == msr.index) {
+            Some(known) => *known = msr,
+            None => was.msrs.push(msr),
+        }
+    }
+}
+
+/// Has the processor, in such a state, find no memory of its program's that it
+/// reads or writes from there on, in the program and in the kernel for it: its
+/// protection keys allow none, until it runs another. What the kernel does for
+/// a program that has lost memory ends so, and is not done with what lies there
+/// instead. Not on a machine whose kernel uses no such keys.
+pub fn cut_from_memory(saved: &mut saved::Processor) -> anyhow::Result<()> {
+    const CR4_PKE: u64 = 1 << 22;
+    const PKRU: u32 = 9;
+    const NONE: [u8; 4] = [0x55; 4];
+    /// Where an XSAVE area says which of its parts are not as they begin.
+    const PARTS: usize = 512;
+    let sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers")?;
+    anyhow::ensure!(
+        sregs.cr4 & CR4_PKE != 0,
+        "the machine's processors have no protection keys to cut a program from its memory with"
+    );
+    let at = std::arch::x86_64::__cpuid_count(0xd, PKRU).ebx as usize;
+    let part = saved.xsave.get_mut(at..at + NONE.len()).filter(|_| at > 0);
+    part.context("no protection keys in an XSAVE area")?
+        .copy_from_slice(&NONE);
+    let parts = saved.xsave.get_mut(PARTS + 1);
+    *parts.context("an XSAVE area without its head")? |= 1 << (PKRU - 8);
+    Ok(())
+}
+
+/// Which instruction the processor was at in such a state: for a log.
+pub fn is_at(saved: &saved::Processor) -> String {
+    let regs = read::<kvm_bindings::kvm_regs>(&saved.regs, "registers");
+    regs.map_or_else(|_| String::new(), |regs| format!("{:#x}", regs.rip))
+}
+
+/// Whether the processor was in the machine's kernel in such a state, and not
+/// asleep.
+pub fn was_in_kernel(saved: &saved::Processor) -> anyhow::Result<bool> {
+    let sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers")?;
+    Ok(sregs.cs.dpl != 3 && !slept(saved)?)
 }
 
 /// Whether the processor was asleep in such a state.
@@ -791,9 +957,7 @@ pub fn arrive_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Resu
     let mut msrs: Vec<_> = saved
         .msrs
         .iter()
-        .filter(|msr| {
-            msr.index != TSC && !X2APIC.contains(&msr.index) && !CLOCKS.contains(&msr.index)
-        })
+        .filter(|msr| !is_elsewheres(msr.index))
         .map(|msr| kvm_msr_entry {
             index: msr.index,
             data: msr.data,

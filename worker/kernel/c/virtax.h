@@ -34,6 +34,7 @@ void virtax_apart_end(struct virtax_apart *apart);
 void virtax_apart_lose(struct virtax_apart *apart);
 bool virtax_apart_lost(struct virtax_apart *apart);
 u32 virtax_apart_losses(struct virtax_apart *apart);
+void virtax_apart_hurry(struct virtax_apart *apart, bool on);
 void virtax_apart_again(struct virtax_apart *apart);
 bool virtax_apart_want(struct virtax_apart *apart, u64 want);
 void virtax_apart_came(struct virtax_apart *apart, u64 page);
@@ -42,7 +43,8 @@ void virtax_apart_wait(struct virtax_apart *apart, u64 page, u32 seen, bool by_u
 bool virtax_apart_wait_briefly(struct virtax_apart *apart, u64 page, u32 seen, struct vm_fault *vmf);
 long virtax_apart_wants(struct virtax_apart *apart, struct virtax_wants *wants);
 long virtax_apart_waits(struct virtax_apart *apart, struct virtax_waits *waits);
-int virtax_memory_part(void *memory, bool all_here);
+int virtax_memory_part(void *memory, bool all_here, bool keeps);
+int virtax_memory_leave(void *memory, u64 page, bool leave);
 int virtax_memory_join(void *memory);
 void *virtax_memory_waits(void *memory);
 int virtax_memory_lose(void *memory);

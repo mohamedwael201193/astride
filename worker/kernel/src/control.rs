@@ -203,6 +203,16 @@ impl Control {
         })
     }
 
+    /// As [`Control::written`], at most `most` runs: the pages stay marked as
+    /// they are, and a write to one is told by nothing but the page itself.
+    pub fn looks_written(
+        &self,
+        region: &RegionName,
+        most: usize,
+    ) -> io::Result<Result<Told, NoSuchRegion>> {
+        self.told_written(region, 0, most, true)
+    }
+
     /// Every page of the region written since this was last asked, as runs;
     /// asking marks them unwritten again. The pages are told in pieces of
     /// at most [`Control::written_at_most`]'s runs and gathered here.
@@ -248,6 +258,16 @@ impl Control {
         from: u64,
         most: usize,
     ) -> io::Result<Result<Told, NoSuchRegion>> {
+        self.told_written(region, from, most, false)
+    }
+
+    fn told_written(
+        &self,
+        region: &RegionName,
+        from: u64,
+        most: usize,
+        look: bool,
+    ) -> io::Result<Result<Told, NoSuchRegion>> {
         let capacity = most.max(1);
         let mut runs: Vec<abi::Pages> = Vec::with_capacity(capacity);
         let mut argument = abi::Written::zeroed();
@@ -255,6 +275,7 @@ impl Control {
         argument.runs = runs.as_mut_ptr().addr() as u64;
         argument.capacity = capacity as u64;
         argument.from = from;
+        argument.look = u32::from(look);
         // SAFETY: the argument is the struct this ioctl takes and points at runs, which has room for capacity runs; both live through the call.
         unsafe { abi::written(self.0.as_raw_fd(), &mut *argument) }?;
         match argument.failure {
