@@ -1163,6 +1163,7 @@ impl Machine {
             stop_asked: _,
             lent,
         } = self;
+        lent.lets_go();
         let lent = lent.now();
         let seen = children.hand_off();
         let ended = |pid: i32| seen.get(&pid).copied().flatten();

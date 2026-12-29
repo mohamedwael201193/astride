@@ -108,8 +108,9 @@ trait Kernel: Send {
     fn keeps_init(&self, kept: bool);
     fn runs_on(&self, id: i32) -> Option<Processors>;
     fn have_run_on(&self, id: i32, on: Processors) -> bool;
-    /// Has the devices' interrupts and the work queues on these from now on.
-    fn have_the_rest_on(&self, on: Processors);
+    /// Has the devices' interrupts and the work queues on these from now on, or none:
+    /// where they were before they were moved.
+    fn have_the_rest_on(&mut self, on: Option<Processors>);
     /// Has the scheduler share out the work seldom, or as often as before.
     fn share_out(&mut self, seldom: bool);
     /// Tells the guest module.
@@ -162,6 +163,10 @@ impl<K: Kernel> Keeper<K> {
         let none = off.is_empty() || own.is_empty();
         let off = if none { Processors::NONE } else { off };
         if self.off == off {
+            // The kernel may have made threads of its own since.
+            if !none {
+                self.moves_threads(all, own);
+            }
             return;
         }
         let own = if none { Processors::EVERY } else { own };
@@ -169,7 +174,7 @@ impl<K: Kernel> Keeper<K> {
             self.kernel.share_out(!none);
         }
         self.off = off;
-        self.kernel.have_the_rest_on(if none { all } else { own });
+        self.kernel.have_the_rest_on((!none).then_some(own));
         for id in std::mem::take(&mut self.moved) {
             // One that ended meanwhile refuses.
             self.kernel.have_run_on(id, Processors::EVERY);
@@ -181,9 +186,18 @@ impl<K: Kernel> Keeper<K> {
         if none {
             self.kernel.keeps_init(false);
         }
-        if none {
-            return;
+        if !none {
+            self.moves_threads(all, own);
         }
+    }
+
+    /// All is as it was before any was lent. Whoever keeps the machine's house after this
+    /// one takes what it finds for what was there.
+    fn lets_go(&mut self) {
+        self.keeps_off(Processors::NONE);
+    }
+
+    fn moves_threads(&mut self, all: Processors, own: Processors) {
         for id in self.kernel.threads() {
             // One that is a processor's own stays there.
             if self.kernel.runs_on(id) == Some(all) && self.kernel.have_run_on(id, own) {
@@ -245,6 +259,7 @@ pub struct Said {
 
 /// Which processors are lent, as the vmm says.
 pub struct Lent {
+    keeper: Arc<Mutex<Keeper<Here>>>,
     /// The last word, and how many came before it.
     said: watch::Sender<(u64, Said)>,
     /// How many are done with: a later one stands for those before it.
@@ -257,8 +272,9 @@ impl Lent {
     pub fn start(first: Said) -> Arc<Self> {
         let (said, mut says) = watch::channel((0, first));
         let (does, done) = watch::channel(0);
+        let keeper = Arc::new(Mutex::new(Keeper::new(Here::new())));
+        let keeps = Arc::clone(&keeper);
         tokio::spawn(async move {
-            let keeper = Arc::new(Mutex::new(Keeper::new(Here::new())));
             loop {
                 let (number, word) = says.borrow_and_update().clone();
                 // Nothing can be told to a kernel whose files are not there yet, and
@@ -266,7 +282,7 @@ impl Lent {
                 while !Here::new().is_there() {
                     tokio::time::sleep(LOOKS_EVERY).await;
                 }
-                let keeper = Arc::clone(&keeper);
+                let keeper = Arc::clone(&keeps);
                 let _ = tokio::task::spawn_blocking(move || {
                     keeper.lock().unwrap_or_else(PoisonError::into_inner).lent(
                         word.split,
@@ -281,7 +297,14 @@ impl Lent {
                 }
             }
         });
-        Arc::new(Self { said, done })
+        Arc::new(Self { keeper, said, done })
+    }
+
+    /// Another library is about to keep the machine's house: all is as it was before any
+    /// processor was lent, and that one does it anew.
+    pub fn lets_go(&self) {
+        let mut keeper = self.keeper.lock().unwrap_or_else(PoisonError::into_inner);
+        keeper.lets_go();
     }
 
     pub fn now(&self) -> Said {
@@ -310,8 +333,12 @@ struct Here {
     online: PathBuf,
     /// Where the guest module is told: one from before it knew has it not.
     module: PathBuf,
-    /// The scheduler's settings that were changed, with what they were.
+    /// The kernel's settings that were changed, with what they were.
     were: Vec<(PathBuf, String)>,
+    /// And where interrupts and work queues were.
+    rest: Vec<(PathBuf, String)>,
+    /// What is set for as long as processors are lent.
+    sets: Vec<(PathBuf, &'static str)>,
     /// Where the kernel shows its scheduler's settings: mounted for init
     /// alone, at no place anything else in the machine sees.
     settings: Option<OwnedFd>,
@@ -337,6 +364,8 @@ impl Here {
             online: "/sys/devices/system/cpu/online".into(),
             module: "/sys/kernel/virtax".into(),
             were: Vec::new(),
+            rest: Vec::new(),
+            sets: SETS.map(|(file, what)| (file.into(), what)).to_vec(),
             settings: None,
         }
     }
@@ -352,11 +381,18 @@ const BETWEEN: &str = "100";
 /// about to sleep, unless it sleeps for less. The kernel lowers it by a
 /// hundredth a second.
 const DEAR: &str = "10000000000";
-/// How long the kernel leaves its processors to say by themselves that they
-/// are through with what it is about to free, before it looks at each, in its
-/// ticks. It looks at what each keeps for itself, and an away one says so at
-/// its next tick.
-const LOOKS: [(&str, &str); 2] = [
+/// What the kernel is told besides. How long it leaves its processors to say by themselves
+/// that they are through with what it is about to free, before it looks at each, in its
+/// ticks: it looks at what each keeps for itself, and an away one says so at its next tick.
+///
+/// And what a machine that is made for several workers boots with, for one that is lent
+/// processors while it runs: huge pages, whose tables are fewer to pass, and no work on
+/// all processors' counts and pages now and then. That its kernel leaves lent processors
+/// alone while they compute (`nohz_full`) is for the next boot.
+const SETS: [(&str, &str); 5] = [
+    ("/sys/kernel/mm/transparent_hugepage/enabled", "always"),
+    ("/proc/sys/vm/compaction_proactiveness", "0"),
+    ("/proc/sys/vm/stat_interval", "120"),
     (
         "/sys/module/rcutree/parameters/jiffies_till_first_fqs",
         "50",
@@ -437,6 +473,14 @@ impl Here {
     }
 }
 
+/// What is set, of a file that says all there is to choose from: "always [madvise] never".
+fn chosen(said: &str) -> &str {
+    let within = said
+        .split_once('[')
+        .and_then(|(_, rest)| rest.split_once(']'));
+    within.map_or(said, |(one, _)| one)
+}
+
 fn numbers(directory: &Path) -> Vec<i32> {
     std::fs::read_dir(directory)
         .into_iter()
@@ -510,11 +554,11 @@ impl Kernel for Here {
             // Of a processor that went meanwhile there is none.
             let _ = std::fs::write(file, was.trim());
         }
-        for (file, what) in LOOKS.into_iter().filter(|_| seldom) {
+        for (file, what) in self.sets.iter().filter(|_| seldom) {
             if let Ok(was) = std::fs::read_to_string(file)
                 && std::fs::write(file, what).is_ok()
             {
-                self.were.push((file.into(), was));
+                self.were.push((file.clone(), chosen(&was).to_owned()));
             }
         }
         if seldom && let Err(error) = self.seldom() {
@@ -533,21 +577,41 @@ impl Kernel for Here {
         }
     }
 
-    fn have_the_rest_on(&self, on: Processors) {
+    fn have_the_rest_on(&mut self, on: Option<Processors>) {
         let interrupts = self.proc.join("irq");
-        for number in numbers(&interrupts) {
-            // One that is a processor's own refuses, and stays.
-            let _ = std::fs::write(
-                interrupts.join(format!("{number}/smp_affinity_list")),
-                on.list(),
-            );
-        }
-        for (file, what) in [
-            (interrupts.join("default_smp_affinity"), on.mask()),
-            (self.queues.clone(), on.mask()),
-        ] {
-            if let Err(error) = std::fs::write(&file, what) {
-                tracing::warn!(file = %file.display(), %error, "what the kernel does for the machine stays on every processor");
+        let each = || {
+            let of = |number| interrupts.join(format!("{number}/smp_affinity_list"));
+            numbers(&interrupts).into_iter().map(of)
+        };
+        let Some(on) = on else {
+            let rest = std::mem::take(&mut self.rest);
+            // One that was made meanwhile went where the others were then.
+            let all = self.online().list();
+            for file in each().filter(|file| rest.iter().all(|(known, _)| known != file)) {
+                let _ = std::fs::write(file, &all);
+            }
+            for (file, was) in rest {
+                let _ = std::fs::write(file, was.trim());
+            }
+            return;
+        };
+        let masks = [interrupts.join("default_smp_affinity"), self.queues.clone()];
+        let all = each()
+            .map(|file| (file, on.list(), true))
+            .chain(masks.map(|file| (file, on.mask(), false)));
+        for (file, what, may_stay) in all {
+            let was = std::fs::read_to_string(&file);
+            match std::fs::write(&file, what) {
+                Ok(()) => {
+                    let is_known = self.rest.iter().any(|(known, _)| *known == file);
+                    self.rest
+                        .extend(was.ok().filter(|_| !is_known).map(|was| (file, was)));
+                }
+                // One that is a processor's own refuses, and stays.
+                Err(_) if may_stay => {}
+                Err(error) => {
+                    tracing::warn!(file = %file.display(), %error, "what the kernel does for the machine stays on every processor");
+                }
             }
         }
     }
@@ -618,8 +682,8 @@ mod tests {
                     .map(|runs| *runs = on)
                     .is_some()
         }
-        fn have_the_rest_on(&self, on: Processors) {
-            *self.rest.borrow_mut() = Some(on);
+        fn have_the_rest_on(&mut self, on: Option<Processors>) {
+            *self.rest.borrow_mut() = on;
         }
         fn share_out(&mut self, seldom: bool) {
             self.shared.push(seldom);
@@ -669,7 +733,7 @@ mod tests {
         assert_eq!(*keeper.kernel.said.borrow(), "true ");
         keeper.lent(false, Processors::NONE, Processors::NONE);
         assert_eq!(*keeper.kernel.said.borrow(), "false ");
-        assert_eq!(*keeper.kernel.rest.borrow(), Some(set(0..4)));
+        assert_eq!(*keeper.kernel.rest.borrow(), None, "where they were");
         assert_eq!(keeper.kernel.shared, [true, false], "once each way");
     }
 
@@ -692,6 +756,76 @@ mod tests {
         keeper.lent(false, Processors::NONE, may_go);
         assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
         assert_eq!(keeper.kernel.shared, [true, false], "once each way");
+    }
+
+    /// A new library keeps the house while processors are lent: it takes what it finds for
+    /// what was there before, so the one before it leaves all as it was.
+    #[test]
+    fn a_keeper_that_hands_over_leaves_all_as_it_was() {
+        let mut first = keeper();
+        first.lent(true, set([2, 3]), Processors::NONE);
+        assert_eq!(runs(&first), ["0-1", "0-1", "0-3", "2", "0-1"]);
+        first.lets_go();
+        assert_eq!(runs(&first), ["0-3", "0-3", "0-3", "2", "0-3"]);
+        assert_eq!(first.kernel.shared, [true, false]);
+        let mut next = Keeper::new(first.kernel);
+        next.lent(true, set([2, 3]), Processors::NONE);
+        assert_eq!(runs(&next), ["0-1", "0-1", "0-3", "2", "0-1"]);
+        next.lent(false, Processors::NONE, Processors::NONE);
+        assert_eq!(runs(&next), ["0-3", "0-3", "0-3", "2", "0-3"]);
+    }
+
+    #[test]
+    fn a_thread_the_kernel_makes_later_leaves_the_lent_processors_too() {
+        let mut keeper = keeper();
+        keeper.lent(true, set([2, 3]), Processors::NONE);
+        keeper.kernel.threads.borrow_mut().insert(1, set(0..4));
+        keeper.lent(true, set([2, 3]), Processors::NONE);
+        assert_eq!(runs(&keeper)[0], "0-1");
+        keeper.lent(false, Processors::NONE, Processors::NONE);
+        assert_eq!(runs(&keeper)[0], "0-3");
+    }
+
+    #[test]
+    fn what_was_set_before_is_set_again() {
+        let root = tempfile::tempdir().unwrap();
+        let at = |name: &str| root.path().join(name);
+        let write = |name: &str, what: &str| {
+            std::fs::create_dir_all(at(name).parent().unwrap()).unwrap();
+            std::fs::write(at(name), what).unwrap();
+        };
+        let read = |name: &str| std::fs::read_to_string(at(name)).unwrap();
+        write("online", "0-3\n");
+        // Somebody has one interrupt on processor 1, and the queues on the first two.
+        write("proc/irq/5/smp_affinity_list", "1\n");
+        write("proc/irq/6/smp_affinity_list", "0-3\n");
+        write("proc/irq/default_smp_affinity", "f\n");
+        write("queues", "3\n");
+        write("huge", "always [madvise] never\n");
+        let mut here = Here {
+            proc: at("proc"),
+            queues: at("queues"),
+            online: at("online"),
+            sets: vec![(at("huge"), "always")],
+            ..Here::new()
+        };
+        here.have_the_rest_on(Some(set([0])));
+        here.have_the_rest_on(Some(set([0, 1])));
+        assert_eq!(read("proc/irq/5/smp_affinity_list"), "0-1");
+        // One more, made while processors are lent.
+        write("proc/irq/7/smp_affinity_list", "0-1\n");
+        here.have_the_rest_on(None);
+        assert_eq!(read("proc/irq/5/smp_affinity_list"), "1");
+        assert_eq!(read("proc/irq/6/smp_affinity_list"), "0-3");
+        assert_eq!(read("proc/irq/7/smp_affinity_list"), "0-3");
+        assert_eq!(
+            (read("proc/irq/default_smp_affinity"), read("queues")),
+            ("f".into(), "3".into())
+        );
+        here.share_out(true);
+        assert_eq!(read("huge"), "always");
+        here.share_out(false);
+        assert_eq!(read("huge"), "madvise");
     }
 
     #[test]
