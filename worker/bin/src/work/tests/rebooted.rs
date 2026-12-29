@@ -263,7 +263,7 @@ impl Host {
 }
 
 fn tap() -> String {
-    crate::vmm::tap_name("vx", "m", "eth0")
+    crate::taps::first("vx", "m", "eth0")
 }
 
 /// After the host started again, the worker's record still lists the tap of

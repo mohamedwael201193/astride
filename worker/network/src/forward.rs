@@ -3,29 +3,19 @@
 //! and again only once what is read changes. The worker changes no rule of
 //! the host's.
 
-use std::net::Ipv4Addr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::Block;
 
-/// A chain of the host's on the forward path that drops what machines send
-/// out: one that drops by default, in a table where no rule names an
-/// address block that holds the machines'.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Dropping {
-    /// The chain, as its rules name it: `table ip filter, chain FORWARD`.
-    pub chain: String,
-    /// The chain to give the lines in: Docker's own for the host's rules
-    /// when the host has it, since Docker keeps what is put there.
-    pub into: &'static str,
-}
+pub use virtax_forward_path::Dropping;
 
 /// What the host's rules do to what machines of `machines` send out, read
 /// from `nft list ruleset` and from `iptables-legacy -S` where the host has
-/// one: the first chain of the host's that drops it, if one does. A guess
-/// from the rules' text: it sees what drops by default and is let through by
-/// no rule that names the machines' block, so its silence promises nothing.
+/// one: the first chain of the host's that drops it, if one does, as
+/// virtax_forward_path judges it for the installer too. It is silent only
+/// where a rule of the shape the lines give lets them out and back, reached
+/// before anything that may drop them.
 #[cfg(test)]
 pub(crate) fn dropping(
     nft: Option<&str>,
@@ -37,80 +27,24 @@ pub(crate) fn dropping(
 }
 
 fn in_nft(ruleset: &str, machines: Block) -> Option<Dropping> {
-    let mut tables = ruleset
-        .split("\ntable ")
-        .map(|table| table.trim_start_matches("table "));
-    tables.find_map(|table| {
-        let (name, body) = table.split_once('{')?;
-        let name = name.trim();
-        let mut words = name.split_whitespace();
-        let (family, table_name) = (words.next()?, words.next()?);
-        // Machines send IPv4: only a table of the families that see it, and
-        // none of the worker's own.
-        if !matches!(family, "ip" | "inet") || table_name.starts_with("virtax") {
-            return None;
-        }
-        let chain = body.split("chain ").skip(1).find_map(|chain| {
-            let (chain_name, rules) = chain.split_once('{')?;
-            // A base chain says its hook and its policy on its first line.
-            let header = rules.lines().map(str::trim).find(|line| !line.is_empty())?;
-            let forward = header.contains("hook forward") && header.contains("policy drop");
-            forward.then(|| chain_name.trim().to_owned())
-        })?;
-        let accepting = body
-            .lines()
-            .filter(|line| line.split_whitespace().any(|word| word == "accept"));
-        if accepting
-            .into_iter()
-            .any(|line| names_the_machines(line, machines))
-        {
-            return None;
-        }
-        Some(Dropping {
-            chain: format!("table {name}, chain {chain}"),
-            into: into(body.contains("chain DOCKER-USER")),
-        })
-    })
+    virtax_forward_path::in_nft(ruleset, judged(machines)?)
 }
 
 fn in_legacy(rules: &str, machines: Block) -> Option<Dropping> {
-    let drops = rules.lines().any(|line| line.trim() == "-P FORWARD DROP");
-    let let_through = rules
-        .lines()
-        .filter(|line| line.contains("-j ACCEPT"))
-        .any(|line| names_the_machines(line, machines));
-    (drops && !let_through).then(|| Dropping {
+    virtax_forward_path::in_iptables(rules, judged(machines)?).map(|dropping| Dropping {
         chain: String::from("iptables-legacy, chain FORWARD"),
-        into: into(rules.lines().any(|line| line.trim() == "-N DOCKER-USER")),
+        into: dropping.into,
     })
 }
 
-const fn into(docker: bool) -> &'static str {
-    match docker {
-        true => "DOCKER-USER",
-        false => "FORWARD",
-    }
-}
-
-/// Whether any address or block written in `rules`, a rule that accepts,
-/// holds every address of `machines`.
-fn names_the_machines(rules: &str, machines: Block) -> bool {
-    rules
-        .split(|character: char| {
-            !(character.is_ascii_digit() || character == '.' || character == '/')
-        })
-        .filter_map(|word| {
-            let (address, prefix) = word.split_once('/').unwrap_or((word, "32"));
-            let address: Ipv4Addr = address.parse().ok()?;
-            Block::new(address, prefix.parse().ok()?).ok()
-        })
-        .any(|block| block.prefix() <= machines.prefix() && block.contains(machines.address()))
+fn judged(machines: Block) -> Option<virtax_forward_path::Block> {
+    virtax_forward_path::Block::new(machines.address(), machines.prefix())
 }
 
 /// The lines that let machines of `machines` through `dropping`, in
 /// iptables' own words.
 pub fn lines(dropping: &Dropping, machines: Block) -> String {
-    let into = dropping.into;
+    let into = dropping.into.chain();
     format!(
         "iptables -I {into} -s {machines} -j ACCEPT; iptables -I {into} -d {machines} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
     )

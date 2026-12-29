@@ -11,6 +11,90 @@ use crate::names::*;
 use crate::state::{Change, Doing, Machine};
 
 impl<C: Cluster, P: Processes> Hand<C, P> {
+    /// Ends the vmm that holds `id` paused while the cluster has it stopped
+    /// or hibernated: it is no run of the machine any more (as one a switch
+    /// left, run elsewhere since), so it is ended with what was set up for
+    /// it and never let run, and nothing of its disks is taken back from it.
+    /// A disk the storage server here still holds let go is given up, so
+    /// that the machine's next start or wake opens what the cluster has of
+    /// it rather than what was let go here: known once the server has said
+    /// what it holds. The GiveUp is ordered before any Warm of the start
+    /// after, and a storage server takes one volume's orders in turn, so a
+    /// give-up whose answer does not come in time still goes before it.
+    pub(super) async fn end_outlived(
+        &mut self,
+        id: &MachineId,
+        wanted: &Machine,
+    ) -> anyhow::Result<()> {
+        // What the storage server here holds let go is known only once it
+        // has said, on this conversation, what it holds: it tells its sizes
+        // after that. Until then the vmm stays, and nothing is decided.
+        self.until_heard(
+            super::WARMING,
+            "the storage server to say what it holds",
+            |_| false,
+            |heard| !heard.warms_wait(),
+        )
+        .await?;
+        tracing::warn!(%id, phase = %wanted.phase, "a vmm holds the machine paused while the cluster has it {}: it is no run of the machine any more, and is ended, never let run; nothing of its disks is taken back from it", wanted.phase);
+        self.give_up_machine(id, super::Leaving::Stays, super::VmmLog::Goes)
+            .await?;
+        let volumes: Vec<VolumeName> = wanted
+            .disks
+            .iter()
+            .map(|disk| disk.volume.clone())
+            .collect();
+        self.give_up_let_go(id, wanted, &volumes).await
+    }
+
+    /// Gives up each of `volumes` that the storage server here still holds
+    /// let go for a switch, before a vmm is made for `id` here: what was let
+    /// go here is another worker's to write, or was all in the pool when it
+    /// was let go, so the machine's start or wake opens what the cluster has
+    /// of it. Known once the server has said, on this conversation, what it
+    /// holds. The GiveUp is ordered before the start's Warm, and a storage
+    /// server takes one volume's orders in turn, so a give-up whose answer
+    /// does not come in time still goes before it.
+    ///
+    /// Nothing is given up while the record still has the machine moving to
+    /// another worker: a copy of its switch may still be agreed, and the
+    /// other worker would then go on from where the disk was let go, past
+    /// whatever a run here wrote. The start waits until the move is called
+    /// off, as a released disk's writes would.
+    pub(super) async fn give_up_let_go(
+        &self,
+        id: &MachineId,
+        wanted: &Machine,
+        volumes: &[VolumeName],
+    ) -> anyhow::Result<()> {
+        self.until_heard(
+            super::WARMING,
+            "the storage server to say what it holds",
+            |_| false,
+            |heard| !heard.warms_wait(),
+        )
+        .await?;
+        let released: Vec<VolumeName> = self.parts.link.heard.read(|heard| {
+            volumes
+                .iter()
+                .filter(|volume| heard.released.contains_key(*volume))
+                .cloned()
+                .collect()
+        });
+        if released.is_empty() {
+            return Ok(());
+        }
+        let node = self.node();
+        if let Some(to) = wanted.moving.as_ref().filter(|to| **to != node) {
+            anyhow::bail!(
+                "its disks are let go here for its move to {to}, which the cluster has not called off: it starts here once it has"
+            );
+        }
+        self.give_up_disks(&released).await?;
+        tracing::info!(%id, disks = released.len(), "the disks the storage server here held let go are given up before the machine is started here: it opens what the cluster has of them");
+        Ok(())
+    }
+
     /// Whether `id`, paused here, is the machine of a switch cut short: the
     /// storage server says one of its disks is let go as it is, or it is
     /// wanted running and the cluster has it moving elsewhere. A machine

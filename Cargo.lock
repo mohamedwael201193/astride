@@ -5421,6 +5421,7 @@ dependencies = [
  "virtax-cluster-proto",
  "virtax-control-api",
  "virtax-machine",
+ "virtax-program",
 ]
 
 [[package]]
@@ -5572,6 +5573,7 @@ dependencies = [
  "anyhow",
  "fjall",
  "hkdf",
+ "hmac 0.13.0",
  "libc",
  "openraft",
  "opentelemetry",
@@ -5658,11 +5660,13 @@ dependencies = [
  "bytes",
  "clap",
  "ed25519-dalek 3.0.0",
+ "fjall",
  "flate2",
  "getrandom 0.4.3",
  "hickory-proto",
  "http",
  "http-body-util",
+ "hyper-util",
  "instant-acme",
  "libc",
  "prost",
@@ -5788,6 +5792,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "virtax-forward-path"
+version = "0.0.0"
+
+[[package]]
 name = "virtax-guest-module"
 version = "0.0.0"
 
@@ -5841,6 +5849,7 @@ name = "virtax-ingress"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytes",
  "clap",
  "getrandom 0.4.3",
@@ -5946,6 +5955,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tokio",
+ "tokio-stream",
  "toml",
  "tonic",
  "tracing",
@@ -5953,6 +5963,7 @@ dependencies = [
  "virtax-cluster",
  "virtax-control-api",
  "virtax-fabric-endpoint",
+ "virtax-forward-path",
  "virtax-license",
  "virtax-program",
  "windows-sys 0.61.2",
@@ -5994,6 +6005,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "virtax-fabric-maps",
+ "virtax-forward-path",
  "virtax-network-maps",
 ]
 
@@ -6221,6 +6233,15 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "virtax-init-proto",
+]
+
+[[package]]
+name = "virtax-vmm-try-prefault"
+version = "0.0.0"
+dependencies = [
+ "kvm-bindings",
+ "kvm-ioctls",
+ "libc",
 ]
 
 [[package]]

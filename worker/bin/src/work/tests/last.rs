@@ -167,7 +167,7 @@ async fn coming_networked(
     let worker = worker.with_steps(steps.clone());
     let shared = worker.shared();
     let working = tokio::spawn(worker.work(stop.clone()));
-    let tap = crate::vmm::tap_name("vx", "m", "eth0");
+    let tap = crate::taps::first("vx", "m", "eth0");
     local
         .change(|state| {
             if let Some(m) = state.machines.get_mut(&MachineId::from("m")) {
@@ -992,7 +992,7 @@ async fn a_machine_stopped_before_it_ran_here_leaves_nothing_of_its_coming() {
         })
         .unwrap();
     coming.sent().await;
-    let tap = crate::vmm::tap_name("vx", "m", "eth0");
+    let tap = crate::taps::first("vx", "m", "eth0");
     assert!(
         coming.processes.taps.lock().unwrap().contains(&tap),
         "the coming machine's tap is made"
@@ -1459,5 +1459,66 @@ async fn a_start_that_fails_after_the_last_was_taken_ends_its_window() {
             .await;
         }
     }
+    coming.end().await;
+}
+
+/// A machine that moved here runs on the device made for its net as it was
+/// expected: the one its vmm holds, the one this worker's table names for
+/// the net, and the one its address is pointed at; no other is made for it.
+#[tokio::test]
+async fn a_machine_moved_here_runs_on_the_device_made_for_it_as_it_was_expected() {
+    let mut coming = coming().await;
+    coming.sent().await;
+    coming.agreed(Phase::Running);
+    coming
+        .client
+        .run(crate::proto::RunRequest {
+            machine: "m".into(),
+            at: 1,
+            ..Default::default()
+        })
+        .await
+        .expect("it runs");
+    coming.ran_from_its_last();
+    let named = coming.shared.parts.paths.taps.name("m", "eth0");
+    let held: Vec<Vec<String>> = coming
+        .processes
+        .running
+        .lock()
+        .unwrap()
+        .values()
+        .map(|(_, vmm)| vmm.0.lock().unwrap().held_taps.clone())
+        .filter(|taps| !taps.is_empty())
+        .collect();
+    assert_eq!(
+        held,
+        [vec![named.clone()]],
+        "its vmm holds the device named for its net"
+    );
+    assert_eq!(
+        coming
+            .processes
+            .taps
+            .lock()
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&named),
+        "that device alone is here"
+    );
+    assert_eq!(
+        coming
+            .processes
+            .taps_made
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "made once, as it was expected"
+    );
+    let pointed = crate::work::redirect::flips::tapped("worker-1", "m");
+    assert!(
+        pointed.iter().all(|tap| *tap == named),
+        "its address is pointed only at that device: {pointed:?}"
+    );
     coming.end().await;
 }

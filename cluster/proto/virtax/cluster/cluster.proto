@@ -94,6 +94,20 @@ message Member {
   // From rules 8: what the member's host has, as it last said; a worker
   // that has not said is x86-64.
   optional virtax.machine.Has has = 23;
+  // From rules 14, for a worker that is draining: what its drain still
+  // waits for, worked out by control when it answers; never in the record.
+  optional Holding holding = 24;
+  // From rules 14, of a worker that puts memory away: the bytes of its
+  // memory it lets its machines hold, as it last said. The record's own:
+  // control answers no caller with it.
+  optional uint64 memory_kept = 25;
+}
+
+message Holding {
+  // The disks the worker holds and has not let go, but one it said lost.
+  repeated string disks = 1;
+  // The machines moved from it that are still on their way.
+  repeated string arriving = 2;
 }
 
 message WorkerPool {
@@ -220,7 +234,7 @@ message Change {
     HasSaid has_said = 121;
     Pin pin = 122;
     PinnedSaid pinned_said = 123;
-    // From the fourteenth rules.
+    // From the fifteenth rules.
     LendProcessors lend_processors = 125;
   }
 }
@@ -273,12 +287,12 @@ message Placed {
   // From rules 8: what the machine needs of a worker, fixed when it was
   // made; x86-64 when absent, as for every machine made before rules 8.
   optional virtax.machine.Needs needs = 21;
-  // From rules 14: what other workers run and hold of the machine. Its last
+  // From rules 15: what other workers run and hold of the machine. Its last
   // processors are the ones they run: those of the first of these come before
   // those of the second, and so on to the last processor it has. So these are,
   // after the worker it is on, the nodes its kernel is told of.
   repeated Lent lent = 22;
-  // From rules 14: the most of the machine's memory that the worker it is on
+  // From rules 15: the most of the machine's memory that the worker it is on
   // holds, in bytes, which is what it is given there. There only while that is
   // not all of it, as some of it has its place at a lender.
   optional uint64 kept = 23;
@@ -439,6 +453,21 @@ message State {
   // From rules 9: what each worker last said it has of what is pinned to
   // it, by worker, in the order they first said it.
   repeated PinnedSaid pins_held = 68;
+  // From rules 14: while a machine arrives, what each of its two workers
+  // last said it waits for, by machine; the record's alone.
+  repeated WaitingSaid waiting_said = 69;
+}
+
+// What a machine's workers said it waits for while it arrives, in the order
+// they said it: the last stands as the machine's `waiting`.
+message WaitingSaid {
+  string machine = 1;
+  repeated WaitingWords words = 2;
+}
+
+message WaitingWords {
+  string by = 1;
+  string why = 2;
 }
 
 // A thing of an ordered kind and the number it was taken in under, counted
@@ -752,4 +781,19 @@ message KeptNetwork {
   // From rules 7: what the network is connected to outside the cluster, as
   // it was made and as its targets were last changed.
   optional virtax.machine.Extern extern = 7;
+}
+
+// The control API's join refuses these two, so they are in this file, which
+// the API's own files import, and every SDK names them.
+
+// A join refused for its node's name: longer than a name in DNS may be.
+message NodeNameTooLong {
+  uint64 length = 1;
+  uint64 most = 2;
+}
+
+// A join of a worker refused for its address: a host name or an IPv6
+// address, where the packet path to its machines is IPv4.
+message WorkerNotAtAnIpv4Address {
+  string at = 1;
 }

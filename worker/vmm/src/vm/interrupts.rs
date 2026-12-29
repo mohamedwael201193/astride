@@ -670,8 +670,11 @@ mod gsi_tests {
 
     /// Opens as many files as `files` more than this process has open now,
     /// raising its own soft limit up to the hard one; false, in a line that
-    /// says why, where the hard limit is short of them.
+    /// says why, where the hard limit is short of them. The soft limit is
+    /// raised well past them (65536, where the hard limit allows): the tests
+    /// beside this one open files of their own meanwhile, out of the same room.
     fn room_for_files(files: u64) -> bool {
+        const ROOMY: u64 = 1 << 16;
         let mut limit = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
@@ -688,8 +691,8 @@ mod gsi_tests {
             );
             return false;
         }
-        if limit.rlim_cur < wanted {
-            limit.rlim_cur = wanted;
+        if limit.rlim_cur < wanted.max(ROOMY.min(limit.rlim_max)) {
+            limit.rlim_cur = wanted.max(ROOMY.min(limit.rlim_max));
             // SAFETY: setrlimit reads only the rlimit it is given.
             assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
         }
@@ -984,6 +987,9 @@ mod gsi_tests {
     #[test]
     #[ignore = "needs /dev/kvm"]
     fn the_gsis_a_device_gives_back_are_given_again() {
+        if !room_for_files(64) {
+            return;
+        }
         let routes = routes();
         let kept = Msix::new(routes.clone(), 3, 0).expect("a device that stays");
         route_first(&kept);

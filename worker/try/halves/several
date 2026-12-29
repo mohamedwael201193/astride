@@ -25,7 +25,7 @@ trap 'sudo rm -rf "$work"' EXIT
 root=$work/tree
 mkdir -p "$root"/{bin,dev,etc,proc,run,sys,tmp,data}
 cp "$(command -v busybox)" "$root/bin/busybox"
-for name in sh sleep dd cat taskset; do ln -s busybox "$root/bin/$name"; done
+for name in sh sleep dd cat taskset seq; do ln -s busybox "$root/bin/$name"; done
 echo 'root:x:0:0:root:/:/bin/sh' >"$root/etc/passwd"
 echo 'root:x:0:' >"$root/etc/group"
 built() { gcc -O2 -static -pthread -Wall -Werror "$@"; }

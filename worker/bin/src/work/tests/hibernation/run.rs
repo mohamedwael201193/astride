@@ -115,7 +115,9 @@ async fn a_capture_asked_of_a_run_that_ended_unseen_is_never_taken_of_the_next()
         waiting_of(&staged, "mch-run")
     );
     for _ in 0..2 {
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Judged once the worker has seen its marker and let the machine's
+        // captures go: from then on a capture agreed before it is never taken.
+        until_captures_let_go(&staged, "mch-run").await;
         let point = point_of(&staged, "pnt-run").expect("the point is there");
         assert!(
             !point.ready,
@@ -218,7 +220,7 @@ async fn from_the_thirteenth_rules_a_capture_asked_of_a_run_that_ended_unseen_fa
 
 /// Until the worker has seen its marker and lets `machine`'s captures be
 /// taken again: its kept file of held captures no longer names the machine.
-async fn until_captures_let_go(staged: &Staged, machine: &str) {
+pub(super) async fn until_captures_let_go(staged: &Staged, machine: &str) {
     let kept = staged.directory.path().join("captures_held.json");
     let let_go = tokio::time::timeout(PATIENCE, async {
         loop {
@@ -314,6 +316,64 @@ async fn a_capture_asked_while_the_start_is_tried_again_is_of_the_run_to_come() 
     assert!(
         !before.ready,
         "the one asked of the run that ended is not: {before:?}"
+    );
+    staged.down().await;
+}
+
+/// A capture agreed after the worker's marker is of the machine's new run,
+/// and is taken, however late the worker reads the view it cuts from: the
+/// window between the marker's return and that read is held open, and the
+/// capture agreed and held by the worker's node inside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_capture_agreed_after_the_marker_is_taken_however_late_the_cut_is_made() {
+    let mut staged = Staged::up(69).await;
+    staged.machine("mch-cut", SMALL).await;
+    let paused = crate::real::pause_cuts_of(&staged.real);
+    staged.stop_worker().await;
+    kill_vmm(&staged, "mch-cut").await;
+    staged.start_worker();
+    let reached = tokio::time::timeout(PATIENCE, async {
+        while !paused.reached.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(
+        reached.is_ok(),
+        "the worker's marker is agreed and its cut waits"
+    );
+    staged
+        .propose(cluster::change::Change::CaptureMachine(
+            cluster::CaptureMachine {
+                machine: "mch-cut".into(),
+                point: "pnt-cut-after".into(),
+                made: None,
+                described: None,
+                disks: vec![cluster::CapturedDisk {
+                    name: "boot".into(),
+                    disk: "dsk-pnt-cut-after".into(),
+                    live: "lyr-pnt-cut-after".into(),
+                }],
+            },
+        ))
+        .await;
+    until_its_node_holds(&staged, "the capture", holds_point("pnt-cut-after")).await;
+    paused.go.add_permits(1 << 20);
+    let point = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(point) = point_of(&staged, "pnt-cut-after")
+                .filter(|point| point.ready || point.failed.is_some())
+            {
+                return point;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the point is taken or failed");
+    assert!(
+        point.ready && point.failed.is_none(),
+        "a capture agreed after the marker is taken: {point:?}"
     );
     staged.down().await;
 }

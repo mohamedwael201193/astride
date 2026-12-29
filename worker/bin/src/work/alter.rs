@@ -356,6 +356,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         running.phase = phase(busy.phase)?;
         running.has = busy.holding.as_ref().map(Has::from).unwrap_or_default();
         running.altered.asked = Some(size);
+        // A size ordered anew is told what the machine keeps of it, the same
+        // size asked again among them.
+        running.altered.reached = None;
         let kept = kept(running.has.memory, size.1);
         self.tell_reached(id, wanted);
         Ok(kept)
@@ -474,7 +477,21 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     }
 
     pub(super) fn tap(&mut self, id: &MachineId, net: &Net) -> anyhow::Result<String> {
-        let tap = crate::vmm::tap_name(&self.parts.paths.taps, &id.0, &net.name.0);
+        // Its own device, never another net's: the one allotted to it, or
+        // one allotted now. One made for it before, under a name of its own
+        // the record lists for this machine, is taken as its own.
+        let listed = lock(&self.held)
+            .0
+            .get(id)
+            .map(|entry| entry.taps.clone())
+            .unwrap_or_default();
+        let tap = self
+            .parts
+            .paths
+            .taps
+            .allot(&id.0, &net.name.0, &listed, &|tap| {
+                self.parts.processes.has_tap(tap)
+            })?;
         // A tap the record lists is not taken as there: the record outlives
         // a host's restart, which takes every tap with it, and a vmm that
         // opens a tap that is not there makes a bare one, down.
@@ -516,6 +533,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     }
 
     pub(super) fn untap(&self, tap: &str) {
+        let untapped = self.untap_device(tap);
+        if untapped {
+            self.parts.paths.taps.release(tap);
+        }
+    }
+
+    /// Takes the device `tap` away: whether it is gone.
+    fn untap_device(&self, tap: &str) -> bool {
         match &self.parts.network {
             Some(network) => {
                 let untapped = tap.parse().and_then(|tap| {
@@ -524,11 +549,18 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                         .expect("the network is not poisoned")
                         .untap(&tap)
                 });
-                if let Err(error) = untapped {
-                    tracing::warn!(%tap, "the tap stays: {error:#}");
+                match untapped {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!(%tap, "the tap stays: {error:#}");
+                        false
+                    }
                 }
             }
-            None => self.parts.processes.remove_tap(tap),
+            None => {
+                self.parts.processes.remove_tap(tap);
+                true
+            }
         }
     }
 

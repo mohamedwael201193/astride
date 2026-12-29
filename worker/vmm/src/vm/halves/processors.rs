@@ -151,7 +151,7 @@ impl Half {
         if ask.is_some() {
             let _own = lock(&seat.own_state);
             // An access of a device that KVM has begun ends on this side.
-            crate::vm::vcpu::settle(vcpu);
+            crate::vm::vcpu::settle_alone(vcpu);
             seat.reads.store(0, Ordering::Release);
         }
         match ask {

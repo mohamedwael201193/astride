@@ -24,6 +24,11 @@ pub(super) fn said(state: &mut State, lost: &proto::reported::Lost, by: &str) ->
         return noted();
     }
     mark(state, &lost.volume, Some(String::from(by)));
+    // From the fourteenth rules a disk its worker said lost does not hold
+    // that worker's drain: a drain that waited for it alone ends.
+    if crate::rules::fourteenth(state) {
+        super::settle_drains(state);
+    }
     noted()
 }
 
@@ -57,7 +62,7 @@ fn live_of(volume: &proto::Volume) -> Option<&str> {
         .map(|top| top.layer.as_str())
 }
 
-fn mark(state: &mut State, disk: &str, by: Option<String>) {
+pub(super) fn mark(state: &mut State, disk: &str, by: Option<String>) {
     state.update::<Volumes, _>(&String::from(disk), |volume| volume.lost.clone_from(&by));
     state.update::<Disks, _>(&String::from(disk), |known| known.lost = by);
 }

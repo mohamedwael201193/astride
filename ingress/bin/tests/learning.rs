@@ -339,6 +339,16 @@ async fn an_ingress_node_serves_the_ranges_ports_and_gateways_of_the_state_it_ho
                 .expect("a change is agreed in time")
             }
         };
+        // From the fourteenth rules only a member holds addresses: the
+        // ingress node joins before its hold.
+        agree(change::Change::Join(virtax_cluster::proto::JoinNode {
+            name: "virtax-ingress-0".to_owned(),
+            at: ingress_at.to_string(),
+            kind: virtax_cluster::proto::NodeKind::Ingress.into(),
+            applies: Some(virtax_cluster::APPLIES),
+            has: None,
+        }))
+        .await;
         agree(change::Change::HoldAddresses(HoldAddresses {
             node: "virtax-ingress-0".to_owned(),
             held: vec![RangeHeld {

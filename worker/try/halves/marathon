@@ -24,6 +24,7 @@ import argparse
 import json
 import random
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -50,7 +51,7 @@ class Marathon:
         self.last, self.over, self.lost, self.rounds = {}, None, 0, 0
         about = {"began_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "where": asked.where, "how": asked.how, "tree": asked.tree, "servers_lost_at_most_at_once": asked.each}
         (self.into / "about.json").write_text(json.dumps(about) + "\n")
-        self.took, self.again, self.asked_for = [], [], 0.0
+        self.took, self.again, self.asked_for, self.silent = [], [], 0.0, 0
 
     def inside(self, *words, within=20):
         words = " ".join(shlex.quote(str(word)) for word in words)
@@ -107,12 +108,12 @@ class Marathon:
         self.parted()
         quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         exec_ = ["vx", "machine", "exec", self.machine, "--"]
-        self.shop = subprocess.Popen([*exec_, "/orders", "serve", "7000", "/shop", *map(str, range(cpus))], **quiet)
+        self.shop = subprocess.Popen([*exec_, "/orders", "serve", "7000", "/shop", str(self.asked.home), str(cpus)], **quiet)
         self.adds = subprocess.Popen([*exec_, "/check", str(int(self.asked.hours * 3600) + 600), str(cpus)], stdout=open(self.into / "check.txt", "w"), stderr=subprocess.STDOUT) if self.asked.adds else None
         time.sleep(1.5)
         address = self.asked.address or sh(f"vx machine get {self.machine} --json | jq -r '[.. | strings | select(test(\"^10[.][0-9]+[.][0-9]+[.][0-9]+$\"))][0]'").strip()
         self.buys = subprocess.Popen(
-            ["/tmp/marathon-orders", "buy", address, "7000", str(cpus), str(self.asked.connections), str(self.asked.hours * 3600), str(self.asked.window)],
+            ["/tmp/marathon-orders", "buy", address, "7000", str(self.asked.home), str(self.asked.connections), str(self.asked.hours * 3600), str(self.asked.window)],
             stdout=subprocess.PIPE, text=True,
         )
         threading.Thread(target=self.hears, daemon=True).start()
@@ -151,8 +152,10 @@ class Marathon:
         (self.into / "kernel.log").write_text(log)
         return found[0] if found else None
 
-    def loses(self, far):
-        """That one, now: how long until the machine is on without it."""
+    def loses(self, far, there):
+        """That one, now: how long until the machine is on without it. `there` are to
+        be there before: with fewer, home has taken one for lost that only said
+        nothing for a while, and that may have been this one."""
         name, address = far[0], far[1]
         before = self.halves("look", self.machine)
         foretold = before["if_lost"]
@@ -160,7 +163,13 @@ class Marathon:
         at = time.time()
         sh(far[3], check=False)
         killed = time.time()
+        was_silent = before["lenders"] < there
         while self.halves("look", self.machine)["lenders"] >= before["lenders"]:
+            if was_silent and (before["lenders"] == 0 or time.time() - killed > 3):
+                # It is no loss that was made here, so it is not counted as one.
+                self.silent += 1
+                self.losses.write(json.dumps({"taken_for_lost": self.silent, "round": self.rounds, "unix": round(at, 3), "far": name, "at": address, "confirmed_before": confirmed}) + "\n")
+                return
             if time.time() - killed > 15:
                 raise RuntimeError(f"it is not seen that {name} is lost")
         self.lost += 1
@@ -179,8 +188,8 @@ class Marathon:
             self.rounds += 1
             fars = random.sample(self.asked.far, len(self.asked.far))
             time.sleep(random.uniform(0.2, self.asked.rest))
-            for far in fars[: self.asked.each]:
-                self.loses(far)
+            for gone, far in enumerate(fars[: self.asked.each]):
+                self.loses(far, len(fars) - gone)
                 time.sleep(random.uniform(0.0, self.asked.rest))
             why = self.is_well() or (self.log_says() if self.rounds % 5 == 0 else None)
             if why:
@@ -203,7 +212,7 @@ class Marathon:
         return why
 
     def ends(self, why):
-        said = {"why_it_ended": why or "as it was asked", "losses": self.lost, "rounds": self.rounds, "machine_kernel": self.log_says(), "longest_exec_s": round(self.asked_for, 2)}
+        said = {"why_it_ended": why or "as it was asked", "losses": self.lost, "taken_for_lost_when_silent": self.silent, "rounds": self.rounds, "machine_kernel": self.log_says(), "longest_exec_s": round(self.asked_for, 2)}
         if self.took:
             took = sorted(self.took)
             said |= {"seen_after_median_s": round(took[len(took) // 2], 3), "seen_after_longest_s": round(took[-1], 3)}
@@ -216,7 +225,7 @@ class Marathon:
                 time.sleep(0.5)
             said["customers"] = self.over
             try:
-                said["journals"] = json.loads(self.inside("/orders", "check", "/shop", self.asked.home + sum(int(far[2]) for far in self.asked.far), within=120))
+                said["journals"] = json.loads(self.inside("/orders", "check", "/shop", self.asked.home, within=300))
                 said["journals_have_all"] = self.over is not None and said["journals"]["numbers"] == self.over["heard"] and not said["journals"]["twice"] and not said["journals"]["missing"]
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 said["journals"] = str(error)
@@ -240,7 +249,7 @@ def told(directories):
         is_whole = last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"]
         all_["runs"] += 1
         all_["failed runs"] += not (is_whole and end["nothing_lost"])
-        all_["losses"] += len((directory / "losses.jsonl").read_text().splitlines())
+        all_["losses"] += sum("loss" in json.loads(line) for line in (directory / "losses.jsonl").read_text().splitlines())
         all_["orders"] += last["confirmed"]
         all_["connections"] += last.get("connections", last.get("open", 0) + last["broken"])
         for what in ("broken", "wrong", "unanswered"):
@@ -273,6 +282,8 @@ def main():
     asks.add_argument("--adds", action="store_true", help="a program on all processors adds to the same words")
     asked = asks.parse_args()
     run = Marathon(asked)
+    # Told to stop, it answers what is under way, checks everything and says it.
+    signal.signal(signal.SIGTERM, lambda *_: setattr(asked, "losses", 0))
     run.begins()
     try:
         why = run.runs()

@@ -1371,6 +1371,36 @@ async fn exec_passes_bytes_and_exits_as_the_command() {
     assert_eq!(lines[2]["exited"]["code"], 3);
 }
 
+/// A file read to a standard output that cannot be written, as a full
+/// disk, fails as unavailable: a script never takes a cut file for whole.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn fs_read_to_a_full_disk_fails() {
+    let api = serve(83).await;
+    let (home, api) = (home("home"), api.to_string());
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(CLI)
+            .args(["machine", "fs", "read", "m-1", "hello.txt"])
+            .env("VIRTAX_API", api)
+            .env("VIRTAX_API_KEY", "secret")
+            .env("HOME", &home)
+            .env("LOCALAPPDATA", &home)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::fs::File::create("/dev/full").expect("/dev/full"))
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .expect("vx to end")
+    })
+    .await
+    .expect("vx is waited for");
+    assert_eq!(output.status.code(), Some(7), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).starts_with("error: standard output cannot be written\n"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn fs_reads_lists_and_saves() {
     let api = serve(5).await;

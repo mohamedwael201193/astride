@@ -166,7 +166,7 @@ fn current(
     ranges: &[RangeConfig],
     made: &mut Made,
 ) -> View {
-    let (at, _) = repository.agreed();
+    let (at, agreed) = repository.agreed();
     let merged = repository.merged();
     match made.from.take() {
         Some(before) => made.forget_written(&before, &merged),
@@ -174,7 +174,17 @@ fn current(
     }
     let view = made_view(&merged, kek, made);
     made.from = Some(merged);
-    configured(View { at: at.0, ..view }, ranges)
+    // Judged on the agreed state alone: the header begins at the raise, and
+    // never before every control node can read it.
+    let carries_callers = virtax_cluster::rules::fourteenth(&agreed);
+    configured(
+        View {
+            at: at.0,
+            carries_callers,
+            ..view
+        },
+        ranges,
+    )
 }
 
 pub fn configured(view: View, ranges: &[RangeConfig]) -> View {
@@ -290,6 +300,8 @@ fn made_view(
         own_names: made.own_names.made::<OwnNames>(state, own_name),
         at: 0,
         keyed: virtax_cluster::rules::fifth(state),
+        // Judged on the agreed state alone, by `current`.
+        carries_callers: false,
         names: Names::default(),
     }
 }
@@ -421,7 +433,7 @@ fn worker(member: &proto::Member) -> Option<Worker> {
 /// cluster's own scope alone. A net of a connected network is reached
 /// through its fabric and never through an ingress node, which finds a net
 /// by its address alone.
-fn machine(placed: &proto::Placed) -> Machine {
+pub(crate) fn machine(placed: &proto::Placed) -> Machine {
     let nets: Vec<&virtax_machine::proto::NetDevice> = placed
         .shape
         .iter()

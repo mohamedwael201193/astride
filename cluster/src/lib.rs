@@ -1,7 +1,7 @@
 pub const BUILD: &str = env!("VIRTAX_CLUSTER_BUILD");
 
 /// The rules this build can apply changes by, oldest to newest.
-pub const APPLIES: proto::Applies = proto::Applies { from: 5, to: 14 };
+pub const APPLIES: proto::Applies = proto::Applies { from: 5, to: 15 };
 
 /// The rules `state` names; a state from before there were numbered rules
 /// names none, and is at the first.
@@ -45,7 +45,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use configuration::{Common, Configuration, IngressConfig, Overcommit, Own, WorkerConfig};
-pub use node::{Control, Ingress, Learner, Member, Node, NodeAddress, NodeName, Worker};
+pub use node::{Control, Ingress, Learner, Member, Node, NodeAddress, NodeName, Worker, known_by};
 use openraft::BasicNode;
 use openraft::async_runtime::watch::WatchReceiver;
 pub use proposer::{Helds, NotProposed, Proposer, Said, Seen, Usage, Usages, never_proposed};
@@ -399,6 +399,34 @@ impl Cluster {
         .into_inner()
         .reporting
         .ok_or_else(|| tonic::Status::unavailable("the control node asked does not lead"))
+    }
+
+    /// How far the cluster has agreed, as the leader knows it while it is
+    /// sure that it leads: answered here when this node leads, asked of the
+    /// leader otherwise. Unimplemented, as it came, from a leader whose build
+    /// does not answer it; [`NotProposed::NoLeader`] for anything else that
+    /// leaves it unknown: no leader known, none that answers within
+    /// [`raft::SURE_WITHIN`] once reached, or one not sure that it leads.
+    pub async fn agreed_up_to(&self) -> Result<Position, tonic::Status> {
+        if let Some(raft) = self.raft.as_ref().filter(|raft| raft.is_leader()) {
+            return raft::agreed_up_to(raft).await;
+        }
+        let no_leader = || NotProposed::NoLeader.status();
+        let leader = self.leader().ok_or_else(no_leader)?;
+        let channel = virtax_program::tcp_channel(leader.at.as_str(), ports::NODES)
+            .map_err(|_| no_leader())?;
+        let mut nodes =
+            proto::nodes_client::NodesClient::with_interceptor(channel, self.proof.carry());
+        match tokio::time::timeout(
+            raft::SURE_WITHIN,
+            nodes.agreed_up_to(proto::AgreedUpToRequest {}),
+        )
+        .await
+        {
+            Ok(Ok(answer)) => Ok(Position(answer.into_inner().at)),
+            Ok(Err(status)) if status.code() == tonic::Code::Unimplemented => Err(status),
+            Ok(Err(_)) | Err(_) => Err(no_leader()),
+        }
     }
 
     /// When the leader raises the rules, asked of the leader: (to, due) as it

@@ -17,6 +17,7 @@ serde.workspace = true
 url = { workspace = true, features = ["serde"] }
 serde_json.workspace = true
 sha2.workspace = true
+hmac.workspace = true
 rpds.workspace = true
 smallvec.workspace = true
 subtle.workspace = true
@@ -57,6 +58,8 @@ keeper-rig = []
 apply-held = []
 rules-at = []
 rules-five = []
+# For tests: the proposer keeps what its last forwarded call answered.
+proposals-said = []
 
 [lints]
 workspace = true

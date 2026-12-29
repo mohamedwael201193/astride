@@ -542,6 +542,10 @@ pub struct View {
     /// answered in the order of their keys, not in the order they were set.
     #[serde(default)]
     pub keyed: bool,
+    /// The cluster applies rules 14 or later: an API connection copied to a
+    /// control node opens with a header naming its caller, vouched for.
+    #[serde(default, rename = "carries-callers")]
+    pub carries_callers: bool,
     #[serde(skip)]
     pub names: Names,
 }

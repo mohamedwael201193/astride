@@ -1834,6 +1834,12 @@ fn every_short_program_finds_with_a_loss_what_it_could_in_one_memory() {
     some_short(1, 29);
 }
 
+#[test]
+#[ignore = "about 4 billion states: hours when optimised"]
+fn every_three_short_programs_find_with_two_losses_what_they_could_in_one_memory() {
+    some_short(1, 1);
+}
+
 /// The scenes with more of all that nothing calls for: some 200,000 states for
 /// most of them, and 6,581,988 in all.
 #[test]

@@ -2665,6 +2665,20 @@ async fn networks_ranges_ports_and_gateways_are_answered_from_the_state_held() {
                 .expect("a key a call can carry")
                 .carry(),
         );
+        // From the fourteenth rules only a member holds addresses: the
+        // ingress node joins before its hold.
+        ClusterClient::with_interceptor(api.clone(), proof.clone())
+            .join(cluster::JoinRequest {
+                node: Some(Learner {
+                    kind: Some(learner::Kind::Ingress(virtax_cluster::proto::Ingress {
+                        name: "ingress-0".to_owned(),
+                        at: "127.0.0.2".to_owned(),
+                    })),
+                }),
+                applies: Some(virtax_cluster::APPLIES),
+            })
+            .await
+            .expect("the ingress node joins");
         up.propose(ProposeRequest {
             from: "ctl-0".to_owned(),
             trace: None,

@@ -1462,3 +1462,87 @@ fn features_settled_are_kept_whole_by_a_state_taken_while_the_device_offers_noth
         "with the features its driver settled"
     );
 }
+
+/// A backend that counts its resets and its ends.
+struct Ends {
+    resets: Arc<AtomicUsize>,
+    ends: Arc<AtomicUsize>,
+}
+
+impl Backend for Ends {
+    fn id(&self) -> u16 {
+        2
+    }
+    fn class(&self) -> u32 {
+        0x01_8000
+    }
+    fn features(&self) -> u64 {
+        1 << 32
+    }
+    fn queues(&self) -> u16 {
+        1
+    }
+    fn queue_size(&self) -> u16 {
+        256
+    }
+    fn read_config(&self, _offset: u64, data: &mut [u8]) {
+        data.fill(0);
+    }
+    fn activate(&mut self, _activation: Activation) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn quiesce(&mut self) -> anyhow::Result<Positions> {
+        Ok(vec![Some(Position::settled(0))])
+    }
+    fn reset(&mut self) -> crate::vm::virtio::Ending {
+        self.resets.fetch_add(1, Ordering::SeqCst);
+        crate::vm::virtio::Ending::default()
+    }
+    fn end(&mut self) -> crate::vm::virtio::Ending {
+        self.ends.fetch_add(1, Ordering::SeqCst);
+        crate::vm::virtio::Ending::default()
+    }
+}
+
+/// A device whose machine goes (its transport dropped, as a stop drops the
+/// machine or a removal takes the device away) is ended, never reset: a
+/// block ended asks nothing of its storage server. Its driver's own reset is
+/// a reset.
+#[test]
+#[ignore = "needs /dev/kvm"]
+fn a_device_whose_machine_goes_is_ended_and_one_its_driver_resets_is_reset() {
+    let (resets, ends) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let vm = crate::vm::arch::machine_for_tests();
+    let routes = Arc::new(Routes::new(Arc::new(vm), Default::default()).expect("routes"));
+    let mut transport = Transport::new(
+        Label {
+            kind: saved::Kind::Block,
+            name: String::from("root"),
+        },
+        Box::new(Ends {
+            resets: resets.clone(),
+            ends: ends.clone(),
+        }),
+        routes,
+        Arc::new(Windows(Vec::new())),
+        memory(),
+        0xe000_0000,
+        0,
+    )
+    .expect("a transport");
+    started(&mut transport, 0x1000);
+    transport.write_common(0x14, 0);
+    assert_eq!(
+        resets.load(Ordering::SeqCst),
+        1,
+        "its driver's reset resets it"
+    );
+    assert_eq!(ends.load(Ordering::SeqCst), 0);
+    drop(transport);
+    assert_eq!(
+        ends.load(Ordering::SeqCst),
+        1,
+        "its machine's going ends it"
+    );
+    assert_eq!(resets.load(Ordering::SeqCst), 1, "and resets it no more");
+}

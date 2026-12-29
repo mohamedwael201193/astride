@@ -2830,3 +2830,119 @@ async fn a_slow_write_is_not_idle_while_its_bytes_arrive() {
     writing.await.unwrap().expect("written");
     assert_eq!(fs::read(machine.at("/home/me/slow")).unwrap(), b"slow");
 }
+
+/// A write replaces a file whole and keeps its owner: a user who cannot give
+/// a new file that owner is refused before anything is sent, not after.
+#[tokio::test]
+async fn a_write_that_cannot_keep_the_file_s_owner_is_refused_before_its_bytes() {
+    if !nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let machine = Machine::as_user(User {
+        name: "nobody".to_owned(),
+        uid: 65534,
+        gid: 65534,
+        groups: vec![65534],
+        home: HOME.to_vec(),
+    })
+    .await;
+    fs::create_dir(machine.at("shared")).unwrap();
+    fs::set_permissions(machine.at("shared"), fs::Permissions::from_mode(0o777)).unwrap();
+    fs::write(machine.at("shared/theirs"), b"theirs").unwrap();
+    std::os::unix::fs::chown(machine.at("shared/theirs"), Some(65533), Some(65534)).unwrap();
+    fs::set_permissions(
+        machine.at("shared/theirs"),
+        fs::Permissions::from_mode(0o664),
+    )
+    .unwrap();
+    let (send, receive) = mpsc::channel(4);
+    send.send(WriteRequest {
+        path: b"/shared/theirs".to_vec(),
+        ..WriteRequest::default()
+    })
+    .await
+    .unwrap();
+    let answered = tokio::time::timeout(
+        Duration::from_secs(10),
+        machine.client.clone().write(ReceiverStream::new(receive)),
+    )
+    .await
+    .expect("the write is answered while its bytes have not ended");
+    let refused = answered.unwrap_err();
+    assert_eq!(refused.code(), Code::PermissionDenied, "{refused:?}");
+    drop(send);
+    assert_eq!(fs::read(machine.at("shared/theirs")).unwrap(), b"theirs");
+    let left: Vec<_> = fs::read_dir(machine.at("shared")).unwrap().collect();
+    assert_eq!(left.len(), 1, "nothing staged is left beside it");
+}
+
+/// A writer who may give any owner (root) gives the old file's owner to the
+/// new one only once all its bytes have come: while they arrive, the staged
+/// file is the writer's, so the old owner cannot open or link the part that
+/// has come.
+#[tokio::test]
+async fn a_write_by_root_gives_the_staged_file_its_owner_only_after_its_bytes() {
+    if !nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let machine = Machine::start().await;
+    fs::write(machine.at("theirs"), b"theirs").unwrap();
+    std::os::unix::fs::chown(machine.at("theirs"), Some(65533), Some(65533)).unwrap();
+    let (send, receive) = mpsc::channel(4);
+    send.send(WriteRequest {
+        path: b"/theirs".to_vec(),
+        ..WriteRequest::default()
+    })
+    .await
+    .unwrap();
+    send.send(WriteRequest {
+        bytes: Some(Chunk {
+            bytes: b"half".to_vec(),
+        }),
+        ..WriteRequest::default()
+    })
+    .await
+    .unwrap();
+    let mut client = machine.client.clone();
+    let writing = tokio::spawn(async move { client.write(ReceiverStream::new(receive)).await });
+    let staged = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let found = fs::read_dir(&machine.root)
+                .unwrap()
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name != "theirs" && name != "home")
+                });
+            if let Some(found) = found
+                && fs::metadata(&found).is_ok_and(|seen| seen.len() == 4)
+            {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the staged file holds what has come");
+    assert_ne!(
+        fs::metadata(&staged).unwrap().uid(),
+        65533,
+        "the old owner's while its bytes arrive"
+    );
+    send.send(WriteRequest {
+        bytes: Some(Chunk {
+            bytes: b" and the rest".to_vec(),
+        }),
+        ..WriteRequest::default()
+    })
+    .await
+    .unwrap();
+    drop(send);
+    let written = writing.await.unwrap().unwrap().into_inner();
+    assert_eq!((written.uid, written.gid), (65533, 65533));
+    assert_eq!(
+        fs::read(machine.at("theirs")).unwrap(),
+        b"half and the rest"
+    );
+}

@@ -349,6 +349,20 @@ async fn networks_disks_and_machines_are_kept_by_the_cluster_and_refused_as_the_
             );
         }
 
+        // From the fourteenth rules only a member holds addresses: the
+        // ingress node joins before it says what it holds.
+        cluster
+            .join(cluster::JoinRequest {
+                node: Some(Learner {
+                    kind: Some(learner::Kind::Ingress(virtax_cluster::proto::Ingress {
+                        name: "ingress-0".to_owned(),
+                        at: "127.0.0.2".to_owned(),
+                    })),
+                }),
+                applies: Some(virtax_cluster::APPLIES),
+            })
+            .await
+            .unwrap();
         up.here(HereRequest {
             from: "ingress-0".to_owned(),
             config: Some(IngressConfig {

@@ -28,7 +28,9 @@ pub fn own_directory() -> Option<PathBuf> {
 /// Ends standard output, so that what reads it sees its end (a ProxyCommand's ssh, a pipe): what vx writes there
 /// after goes nowhere. Best-effort.
 pub fn end_stdout() {
-    let _ = io::Write::flush(&mut io::stdout());
+    if let Err(error) = io::Write::flush(&mut io::stdout()) {
+        crate::out::unwritten(&error);
+    }
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;

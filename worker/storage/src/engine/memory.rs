@@ -185,12 +185,22 @@ impl Engine {
         self.memory_work
             .lock()
             .map_err(|_| EngineError::Stopped)?
-            .insert(layer.clone(), work);
-        Ok(DropGuard::new(layer, |layer| {
-            self.memory_work
+            .entry(layer.clone())
+            .or_default()
+            .push(work);
+        Ok(DropGuard::new(layer, move |layer| {
+            let mut works = self
+                .memory_work
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(layer);
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(under_way) = works.get_mut(layer) {
+                if let Some(at) = under_way.iter().position(|one| *one == work) {
+                    under_way.remove(at);
+                }
+                if under_way.is_empty() {
+                    works.remove(layer);
+                }
+            }
         }))
     }
 
@@ -199,7 +209,7 @@ impl Engine {
         layer: &MemoryLayerName,
     ) -> Result<Option<InUse>, EngineError> {
         let work = self.memory_work.lock().map_err(|_| EngineError::Stopped)?;
-        if let Some(by) = work.get(layer) {
+        if let Some(by) = work.get(layer).and_then(|works| works.last()) {
             return Ok(Some(*by));
         }
         let saving = self.saving_path(layer);
@@ -325,10 +335,10 @@ impl Engine {
             InThePool::Begun(places, strays) => (places, strays),
             InThePool::Nothing(strays) => (BTreeMap::new(), strays),
         };
-        let (begun, mut strays) = begun;
+        let (mut begun, mut strays) = begun;
         let mut tries = 0;
         loop {
-            match self.save_memory_once(layer, source, &begun, &mut strays) {
+            match self.save_memory_once(layer, source, &mut begun, &mut strays) {
                 Err(EngineError::Pool(failure)) if tries < 3 => {
                     tracing::warn!(%layer, %failure, "saving a layer of memory failed; carrying on from what is safe");
                     tries += 1;
@@ -436,7 +446,7 @@ impl Engine {
         &self,
         layer: &MemoryLayerName,
         source: &dyn PageSource,
-        begun: &BTreeMap<u32, PoolPlace>,
+        begun: &mut BTreeMap<u32, PoolPlace>,
         strays: &mut Vec<PoolPlace>,
     ) -> Result<(), EngineError> {
         let started = Instant::now();
@@ -505,10 +515,21 @@ impl Engine {
                         }
                     }
                 };
+                // Held for the layer from now on: a try after this one,
+                // once a write failed, goes on in it from the record.
+                begun.insert(ordinal, place.clone());
                 vacant.insert(place);
                 self.save_saving(layer, sum, done, &places)?;
             }
         }
+        // Should this save fail from here on, what it wrote and did not make
+        // safe is let go of in its places: a later flush never puts it in a
+        // place the cluster may give another layer meanwhile.
+        let mut unflushed = Unflushed {
+            places: places.values().cloned().collect(),
+            segment: self.shared.segment,
+            armed: true,
+        };
         let pieces = runs.total.div_ceil(PIECE);
         let mut crcs = vec![0u32; pieces as usize];
         let resumed = done / PIECE;
@@ -657,6 +678,7 @@ impl Engine {
         })?;
         layout.write(&places, 0, &encoded, SegmentKind::Memory)?;
         flush_all(&places.values().collect::<Vec<_>>(), mark)?;
+        unflushed.armed = false;
         if let Err(error) = fs::remove_file(self.saving_path(layer)) {
             tracing::warn!(%layer, %error, "the record of a saved layer of memory was not removed");
         }
@@ -1144,3 +1166,25 @@ fn one_answer(
         }
     }
 }
+
+/// The places of a save on its way: armed, when dropped, each lets go of
+/// the writes into it that are not safe yet (a save that failed there).
+struct Unflushed {
+    places: Vec<PoolPlace>,
+    segment: u64,
+    armed: bool,
+}
+
+impl Drop for Unflushed {
+    fn drop(&mut self) {
+        if self.armed {
+            for place in &self.places {
+                place.pool.let_go_unwritten(place.at, self.segment);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "memory/work_counted_tests.rs"]
+mod work_counted_tests;

@@ -115,22 +115,44 @@ pub(crate) fn egress(egress: Option<&model::Egress>) -> Egress {
     }
 }
 
-fn members(
-    state: &virtax_cluster::state::State,
-) -> impl Iterator<Item = (&str, Ipv4Addr, HostKind)> {
+/// The cluster's members with their IPv4 address: the one their `at` is,
+/// or, for one whose `at` is a host name, the address the name last resolved
+/// to (`by_name` then). A member whose name has not resolved yet is not
+/// among them.
+fn members<'s>(state: &'s virtax_cluster::state::State, resolved: &Resolved) -> Vec<Member<'s>> {
     state
         .table::<virtax_cluster::state::Members>()
         .in_order()
-        .filter_map(|member| match member.node.as_ref()?.kind.as_ref()? {
-            cluster::learner::Kind::Worker(worker) => {
-                Some((worker.name.as_str(), address(&worker.at)?, HostKind::Worker))
-            }
-            cluster::learner::Kind::Ingress(ingress) => Some((
-                ingress.name.as_str(),
-                address(&ingress.at)?,
-                HostKind::Ingress,
-            )),
+        .filter_map(|member| {
+            let (name, at, kind) = match member.node.as_ref()?.kind.as_ref()? {
+                cluster::learner::Kind::Worker(worker) => {
+                    (worker.name.as_str(), worker.at.as_str(), HostKind::Worker)
+                }
+                cluster::learner::Kind::Ingress(ingress) => (
+                    ingress.name.as_str(),
+                    ingress.at.as_str(),
+                    HostKind::Ingress,
+                ),
+            };
+            let (address, by_name) = match At::of(at) {
+                At::Address(_) => (address(at)?, false),
+                At::Name(name) => (resolved.known(name)?, true),
+            };
+            Some(Member {
+                name,
+                address,
+                kind,
+                by_name,
+            })
         })
+        .collect()
+}
+
+struct Member<'s> {
+    name: &'s str,
+    address: Ipv4Addr,
+    kind: HostKind,
+    by_name: bool,
 }
 
 /// The addresses of the cluster's nodes besides its members' IPv4 ones
@@ -256,12 +278,27 @@ pub fn routes(
     at: u64,
     this: &NodeName,
     tap: &dyn Fn(&str, &str) -> String,
+    resolved: &Resolved,
 ) -> Routes {
-    let workers: Vec<(&str, Ipv4Addr, HostKind)> = members(state).collect();
+    let members = members(state, resolved);
+    let workers: Vec<(&str, Ipv4Addr, HostKind)> = members
+        .iter()
+        .map(|member| (member.name, member.address, member.kind))
+        .collect();
     let knowing = knowing_connected(state);
     let nets = state
         .taken_order::<virtax_cluster::state::Machines>()
         .filter_map(|machine| Some((machine, machine.on.as_deref()?)))
+        // Another worker's machine goes to that worker, and nowhere while the
+        // worker's address is not known (a host name not resolved yet): never
+        // to a tap here.
+        .filter(|(machine, on)| {
+            let known = *on == this.0.as_str() || workers.iter().any(|(name, _, _)| name == on);
+            if !known {
+                tracing::debug!(machine = %machine.id, worker = on, "a machine on a worker whose address is not known yet is not routed");
+            }
+            known
+        })
         .flat_map(|(machine, on)| {
             let devices = machine
                 .shape
@@ -317,7 +354,12 @@ pub fn routes(
             })
             .collect(),
         services: Vec::new(),
-        nodes: workers.iter().map(|(_, at, _)| *at).collect(),
+        // A member by name is among the nodes other_nodes says.
+        nodes: members
+            .iter()
+            .filter(|member| !member.by_name)
+            .map(|member| member.address)
+            .collect(),
         replies: replies(state, &workers, this),
         public: Vec::new(),
         connected: connected(state),
@@ -424,7 +466,13 @@ mod tests {
             other_nodes(&state, ["192.168.0.30"], &resolved),
             [control, learner]
         );
-        let routes = routes(&state, 1, &"worker-0".into(), &|_, _| "tap".into());
+        let routes = routes(
+            &state,
+            1,
+            &"worker-0".into(),
+            &|_, _| "tap".into(),
+            &Resolved::default(),
+        );
         assert_eq!(routes.nodes, [Ipv4Addr::new(10, 1, 0, 1)]);
     }
 
@@ -576,9 +624,13 @@ mod tests {
     #[test]
     fn a_net_has_its_scope_and_a_connected_network_its_range_from_the_state() {
         let state = two_workers(5, 7);
-        let routes = routes(&state, 7, &"worker-0".into(), &|machine, net| {
-            format!("t-{machine}-{net}")
-        });
+        let routes = routes(
+            &state,
+            7,
+            &"worker-0".into(),
+            &|machine, net| format!("t-{machine}-{net}"),
+            &Resolved::default(),
+        );
         let vni = Vni::new(10042).expect("a number");
         assert_eq!(
             routed(&routes),
@@ -602,9 +654,13 @@ mod tests {
     #[test]
     fn a_net_of_a_connected_network_is_placed_on_no_worker_whose_build_cannot_apply_its_rules() {
         let own = |state: &virtax_cluster::state::State| {
-            let routes = routes(state, 7, &"worker-0".into(), &|machine, net| {
-                format!("t-{machine}-{net}")
-            });
+            let routes = routes(
+                state,
+                7,
+                &"worker-0".into(),
+                &|machine, net| format!("t-{machine}-{net}"),
+                &Resolved::default(),
+            );
             routed(&routes)
                 .into_iter()
                 .map(|(owner, _)| owner.to_owned())
@@ -692,9 +748,13 @@ mod tests {
             ),
             vec![applying(worker("worker-0", "10.1.0.1"), 5, 7)],
         );
-        let routes = routes(&state, 7, &"worker-0".into(), &|machine, net| {
-            format!("t-{machine}-{net}")
-        });
+        let routes = routes(
+            &state,
+            7,
+            &"worker-0".into(),
+            &|machine, net| format!("t-{machine}-{net}"),
+            &Resolved::default(),
+        );
         assert_eq!(routed(&routes), [("mch_own", Scope::Cluster)]);
     }
 
@@ -714,9 +774,13 @@ mod tests {
                 worker("worker-1", "10.1.0.2"),
             ],
         );
-        let routes = routes(&state, 7, &"worker-0".into(), &|machine, net| {
-            format!("t-{machine}-{net}")
-        });
+        let routes = routes(
+            &state,
+            7,
+            &"worker-0".into(),
+            &|machine, net| format!("t-{machine}-{net}"),
+            &Resolved::default(),
+        );
         assert_eq!(
             routes
                 .nets
@@ -794,9 +858,13 @@ mod tests {
                 ),
                 vec![worker("worker-0", "10.1.0.1")],
             );
-            let routes = routes(&state, 7, &"worker-0".into(), &|machine, net| {
-                format!("t-{machine}-{net}")
-            });
+            let routes = routes(
+                &state,
+                7,
+                &"worker-0".into(),
+                &|machine, net| format!("t-{machine}-{net}"),
+                &Resolved::default(),
+            );
             assert!(
                 matches!(&routes.nets[0].egress, Egress::Unread { rule, .. } if *rule == at),
                 "{rules:?} gives {:?}",
@@ -885,9 +953,13 @@ mod tests {
                 crate::machines_held::with(cluster::State::default(), vec![placed]),
                 vec![worker("worker-0", "10.1.0.1")],
             );
-            routes(&state, 7, &"worker-0".into(), &|machine, net| {
-                format!("t-{machine}-{net}")
-            })
+            routes(
+                &state,
+                7,
+                &"worker-0".into(),
+                &|machine, net| format!("t-{machine}-{net}"),
+                &Resolved::default(),
+            )
             .nets[0]
                 .egress
                 .clone()
@@ -917,15 +989,73 @@ mod tests {
             ),
             vec![worker("worker-0", "10.1.0.1")],
         );
-        let routes = routes(&state, 7, &"worker-0".into(), &|machine, net| {
-            format!("t-{machine}-{net}")
-        });
+        let routes = routes(
+            &state,
+            7,
+            &"worker-0".into(),
+            &|machine, net| format!("t-{machine}-{net}"),
+            &Resolved::default(),
+        );
         let Egress::Rules(rules) = &routes.nets[0].egress else {
             panic!("{:?}", routes.nets[0].egress);
         };
         assert_eq!(
             rules.iter().map(|rule| rule.to).collect::<Vec<_>>(),
             [Block::new(Ipv4Addr::new(10, 9, 0, 0), 16).unwrap()]
+        );
+    }
+
+    /// A worker the cluster knows by a host name is reached at the address
+    /// the name last resolved to, as one known by its address is; until the
+    /// name has resolved, a machine on it is routed nowhere, never to a tap
+    /// of this worker's.
+    #[test]
+    fn a_net_on_a_worker_named_by_its_host_name_goes_to_that_worker_once_the_name_resolves() {
+        let state = with_members(
+            crate::machines_held::with(
+                cluster::State::default(),
+                vec![
+                    machine("mch_a", "worker-0", "10.64.0.2"),
+                    machine("mch_b", "worker-1", "10.64.0.3"),
+                ],
+            ),
+            vec![
+                worker("worker-0", "10.1.0.1"),
+                worker("worker-1", "worker-1.example"),
+            ],
+        );
+        let tap = |machine: &str, net: &str| format!("t-{machine}-{net}");
+        let unresolved = routes(&state, 7, &"worker-0".into(), &tap, &Resolved::default());
+        assert_eq!(
+            unresolved
+                .nets
+                .iter()
+                .map(|net| net.owner.as_str())
+                .collect::<Vec<_>>(),
+            ["mch_a"],
+            "a machine on a worker whose name has not resolved is routed nowhere"
+        );
+        let resolved = Resolved::knowing("worker-1.example", &[Ipv4Addr::new(10, 1, 0, 2)]);
+        let routes = routes(&state, 7, &"worker-0".into(), &tap, &resolved);
+        assert_eq!(routes.nets.len(), 2);
+        assert_eq!(
+            routes.nets[1].place,
+            Place::On {
+                worker: Ipv4Addr::new(10, 1, 0, 2)
+            }
+        );
+        assert_eq!(
+            routes
+                .hosts
+                .iter()
+                .map(|host| host.underlay)
+                .collect::<Vec<_>>(),
+            [Ipv4Addr::new(10, 1, 0, 2)]
+        );
+        assert_eq!(
+            routes.nodes,
+            [Ipv4Addr::new(10, 1, 0, 1)],
+            "a node by name is said by other_nodes, not twice"
         );
     }
 
@@ -944,9 +1074,13 @@ mod tests {
                 worker("worker-1", "10.1.0.2"),
             ],
         );
-        let routes = routes(&state, 7, &"worker-0".into(), &|machine, net| {
-            format!("t-{machine}-{net}")
-        });
+        let routes = routes(
+            &state,
+            7,
+            &"worker-0".into(),
+            &|machine, net| format!("t-{machine}-{net}"),
+            &Resolved::default(),
+        );
         assert_eq!(routes.nets.len(), 2);
         assert_eq!(
             routes.nets[0].place,
@@ -1025,7 +1159,13 @@ mod tests {
             }),
             ..Default::default()
         });
-        let routes = routes(&state, 1, &"worker-0".into(), &|_, _| "tap".into());
+        let routes = routes(
+            &state,
+            1,
+            &"worker-0".into(),
+            &|_, _| "tap".into(),
+            &Resolved::default(),
+        );
         assert_eq!(
             routes.replies,
             vec![ReplyRoute {
@@ -1035,6 +1175,77 @@ mod tests {
                 ingress: Ipv4Addr::new(10, 1, 0, 9),
                 public: Some(SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 7), 443)),
             }]
+        );
+    }
+
+    /// An ingress node the cluster knows by a host name, as an ingress node
+    /// may be, carries the answers of the public ports it holds once its name
+    /// has resolved: this worker has a host route to it and a reply route
+    /// through it, at the address its name last gave. Until then, neither.
+    #[test]
+    fn an_ingress_node_named_by_its_host_name_carries_the_answers_of_its_public_ports() {
+        let mut state = with_members(
+            crate::machines_held::with(
+                cluster::State::default(),
+                vec![machine("mch_a", "worker-0", "10.64.0.2")],
+            ),
+            vec![
+                worker("worker-0", "10.1.0.1"),
+                cluster::Member {
+                    node: Some(cluster::Learner {
+                        kind: Some(cluster::learner::Kind::Ingress(cluster::Ingress {
+                            name: "ingress-0".into(),
+                            at: "ingress-0.example".into(),
+                        })),
+                    }),
+                    ..Default::default()
+                },
+            ],
+        );
+        let Ok(_) = state.put::<virtax_cluster::state::Ranges>(cluster::Range {
+            held: vec![cluster::range::Held {
+                address: "203.0.113.7".into(),
+                by: "ingress-0".into(),
+            }],
+            ..Default::default()
+        });
+        let Ok(_) = state.put::<virtax_cluster::state::Ports>(cluster::PublicPort {
+            address: "203.0.113.7".into(),
+            port: 443,
+            protocol: cluster::Protocol::Tcp.into(),
+            to: Some(cluster::Target {
+                machine: "mch_a".into(),
+                net: "eth0".into(),
+                port: 8443,
+            }),
+            ..Default::default()
+        });
+        let tap = |_: &str, _: &str| String::from("tap");
+        let unresolved = routes(&state, 1, &"worker-0".into(), &tap, &Resolved::default());
+        assert!(
+            unresolved.replies.is_empty(),
+            "no reply route before the name resolves"
+        );
+        assert!(unresolved.hosts.is_empty(), "nor a host route");
+        let resolved = Resolved::knowing("ingress-0.example", &[Ipv4Addr::new(10, 1, 0, 9)]);
+        let routes = routes(&state, 1, &"worker-0".into(), &tap, &resolved);
+        assert_eq!(
+            routes.replies,
+            vec![ReplyRoute {
+                address: Ipv4Addr::new(10, 64, 0, 2),
+                protocol: Transport::Tcp,
+                port: 8443,
+                ingress: Ipv4Addr::new(10, 1, 0, 9),
+                public: Some(SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 7), 443)),
+            }]
+        );
+        assert_eq!(
+            routes
+                .hosts
+                .iter()
+                .map(|host| (host.underlay, host.kind))
+                .collect::<Vec<_>>(),
+            [(Ipv4Addr::new(10, 1, 0, 9), HostKind::Ingress)]
         );
     }
 

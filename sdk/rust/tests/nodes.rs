@@ -19,6 +19,11 @@ fn a_worker(membership: cluster::Membership) -> cluster::Member {
     cluster::Member {
         has: None,
         endpoint: None,
+        memory_kept: None,
+        holding: Some(cluster::Holding {
+            disks: vec!["dsk-a".into()],
+            arriving: vec!["mch-1".into()],
+        }),
         node: Some(cluster::Learner {
             kind: Some(cluster::learner::Kind::Worker(cluster::Worker {
                 name: "worker-1".into(),
@@ -205,6 +210,11 @@ async fn a_worker_an_ingress_node_and_a_control_node_read_back_whole() {
     assert_eq!(
         (worker.membership, worker.placement, worker.health),
         (Membership::Drained, Placement::Excluded, Health::Dead)
+    );
+    let holding = worker.holding.as_ref().expect("what it holds");
+    assert_eq!(
+        (holding.disks.as_slice(), holding.arriving.as_slice()),
+        (&["dsk-a".into()][..], &["mch-1".into()][..])
     );
     assert_eq!(worker.cpus, Some(8));
     assert_eq!(worker.memory_total, Some(Bytes::gib(32)));

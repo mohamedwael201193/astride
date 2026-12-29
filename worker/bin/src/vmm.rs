@@ -23,7 +23,6 @@ const _: () = assert!(
 /// How long a vmm whose machine is stopped is given to exit: it has nothing
 /// left to do, and exits at once.
 pub const STOPPED: Duration = Duration::from_secs(1);
-const DEVICE_NAME: usize = 15;
 
 pub type Orders = VmmClient<GrpcClientService<Channel>>;
 
@@ -450,7 +449,20 @@ async fn ended_by_its_pid_within(
     gone_within: Duration,
 ) -> anyhow::Result<()> {
     held(&ENDED_HERE).insert(socket.to_owned());
-    nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM)?;
+    match nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM) {
+        Ok(()) => {}
+        // Gone before it was asked: it ended of itself, nothing was sent, and
+        // it is ended as one gone is.
+        Err(nix::errno::Errno::ESRCH) => {
+            held(&ENDED_HERE).remove(socket);
+            let _ = std::fs::remove_file(socket);
+            return Ok(());
+        }
+        Err(error) => {
+            held(&ENDED_HERE).remove(socket);
+            return Err(error.into());
+        }
+    }
     let started = Instant::now();
     while !gone(pid) && started.elapsed() < within {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -546,29 +558,28 @@ fn ip(arguments: &[&str]) -> anyhow::Result<()> {
     }
 }
 
-pub fn tap_name(prefix: &str, machine: &str, net: &str) -> String {
-    let hash = format!("{machine}/{net}")
-        .bytes()
-        .fold(0x811c_9dc5_u32, |hash, byte| {
-            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
-        });
-    let mut name = format!("{prefix}{hash:08x}");
-    name.truncate(DEVICE_NAME);
-    name
+/// The name of the device of net `net` of `machine` on this worker: the
+/// one it was allotted, kept with it ([`crate::taps`]).
+pub fn tap_name(taps: &crate::taps::Taps, machine: &str, net: &str) -> String {
+    taps.name(machine, net)
 }
 
-fn make_tap(name: &str) -> anyhow::Result<()> {
-    let _ = ip(&["link", "del", name]);
-    ip(&[
-        "tuntap",
-        "add",
-        "dev",
-        name,
-        "mode",
-        "tap",
-        "multi_queue",
-        "vnet_hdr",
-    ])?;
+/// Makes the tap `name`, allotted to a net of this worker: one there is
+/// that net's own, made for it before, and is only set up again; no device
+/// is ever taken away to make another.
+pub(crate) fn make_tap(name: &str) -> anyhow::Result<()> {
+    if !Path::new("/sys/class/net").join(name).exists() {
+        ip(&[
+            "tuntap",
+            "add",
+            "dev",
+            name,
+            "mode",
+            "tap",
+            "multi_queue",
+            "vnet_hdr",
+        ])?;
+    }
     ip(&["link", "set", name, "up"])
 }
 
@@ -857,6 +868,35 @@ mod tests {
         waiter.join().expect("waited for");
     }
 
+    /// A vmm gone before its end is asked, between the look that found it
+    /// and the signal, is ended as one gone is: its socket goes, and nothing
+    /// is kept of an end this worker never sent.
+    #[tokio::test]
+    async fn a_vmm_gone_before_its_end_is_asked_is_ended() {
+        let vmms = tempfile::tempdir().expect("a directory");
+        let socket = vmms.path().join("vmm.gone.sock");
+        std::fs::write(&socket, b"").expect("its socket");
+        let mut child = std::process::Command::new("true")
+            .spawn()
+            .expect("a process");
+        let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id()).expect("a pid"));
+        child.wait().expect("waited for");
+        assert!(gone(pid), "the process is gone");
+        ended_by_its_pid_within(
+            &socket,
+            pid,
+            Duration::from_millis(200),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("ended: it is gone");
+        assert!(!socket.exists(), "its socket goes");
+        assert!(
+            !held(&ENDED_HERE).contains(&socket),
+            "no end is kept as sent"
+        );
+    }
+
     #[tokio::test]
     async fn a_vmm_ended_as_asked_takes_its_log_with_it_and_one_gone_before_keeps_it() {
         let vmms = tempfile::tempdir().expect("a directory");
@@ -900,10 +940,14 @@ mod tests {
 
     #[test]
     fn a_tap_is_named_the_same_for_the_same_net_of_the_same_machine() {
-        let one = tap_name("vx", "m1", "eth0");
-        assert_eq!(one, tap_name("vx", "m1", "eth0"));
-        assert_ne!(one, tap_name("vx", "m2", "eth0"));
+        let (vx, long) = (
+            crate::taps::Taps::from("vx"),
+            crate::taps::Taps::from("virtax-x"),
+        );
+        let one = tap_name(&vx, "m1", "eth0");
+        assert_eq!(one, tap_name(&vx, "m1", "eth0"));
+        assert_ne!(one, tap_name(&vx, "m2", "eth0"));
         assert_eq!(one.len(), 10);
-        assert_eq!(tap_name("virtax-x", "m1", "eth0").len(), 15);
+        assert_eq!(tap_name(&long, "m1", "eth0").len(), 15);
     }
 }

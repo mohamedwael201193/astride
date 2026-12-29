@@ -994,6 +994,10 @@ fn logged(
     }));
     log.waiting_for_room();
     log.leaving_with_places();
+    if log.rules >= 14 {
+        log.dead_leaving_holding_a_disk();
+        log.proven_under_one_name();
+    }
     log.room_over_free_places();
     log.gateway_on_held_addresses();
     for at in 0..steps {
@@ -2329,6 +2333,92 @@ impl Log {
         }));
     }
 
+    /// From the fourteenth rules: a worker whose machine stopped there, its
+    /// disk still held by it, is found dead, drained and leaves holding it:
+    /// the disk is said lost by it and stays held by it.
+    fn dead_leaving_holding_a_disk(&mut self) {
+        let node = "w7";
+        self.push(C::Join(proto::JoinNode {
+            name: String::from(node),
+            at: String::from("10.0.0.7"),
+            kind: proto::NodeKind::Worker as i32,
+            applies: Some(proto::Applies {
+                from: 1,
+                to: self.newest(),
+            }),
+            has: x86_64_has(self.rules),
+        }));
+        self.push(C::Health(proto::FoundHealth {
+            node: String::from(node),
+            found: proto::Found::Alive as i32,
+        }));
+        let disk = "dead-held";
+        self.whole_disk(disk, node);
+        let machine = self.running_from(disk, node);
+        self.stopped(&machine, node);
+        self.push(C::Health(proto::FoundHealth {
+            node: String::from(node),
+            found: proto::Found::Dead as i32,
+        }));
+        self.push(C::Drain(proto::DrainNode {
+            node: String::from(node),
+        }));
+        self.push(C::Leave(proto::LeaveNode {
+            node: String::from(node),
+        }));
+    }
+
+    /// From the fourteenth rules: two certificates proven over DNS at once
+    /// under one name, a name and the wildcard under it, whose provings end
+    /// one after the other, the first tried again before the second is
+    /// removed. It rolls no dice, so that the rest of the log is as it was.
+    fn proven_under_one_name(&mut self) {
+        let made = self.time();
+        self.push(C::CreateZone(proto::CreateZone {
+            id: String::from("zone-proofs"),
+            made,
+            domain: String::from("proofs.example"),
+            name_servers: Vec::new(),
+            described: None,
+        }));
+        for (id, hostname) in [
+            ("apex-cert", "proofs.example"),
+            ("wild-cert", "*.proofs.example"),
+        ] {
+            let made = self.time();
+            self.push(C::IssueCertificate(proto::IssueCertificate {
+                id: String::from(id),
+                made,
+                hostnames: vec![String::from(hostname)],
+                issuer: Some(self.issuer()),
+                described: None,
+            }));
+        }
+        let prove = |certificate: &str, value: &str| {
+            C::Prove(proto::Prove {
+                certificate: String::from(certificate),
+                dns: vec![proto::DnsProof {
+                    name: String::from("_acme-challenge.proofs.example"),
+                    value: String::from(value),
+                }],
+                http: Vec::new(),
+            })
+        };
+        let proved = |certificate: &str| {
+            C::Proved(proto::Proved {
+                certificate: String::from(certificate),
+            })
+        };
+        self.push(prove("apex-cert", "apex-1"));
+        self.push(prove("wild-cert", "wild-1"));
+        self.push(proved("apex-cert"));
+        self.push(prove("apex-cert", "apex-2"));
+        self.push(C::RemoveCertificate(proto::RemoveCertificate {
+            certificate: String::from("wild-cert"),
+        }));
+        self.push(proved("apex-cert"));
+    }
+
     /// Machines asked for without a worker, several at once and large, so
     /// that the cluster picks their workers and some wait for room until
     /// others stop.
@@ -3184,7 +3274,7 @@ fn seeded_beside(state: &mut proto::State) -> Beside {
 pub const NOT_MADE: &[(&str, &str)] = &[
     (
         "LendProcessors",
-        "of the fourteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; made only in a log at the fourteenth (covered_lending), which fourteenth_replay.rs applies, and apply's lent tests",
+        "of the fifteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; made only in a log at the fifteenth (covered_lending), which fifteenth_replay.rs applies, and apply's lent tests",
     ),
     (
         "Reported::HoldsNothing",
@@ -3296,7 +3386,7 @@ impl Log {
             self.covered_disks(round);
             let (machine, on) = self.covered_machine(round);
             self.covered_machine_changes(round, &machine, &on);
-            if virtax_cluster::rules::fourteenth_number(self.rules) {
+            if virtax_cluster::rules::fifteenth_number(self.rules) {
                 self.covered_lending();
             }
             self.covered_secrets(round, &machine);
@@ -4069,7 +4159,7 @@ impl Log {
         (machine, on)
     }
 
-    /// From the fourteenth rules: a machine larger than two workers together,
+    /// From the fifteenth rules: a machine larger than two workers together,
     /// lent the rest by both others as it is made; lent more by those named,
     /// one after the other, and asked back; with one of its lenders draining
     /// and found dead, which nobody can replace; and made smaller again.

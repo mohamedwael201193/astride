@@ -29,6 +29,7 @@ mod order;
 mod run;
 mod seen;
 mod store;
+mod unfinished;
 use crate::real::{Fitted, Real};
 
 pub(super) const PATIENCE: Duration = Duration::from_secs(60);

@@ -68,7 +68,7 @@ struct Said {
     spoken: BTreeSet<VolumeName>,
     /// The volumes not served here, each with its live layer: told on every
     /// link until the volume is dropped.
-    behind: BTreeMap<VolumeName, LayerName>,
+    behind: BTreeMap<VolumeName, (LayerName, Option<String>)>,
     failed: Vec<crate::TellFailed>,
     sizes: Option<crate::TellSizes>,
 }
@@ -185,8 +185,9 @@ impl Said {
                     .or_default()
                     .extend(segments.iter().cloned());
             }
-            Told::Behind { volume, live } => {
-                self.behind.insert(volume.clone(), live.clone());
+            Told::Behind { volume, live, why } => {
+                self.behind
+                    .insert(volume.clone(), (live.clone(), why.clone()));
             }
             Told::Pinned { of, whole, lacks } => {
                 self.pinned.insert(of.clone(), (*whole, *lacks));
@@ -247,10 +248,15 @@ impl Said {
                 (!self.unheard_deleted.is_empty())
                     .then(|| Told::Deleted(self.unheard_deleted.clone())),
             )
-            .chain(self.behind.iter().map(|(volume, live)| Told::Behind {
-                volume: volume.clone(),
-                live: live.clone(),
-            }));
+            .chain(
+                self.behind
+                    .iter()
+                    .map(|(volume, (live, why))| Told::Behind {
+                        volume: volume.clone(),
+                        live: live.clone(),
+                        why: why.clone(),
+                    }),
+            );
         let followed = self
             .followed
             .iter()
@@ -632,7 +638,11 @@ impl Link {
     /// what of its volumes it refused, as a worker opening the link must hear.
     pub fn keep_identity(&self, identity: Arc<crate::identity::Identity>) {
         for (volume, live) in identity.behind() {
-            self.tell(Told::Behind { volume, live });
+            self.tell(Told::Behind {
+                volume,
+                live,
+                why: None,
+            });
         }
         let _ = self.identity.set(identity);
     }

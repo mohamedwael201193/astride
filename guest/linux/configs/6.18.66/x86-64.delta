@@ -321,3 +321,10 @@ CONFIG_MEMORY_FAILURE=y
 # does for a machine on several workers: what one there does in its program holds nothing, so nobody waits for it to say
 # so, and the kernel's own threads, timers and callbacks stay with the others.
 CONFIG_NO_HZ_FULL=y
+
+# The scheduler's tick at 250 Hz, not the default's 1000: a machine whose
+# programs wake often (Go's timers, K3s) keeps the tick, which NO_HZ_IDLE stops
+# only while the processor is idle, and each tick is exits on the host. The
+# high-resolution timers keep sleeps and timeouts precise; the kernel's own
+# timer wheel and the scheduler's preemption at the tick go by 4 ms.
+CONFIG_HZ_250=y

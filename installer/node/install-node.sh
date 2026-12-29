@@ -13,6 +13,8 @@ restart_storage=0
 restart_worker=0
 restart_ingress=0
 restart_speaker=0
+# Whether this run writes the speaker's unit on a host that had none: a build before had no speaker there.
+speaker_unit_new=0
 daemon_reload=0
 
 usage() {
@@ -1201,6 +1203,34 @@ module_buildable_rpm() {
     no_side_upgrade $needed
 }
 
+# Of the drivers on stdin, one a line as driver:symbol:what it is for[:wanted], those kernel $running (its configuration
+# $config) does not have, added to $without, and those wanted only to $wanted. A driver is had when the kernel is built
+# with it, or, as a module or not at all, when modinfo finds a module of that name for this kernel (one DKMS built
+# included); a module the kernel is built to load whose file is not here is not had. A driver of - is the kernel's own
+# or not at all. POSIX sh, as module_buildable.
+drivers_lacked() {
+    while IFS=: read -r driver symbol use only; do
+        [ -n "$driver" ] || continue
+        built=$(sed -n "s/^CONFIG_$symbol=//p" "$config")
+        if [ "$only" = wanted ]; then
+            # Not had, the node runs all the same and says so: a warning, never a refusal.
+            [ "$built" = y ] || /sbin/modinfo -k "$running" "$driver" >/dev/null 2>&1 || wanted="$wanted, $driver (CONFIG_$symbol)"
+            continue
+        fi
+        if [ "$driver" = - ]; then
+            [ "$built" = y ] || without="$without; a kernel built with CONFIG_$symbol, for $use"
+            continue
+        fi
+        [ "$built" != y ] || continue
+        ! /sbin/modinfo -k "$running" "$driver" >/dev/null 2>&1 || continue
+        if [ "$built" = m ]; then
+            without="$without; the kernel's $driver driver, for $use, which this kernel is built to load as a module whose file is not installed for it (CONFIG_$symbol=m, and modinfo finds no $driver)"
+        else
+            without="$without; the kernel's $driver driver, for $use, which this kernel is built without (CONFIG_$symbol) and no module of which is installed for it"
+        fi
+    done
+}
+
 # What a worker uses of kernel $1 that a kernel may be built without, found before anything on the host is changed,
 # each as driver, configuration symbol and what the worker does with it: the device its machines' gateway is on, the
 # tunnel between the workers, a machine's tap and the kernel's side of its network card, nftables with the nat chain
@@ -1217,26 +1247,7 @@ worker_drivers() {
     [ -f "$config" ] || config=/boot/config-$running
     [ -f "$config" ] || return 0
     without="" wanted=""
-    while IFS=: read -r driver symbol use only; do
-        [ -n "$driver" ] || continue
-        built=$(sed -n "s/^CONFIG_$symbol=//p" "$config")
-        if [ "$only" = wanted ]; then
-            # Not had, the worker runs all the same and says so: a warning, never a refusal.
-            [ "$built" = y ] || /sbin/modinfo -k "$running" "$driver" >/dev/null 2>&1 || wanted="$wanted, $driver (CONFIG_$symbol)"
-            continue
-        fi
-        if [ "$driver" = - ]; then
-            [ "$built" = y ] || without="$without; a kernel built with CONFIG_$symbol, for $use"
-            continue
-        fi
-        [ "$built" != y ] || continue
-        ! /sbin/modinfo -k "$running" "$driver" >/dev/null 2>&1 || continue
-        if [ "$built" = m ]; then
-            without="$without; the kernel's $driver driver, for $use, which this kernel is built to load as a module whose file is not installed for it (CONFIG_$symbol=m, and modinfo finds no $driver)"
-        else
-            without="$without; the kernel's $driver driver, for $use, which this kernel is built without (CONFIG_$symbol) and no module of which is installed for it"
-        fi
-    done <<DRIVERS
+    drivers_lacked <<DRIVERS
 dummy:DUMMY:the device its machines' gateway is on
 geneve:GENEVE:the tunnel between the workers
 tun:TUN:a machine's network card
@@ -1257,6 +1268,36 @@ DRIVERS
     fi
     if [ -n "$without" ]; then
         echo "this host runs kernel $running, which a worker cannot run on: it lacks ${without#; } (a distribution's generic kernel has them all; a driver this kernel is built without may be added as a module DKMS builds for it)" >&2
+        return 1
+    fi
+}
+
+# What the cluster's own network uses of kernel $1 on an ingress node's host, which the node joins at its start with or
+# without an edge card, found before anything on the host is changed and said in worker_drivers' words: the device the
+# network answers from, the tunnel to the workers, and the BPF programs with the links of tc they are attached by. With
+# $2 set (an edge card) the socket match of the edge's table is wanted, and only warned of. With no configuration to
+# read the host is taken with a warning: the node says at its start what it lacks. POSIX sh, as module_buildable.
+ingress_drivers() {
+    running=$1 edge=${2:-}
+    config=/lib/modules/$running/build/include/config/auto.conf
+    [ -f "$config" ] || config=/boot/config-$running
+    if [ ! -f "$config" ]; then
+        echo "warning: kernel $running's configuration is not on the host: the drivers the cluster's network needs (dummy, geneve, BPF, tcx) are not checked; the ingress node says at its start which it lacks"
+        return 0
+    fi
+    without="" wanted=""
+    drivers_lacked <<DRIVERS
+dummy:DUMMY:the device the cluster's network answers from on its host
+geneve:GENEVE:the tunnel to the workers
+-:BPF_SYSCALL:the BPF programs of the cluster's network
+-:NET_XGRESS:tc's links (tcx) its programs are attached by
+$([ -z "$edge" ] || printf '%s\n' "nft_socket:NFT_SOCKET:-:wanted" "nf_socket_ipv4:NF_SOCKET_IPV4:-:wanted")
+DRIVERS
+    if [ -n "$wanted" ]; then
+        echo "warning: kernel $running has no ${wanted#, }: the ingress node runs without the rule that keeps its host from answering a caller's segment for a public port before its programs carry it"
+    fi
+    if [ -n "$without" ]; then
+        echo "this host runs kernel $running, which an ingress node cannot run on: it lacks ${without#; } (a distribution's generic kernel has them all; a driver this kernel is built without may be added as a module DKMS builds for it)" >&2
         return 1
     fi
 }
@@ -2252,6 +2293,7 @@ ensure_endpoint() {
     if [ "${endpoint_speaker:-1}" = 1 ]; then
         unit=$(endpoint_speaker_unit)$'\n'
         if ! cmp -s <(printf '%s' "$unit") "$endpoint_root/etc/systemd/system/virtax-speaker.service"; then
+            [ -e "$endpoint_root/etc/systemd/system/virtax-speaker.service" ] || speaker_unit_new=1
             put_text "$endpoint_root/etc/systemd/system/virtax-speaker.service" 0644 "$unit"
             systemctl daemon-reload
             restart_speaker=1
@@ -2429,6 +2471,35 @@ worker)
     if [ -f /etc/systemd/system/virtax-unanswered.service ]; then
         systemctl enable virtax-unanswered.service >/dev/null
     fi
+    # The speaker is one of the worker's programs: the same program, given the same configuration, so it is changed
+    # when the worker is; a worker without an endpoint has none. Its unit is PartOf the worker's and Before it: a
+    # restart of the worker restarts it first, a stop of the worker stops it, and a start of the worker does not start
+    # it. So wherever the worker is started here, its speaker is started first: a speaker of a new build carries over
+    # what the host's learned map held before the worker's programs read it, and nothing learned goes missing.
+    speaker=0
+    [ -s "$endpoint_root/etc/virtax/endpoint.env" ] && speaker=1
+    # Whether the speaker's program or unit changed: a speaker of the build before that still runs beside a worker
+    # that failed (a failure of the worker is not passed on to its speaker) is restarted too.
+    speaker_changed=$((restart_worker | restart_speaker))
+    # Starts the speaker when it does not run, and restarts it when $1 says so. The worker does not need it: a speaker
+    # that does not start is said, and the worker starts without it.
+    speaker_first() {
+        [ "$speaker" -eq 1 ] || return 0
+        systemctl enable virtax-speaker.service >/dev/null
+        if ! systemctl is-active --quiet virtax-speaker.service; then
+            if systemctl start virtax-speaker.service; then
+                say "virtax-speaker.service started"
+            else
+                say "virtax-speaker.service did not start (journalctl -u virtax-speaker.service says why): the worker starts without it"
+            fi
+        elif [ "$1" -eq 1 ]; then
+            if systemctl restart virtax-speaker.service; then
+                say "virtax-speaker.service restarted"
+            else
+                say "virtax-speaker.service did not start again (journalctl -u virtax-speaker.service says why): the worker starts without it"
+            fi
+        fi
+    }
     if [ "$restart_storage" -eq 1 ]; then
         if systemctl is-active --quiet virtax-worker.service; then
             systemctl stop virtax-worker.service
@@ -2441,6 +2512,7 @@ worker)
         else
             systemctl start virtax-storage.service
         fi
+        speaker_first "$speaker_changed"
         systemctl start virtax-worker.service
         say "virtax-storage and virtax-worker restarted"
     else
@@ -2450,16 +2522,30 @@ worker)
                 systemctl stop virtax-worker.service
             fi
             end_spare_vmms
+            speaker_first "$speaker_changed"
             systemctl start virtax-worker.service
             say "virtax-worker restarted (refreshed spare VMMs)"
+        elif ! systemctl is-active --quiet virtax-worker.service; then
+            speaker_first "$speaker_changed"
+            ensure_service virtax-worker.service 0
+        elif [ "$restart_worker" -eq 1 ]; then
+            if [ "$speaker" -eq 1 ] && [ "$speaker_unit_new" -eq 0 ] && ! systemctl is-active --quiet virtax-speaker.service; then
+                # A speaker that was here and is down has a learned map to carry over: it starts before the worker's
+                # programs read it, as where the storage server changes.
+                systemctl stop virtax-worker.service
+                speaker_first 0
+                systemctl start virtax-worker.service
+                say "virtax-worker restarted, its speaker first"
+            else
+                # A running speaker is restarted with the worker and before it. One whose unit is new here (a build
+                # before had none, and so no learned map of its own to carry over) is started after it.
+                ensure_service virtax-worker.service 1
+                speaker_first 0
+            fi
         else
-            ensure_service virtax-worker.service "$restart_worker"
+            say "virtax-worker.service is already up to date"
+            speaker_first "$restart_speaker"
         fi
-    fi
-    # The speaker is one of the worker's programs: the same program, given the same configuration, so it is
-    # changed when the worker is; a worker without an endpoint has none.
-    if [ -s /etc/virtax/endpoint.env ]; then
-        ensure_service virtax-speaker.service "$((restart_worker | restart_speaker))"
     fi
     programs_down=0
     ;;

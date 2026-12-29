@@ -151,6 +151,18 @@ pub struct Worker {
     /// What it has of what a machine can need, its architecture first, as it last said; none before the cluster knew
     /// architectures, nor for one that has not said.
     pub has: Option<crate::Has>,
+    /// From the cluster's fourteenth rules, while it is draining: what its drain still waits for.
+    pub holding: Option<Holding>,
+}
+
+/// What a draining worker's drain still waits for: [`Worker::holding`].
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Holding {
+    /// The disks it holds and has not let go, but one it said lost, which does not hold its drain.
+    pub disks: Vec<crate::ids::DiskId>,
+    /// The machines moved from it that are still on their way.
+    pub arriving: Vec<crate::ids::MachineId>,
 }
 
 /// A host's endpoint in a fabric as the cluster knows it: [`Worker::endpoint`].
@@ -274,6 +286,18 @@ impl Member {
                     })
                 }),
                 has: member.has.as_ref().and_then(crate::Has::from_wire),
+                holding: member.holding.map(|holding| Holding {
+                    disks: holding
+                        .disks
+                        .into_iter()
+                        .map(crate::ids::DiskId::from)
+                        .collect(),
+                    arriving: holding
+                        .arriving
+                        .into_iter()
+                        .map(crate::ids::MachineId::from)
+                        .collect(),
+                }),
                 endpoint: member.endpoint.map(|endpoint| EndpointSeen {
                     r#as: endpoint.r#as,
                     endpoint: endpoint.endpoint,

@@ -494,6 +494,8 @@ message NoSuchNode {
 
 message NotDrained {
   string node = 1;
+  // From rules 14: the disks the worker still holds and has not let go.
+  repeated string disks = 2;
 }
 
 message NotWorker {
@@ -911,6 +913,9 @@ message Capacity {
   // as given, and one not given is cleared.
   bool put_away_told = 16;
   bool disk_told = 17;
+  // From rules 14, of a worker that puts memory away: what it lets its
+  // machines hold. Recorded as given; absent leaves it as it is.
+  optional uint64 memory_kept = 18;
 }
 
 message PoolSeen {

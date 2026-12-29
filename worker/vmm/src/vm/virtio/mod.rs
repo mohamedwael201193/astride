@@ -192,6 +192,12 @@ pub trait Backend: Send {
     /// Tells the device's threads to stop and lets go of its queues: what
     /// is left to end (each thread, joined) is ended where no lock is held.
     fn reset(&mut self) -> Ending;
+    /// Ends the device for good, as its machine goes (a stop, forced or
+    /// not) or it is taken away: nothing of it is asked of what serves it,
+    /// which takes it as gone. As a reset unless the device says otherwise.
+    fn end(&mut self) -> Ending {
+        self.reset()
+    }
     fn watch(&mut self, _changes: Changes) {}
     /// Has what joins it again after its link broke try, off this thread:
     /// its driver's start found it out of reach.
@@ -1287,7 +1293,9 @@ impl Function for Transport {
 
 impl Drop for Transport {
     fn drop(&mut self) {
-        let _ended = self.backend.reset();
+        // The machine goes, or the device is taken away: it is ended, never
+        // reset, so that nothing waits on what serves it.
+        let _ended = self.backend.end();
         let wanted = self.registered;
         if let Some(old) = wanted {
             for (index, event) in self.notify.iter().enumerate() {

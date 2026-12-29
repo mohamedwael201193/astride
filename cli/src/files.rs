@@ -12,7 +12,7 @@ use crate::Ran;
 use crate::completion::{self, Thing};
 use crate::cx::Cx;
 use crate::failure::{Class, Failure};
-use crate::inside::{INTERRUPTED, lost, stdin};
+use crate::inside::{INTERRUPTED, lost, stdin_whole};
 use crate::json;
 use crate::out::{Item, Passed, Shown, Side, Table, Terminal, View};
 use crate::shown;
@@ -450,14 +450,27 @@ pub struct Write {
 }
 
 enum Source {
-    Standard(mpsc::Receiver<Vec<u8>>),
+    Standard(mpsc::Receiver<std::io::Result<Vec<u8>>>),
     File(PathBuf, tokio::fs::File),
 }
 
+fn unreadable_stdin(error: &std::io::Error) -> Failure {
+    Failure::new(
+        Class::Unavailable,
+        format!("standard input cannot be read: {error}"),
+    )
+}
+
 impl Source {
+    /// The next piece, `None` at the input's end, or what kept it from being
+    /// read: never the end.
     async fn next(&mut self) -> Result<Option<Vec<u8>>, Failure> {
         match self {
-            Self::Standard(keys) => Ok(keys.recv().await),
+            Self::Standard(input) => match input.recv().await {
+                Some(Ok(bytes)) => Ok(Some(bytes)),
+                Some(Err(error)) => Err(unreadable_stdin(&error)),
+                None => Ok(None),
+            },
             Self::File(path, file) => {
                 let mut buffer = vec![0; 64 * 1024];
                 let read = file
@@ -480,7 +493,7 @@ fn chunk(bytes: Vec<u8>) -> api::WriteRequest {
 impl Write {
     pub async fn run(self, cx: &mut Cx) -> Ran {
         let (size, mut source) = match self.input.clone().unwrap_or(Here::Standard) {
-            Here::Standard => (None, Source::Standard(stdin())),
+            Here::Standard => (None, Source::Standard(stdin_whole())),
             Here::File(path) => {
                 let file = tokio::fs::File::open(&path)
                     .await
@@ -489,6 +502,12 @@ impl Write {
                     .metadata()
                     .await
                     .map_err(|error| unreadable_here(&path, &error))?;
+                if metadata.is_dir() {
+                    return Err(unreadable_here(
+                        &path,
+                        &std::io::Error::from(std::io::ErrorKind::IsADirectory),
+                    ));
+                }
                 let size = metadata.is_file().then_some(metadata.len());
                 (size, Source::File(path, file))
             }
@@ -502,12 +521,17 @@ impl Write {
                 user: None,
             })),
         };
+        // The sender is kept until the call is let go: the write's bytes end
+        // only where its input ends, and a write whose input fails is cut, the
+        // call dropped while its stream is still open, so that nothing changes
+        // in the machine.
         let (sender, receiver) = mpsc::channel(16);
         sender.send(start).await.map_err(|_| lost())?;
         let mut interrupt = Interrupt::listen()?;
         let mut client = cx.control().await?.fs.clone();
         let mut progress = cx.out.progress();
         let call = client.write(ReceiverStream::new(receiver));
+        tokio::pin!(call);
         let pump = async {
             let mut moved = 0;
             while let Some(bytes) = source.next().await? {
@@ -517,15 +541,34 @@ impl Write {
                 }
                 progress.moved(moved, size);
             }
-            drop(sender);
             Ok::<_, Failure>(())
         };
-        let (answer, pumped) = tokio::select! {
-            both = async { tokio::join!(call, pump) } => both,
-            _ = interrupt.recv() => return Ok(INTERRUPTED),
+        let early = tokio::select! {
+            pumped = pump => match pumped {
+                Ok(()) => Ok(None),
+                Err(failure) => Err(Err(failure)),
+            },
+            answered = &mut call => Ok(Some(answered)),
+            _ = interrupt.recv() => Err(Ok(INTERRUPTED)),
+        };
+        let answer = match early {
+            Ok(Some(answered)) => answered,
+            Ok(None) => {
+                drop(sender);
+                tokio::select! {
+                    answered = &mut call => answered,
+                    _ = interrupt.recv() => return Ok(INTERRUPTED),
+                }
+            }
+            Err(ended) => {
+                // Cut: the call goes while its stream never ends, so that what
+                // has arrived is never taken for the whole; the connection goes
+                // as vx ends.
+                std::mem::forget(sender);
+                return ended;
+            }
         };
         let entry = answer?.into_inner();
-        pumped?;
         drop(progress);
         let view = View::Text(format!(
             "Wrote {} to {}.",

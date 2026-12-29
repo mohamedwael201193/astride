@@ -25,13 +25,24 @@ fn a_directory_on_a_file_system_a_process_serves_is_not_trusted() {
         libc::FUSE_SUPER_MAGIC,
         libc::NFS_SUPER_MAGIC,
         libc::SMB_SUPER_MAGIC,
-        0xFE53_4D42,
-        0xFF53_4D42,
+        0xFE53_4D42, // SMB2
+        0xFF53_4D42, // CIFS
+        0x0102_1997, // 9p
+        0x00C3_6400, // Ceph
+        0x5346_414F, // AFS
+        0x1234_5678, // one not named
     ] {
         assert!(!super::of_the_kernel(served), "{served:#x}");
     }
-    assert!(super::of_the_kernel(libc::TMPFS_MAGIC));
-    assert!(super::of_the_kernel(libc::EXT4_SUPER_MAGIC));
+    for kept in super::KEPT_BY_THE_KERNEL {
+        assert!(super::of_the_kernel(kept), "{kept:#x}");
+    }
+    let named: std::collections::BTreeSet<i64> = super::KEPT_BY_THE_KERNEL.into_iter().collect();
+    assert_eq!(
+        named.len(),
+        super::KEPT_BY_THE_KERNEL.len(),
+        "each kind is named once"
+    );
     let here = tempfile::tempdir().expect("a directory");
     assert!(super::kept_by_the_kernel(&opened(here.path())).expect("fstatfs answers"));
 }

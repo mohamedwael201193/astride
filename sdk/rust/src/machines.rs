@@ -232,7 +232,10 @@ impl MachineHandle {
     /// (output and errors together, and the bytes each [`Written::Missed`](crate::Written::Missed) said are gone)
     /// the caller has had, and typing again what `kept` has that the command had not
     /// read, before what `typed` gives: nothing it wrote and nothing typed is lost or given twice, unless more than
-    /// is kept came meanwhile, which [`Written::Missed`](crate::Written::Missed) says. The answer begins with
+    /// is kept came meanwhile, which [`Written::Missed`](crate::Written::Missed) says. When the input was ended, its
+    /// end is typed again after those bytes, for it may have been lost with the call: without a terminal whenever it
+    /// was typed, for a keeper made by [`KeptInput::for_exec`](crate::KeptInput::for_exec); else only when the
+    /// command had not read all that was typed, as an end on a terminal is a key. The answer begins with
     /// [`Written::Joined`](crate::Written::Joined). What `typed` gives is kept too, for the join after.
     ///
     /// # Errors
@@ -267,13 +270,17 @@ impl MachineHandle {
         let first = tokio::time::timeout(std::time::Duration::from_secs(5), answers.next())
             .await
             .unwrap_or(None);
-        let again = match &first {
-            Some(Ok(crate::Written::Joined { read })) => kept.from(*read),
-            _ => Vec::new(),
+        let (again, end_again) = match &first {
+            Some(Ok(crate::Written::Joined { read })) => (kept.from(*read), kept.ends_again(*read)),
+            _ => (Vec::new(), false),
         };
         let typed = kept.keep(typed);
         tokio::spawn(async move {
             if !again.is_empty() && send.send(crate::Typed::Chunk(again)).await.is_err() {
+                return;
+            }
+            // An end still on its way when the call broke is lost: it goes again after the bytes.
+            if end_again && send.send(crate::Typed::End).await.is_err() {
                 return;
             }
             let mut typed = std::pin::pin!(typed);
@@ -329,9 +336,10 @@ impl MachineHandle {
         self.client.logs(self.id.clone(), follow, tail).await
     }
 
-    /// One call to an operation of a guest service the machine has, its method named as gRPC names it: what `said`
-    /// gives is the request's messages, encoded, and the answer is the service's. The service opens no network port
-    /// for it.
+    /// One call to an operation of a guest service the machine has, its method named as gRPC names it: each item
+    /// `said` gives is one whole message of the request, encoded, and each item answered one of the answer. A call
+    /// whose `said` gives nothing has no message, and an operation that takes one empty message is called with one
+    /// item of no bytes (`tokio_stream::once(Vec::new())`). The service opens no network port for it.
     ///
     /// # Errors
     ///

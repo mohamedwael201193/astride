@@ -49,6 +49,14 @@ static inline void virtax_hold_freeze_faults(void)
 {
 }
 
+static inline void virtax_hold_merge_gathering(void)
+{
+}
+
+static inline void virtax_hold_merge_gathered(void)
+{
+}
+
 static inline void virtax_hold_copied(void)
 {
 }

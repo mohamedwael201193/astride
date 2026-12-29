@@ -300,8 +300,9 @@ impl DiskHandle {
     ///
     /// # Errors
     ///
-    /// [`Invalid::NotSmaller`](crate::Invalid::NotSmaller) for a smaller size, and
-    /// [`Conflict::DiskFrozen`](crate::Conflict::DiskFrozen) for a frozen disk.
+    /// [`Invalid::NotSmaller`](crate::Invalid::NotSmaller) for a smaller size,
+    /// [`Conflict::DiskFrozen`](crate::Conflict::DiskFrozen) for a frozen disk, and
+    /// [`Conflict::NotReady`](crate::Conflict::NotReady) for a disk still being made: grow it once it is ready.
     pub async fn grow(&self, size: Bytes) -> Result<Disk, Error> {
         let request = api::GrowRequest {
             disk: self.id.clone().into(),

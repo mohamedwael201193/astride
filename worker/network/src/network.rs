@@ -31,7 +31,7 @@ pub const TUNNEL: &str = "virtax-net-tun";
 pub const DEVICE: &str = "virtax-net0";
 pub const FABRIC_TUNNEL: &str = "virtax-net-fab";
 
-const MAPS: [&str; 36] = [
+const MAPS: [&str; 40] = [
     names::NAMES_DEVICES,
     names::NAMES_SCOPES,
     names::NETS,
@@ -65,6 +65,10 @@ const MAPS: [&str; 36] = [
     names::TRACE,
     names::ANSWERS,
     names::POINTED,
+    names::PUBLISHED,
+    names::OWN_OPENED,
+    names::OWN_COUNT,
+    names::OWN_REFUSED,
     names::ANSWERED_FROM,
     names::FROM_WORKER,
     names::SEGMENTS,
@@ -158,13 +162,25 @@ pub struct Carried {
 }
 
 impl Carried {
-    /// Adds what a later carry for the same machine added.
+    /// Adds what a later carry for the same machine added. Of the flows the
+    /// later carry found here before it, those of an address this one did
+    /// not carry for are kept too: they were here before any carry, and an
+    /// undo leaves them. Those of an address both carried for are not: the
+    /// later carry found there what this one added, which an undo removes.
     pub fn with(mut self, later: Carried) -> Self {
-        for machine in later.machines {
-            if !self.machines.contains(&machine) {
-                self.machines.push(machine);
-            }
-        }
+        let fresh: Vec<Address> = later
+            .machines
+            .iter()
+            .filter(|machine| !self.machines.contains(machine))
+            .copied()
+            .collect();
+        self.flows_before.extend(
+            later
+                .flows_before
+                .into_iter()
+                .filter(|key| fresh.contains(&key.machine)),
+        );
+        self.machines.extend(fresh);
         self.added.extend(later.added);
         self
     }
@@ -206,6 +222,11 @@ pub struct Network {
     names_swept: bool,
     /// The machine each address belonged to at the last apply.
     owners: HashMap<Ipv4Addr, String>,
+    /// The last machine each address was seen with, kept while the address
+    /// is no machine's: one that comes back as another machine's takes none
+    /// of the first's own openings, their count or its refusal; one that
+    /// comes back as the same machine's (a wake) keeps them.
+    last_owners: HashMap<Ipv4Addr, String>,
     /// The addresses that left their machine, whose connections are still to
     /// be forgotten: walked by the worker outside the network's lock.
     to_forget: Arc<Mutex<Marks>>,
@@ -243,6 +264,12 @@ pub struct Network {
     /// The public ports and what each pointed at, as the last apply wrote
     /// them to [`names::POINTED`]; none before the first.
     pointed: Option<HashSet<maps::Pointed>>,
+    /// The machines' ports public ports point at, as the last apply wrote
+    /// them to [`names::PUBLISHED`]; none before the first.
+    published: Option<HashSet<maps::Published>>,
+    /// Whether the record of the machines' own openings was made by this
+    /// load and has yet to take what the record of openings has of them.
+    own_seed: bool,
     /// Whether the next apply walks the answers kept though no port stopped
     /// pointing where it did: the last one removed one.
     walk_again: bool,
@@ -362,6 +389,10 @@ impl Network {
             });
         }
         let held = hold_the_pins(&settings.pins)?;
+        // A record of the machines' own openings not pinned yet is made by
+        // this load: a build before kept none, and what it noted is taken
+        // into it once the ports are known (an upgrade).
+        let own_seed = !settings.pins.join(names::OWN_OPENED).exists();
         let mut netlink = Netlink::open()?;
         system::look_at_the_host();
         crate::forward::look_at_the_forward_path(settings.addresses);
@@ -390,6 +421,15 @@ impl Network {
         }
         if !system::is_bpf(&settings.pins)? {
             return Err(Error::NotBpf(settings.pins));
+        }
+        // The speaker of this build lets the learned map of the builds before
+        // go at its start: while its pin is there, the host's speaker is of
+        // the build before, and fills a map these programs do not read.
+        if speaker_of_the_build_before(&settings.pins) {
+            warn!(
+                map = virtax_fabric_maps::LEARNED_BEFORE,
+                "the host's speaker is of the build before: no route of the fabric reaches the programs until it is of this one"
+            );
         }
         let mut ebpf = load(
             &settings.pins,
@@ -435,6 +475,7 @@ impl Network {
             names_swept: false,
             settings,
             owners: HashMap::new(),
+            last_owners: HashMap::new(),
             to_forget: Arc::default(),
             swept: false,
             may_sweep: false,
@@ -447,6 +488,8 @@ impl Network {
             written: Vec::new(),
             dropped: Vec::new(),
             pointed: None,
+            published: None,
+            own_seed,
             walk_again: false,
             nodes,
             translated: None,
@@ -1001,6 +1044,58 @@ impl Network {
         Ok(())
     }
 
+    /// Keeps where the programs read it ([`names::PUBLISHED`]) which ports of
+    /// machines the public ports point at, whatever their public address: a
+    /// TCP segment a machine sends from one that opens nothing, on a flow it
+    /// did not open and the worker does not know, is an answer to a caller
+    /// of that port, and is dropped rather than sent out under the worker's
+    /// own address. Until the first write nothing is so dropped.
+    fn keep_published(&mut self, replies: &[ReplyRoute]) -> Result<(), Error> {
+        let now: HashSet<maps::Published> = replies.iter().map(published).collect();
+        if self.published.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        let failed = |source| Error::Map {
+            name: names::PUBLISHED,
+            source,
+        };
+        let mut view = table::<maps::Published, u8>(&mut self.ebpf, names::PUBLISHED)?;
+        let held: Vec<maps::Published> = view.keys().collect::<Result<_, _>>().map_err(failed)?;
+        for gone in held.iter().filter(|held| !now.contains(*held)) {
+            match view.remove(gone) {
+                Ok(()) | Err(MapError::KeyNotFound) => {}
+                Err(source) => return Err(failed(source)),
+            }
+        }
+        let held: HashSet<maps::Published> = held.into_iter().collect();
+        let mut left_out = 0usize;
+        for new in now.iter().filter(|new| !held.contains(*new)) {
+            if view.insert(new, &1, 0).is_err() {
+                left_out += 1;
+            }
+        }
+        if left_out > 0 {
+            warn!(
+                left_out,
+                most = maps::most::POINTED,
+                "ports public ports point at do not fit where the worker's programs read them: for those ports the guard is off, and what a machine sends from one on a flow the worker forgot leaves under the worker's own address as before"
+            );
+        }
+        self.published = Some(now);
+        Ok(())
+    }
+
+    /// Whether the record of the machines' own openings is to take now what
+    /// the record of openings has of them ([`seed_own_openings`]): once, after
+    /// the load that made it, once the ports are known. Said true once.
+    pub fn own_seeding_due(&mut self) -> bool {
+        let due = self.own_seed && self.published.is_some();
+        if due {
+            self.own_seed = false;
+        }
+        due
+    }
+
     /// Forgets every flow's answers kept under a public address outside this
     /// worker's ranges whose answers leave from it, and says how many: the
     /// map outlives the program, and the ranges may have shrunk since.
@@ -1455,7 +1550,8 @@ impl Network {
         let started = std::time::Instant::now();
         // First, and its failure told only once the rest is applied: it
         // depends on nothing else here, and no failure elsewhere skips it.
-        let pointed = self.keep_pointed(&routes.replies);
+        let published = self.keep_published(&routes.replies);
+        let pointed = self.keep_pointed(&routes.replies).and(published);
         self.links_unwritten = match self.keep_the_links() {
             Ok(()) => false,
             Err(error) => {
@@ -1601,6 +1697,25 @@ impl Network {
             .filter(|net| !net.owner.is_empty())
             .map(|net| (net.address, net.owner.clone()))
             .collect();
+        let anew: Vec<Ipv4Addr> = self
+            .owners
+            .iter()
+            .filter(|(address, owner)| {
+                self.last_owners
+                    .get(*address)
+                    .is_some_and(|last| last != *owner)
+            })
+            .map(|(address, _)| *address)
+            .collect();
+        if !anew.is_empty() {
+            let gone = self.forget_own_openings_of(&anew)?;
+            if gone > 0 {
+                info!(addresses = ?anew, gone, "the own openings of machines whose addresses another machine has now are forgotten");
+            }
+        }
+        for (address, owner) in &self.owners {
+            self.last_owners.insert(*address, owner.clone());
+        }
         bring(&mut self.ebpf, names::EGRESS, &egresses, entries::always)?;
         bring(&mut self.ebpf, names::HOSTS, &hosts, entries::always)?;
         bring(
@@ -1903,6 +2018,25 @@ impl Network {
         self.forget_connections_of(&addresses)
     }
 
+    /// Forgets the own openings of the machines at `addresses`, with their
+    /// counts and refusals: what a machine that has the address now must
+    /// not inherit. Says how many openings went.
+    fn forget_own_openings_of(&mut self, addresses: &[Ipv4Addr]) -> Result<usize, Error> {
+        let machines: Vec<Address> = addresses.iter().map(Ipv4Addr::octets).collect();
+        let own = forget_in::<u64>(&mut self.ebpf, names::OWN_OPENED, &machines)?;
+        for name in [names::OWN_COUNT, names::OWN_REFUSED] {
+            let mut by_machine = table::<Address, u64>(&mut self.ebpf, name)?;
+            for machine in &machines {
+                match by_machine.remove(machine) {
+                    Ok(()) => {}
+                    Err(error) if absent(&error) => {}
+                    Err(source) => return Err(Error::Map { name, source }),
+                }
+            }
+        }
+        Ok(own)
+    }
+
     /// Forgets every connection of the machines at `addresses`, in every map
     /// the programs keep a machine's connections in ([`CONNECTIONS`], and
     /// the edge's [`EDGE_CONNECTIONS`] on a host with an edge).
@@ -2069,6 +2203,22 @@ impl Network {
                         name: names::OPENED,
                         source,
                     })?;
+                let from_published = key.protocol == maps::protocol::TCP
+                    && self
+                        .published
+                        .as_ref()
+                        .is_some_and(|published| published.contains(&published_of(&key)));
+                if from_published {
+                    let mut own = table::<maps::FlowKey, u64>(&mut self.ebpf, names::OWN_OPENED)?;
+                    if matches!(own.get(&key, 0), Err(MapError::KeyNotFound)) {
+                        carried.added.push((names::OWN_OPENED, key));
+                    }
+                    own.insert(&key, &maps::own::value(nanos(last), maps::own::OPEN), 0)
+                        .map_err(|source| Error::Map {
+                            name: names::OWN_OPENED,
+                            source,
+                        })?;
+                }
                 continue;
             }
             let entry = maps::Left {
@@ -2175,7 +2325,9 @@ impl Network {
         }
         for (name, key) in &carried.added {
             let gone = match *name {
-                names::OPENED => table::<maps::FlowKey, u64>(&mut self.ebpf, name)?.remove(key),
+                names::OPENED | names::OWN_OPENED => {
+                    table::<maps::FlowKey, u64>(&mut self.ebpf, name)?.remove(key)
+                }
                 _ => table::<maps::FlowKey, maps::Left>(&mut self.ebpf, name)?.remove(key),
             };
             removed += usize::from(gone.is_ok());
@@ -2302,6 +2454,281 @@ fn pinned_meanwhile(error: &MapError) -> bool {
     )
 }
 
+/// linux/bpf.h's BPF_EXIST: an update of an entry that is there, never a
+/// new one.
+const BPF_EXIST: u64 = 2;
+/// linux/bpf.h's BPF_NOEXIST: a new entry, never an update.
+const BPF_NOEXIST: u64 = 1;
+
+/// How long the host keeps its own record of an established connection
+/// that passes nothing (the kernel's, 5 days unless its operator said
+/// otherwise): past it a connection a machine opened is gone on the host
+/// too, whatever the worker kept.
+fn established_lasts() -> std::time::Duration {
+    std::fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")
+        .ok()
+        .and_then(|seconds| seconds.trim().parse::<u64>().ok())
+        .map_or(
+            std::time::Duration::from_secs(5 * 24 * 3600),
+            std::time::Duration::from_secs,
+        )
+}
+
+/// How long the host keeps what it knows of a connection a machine opened:
+/// an established one that passes nothing, and one closed by a FIN.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnBounds {
+    pub idle: std::time::Duration,
+    pub closing: std::time::Duration,
+}
+
+impl OwnBounds {
+    /// This host's own: its kernel's record of a connection.
+    pub fn of_this_host() -> Self {
+        Self {
+            idle: established_lasts(),
+            closing: closed_lasts(),
+        }
+    }
+}
+
+fn pinned_table<K: Pod, V: Pod>(
+    pins: &Path,
+    name: &'static str,
+) -> Result<Table<MapData, K, V>, Error> {
+    let failed = |source| Error::Map { name, source };
+    let data = MapData::from_pin(pins.join(name)).map_err(failed)?;
+    let map = aya::maps::Map::from_map_data(data).map_err(failed)?;
+    Table::try_from(map).map_err(failed)
+}
+
+/// Takes into the record of the machines' own openings, as open, each TCP
+/// connection the record of openings has from a port a public port points
+/// at: after an upgrade from a build that kept no such record, so that none
+/// a machine opened before is taken for a caller's once its noting goes.
+/// With no lock, as [`sweep_own_openings`]; an entry there already is left
+/// as it is. Says how many it took.
+pub fn seed_own_openings(pins: &Path) -> Result<usize, Error> {
+    let failed = |name| move |source| Error::Map { name, source };
+    let published: Table<MapData, maps::Published, u8> = pinned_table(pins, names::PUBLISHED)?;
+    let published: HashSet<maps::Published> = published
+        .keys()
+        .filter(|key| !matches!(key, Err(MapError::KeyNotFound)))
+        .collect::<Result<_, _>>()
+        .map_err(failed(names::PUBLISHED))?;
+    if published.is_empty() {
+        return Ok(0);
+    }
+    let opened: Table<MapData, maps::FlowKey, u64> = pinned_table(pins, names::OPENED)?;
+    let mut own: Table<MapData, maps::FlowKey, u64> = pinned_table(pins, names::OWN_OPENED)?;
+    let mut taken = 0usize;
+    for entry in opened.iter() {
+        let (key, at) = match entry {
+            Ok(entry) => entry,
+            Err(MapError::KeyNotFound) => continue,
+            Err(source) => return Err(failed(names::OPENED)(source)),
+        };
+        if key.protocol != maps::protocol::TCP || !published.contains(&published_of(&key)) {
+            continue;
+        }
+        match own.insert(&key, &maps::own::value(at, maps::own::OPEN), BPF_NOEXIST) {
+            Ok(()) => taken += 1,
+            Err(MapError::SyscallError(syscall))
+                if syscall.io_error.raw_os_error() == Some(libc::EEXIST) => {}
+            // The record is full: what is not taken in is a connection the
+            // machine keeps as long as its noting does, as before this build.
+            Err(MapError::SyscallError(syscall))
+                if syscall.io_error.raw_os_error() == Some(libc::E2BIG) =>
+            {
+                break;
+            }
+            Err(source) => return Err(failed(names::OWN_OPENED)(source)),
+        }
+    }
+    Ok(taken)
+}
+
+/// Lets go of the connections machines opened from published ports that
+/// are gone by the host's own measure, `bounds`: one whose opening nothing
+/// answered after [`OPENING_LASTS`], one closing (the machine's FIN) after
+/// the host's wait for a closed connection, one open after its record of an
+/// established connection, each from its last segment (refreshed from the
+/// record of openings). Each machine's share is counted again, and a
+/// machine refused a noting is judged again once none of what it could not
+/// note can still be open. On the maps where `pins` has them and with no
+/// lock, as the walk of connections is: the programs write them meanwhile,
+/// and so may an apply; each write here is of one entry, an update only of
+/// one there, and an entry goes only if neither it nor its noting moved
+/// since it was read. A count written again while the programs count is off
+/// by what they counted meanwhile until the next minute's: over it, a
+/// machine is refused sooner and its guard is off; under it, it may pass its
+/// share by as much. Either way nothing of its own is dropped. Says how many
+/// went.
+pub fn sweep_own_openings(pins: &Path, bounds: &OwnBounds) -> Result<usize, Error> {
+    sweep_own_openings_at(pins, bounds, nanos(system::monotonic()))
+}
+
+/// [`sweep_own_openings`] as of `now`, in the programs' clock.
+pub(crate) fn sweep_own_openings_at(
+    pins: &Path,
+    bounds: &OwnBounds,
+    now: u64,
+) -> Result<usize, Error> {
+    let failed = |name| move |source| Error::Map { name, source };
+    let mut own: Table<MapData, maps::FlowKey, u64> = pinned_table(pins, names::OWN_OPENED)?;
+    let opened: Table<MapData, maps::FlowKey, u64> = pinned_table(pins, names::OPENED)?;
+    let own_entries: Vec<(maps::FlowKey, u64)> = own
+        .iter()
+        .filter(|entry| !matches!(entry, Err(MapError::KeyNotFound)))
+        .collect::<Result<_, _>>()
+        .map_err(failed(names::OWN_OPENED))?;
+    let mut gone = 0usize;
+    let mut counts: HashMap<Address, u64> = HashMap::new();
+    for (key, value) in own_entries {
+        let state = value & maps::own::STATE;
+        let at = value & !maps::own::STATE;
+        let noted = match opened.get(&key, 0) {
+            Ok(noted) => Some(noted),
+            Err(error) if absent(&error) => None,
+            Err(source) => return Err(failed(names::OPENED)(source)),
+        };
+        let last = noted.map_or(at, |noted| noted.max(at));
+        // An opening the machine sent more after was answered: the record
+        // of openings has a segment later than the opening. One the record
+        // no longer has (a hibernation forgot it, or it was put out of a
+        // full record) cannot be told answered or not any more: it is kept
+        // as one that may be open, never let go as unanswered.
+        let now_state = match (state, noted) {
+            (maps::own::OPENING, None) => maps::own::OPEN,
+            (maps::own::OPENING, Some(_)) if last > at.saturating_add(nanos(ANSWERED_AFTER)) => {
+                maps::own::OPEN
+            }
+            (state, _) => state,
+        };
+        let lasts = match now_state {
+            maps::own::OPENING => nanos(OPENING_LASTS),
+            maps::own::CLOSING => nanos(bounds.closing),
+            _ => nanos(bounds.idle),
+        };
+        if now.saturating_sub(last) >= lasts {
+            // Read again just before it goes: a program may have written
+            // either since, an opening of the same addresses and ports again
+            // or a segment on it, and then it stays.
+            let still = matches!(own.get(&key, 0), Ok(again) if again == value)
+                && match opened.get(&key, 0) {
+                    Ok(again) => Some(again) == noted,
+                    Err(error) if absent(&error) => noted.is_none(),
+                    Err(source) => return Err(failed(names::OPENED)(source)),
+                };
+            if !still {
+                *counts.entry(key.machine).or_default() += 1;
+                continue;
+            }
+            match own.remove(&key) {
+                Ok(()) => gone += 1,
+                Err(error) if absent(&error) => {}
+                Err(source) => return Err(failed(names::OWN_OPENED)(source)),
+            }
+            continue;
+        }
+        *counts.entry(key.machine).or_default() += 1;
+        if last > at || now_state != state {
+            match own.insert(&key, &maps::own::value(last, now_state), BPF_EXIST) {
+                Ok(()) => {}
+                Err(error) if absent(&error) => {}
+                Err(source) => return Err(failed(names::OWN_OPENED)(source)),
+            }
+        }
+    }
+    let mut count: Table<MapData, Address, u64> = pinned_table(pins, names::OWN_COUNT)?;
+    let counted: Vec<Address> = count
+        .keys()
+        .filter(|key| !matches!(key, Err(MapError::KeyNotFound)))
+        .collect::<Result<_, _>>()
+        .map_err(failed(names::OWN_COUNT))?;
+    for machine in counted
+        .iter()
+        .filter(|machine| !counts.contains_key(*machine))
+    {
+        match count.remove(machine) {
+            Ok(()) => {}
+            Err(error) if absent(&error) => {}
+            Err(source) => return Err(failed(names::OWN_COUNT)(source)),
+        }
+    }
+    for (machine, held) in &counts {
+        count
+            .insert(machine, held, 0)
+            .map_err(failed(names::OWN_COUNT))?;
+    }
+    let mut refused: Table<MapData, Address, u64> = pinned_table(pins, names::OWN_REFUSED)?;
+    let lately: Vec<(Address, u64)> = refused
+        .iter()
+        .filter(|entry| !matches!(entry, Err(MapError::KeyNotFound)))
+        .collect::<Result<_, _>>()
+        .map_err(failed(names::OWN_REFUSED))?;
+    for (machine, at) in lately {
+        if now.saturating_sub(at) >= nanos(bounds.idle) {
+            match refused.remove(&machine) {
+                Ok(()) => {}
+                Err(error) if absent(&error) => {}
+                Err(source) => return Err(failed(names::OWN_REFUSED)(source)),
+            }
+        }
+    }
+    Ok(gone)
+}
+
+/// Whether a map's answer says the key is not there: aya says it either way.
+fn absent(error: &MapError) -> bool {
+    match error {
+        MapError::KeyNotFound => true,
+        MapError::SyscallError(syscall) => syscall.io_error.raw_os_error() == Some(libc::ENOENT),
+        _ => false,
+    }
+}
+
+/// How much later than an opening a segment of the machine's on its flow
+/// shows the opening was answered: more than the program's own time between
+/// noting the two, far less than a retried opening's wait.
+const ANSWERED_AFTER: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// How long an opening nothing answered may stay: past the kernel's own
+/// retries of an opening (six, over about two minutes).
+const OPENING_LASTS: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// How long the host keeps its record of a connection closed by a FIN (its
+/// wait after the close: 2 minutes unless its operator said otherwise).
+fn closed_lasts() -> std::time::Duration {
+    std::fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_time_wait")
+        .ok()
+        .and_then(|seconds| seconds.trim().parse::<u64>().ok())
+        .map_or(
+            std::time::Duration::from_secs(120),
+            std::time::Duration::from_secs,
+        )
+}
+
+/// The published port a machine's flow `key` is sent from.
+fn published_of(key: &maps::FlowKey) -> maps::Published {
+    maps::Published {
+        machine: key.machine,
+        machine_port: key.machine_port,
+        protocol: key.protocol,
+        _pad: 0,
+    }
+}
+
+/// The machine's port `reply`'s public port points at.
+fn published(reply: &ReplyRoute) -> maps::Published {
+    maps::Published {
+        machine: reply.address.octets(),
+        machine_port: reply.port.to_be_bytes(),
+        protocol: entries::protocol(reply.protocol),
+        _pad: 0,
+    }
+}
+
 /// What `reply` says its public port points at, when it is an IPv4 port.
 fn pointed(reply: &ReplyRoute) -> Option<maps::Pointed> {
     let public = reply.public?;
@@ -2382,6 +2809,25 @@ fn hold_the_pins(pins: &Path) -> Result<std::fs::File, Error> {
             info!(pins = %pins.display(), "another network holds the pin directory: waited for, as a program it replaces ends");
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Whether the pin of the learned map of the builds before is in `pins`:
+/// the host's speaker is then of the build before.
+fn speaker_of_the_build_before(pins: &Path) -> bool {
+    pins.join(virtax_fabric_maps::LEARNED_BEFORE).exists()
+}
+
+#[cfg(test)]
+mod speaker_before_tests {
+    /// The pin of the learned map of the builds before tells of a speaker of
+    /// the build before; its absence, of none.
+    #[test]
+    fn a_pin_of_the_learned_map_before_tells_of_a_speaker_of_the_build_before() {
+        let pins = tempfile::tempdir().expect("a directory");
+        assert!(!super::speaker_of_the_build_before(pins.path()));
+        std::fs::write(pins.path().join(virtax_fabric_maps::LEARNED_BEFORE), b"").expect("a pin");
+        assert!(super::speaker_of_the_build_before(pins.path()));
     }
 }
 
@@ -3101,5 +3547,50 @@ mod pin_race_tests {
     fn a_pin_refused_as_there_already_is_one_taken_and_no_other_refusal() {
         assert!(pinned_meanwhile(&refused(libc::EEXIST)));
         assert!(!pinned_meanwhile(&refused(libc::EPERM)));
+    }
+}
+
+#[cfg(test)]
+mod carried_tests {
+    use super::*;
+
+    fn key(machine: Address, caller_port: u16) -> maps::FlowKey {
+        maps::FlowKey {
+            machine,
+            caller: [203, 0, 113, 7],
+            machine_port: 80u16.to_be_bytes(),
+            caller_port: caller_port.to_be_bytes(),
+            protocol: maps::protocol::TCP,
+            _pad: [0; 3],
+        }
+    }
+
+    /// A later carry that adds an address keeps what that address had here
+    /// before, so that an undo leaves it; of an address both carried for, it
+    /// keeps nothing the first carry added.
+    #[test]
+    fn a_later_carry_keeps_the_flows_its_new_address_had_before_and_none_the_first_added() {
+        let a = [10, 64, 0, 2];
+        let b = [10, 64, 0, 3];
+        let first = Carried {
+            machines: vec![a],
+            flows_before: std::collections::HashSet::new(),
+            added: vec![(names::FLOWS, key(a, 1000))],
+        };
+        let later = Carried {
+            machines: vec![a, b],
+            flows_before: [key(a, 1000), key(b, 2000)].into_iter().collect(),
+            added: Vec::new(),
+        };
+        let both = first.with(later);
+        assert_eq!(both.machines, [a, b]);
+        assert!(
+            both.flows_before.contains(&key(b, 2000)),
+            "b's flow from before any carry is kept"
+        );
+        assert!(
+            !both.flows_before.contains(&key(a, 1000)),
+            "a's flow the first carry added is not"
+        );
     }
 }

@@ -22,10 +22,12 @@ pub enum Removed {
 
 type Watch = Box<dyn Fn(&[bool]) + Send + Sync>;
 type Stopped = Box<dyn Fn(usize) -> bool + Send + Sync>;
+type Added = Box<dyn Fn(usize) + Send + Sync>;
 
 pub struct Presence {
     watch: std::sync::OnceLock<Watch>,
     stopped: std::sync::OnceLock<Stopped>,
+    added: std::sync::OnceLock<Added>,
     flags: Mutex<Vec<u32>>,
     changing: Condvar,
     gate: Arc<Gate>,
@@ -47,6 +49,7 @@ impl Presence {
         Self {
             watch: std::sync::OnceLock::new(),
             stopped: std::sync::OnceLock::new(),
+            added: std::sync::OnceLock::new(),
             flags: Mutex::new(flags),
             changing: Condvar::new(),
             gate,
@@ -66,6 +69,13 @@ impl Presence {
     /// is taken back at once when fewer are asked for, never waited on.
     pub fn stopped_by(&self, stopped: Stopped) {
         let _ = self.stopped.set(stopped);
+    }
+
+    /// Has `added` told of each processor given again before it is given, on
+    /// a host that keeps whether the machine runs it (arm64's PSCI): one
+    /// given again is off until the machine starts it.
+    pub fn added_by(&self, added: Added) {
+        let _ = self.added.set(added);
     }
 
     fn changed(&self) {
@@ -121,6 +131,12 @@ impl Presence {
             let Some(flag) = flags.get_mut(id) else {
                 return Ok(());
             };
+            // Told before it is present, so no start of it is undone.
+            if *flag & PRESENT == 0
+                && let Some(added) = self.added.get()
+            {
+                added(id);
+            }
             *flag = PRESENT | INSERTING;
         }
         self.gate.set_present(id, true);

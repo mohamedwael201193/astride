@@ -1,6 +1,6 @@
 //! Processors that other workers lend a machine. The machine runs on all of
 //! them at once: its home has its devices, its disks and as many of its
-//! processors as it keeps, and the lenders run the rest. From the fourteenth
+//! processors as it keeps, and the lenders run the rest. From the fifteenth
 //! rules.
 //!
 //! A machine is lent processors because someone asked (`LendProcessors`), or
@@ -202,7 +202,7 @@ pub fn across(
     grows: bool,
     refusal: Refusal,
 ) -> Result<Across, Refusal> {
-    if !crate::rules::fourteenth(state) {
+    if !crate::rules::fifteenth(state) {
         return Err(refusal);
     }
     let workers = by_processors(state);
@@ -468,7 +468,7 @@ pub fn to_start(
     point: Option<&str>,
     id: &str,
 ) -> Result<(Placing, Option<Across>), Refusal> {
-    if !crate::rules::fourteenth(state) {
+    if !crate::rules::fifteenth(state) {
         let placing = super::place::to_start(state, asked, need, disks, point)?;
         return Ok((placing, None));
     }
@@ -501,7 +501,7 @@ pub fn to_start(
 /// ran is over. Only what someone asked for is lent again, while its worker
 /// holds all of its memory.
 pub fn settle_start(state: &mut State, id: &str, across: Option<Across>) {
-    if !crate::rules::fourteenth(state) {
+    if !crate::rules::fifteenth(state) {
         return;
     }
     let Ok(machine) = machine_at(state, id) else {
@@ -528,7 +528,7 @@ pub fn settle_start(state: &mut State, id: &str, across: Option<Across>) {
 /// large it is or who may lend. One that the others cannot lend what it has
 /// more than its worker keeps what it had, and its refusal says so.
 pub fn settle(state: &mut State, id: &str) -> Result<(), Refusal> {
-    if !crate::rules::fourteenth(state) {
+    if !crate::rules::fifteenth(state) {
         return Ok(());
     }
     let machine = machine_at(state, id)?;
@@ -614,7 +614,7 @@ fn died(state: &mut State, node: &str) {
 /// After every change, as it may have made room somewhere: for what workers
 /// that died or drain still lend, others are looked for once more.
 pub fn looked_again(state: &mut State) {
-    if !crate::rules::fourteenth(state) {
+    if !crate::rules::fifteenth(state) {
         return;
     }
     let members = state.table::<Members>();
