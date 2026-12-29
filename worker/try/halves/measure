@@ -837,12 +837,13 @@ def here(say):
     say(f"# made by: worker/try/halves/measure {' '.join(sys.argv[1:])}\n")
 
 
-MODELS = {"pages": "a page between two halves", "star": "a page between home and several", "twins": "the page tables, one at a time", "star_tables": "a page table that several keep"}
+MODELS = {"pages": "a page between two halves", "star": "a page between home and several", "twins": "the page tables, one at a time", "star_tables": "a page table that several keep",
+          "kept_model": "a server lost at any moment", "kept": "what home goes on from", "unkept": "a program that writes more than the line carries"}
 
 
 def states_in(line):
     """How many states a model says that it went through, all of them together."""
-    if "every one gone through" not in line:
+    if "every one gone through" not in line and "times some programs" not in line:
         return 0
     return sum(int(one or other) for one, other in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line))
 
