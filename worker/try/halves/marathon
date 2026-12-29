@@ -47,7 +47,7 @@ class Marathon:
         self.into.mkdir(parents=True, exist_ok=False)
         self.losses = open(self.into / "losses.jsonl", "a", buffering=1)
         self.last, self.over, self.lost, self.rounds = {}, None, 0, 0
-        self.took, self.asked_for = [], 0.0
+        self.took, self.again, self.asked_for = [], [], 0.0
 
     def inside(self, *words, within=20):
         words = " ".join(shlex.quote(str(word)) for word in words)
@@ -61,6 +61,24 @@ class Marathon:
         self.inside("chmod", "755", f"/{program}")
 
     def parted(self):
+        if self.asked.cluster:
+            # The machine's worker finds others by itself, as in any cluster.
+            want = sum(int(far[2]) for far in self.asked.far)
+            began = time.time()
+            while True:
+                look = self.halves("look", self.machine)
+                if look["lenders"] == len(self.asked.far):
+                    # What mostly has the kernel work for it would stay at home, and
+                    # no loss would cost it anything: so they are sent by order.
+                    away = list(range(self.asked.home, self.asked.home + want))
+                    left = [cpu for cpu in away if cpu not in look["away"]]
+                    if not left:
+                        return away
+                    # The vmm may be moving one of them itself just now.
+                    sh(f"sudo HALVES_KEY=$HALVES_KEY timeout 9 halves send {self.machine} {' '.join(map(str, left))}", check=False)
+                if time.time() - began > 300:
+                    raise RuntimeError(f"it is not lent processors again within 300 s: {look}")
+                time.sleep(0.1)
         lenders = " ".join(f"{far[1]}={far[2]}" for far in self.asked.far)
         for _ in range(12):
             try:
@@ -144,6 +162,10 @@ class Marathon:
         self.losses.write(json.dumps({"loss": self.lost, "round": self.rounds, "unix": round(at, 3), "far": name, "at": address, "would_cost": foretold, "away": before["away"], "seen_after_s": round(on, 3), "confirmed_before": confirmed}) + "\n")
 
     def runs(self):
+        while self.last.get("in_it", 0) == 0:
+            if self.buys.poll() is not None:
+                return "the customers are gone"
+            time.sleep(0.2)
         end = time.time() + self.asked.hours * 3600 - 30
         why = None
         while time.time() < end and self.lost < self.asked.losses:
@@ -156,15 +178,21 @@ class Marathon:
             why = self.is_well() or (self.log_says() if self.rounds % 5 == 0 else None)
             if why:
                 break
-            for far in fars[: self.asked.each]:
-                sh(far[4], check=False)
-            time.sleep(0.3)
-            try:
-                self.halves("gather", self.machine)
-            except (RuntimeError, ValueError) as error:
-                why = f"it is not brought together: {error}"
-                break
+            begin = [threading.Thread(target=sh, args=(far[4], 240, False)) for far in fars[: self.asked.each]]
+            for one in begin:
+                one.start()
+            for one in begin:
+                one.join()
+            if not self.asked.cluster:
+                time.sleep(0.3)
+                try:
+                    self.halves("gather", self.machine)
+                except (RuntimeError, ValueError) as error:
+                    why = f"it is not brought together: {error}"
+                    break
+            began = time.time()
             self.parted()
+            self.again.append(time.time() - began)
         return why
 
     def ends(self, why):
@@ -172,6 +200,8 @@ class Marathon:
         if self.took:
             took = sorted(self.took)
             said |= {"seen_after_median_s": round(took[len(took) // 2], 3), "seen_after_longest_s": round(took[-1], 3)}
+        if self.again:
+            said["on_all_again_after_median_s"] = round(sorted(self.again)[len(self.again) // 2], 1)
         if why is None:
             # They stop when their time is over: what is under way is answered first.
             until = time.time() + self.asked.hours * 3600 + 120
@@ -224,6 +254,7 @@ def main():
     asks.add_argument("--rest", type=float, default=0.8, help="the longest time between two, in seconds")
     asks.add_argument("--connections", type=int, default=100)
     asks.add_argument("--window", type=int, default=4)
+    asks.add_argument("--cluster", action="store_true", help="the machine's own cluster lends it processors, and does so again after a loss")
     asks.add_argument("--adds", action="store_true", help="a program on all processors adds to the same words")
     asked = asks.parse_args()
     run = Marathon(asked)
