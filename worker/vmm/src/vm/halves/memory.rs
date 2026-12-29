@@ -433,7 +433,7 @@ impl Half {
         lent: Lent,
         room: &PageBuffer,
     ) -> anyhow::Result<()> {
-        let is_known = lent == Lent::Bytes && self.is_known(talk, page, room);
+        let is_known = self.leaves_as_known(talk, page, lent, room);
         let says = talk.pages.change(page, way, Page::answer)??;
         let Says::Give { bytes, .. } = says else {
             anyhow::bail!("page {page:#x} is here and is not given");
@@ -464,10 +464,12 @@ impl Half {
         Ok(())
     }
 
-    /// On the far side, of a page that has just been given up with these bytes:
-    /// whether home has them, as they were in the last lot or before.
-    fn is_known(&self, talk: &mut Talk, page: u64, holds: &PageBuffer) -> bool {
-        let is_known = talk.is_kept && talk.told.has(page, holds);
+    /// On the far side, of a page that has just been given up, with `holds` if there
+    /// is more in it than zeros: whether home has these bytes, as they were in the last
+    /// lot or before. However it goes, what home was told of it is forgotten: home may
+    /// have others in its place from now on, and this half the same as before again.
+    fn leaves_as_known(&self, talk: &mut Talk, page: u64, lent: Lent, holds: &PageBuffer) -> bool {
+        let is_known = lent == Lent::Bytes && talk.is_kept && talk.told.has(page, holds);
         talk.told.leaves(page);
         self.counts
             .known
@@ -496,7 +498,7 @@ impl Half {
         let used = self.memory.look(page, room)? & UNUSED == 0;
         talk.chains.was(page, used);
         let lent = self.memory.lend(page, Holds::Sole, false, room)?;
-        let is_known = lent == Lent::Bytes && self.is_known(talk, page, room);
+        let is_known = self.leaves_as_known(talk, page, lent, room);
         talk.kept.remove(&page);
         let (how, body): (_, &[u8]) = match (says, lent) {
             (Says::Back { bytes: false }, _) => (Holds::Shared, &[]),
