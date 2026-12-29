@@ -1091,6 +1091,9 @@ struct Built {
     /// Whether the processors the machine is given are in its comeback page:
     /// not yet in a build deferred until its state comes.
     presence_written: bool,
+    /// The nodes it booted with, of a machine that goes on from a state.
+    #[cfg(target_arch = "x86_64")]
+    nodes: Option<Vec<u64>>,
 }
 
 /// Makes the machine's processors and readies its interrupt controller for
@@ -1450,12 +1453,18 @@ impl Built {
             giver,
             steps,
             presence_written: !defer,
+            #[cfg(target_arch = "x86_64")]
+            nodes: None,
         })
     }
 
     /// Sets the machine's devices, interrupt controllers, clock, serial port
     /// and processors from `state`.
     fn set(&mut self, state: &saved::State) -> anyhow::Result<()> {
+        #[cfg(target_arch = "x86_64")]
+        {
+            self.nodes = state.nodes.as_ref().map(|nodes| nodes.from.clone());
+        }
         let legacy = state
             .legacy
             .as_ref()
@@ -1525,12 +1534,16 @@ impl Built {
         let paused = tokio::sync::watch::Sender::new(wanted == Wanted::Pause);
         let running = Arc::new(Running::new(wanted != Wanted::Pause));
         #[cfg(target_arch = "x86_64")]
-        let nodes = arch::nodes(
-            self.shape.size,
-            self.shape.cpus()?,
-            self.room,
-            &self.fittings.nodes,
-        );
+        let nodes = match &self.nodes {
+            // Who lends to it now may be others than as it booted.
+            Some(nodes) => nodes.clone(),
+            None => arch::nodes(
+                self.shape.size,
+                self.shape.cpus()?,
+                self.room,
+                &self.fittings.nodes,
+            ),
+        };
         let mut replugs = Vec::new();
         let Built {
             shape,
@@ -1567,6 +1580,8 @@ impl Built {
             giver,
             mut steps,
             presence_written,
+            #[cfg(target_arch = "x86_64")]
+                nodes: _,
         } = self;
         giver.seal()?;
         if !presence_written {
@@ -2255,6 +2270,12 @@ impl Vm {
             devices,
             assets: String::new(),
             owed,
+            #[cfg(target_arch = "x86_64")]
+            nodes: Some(saved::Nodes {
+                from: self.nodes.clone(),
+            }),
+            #[cfg(not(target_arch = "x86_64"))]
+            nodes: None,
         };
         drop(serial);
         Ok((state, steps))
@@ -2305,11 +2326,14 @@ impl Vm {
                     offset = arch::time_offset(&vcpu)?;
                 }
             }
-            Ok((present, processors, offset))
+            let first = processors.first().context("a machine without processors")?;
+            arch::counts_as_here(&self.vm, first)?;
+            let kernel = halves::kernel_of(&self.maker.guest, first)?;
+            Ok((present, processors, offset, kernel))
         };
         let read = read();
         self.processors.resume();
-        let (present, processors, time_offset) = read?;
+        let (present, processors, time_offset, kernel) = read?;
         let buses = self.buses.clone();
         let chips = self.vm.clone();
         let endings = self.endings.clone();
@@ -2333,6 +2357,7 @@ impl Vm {
                 processors,
                 assets,
                 time_offset,
+                kernel,
                 room,
                 nodes: self.nodes.clone(),
             },

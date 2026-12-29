@@ -358,10 +358,16 @@ const STEP: i64 = 2500;
 
 /// What the count is to be ahead by, once home's was `found` by a question
 /// that was `way` there and back: as it is, while nothing can tell.
-fn followed(offset: u64, found: u64, way: u64) -> u64 {
+///
+/// Where the question took longer than the `shortest`, nobody knows on which of the two
+/// ways: what it found may be wrong by half of that. So it says between what the count
+/// is, and no more than that is followed. To take it for the middle had the machine's
+/// time jump ahead by milliseconds while the line one way was full, and go back after.
+fn followed(offset: u64, found: u64, way: u64, shortest: u64) -> u64 {
     let off = found.wrapping_sub(offset).cast_signed();
-    match off.unsigned_abs() > way / 4 {
-        true => found,
+    let held_up = way.saturating_sub(shortest) / 2;
+    match off.unsigned_abs() > held_up + way / 4 {
+        true => found.wrapping_add_signed(-off.signum() * held_up.cast_signed()),
         false => offset,
     }
 }
@@ -467,7 +473,7 @@ impl Half {
             };
             if let Some((way, found)) = asks.is_gone_by(answer) {
                 let offset = self.time.0.load(Ordering::Acquire);
-                let to = followed(offset, found, way);
+                let to = followed(offset, found, way, asks.shortest);
                 self.time.0.store(to, Ordering::Release);
             }
         }
@@ -636,7 +642,7 @@ mod tests {
             let mut changes = 0;
             for look in 1..4000 {
                 let found = (1u64 << 40).wrapping_add_signed(look * drift);
-                let next = followed(to, found, WAY);
+                let next = followed(to, found, WAY, WAY);
                 changes += u32::from(next != to);
                 to = next;
                 // It is moved every two milliseconds until it is right.
@@ -651,7 +657,7 @@ mod tests {
             assert!(changes < 2200, "{changes}");
         }
         assert_eq!(
-            followed(100, 90, WAY),
+            followed(100, 90, WAY, WAY),
             100,
             "two that do not drift are left alone"
         );
@@ -659,6 +665,28 @@ mod tests {
             moved(5, u64::MAX - 4),
             5u64.wrapping_sub(10),
             "past nothing"
+        );
+    }
+
+    #[test]
+    fn a_question_held_up_one_way_has_no_count_jump() {
+        // The quickest takes 160 us; then for a while each waits 10 ms on the way there.
+        let (shortest, held, us) = (160 * 2500, 10_000 * 2500, 2500);
+        let mut offset = 1_000_000_000u64;
+        for _ in 0..20 {
+            let found = offset + held / 2;
+            offset = followed(offset, found, shortest + held, shortest);
+        }
+        assert_eq!(offset, 1_000_000_000, "it says nothing that was not known");
+        // A count that is off by more than the way can hide is followed as far as is sure.
+        let found = offset + held;
+        let next = followed(offset, found, shortest + held, shortest);
+        assert_eq!(next, offset + held / 2);
+        let back = followed(offset, offset - held, shortest + held, shortest);
+        assert_eq!(back, offset - held / 2);
+        assert_eq!(
+            followed(offset, offset + 100 * us, shortest, shortest),
+            offset + 100 * us
         );
     }
 

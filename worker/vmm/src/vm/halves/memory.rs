@@ -85,6 +85,9 @@ pub(super) struct Room {
     pub goes: Box<PageBuffer>,
 }
 
+/// How often it is said in the log what has crossed.
+const COUNTS_EVERY: Duration = Duration::from_secs(2);
+
 impl Room {
     pub fn new() -> Self {
         Self {
@@ -102,7 +105,13 @@ impl Half {
         let mut runs = Runs::default();
         let mut around = Around::default();
         let (mut beat, mut said) = (Instant::now(), Instant::now());
+        let losses = virtax_host_module::losses(self.memory.file());
+        let mut counted = Instant::now();
         while !self.is_done() {
+            if counted.elapsed() >= COUNTS_EVERY {
+                counted = Instant::now();
+                tracing::debug!(counts = ?self.counts, "what has crossed");
+            }
             if self.side == Side::Far && said.elapsed() >= SAYS {
                 said = Instant::now();
                 self.say_did()?;
@@ -110,6 +119,13 @@ impl Half {
             if beat.elapsed() > BEATS {
                 beat = Instant::now();
                 self.beat()?;
+                // The module gives a memory up by itself once nobody asked for its wants
+                // for long, as after the whole worker stood still.
+                anyhow::ensure!(
+                    self.falling.load(Ordering::Acquire)
+                        || virtax_host_module::losses(self.memory.file()) == losses,
+                    "the host module counts what is not here of the memory as lost"
+                );
             }
             let count = match self.memory.wants(&mut wants, SAYS / 4, self.awake_for()) {
                 Ok(count) => count,

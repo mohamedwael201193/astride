@@ -246,6 +246,34 @@ fn count_as(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How far apart two rates may be, in millionths, for KVM to have a processor count by the
+/// host's own counter as it is (`tsc_tolerance_ppm`).
+const SAME_RATE: u64 = 250;
+
+fn is_same_rate(one: u32, other: u32) -> bool {
+    u64::from(one.abs_diff(other)) * 1_000_000 <= u64::from(one.min(other)) * SAME_RATE
+}
+
+/// Whether this host counts time at the rate of the machine whose processor this is: a
+/// machine on several workers is reckoned with their counters as they are, and one that KVM
+/// scales would have the time off by more each second.
+pub fn counts_as_here(vm: &VmFd, saved: &saved::Processor) -> anyhow::Result<()> {
+    use std::os::fd::AsRawFd;
+    const GET_TSC_KHZ: libc::c_ulong = 0xaea3;
+    // SAFETY: the order takes no argument and answers with a number.
+    let here = unsafe { libc::ioctl(vm.as_raw_fd(), GET_TSC_KHZ, 0) };
+    // One that does not say is taken as before.
+    let Some(here) = u32::try_from(here).ok().filter(|here| *here != 0) else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        saved.tsc_khz == 0 || is_same_rate(saved.tsc_khz, here),
+        "this worker's processors count time at {here} kHz and the machine at {}: it cannot be on both",
+        saved.tsc_khz
+    );
+    Ok(())
+}
+
 fn check_features(saved: &[kvm_cpuid_entry2], host: &CpuId) -> anyhow::Result<()> {
     let missing = Shown::of_machine(saved).lacks(&Shown::of_host(host));
     anyhow::ensure!(
@@ -1439,6 +1467,8 @@ mod tests {
         };
         let other_host = Some(3_000_000);
         assert_eq!(rate(first.tsc_khz, other_host), Some(2_100_000));
+        assert!(is_same_rate(2_445_406, 2_445_410), "two of one kind");
+        assert!(!is_same_rate(2_450_000, 2_800_000) && !is_same_rate(2_800_000, 2_450_000));
         assert_eq!(
             rate(first.tsc_khz, Some(2_100_000)),
             None,

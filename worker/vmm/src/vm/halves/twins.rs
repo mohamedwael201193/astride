@@ -364,25 +364,33 @@ fn below(level: u8, entry: u64) -> Option<u64> {
     (level > 1 && entry & PRESENT != 0 && entry & LEAF == 0).then_some(entry & FRAME)
 }
 
-/// Every table of the kernel's half of the address space whose top is at
-/// `top`, of `levels` levels: read while all of the memory is here.
-pub fn kernel_tables(map: &Map, top: u64, levels: u8) -> (Option<Tops>, Vec<(u64, Table)>) {
+/// What the kernel's half of the table at `top` holds: read while no processor runs. Whose
+/// table it is may end right after, and its page be anything.
+pub fn kernel_half(map: &Map, top: u64) -> Option<[u64; ENTRIES - HALF]> {
+    let entries = map.table(map.page(top & FRAME)?)?;
+    Some(std::array::from_fn(|at| {
+        entries[HALF + at].load(Ordering::Acquire)
+    }))
+}
+
+/// Every table of the kernel's half of the address space, whose top of `levels` levels holds
+/// that: read while all of the memory is here.
+pub fn kernel_tables(
+    map: &Map,
+    kernel: Option<[u64; ENTRIES - HALF]>,
+    levels: u8,
+) -> (Option<Tops>, Vec<(u64, Table)>) {
     let mut found = Vec::new();
-    let Some(page) = map.page(top & FRAME) else {
+    let Some(kernel) = kernel else {
         return (None, found);
     };
-    let tops = map.table(page).map(|entries| Tops {
-        levels,
-        kernel: std::array::from_fn(|at| entries[HALF + at].load(Ordering::Acquire)),
-    });
+    let tops = Some(Tops { levels, kernel });
     let mut next: Vec<(u64, u8, Option<u64>)> = Vec::new();
-    if let Some(entries) = map.table(page) {
-        for entry in &entries[HALF..] {
-            if let Some(at) = below(levels, entry.load(Ordering::Acquire))
-                && let Some(page) = map.page(at)
-            {
-                next.push((page, levels - 1, None));
-            }
+    for entry in kernel {
+        if let Some(at) = below(levels, entry)
+            && let Some(page) = map.page(at)
+        {
+            next.push((page, levels - 1, None));
         }
     }
     let mut seen = std::collections::HashSet::new();
@@ -997,7 +1005,7 @@ mod tests {
             map
         };
         let (a, b) = (build(), build());
-        let (tops, tables) = kernel_tables(&a, 12 << 12, 4);
+        let (tops, tables) = kernel_tables(&a, kernel_half(&a, 12 << 12), 4);
         let twins = |map: &Map| Twins::new(map.clone(), tops, tables.clone(), 1);
         let (ta, tb) = (twins(&a), twins(&b));
         (a, ta, b, tb)
@@ -1032,7 +1040,7 @@ mod tests {
     #[test]
     fn only_the_kernels_half_is_found_with_each_level() {
         let (a, ..) = halves();
-        let (tops, mut found) = kernel_tables(&a, 12 << 12, 4);
+        let (tops, mut found) = kernel_tables(&a, kernel_half(&a, 12 << 12), 4);
         assert_eq!(tops.expect("a top").levels, 4);
         found.sort_by_key(|(page, _)| *page);
         let table = |level, above| Table {
@@ -1191,7 +1199,7 @@ mod tests {
             set(&a, page, 511, 8 << 12 | 3);
             set(&a, page, 7, user);
         }
-        let (tops, tables) = kernel_tables(&a, 6 << 12, 4);
+        let (tops, tables) = kernel_tables(&a, kernel_half(&a, 6 << 12), 4);
         let mut twins = Twins::new(a.clone(), tops, tables, 1);
         for page in [6, 2, 3] {
             twins.seen(page, &bytes(&a, page));
@@ -1309,7 +1317,7 @@ mod tests {
     fn star() -> [(Map, Twins); 3] {
         let (home, _, far, one) = halves();
         let (_, _, other, two) = halves();
-        let (tops, tables) = kernel_tables(&home, 12 << 12, 4);
+        let (tops, tables) = kernel_tables(&home, kernel_half(&home, 12 << 12), 4);
         let mut twins = Twins::new(home.clone(), tops, tables, 2);
         let mut fars = [one, two];
         for page in [2, 3] {
@@ -1442,7 +1450,7 @@ mod tests {
             let at = (4 + table / ENTRIES) as u64;
             set(&map, at, table % ENTRIES, (page as u64) << 12 | 7);
         }
-        let (tops, tables) = kernel_tables(&map, 1 << 12, 4);
+        let (tops, tables) = kernel_tables(&map, kernel_half(&map, 1 << 12), 4);
         let mut twins = Twins::new(map.clone(), tops, tables, 1);
         twins.seen(1, &bytes(&map, 1));
         for page in [1].into_iter().chain(3..(4 + uppers + TABLES) as u64) {

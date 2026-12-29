@@ -26,6 +26,7 @@ pub const SPAN: (u64, u64) = (AT as u64, SIZE as u64);
 /// Far above the slots a machine's memory takes.
 const SLOT: u32 = 500;
 const COMMON: u32 = 0x100;
+const OF_NMI: u32 = 0x200;
 const STUBS: u32 = 0x1000;
 const IDT: u32 = 0x2000;
 const GDT: u32 = 0x3000;
@@ -77,12 +78,24 @@ fn program(memory: &mut [u8]) {
     let common = [
         0xe6, VECTOR as u8,                       // out VECTOR, al
         0xbb, 0x01, 0x00, 0x00, 0x00,             // mov ebx, 1
-        0x3c, NMI, 0x74, 0x0b,                    // an NMI has no end of interrupt
         0x31, 0xc0, 0x31, 0xd2,
         0xb9, 0x0b, 0x08, 0x00, 0x00, 0x0f, 0x30, // EOI
         0xcf,                                     // iret
     ];
     put(COMMON, &common);
+    // An NMI comes in the middle of anything, the handler of another interrupt too, whose
+    // vector is in al until its end is said: it leaves all as it was but ebx, which every
+    // handler sets. It has no end of interrupt.
+    #[rustfmt::skip]
+    let of_nmi = [
+        0x50,                                     // push eax
+        0xb0, NMI,                                // mov al, NMI
+        0xe6, VECTOR as u8,                       // out VECTOR, al
+        0xbb, 0x01, 0x00, 0x00, 0x00,             // mov ebx, 1
+        0x58,                                     // pop eax
+        0xcf,                                     // iret
+    ];
+    put(OF_NMI, &of_nmi);
     for vector in 0..=255u8 {
         let at = STUBS + u32::from(vector) * 8;
         let jump = COMMON.wrapping_sub(at + 7).to_le_bytes();
@@ -90,7 +103,7 @@ fn program(memory: &mut [u8]) {
             at,
             &[0xb0, vector, 0xe9, jump[0], jump[1], jump[2], jump[3]],
         );
-        let handler = AT + at;
+        let handler = AT + if vector == NMI { OF_NMI } else { at };
         let gate =
             u64::from(handler & 0xffff) | 8 << 16 | 0x8e00 << 32 | u64::from(handler >> 16) << 48;
         put(IDT + u32::from(vector) * 8, &gate.to_le_bytes());
@@ -218,7 +231,7 @@ mod tests {
     fn each_vector_has_a_gate_to_a_stub_that_says_it() {
         let mut memory = vec![0u8; SIZE as usize];
         program(&mut memory);
-        for vector in 0..=255usize {
+        for vector in (0..=255usize).filter(|vector| *vector != usize::from(NMI)) {
             let gate = IDT as usize + vector * 8;
             let low = u16::from_le_bytes([memory[gate], memory[gate + 1]]);
             let high = u16::from_le_bytes([memory[gate + 6], memory[gate + 7]]);
@@ -234,13 +247,19 @@ mod tests {
     }
 
     #[test]
-    fn each_vector_but_the_nmis_is_ended_as_an_interrupt_is() {
+    fn an_nmi_has_a_handler_that_leaves_the_vector_of_another_as_it_was() {
         let mut memory = vec![0u8; SIZE as usize];
         program(&mut memory);
-        let common = &memory[COMMON as usize..];
-        // The vector is compared with the NMI's, and then it jumps to the end.
-        assert_eq!((common[7], common[8], common[9]), (0x3c, NMI, 0x74));
-        assert_eq!(common[11 + usize::from(common[10])], 0xcf, "to the iret");
+        let gate = &memory[IDT as usize + usize::from(NMI) * 8..];
+        let handler = u32::from_le_bytes([gate[0], gate[1], gate[6], gate[7]]);
+        assert_eq!(handler, AT + OF_NMI);
+        let code = &memory[OF_NMI as usize..][..12];
+        assert_eq!(
+            (code[0], code[10], code[11]),
+            (0x50, 0x58, 0xcf),
+            "eax is kept"
+        );
+        assert!(!code.contains(&0x30), "it says no end of interrupt");
     }
 
     /// Runs what the processor runs until it says something or a second went by.
@@ -396,6 +415,32 @@ mod tests {
         send(NMI);
         assert_eq!(says(&mut vcpu), Some((VECTOR, NMI)));
         assert_eq!(says(&mut vcpu), None, "each is said once");
+    }
+
+    /// An NMI that comes between an interrupt's saying its vector and its end: the end is
+    /// said all the same, else the processor would take no interrupt any more.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn an_nmi_in_the_middle_of_an_interrupt_takes_nothing_from_it() {
+        let (vm, mut vcpu, _slot) = machine(true);
+        stand_in(&vcpu, 0).expect("it takes the place");
+        assert_eq!(says(&mut vcpu), None, "it sleeps");
+        for vector in [0x31, 0x41, 0xec] {
+            let send = |vector| {
+                vm.signal_msi(super::super::processors::message(vector, 0))
+                    .expect("sent")
+            };
+            send(vector);
+            assert_eq!(says(&mut vcpu), Some((VECTOR, vector)));
+            // It has said its vector, and is before the rest of its handler.
+            send(NMI);
+            assert_eq!(says(&mut vcpu), Some((VECTOR, NMI)));
+            assert_eq!(says(&mut vcpu), None, "and sleeps again");
+            assert!(
+                !crate::vm::arch::is_busy(&vcpu).expect("its APIC"),
+                "{vector:#x} has ended"
+            );
+        }
     }
 
     /// The processor waits for a page of the machine's as it leaves, and KVM

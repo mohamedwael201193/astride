@@ -40,9 +40,24 @@ pub const AT_ONCE: usize = 256 << 10;
 
 const PUBLIC: usize = 32;
 /// Said first, that no other program is taken for one of these.
-const NAMED: &[u8; 16] = b"virtax halves 1\n";
+const NAMED: &[u8; 16] = b"virtax halves 2\n";
 /// So much whoever comes to a lender says first.
-pub const GREETS: usize = NAMED.len() + PUBLIC;
+pub const GREETS: usize = NAMED.len() + PUBLIC + SHOWS;
+/// What shows that whoever said something has the key.
+const SHOWS: usize = 32;
+
+fn comes_for(what: &str, public: &[u8]) -> Vec<u8> {
+    [b"home comes for ", what.as_bytes(), b"\n", public].concat()
+}
+
+/// Whether this is the first word of one that has the key and comes for `what`. It is
+/// looked at before anything is done for whoever came.
+pub fn is_greeting(said: &[u8; GREETS], key: &[u8], what: &str) -> bool {
+    let (named, rest) = said.split_at(NAMED.len());
+    let (public, shown) = rest.split_at(PUBLIC);
+    let given = hmac::Key::new(hmac::HMAC_SHA256, key);
+    named == NAMED && hmac::verify(&given, &comes_for(what, public), shown).is_ok()
+}
 
 /// Who is at which end.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -280,13 +295,17 @@ impl Sealed {
         // has the key: so home tells nothing to one that has not.
         let mut theirs = [0; PUBLIC];
         if end == End::Home {
-            stream.write_all(&[NAMED.as_slice(), public.as_ref()].concat())?;
+            let shows = hmac::sign(&given, &comes_for(what, public.as_ref()));
+            stream.write_all(&[NAMED.as_slice(), public.as_ref(), shows.as_ref()].concat())?;
             stream.read_exact(&mut theirs)?;
         } else {
-            let mut named = [0; NAMED.len()];
-            stream.read_exact(&mut named)?;
-            anyhow::ensure!(named == *NAMED, "it is no half of a machine");
-            stream.read_exact(&mut theirs)?;
+            let mut said = [0; GREETS];
+            stream.read_exact(&mut said)?;
+            anyhow::ensure!(
+                is_greeting(&said, key, what),
+                "it is no half of this machine"
+            );
+            theirs.copy_from_slice(&said[NAMED.len()..][..PUBLIC]);
         }
         let (home, lender) = match end {
             End::Home => (public.as_ref(), theirs.as_slice()),
@@ -511,8 +530,12 @@ mod tests {
         let own = agreement::EphemeralPrivateKey::generate(&agreement::X25519, &random)
             .expect("a key of its own");
         let public = own.compute_public_key().expect("its public part");
-        stranger.write_all(NAMED).expect("said");
-        stranger.write_all(public.as_ref()).expect("said");
+        // It heard the machine's home once, and says what that one said first.
+        let given = hmac::Key::new(hmac::HMAC_SHA256, b"the key");
+        let heard = hmac::sign(&given, &comes_for("pages", public.as_ref()));
+        for said in [NAMED.as_slice(), public.as_ref(), heard.as_ref()] {
+            stranger.write_all(said).expect("said");
+        }
         let mut shown = [0; PUBLIC + 32];
         stranger.read_exact(&mut shown).expect("the lender shows");
         // What it was shown is the lender's word, and no home's.
@@ -526,9 +549,10 @@ mod tests {
     fn a_side_that_hears_itself_is_not_met() {
         let (one, mut mirror) = connected();
         let greets = std::thread::spawn(move || Sealed::greets(one, b"the key", "pages").is_ok());
-        let mut first = [0; NAMED.len() + PUBLIC];
+        let mut first = [0; GREETS];
         mirror.read_exact(&mut first).expect("its first word");
-        mirror.write_all(&first[NAMED.len()..]).expect("said");
+        let public = &first[NAMED.len()..][..PUBLIC];
+        mirror.write_all(public).expect("said");
         mirror.write_all(&[7; 32]).expect("said");
         assert!(!greets.join().expect("no panic"));
     }

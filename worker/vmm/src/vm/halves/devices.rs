@@ -23,6 +23,14 @@ pub(super) enum Turn {
     Reached(std::sync::mpsc::Sender<()>),
 }
 
+/// How many bytes one read of a device may be: of its memory what one instruction reads,
+/// and of a port as many as KVM reads ahead for an instruction that repeats, up to a page.
+fn may_read(port: bool, length: u32) -> anyhow::Result<usize> {
+    let most = if port { wire::PAGE as u32 } else { 8 };
+    anyhow::ensure!((1..=most).contains(&length), "an access of {length} bytes");
+    Ok(length as usize)
+}
+
 impl Half {
     /// On the far side: a processor's access of a port or of a device's
     /// memory, made at home.
@@ -110,8 +118,7 @@ impl Half {
         anyhow::ensure!(self.side == Side::Home, "the devices are at home");
         let what = match head.how >> 1 {
             0 => Ok(wire::body(from, head)?),
-            length @ 1..=8 => Err(length as usize),
-            length => anyhow::bail!("an access of {length} bytes"),
+            length => Err(may_read(head.how & 1 == 1, length)?),
         };
         let access = Access {
             cpu: head.cpu,
@@ -195,5 +202,24 @@ impl Half {
                 }
             })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_may_be_read_by_an_instruction_that_repeats() {
+        // `rep insb` comes out once with all that KVM reads ahead.
+        for length in [1, 4, 8, 64, 1024, 4096] {
+            assert_eq!(may_read(true, length).expect("a read"), length as usize);
+        }
+        assert!(may_read(true, 0).is_err() && may_read(true, 4097).is_err());
+        assert_eq!(may_read(false, 8).expect("a read"), 8);
+        assert!(
+            may_read(false, 9).is_err(),
+            "no instruction reads as much of a device"
+        );
     }
 }

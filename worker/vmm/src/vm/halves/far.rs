@@ -76,7 +76,7 @@ impl Held {
 
 impl Held {
     /// What tells of this memory which pages were written, for lots.
-    fn keeper(&self, vcpus: Vec<Option<VcpuFd>>) -> anyhow::Result<kept::Keeper> {
+    pub(super) fn keeper(&self, vcpus: Vec<Option<VcpuFd>>) -> anyhow::Result<kept::Keeper> {
         let size = self.memory.as_ref().context("no memory")?.size();
         let memory = (self.region.clone(), size);
         Ok(kept::Keeper::new(Control::open()?, memory, vcpus))
@@ -265,14 +265,19 @@ fn comes(
             Err(error) => return Err(error.into()),
         }
         silent.retain(|(_, _, since)| since.elapsed() < SAYS_WITHIN);
-        let has_said = |stream: &std::net::TcpStream| {
-            stream
-                .peek(&mut [0; sealed::GREETS])
-                .is_ok_and(|said| said == sealed::GREETS)
+        // Who has not the key is told from the machine's home by the first word, and takes
+        // no thread: however many of them come, home finds its place.
+        let says = |stream: &std::net::TcpStream| {
+            let mut said = [0; sealed::GREETS];
+            let all = stream
+                .peek(&mut said)
+                .is_ok_and(|said| said == sealed::GREETS);
+            all.then(|| sealed::is_greeting(&said, guest.key.as_bytes(), what))
         };
+        silent.retain(|(stream, ..)| says(stream) != Some(false));
         let speaks = silent
             .iter()
-            .position(|(stream, ..)| has_said(stream))
+            .position(|(stream, ..)| says(stream) == Some(true))
             .filter(|_| greeted < MOST_SILENT);
         let Some((stream, from, _)) = speaks.and_then(|at| silent.remove(at)) else {
             std::thread::sleep(Duration::from_millis(2));
@@ -516,6 +521,9 @@ fn make(
     };
     split.args[0] = PINS;
     vm.enable_cap(&split)?;
+    if let Some(first) = setup.processors.first() {
+        arch::counts_as_here(&vm, first)?;
+    }
     let mut present = vec![false; setup.possible as usize];
     let mut vcpus: Vec<(usize, VcpuFd)> = Vec::new();
     for (id, state) in setup.present.iter().zip(&setup.processors) {
@@ -890,11 +898,14 @@ mod tests {
         assert!(fits(&under, MEMORY).is_err(), "a table under no page");
     }
 
-    /// Whoever can reach the port, without the key, says the first 48 bytes on a
-    /// few connections and nothing more: the machine's own home still gets in.
+    /// Whoever can reach the port, without the key, says as many bytes as home does first
+    /// on six hundred connections, one after the other and without end, and nothing more:
+    /// the machine's own home still gets in.
     #[test]
     fn strangers_that_greet_and_then_say_nothing_do_not_keep_home_out() {
         use std::io::Write;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const AT_ONCE: usize = 600;
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let at = listener.local_addr().expect("an address");
         let guest = Guest {
@@ -903,15 +914,26 @@ mod tests {
             room: 0,
         };
         let _waits = std::thread::spawn(move || lend(&listener, &guest));
-        let strangers: Vec<TcpStream> = (0..15)
-            .map(|_| {
-                let mut one = TcpStream::connect(at).expect("a connection");
-                let mut greets = b"virtax halves 1\n".to_vec();
-                greets.extend([9; 32]);
-                one.write_all(&greets).expect("said");
-                one
-            })
-            .collect();
+        let comes = move || {
+            let mut one = TcpStream::connect(at).ok()?;
+            let mut greets = b"virtax halves 2\n".to_vec();
+            greets.resize(sealed::GREETS, 9);
+            one.write_all(&greets).ok()?;
+            Some(one)
+        };
+        let mut strangers: std::collections::VecDeque<_> =
+            (0..AT_ONCE).filter_map(|_| comes()).collect();
+        let over = Arc::new(AtomicBool::new(false));
+        let is_over = over.clone();
+        let go_on = std::thread::spawn(move || {
+            let mut came = strangers.len();
+            while !is_over.load(Ordering::Acquire) {
+                strangers.pop_front();
+                strangers.extend(comes());
+                came += 1;
+            }
+            came
+        });
         let line = TcpStream::connect(at).expect("a connection");
         // As home waits for the lender's word (home.rs, `reaches`).
         line.set_read_timeout(Some(super::super::PATIENCE))
@@ -919,7 +941,8 @@ mod tests {
         let since = Instant::now();
         let met = Sealed::greets(line, "k".repeat(64).as_bytes(), PAGES);
         let took = since.elapsed();
-        drop(strangers);
+        over.store(true, Ordering::Release);
+        assert!(go_on.join().expect("strangers") > AT_ONCE);
         assert!(
             met.is_ok(),
             "home is not let in after {took:?}: {:#}",

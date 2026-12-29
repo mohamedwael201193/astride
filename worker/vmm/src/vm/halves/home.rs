@@ -5,6 +5,7 @@ use super::pages::Has;
 use super::rooms::Rooms;
 use super::sealed::Sealed;
 use super::*;
+use vm_memory::{GuestMemoryBackend as _, GuestMemoryRegion as _};
 
 /// How often it is looked whether the machine's kernel has started, and what it
 /// never writes may be sent.
@@ -33,6 +34,8 @@ pub struct Home<'a> {
     /// Where the machine's assets are, and their bytes.
     pub assets: Option<(u64, &'a [u8])>,
     pub time_offset: u64,
+    /// What the kernel's half of the first processor's tables held then ([`kernel_of`]).
+    pub kernel: Option<[u64; twins::ENTRIES / 2]>,
     /// The most of the memory that is to be at home, in bytes: 0 for all of it.
     pub room: u64,
     /// Where the memory of each of the machine's nodes begins, home's first:
@@ -140,6 +143,30 @@ fn meets(
     }
 }
 
+/// The machine's memory as this vmm has it.
+fn map_of(guest: &vm_memory::GuestMemoryMmap) -> twins::Map {
+    let stretch = |region: &vm_memory::GuestRegionMmap| {
+        let vm_memory::GuestAddress(at) = region.start_addr();
+        twins::Stretch {
+            at,
+            size: region.len(),
+            offset: region.file_offset().map_or(0, |file| file.start()),
+            here: region.as_ptr().expose_provenance(),
+        }
+    };
+    twins::Map(guest.iter().map(stretch).collect())
+}
+
+/// What the machine's kernel has in the tables that the processor in this state goes by:
+/// asked while none of its processors runs.
+pub fn kernel_of(
+    guest: &vm_memory::GuestMemoryMmap,
+    first: &saved::Processor,
+) -> anyhow::Result<Option<[u64; twins::ENTRIES / 2]>> {
+    let (top, _) = arch::page_tables(first)?;
+    Ok(twins::kernel_half(&map_of(guest), top))
+}
+
 impl Half {
     /// Begins a half on each worker that lends: from now on each page is where
     /// it was last needed, all of them here at first.
@@ -155,26 +182,13 @@ impl Half {
             "a machine is on {} other workers at the most",
             pages::MOST
         );
-        let map = twins::Map(
-            home.guest
-                .iter()
-                .map(|region| {
-                    let vm_memory::GuestAddress(at) = region.start_addr();
-                    twins::Stretch {
-                        at,
-                        size: region.len(),
-                        offset: region.file_offset().map_or(0, |file| file.start()),
-                        here: region.as_ptr().expose_provenance(),
-                    }
-                })
-                .collect(),
-        );
+        let map = map_of(home.guest);
         let first = home
             .processors
             .first()
             .context("a machine without processors")?;
-        let (top, levels) = arch::page_tables(first)?;
-        let (tops, tables) = twins::kernel_tables(&map, top, levels);
+        let (_, levels) = arch::page_tables(first)?;
+        let (tops, tables) = twins::kernel_tables(&map, home.kernel, levels);
         let (rooms, houses) = houses(&home, lenders)?.unzip();
         let setup = proto::HalvesSetup {
             house: None,

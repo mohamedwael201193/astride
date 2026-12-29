@@ -96,6 +96,18 @@ fn half_in(
     pages: usize,
     rooms: Option<rooms::Rooms>,
 ) -> Whose {
+    half_with(held, side, lines, pages, rooms, &[])
+}
+
+/// As [`half_in`], of a machine with these processors.
+fn half_with(
+    held: Held,
+    side: Side,
+    lines: Vec<(sealed::Sealed, sealed::Sealed)>,
+    pages: usize,
+    rooms: Option<rooms::Rooms>,
+    present: &[bool],
+) -> Whose {
     let size = pages * wire::PAGE;
     let memory = held.memory.clone().expect("a memory");
     if side == Side::Far {
@@ -143,7 +155,7 @@ fn half_in(
         side,
         vm: Arc::new(vm),
         memory: memory.clone(),
-        present: &[],
+        present,
         ways,
         twins: twins::Twins::new(
             map.clone(),
@@ -609,6 +621,123 @@ fn a_page_that_was_zeros_in_between_is_told_whole() {
         "nothing is remembered"
     );
     assert_eq!(a_lock_taken_again(true), [1, 0, 1], "as far halves run");
+}
+
+/// A thread of the far half has a processor's state for itself while it waits for a page of
+/// home's, as one that ends an instruction does, and a lot is due just then: the page comes
+/// all the same, soon, and the lots after it are good.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_lot_does_not_keep_away_the_page_that_a_processor_waits_for() {
+    let _in_time = InTime::new();
+    const PAGES: usize = DATA + 8;
+    let (home, far) = both_lines();
+    let held = Held::make((PAGES * wire::PAGE) as u64).expect("a memory in the host module");
+    let sides = [
+        half(Side::Home, vec![home], PAGES, None),
+        half_with(held, Side::Far, vec![far], PAGES, None, &[false, true]),
+    ];
+    let far = &sides[1];
+    let keeper = far._held.keeper(vec![None, None]).expect("a keeper");
+    assert!(far.half.keeper.set(keeper).is_ok());
+    let page = DATA + 1;
+    sides[0].words(page)[0].store(77, Ordering::SeqCst);
+    let (count, had) = (
+        || {
+            let counts = &far.half.counts;
+            let of = |count: &std::sync::atomic::AtomicU64| count.load(Ordering::SeqCst);
+            (
+                of(&counts.lots),
+                of(&counts.bad_lots),
+                of(&counts.late_lots),
+            )
+        },
+        std::sync::Barrier::new(2),
+    );
+    let before = count();
+    let took = std::thread::scope(|scope| {
+        let waits = scope.spawn(|| {
+            let seat = far.half.seats.iter().flatten().next().expect("a processor");
+            let _own = lock(&seat.own_state);
+            had.wait();
+            // A lot is under way by then.
+            std::thread::sleep(Duration::from_millis(5));
+            let since = Instant::now();
+            assert_eq!(far.words(page)[0].load(Ordering::SeqCst), 77);
+            since.elapsed()
+        });
+        had.wait();
+        let step = far.half.step(|talk| {
+            let way = &mut talk.ways[super::memory::HOME];
+            way.shows(Head::new(Kind::Beat), &[]);
+            Ok(())
+        });
+        step.expect("a step");
+        waits.join().expect("the page comes")
+    });
+    assert!(took < Duration::from_millis(300), "the page took {took:?}");
+    let since = Instant::now();
+    while count().0 == before.0 {
+        assert!(since.elapsed() < PATIENCE, "no lot is made any more");
+        far.half.keeps_up().expect("a lot");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        count().1,
+        before.1,
+        "no lot is one that home cannot go on from"
+    );
+    assert!(count().2 > before.2, "the one that was due was put off");
+    ends(&sides);
+}
+
+/// One of two lenders is lost while a processor is on its way to the other, and does not
+/// get away: it waits for a page of the first, say. The machine goes on without the first
+/// at once, and the move is over.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_lender_is_lost_while_a_processor_goes_to_another() {
+    let _in_time = InTime::new();
+    const PAGES: usize = DATA + 8;
+    let (homes, fars): (Vec<_>, Vec<_>) = (0..2).map(|_| both_lines()).unzip();
+    let held = || Held::make((PAGES * wire::PAGE) as u64).expect("a memory in the host module");
+    let present = [true, true];
+    let mut sides = vec![half_with(held(), Side::Home, homes, PAGES, None, &present)];
+    for line in fars {
+        sides.push(half_with(
+            held(),
+            Side::Far,
+            vec![line],
+            PAGES,
+            None,
+            &present,
+        ));
+    }
+    let home = &sides[0].half;
+    for most in &home.most {
+        most.store(1, Ordering::Release);
+    }
+    let (took, moved) = std::thread::scope(|scope| {
+        // No thread runs it, so it never leaves.
+        let moves = scope.spawn(|| home.moves(&[need::Move::Send(1)]));
+        let since = Instant::now();
+        while lock(&home.seat(1).expect("its seat").turn).ask.is_none() {
+            assert!(since.elapsed() < PATIENCE, "it is not asked to go");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let other = 1 - home.seat(1).expect("its seat").way();
+        let since = Instant::now();
+        home.line.lock().ways[other].leave();
+        while !home.line.lock().ways[other].is_seen_to {
+            assert!(home.fallen().is_none(), "the machine ends");
+            assert!(since.elapsed() < PATIENCE, "it does not go on");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (since.elapsed(), moves.join().expect("no panic"))
+    });
+    assert!(took < Duration::from_secs(1), "it went on after {took:?}");
+    assert!(moved[0].1.is_err(), "the move is given up");
+    lock(&home.seat(1).expect("its seat").turn).ask = None;
 }
 
 /// Two threads of one program on the far half: one in its own code, and one in the

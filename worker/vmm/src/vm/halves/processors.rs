@@ -164,7 +164,14 @@ impl Half {
             Some(Ask::Leave) if !self.line.lock().ways[seat.way()].is_there() => {}
             Some(Ask::Leave) => match self.leave(id, seat, vcpu) {
                 Ok(None) => {
-                    lock(&seat.turn).ask.get_or_insert(Ask::Leave);
+                    let comes_back = {
+                        let mut turn = lock(&seat.turn);
+                        matches!(turn.ask.get_or_insert(Ask::Leave), Ask::Arrive(_))
+                    };
+                    if comes_back {
+                        // Before its stand-in has taken anything.
+                        self.before_run(id, vcpu);
+                    }
                 }
                 Ok(Some(state)) => {
                     // Its interrupts are what this thread is woken for from now on.
@@ -266,19 +273,30 @@ impl Half {
                 lock(&seat.written_for).given(&mut state);
                 own.leaves = Some(Box::new(state.clone()));
             }
-            // The half it goes to may be lost before it has said a word of it.
-            Side::Home => {
-                let mut talk = self.line.lock();
-                let known = &mut talk.ways[seat.way()].known;
-                known.sent(id as u32, state.clone());
-            }
+            Side::Home => {}
         }
         // It meets it once more, where it goes on.
         seat.breakpoint.store(0, Ordering::Release);
         standin::stand_in(vcpu, id)
             .and_then(|()| standin::wake(&self.vm, id))
             .context("it has no stand-in")?;
-        seat.here.store(false, Ordering::Release);
+        if self.side == Side::Home {
+            // The half it goes to may be lost before it has said a word of it, or was
+            // since this looked: whoever sees to that takes this lock, and finds it either
+            // among those that are there or here still.
+            let mut talk = self.line.lock();
+            let way = &mut talk.ways[seat.way()];
+            if !way.is_there() {
+                drop(talk);
+                lock(&seat.turn).ask = Some(Ask::Arrive(Box::new(state)));
+                self.asked();
+                return Ok(None);
+            }
+            way.known.sent(id as u32, state.clone());
+            seat.here.store(false, Ordering::Release);
+        } else {
+            seat.here.store(false, Ordering::Release);
+        }
         Ok(Some(state))
     }
 
@@ -474,6 +492,16 @@ impl Half {
             }
         }
         while made.iter().any(|(_, done)| done.is_none()) {
+            // A half that is lost is seen to once this lets go, and a processor that is to
+            // move may wait for a page that comes only then: the moves go on by themselves.
+            if self.line.lock().ways.iter().any(Way::is_to_be_seen_to) {
+                for (_, done) in made.iter_mut().filter(|(_, done)| done.is_none()) {
+                    *done = Some(Err(anyhow::anyhow!(
+                        "a half of the machine is lost meanwhile"
+                    )));
+                }
+                break;
+            }
             for (step, done) in made.iter_mut().filter(|(_, done)| done.is_none()) {
                 *done = match self.is_made(*step, began) {
                     Ok(true) => Some(Ok(began.elapsed())),

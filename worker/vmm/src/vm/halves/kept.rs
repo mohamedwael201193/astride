@@ -48,6 +48,9 @@ use super::*;
 /// is there: if it takes too long, home takes it for gone and goes on from the last
 /// lot, and nothing is lost by it. It is longer than that for this reason alone.
 const OUT_WITHIN: Duration = Duration::from_secs(1);
+/// And for how long at once: whoever waits for them has the line, and one of them may
+/// wait for a page that comes over it. What was said goes with a later lot then.
+const TRIES_FOR: Duration = Duration::from_millis(50);
 /// From when on it is said in the log that one took long.
 const LONG_OUT: Duration = Duration::from_millis(20);
 /// How soon their waits for pages are cut short.
@@ -415,6 +418,23 @@ pub(super) struct Own {
     pub leaves: Option<Box<saved::Processor>>,
 }
 
+/// What came of a lot that was to go with what was said.
+enum Lot<'a> {
+    Made(Held<'a>),
+    None,
+    /// A processor does not come out yet: what was said waits for the next.
+    Later,
+}
+
+/// What the processors of a far half are at.
+enum At {
+    Known(Vec<proto::HalvesLeft>),
+    /// One is not out of the machine, or its thread is in the middle of something.
+    Inside,
+    /// One is in a state that nobody else can go on from.
+    Unknown,
+}
+
 impl Half {
     /// Whether the page holds what home was told of it, as far as a look can tell while
     /// it may be written.
@@ -437,22 +457,32 @@ impl Half {
 
     pub(super) fn ends(&self, mut talk: std::sync::MutexGuard<'_, Talk>) {
         // They are held out until what they did is on its way.
-        let held = self.makes_lot(&mut talk);
+        let held = match self.makes_lot(&mut talk) {
+            Lot::Later => return,
+            Lot::Made(held) => Some(held),
+            Lot::None => None,
+        };
         self.line.end(talk);
         self.slows_writers();
         drop(held);
     }
 
-    fn makes_lot(&self, talk: &mut Talk) -> Option<Held<'_>> {
-        let keeper = self.keeper.get()?;
+    fn makes_lot(&self, talk: &mut Talk) -> Lot<'_> {
+        let Some(keeper) = self.keeper.get() else {
+            return Lot::None;
+        };
         if !talk.ways[HOME].is_there() {
-            return None;
+            return Lot::None;
         }
         if talk.ways[HOME].may_show() {
             talk.settle(HOME);
         }
         if !talk.ways[HOME].shows {
-            return None;
+            return Lot::None;
+        }
+        if talk.is_tried(OUT_WITHIN) {
+            talk.asks();
+            return Lot::Later;
         }
         let began = Instant::now();
         // One that is passed on from here on is counted after this lot, and one
@@ -461,12 +491,27 @@ impl Half {
         let held = self.still.hold();
         let slept = self.slept();
         let left = match self.are_at(keeper) {
-            Ok(left) => left,
+            Ok(At::Known(left)) => Some(left),
+            Ok(At::Unknown) => None,
+            Ok(At::Inside) if talk.is_put_off(OUT_WITHIN) => {
+                // Nothing of it is on its way, so home has all of the lot before, and what
+                // is said until the next goes with that one.
+                *lock(&keeper.last) = Last {
+                    at: Instant::now(),
+                    took: began.elapsed(),
+                    good: false,
+                    slept,
+                };
+                self.counts.late_lots.fetch_add(1, Ordering::Relaxed);
+                return Lot::Later;
+            }
+            Ok(At::Inside) => None,
             Err(error) => {
                 tracing::debug!(%error, "it is not known what the processors here are at");
                 None
             }
         };
+        talk.put_off = None;
         // Nothing changes any more: what did in the tables goes ahead of all.
         talk.settle(HOME);
         let good = left.is_some() && !keeper.broken.load(Ordering::Acquire);
@@ -480,7 +525,7 @@ impl Half {
                 good,
                 slept,
             };
-            return None;
+            return Lot::None;
         }
         let mut lot = Vec::new();
         if good {
@@ -519,7 +564,7 @@ impl Half {
             .fetch_add(u64::from(!good), Ordering::Relaxed);
         let took = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.counts.lots_us.fetch_add(took, Ordering::Relaxed);
-        Some(held)
+        Lot::Made(held)
     }
 
     /// Which of these processors wrote these pages, more or less: those that are in a
@@ -658,11 +703,11 @@ impl Half {
     }
 
     /// What each processor whose state home has not been told is at, once none
-    /// of them is in the machine: none when one does not come out.
-    fn are_at(&self, keeper: &Keeper) -> anyhow::Result<Option<Vec<proto::HalvesLeft>>> {
+    /// of them is in the machine.
+    fn are_at(&self, keeper: &Keeper) -> anyhow::Result<At> {
         let since = Instant::now();
         if !self.are_out(since) {
-            return Ok(None);
+            return Ok(At::Inside);
         }
         let mut all = Vec::new();
         for (id, seat) in self.seats.iter().enumerate() {
@@ -670,7 +715,7 @@ impl Half {
             let own = loop {
                 match seat.own_state.try_lock() {
                     Ok(own) => break own,
-                    Err(_) if since.elapsed() > OUT_WITHIN => return Ok(None),
+                    Err(_) if since.elapsed() > TRIES_FOR => return Ok(At::Inside),
                     Err(_) => std::thread::sleep(Duration::from_micros(2)),
                 }
             };
@@ -681,7 +726,7 @@ impl Half {
                     let vcpu = keeper.vcpus.get(id).and_then(Option::as_ref);
                     let vcpu = vcpu.context("a processor that cannot be read")?;
                     let Some(mut state) = arch::watch_processor(vcpu, &self.host)? else {
-                        return Ok(None);
+                        return Ok(At::Unknown);
                     };
                     self.gives_timer_back(seat, &mut state);
                     lock(&seat.written_for).given(&mut state);
@@ -700,7 +745,7 @@ impl Half {
                 leaves: own.leaves.is_some(),
             });
         }
-        Ok(Some(all))
+        Ok(At::Known(all))
     }
 
     /// Calls the processors here out of the machine, where they are held. Each
@@ -712,7 +757,7 @@ impl Half {
         let mut inside: Vec<&Seat> = self.seats.iter().flatten().filter(is_inside).collect();
         let mut called = None;
         let mut hurries = false;
-        while !inside.is_empty() && since.elapsed() < OUT_WITHIN {
+        while !inside.is_empty() && since.elapsed() < TRIES_FOR {
             if called.is_none_or(|called: Instant| called.elapsed() > CALLS_EVERY) {
                 inside.iter().for_each(|seat| seat.nudge());
                 called = Some(Instant::now());
@@ -789,7 +834,8 @@ impl Half {
         let alone = talk.told.differ(&own, self.cpus);
         keeper.protects_some(&written, &alone, fault)?;
         let differ = alone.len();
-        let in_vain = (many - differ) as f64 / many.max(1) as f64;
+        // Those that were tables until now differ too, and were not among the written.
+        let in_vain = many.saturating_sub(differ) as f64 / many.max(1) as f64;
         *lock(&keeper.in_vain) += (began.elapsed() - asked).mul_f64(in_vain);
         if differ > MUCH {
             *lock(&keeper.writers) = self.writers(talk, &alone, left)?;

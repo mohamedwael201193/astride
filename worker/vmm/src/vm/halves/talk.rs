@@ -38,6 +38,8 @@ const MOST: usize = 256 << 20;
 const TAKES_WITHIN: Duration = Duration::from_secs(5);
 /// So much is given to the connection at a time.
 const TAKES: usize = 1 << 20;
+/// How soon a lot is tried again that no processor came out for.
+const TRIES_AGAIN: Duration = Duration::from_millis(10);
 
 /// A line of its own for what a far half asks for. An ask shows nothing of what the
 /// machine did there, so it need not wait for the lot that is on its way: with one of ten
@@ -288,6 +290,9 @@ pub struct Talk {
     pub is_kept: bool,
     /// On the far side: until when what home asks for is left, as a lot has just gone.
     pub quiet: Option<Instant>,
+    /// Since when what is said waits for a lot that can be made, and when one was last
+    /// tried for it.
+    pub put_off: Option<(Instant, Instant)>,
 }
 
 impl Way {
@@ -352,6 +357,11 @@ impl Way {
     pub fn tells_again(&mut self, head: Head, body: &[u8]) {
         self.tells = true;
         self.say(head, body);
+    }
+
+    /// It is lost, and home has not gone on without it yet.
+    pub fn is_to_be_seen_to(&self) -> bool {
+        !self.is_there() && !self.is_seen_to
     }
 
     /// Whether what was said may have to go with news of the twins, and shows
@@ -540,6 +550,46 @@ impl Talk {
             told: super::kept::Told::default(),
             is_kept: false,
             quiet: None,
+            put_off: None,
+        }
+    }
+
+    /// What is said now waits for a lot that can be made. Whether it may: for no longer
+    /// than `most` since it began to.
+    ///
+    /// What is asked goes out all the same: it shows nothing, and a processor that does not
+    /// come out may wait for just that.
+    pub fn is_put_off(&mut self, most: Duration) -> bool {
+        let now = Instant::now();
+        let (since, tried) = self.put_off.get_or_insert((now, now));
+        *tried = now;
+        let may = since.elapsed() < most;
+        if may {
+            self.asks();
+        }
+        may
+    }
+
+    /// Whether a lot was tried in vain a moment ago: whoever has what the processors wait
+    /// for is to have the line now.
+    pub fn is_tried(&self, most: Duration) -> bool {
+        self.put_off
+            .is_some_and(|(since, tried)| since.elapsed() < most && tried.elapsed() < TRIES_AGAIN)
+    }
+
+    /// What was asked goes, behind all that was said before.
+    pub fn asks(&mut self) {
+        for at in 0..self.ways.len() {
+            if self.ways[at].asks.is_none() {
+                continue;
+            }
+            self.settle(at);
+            let way = &mut self.ways[at];
+            if let Some(asks) = &mut way.asks
+                && let Err(error) = asks.flush()
+            {
+                way.is_lost(&format!("it is not asked: {error}"));
+            }
         }
     }
 

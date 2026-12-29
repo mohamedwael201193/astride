@@ -278,7 +278,7 @@ impl Half {
             .collect();
         let frame = word(&page.0[TIMERS_AT..TIMERS_AT + 8]);
         let says = Says {
-            timers: kept_in(&self.map, frame),
+            timers: kept_in(&self.map, frame, self.seats.len()),
             places: word(&page.0[PLACES_AT..PLACES_AT + 4]) != 0,
         };
         (counts, says)
@@ -413,7 +413,7 @@ impl Half {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        tracing::trace!(
+        tracing::debug!(
             room,
             home = said(&home),
             away = said(&away),
@@ -449,15 +449,19 @@ impl Half {
     }
 }
 
-/// The page of the memory behind the machine's page frame `frame`, 0 for none:
-/// past the hole below 4 GiB that every machine's memory has, the two differ.
-fn kept_in(map: &twins::Map, frame: u64) -> u64 {
-    match frame {
-        0 => 0,
-        frame => frame
-            .checked_mul(wire::PAGE as u64)
-            .and_then(|at| map.page(at))
-            .unwrap_or(0),
+/// The first of the `many` pages of the memory from the machine's page frame `frame` on, 0
+/// for none: past the hole below 4 GiB that every machine's memory has, the two differ. It
+/// is the machine that says it, so all of them have to be there: a far half that is told
+/// of a page past the end is lost by it.
+fn kept_in(map: &twins::Map, frame: u64, many: usize) -> u64 {
+    let page = |at: u64| {
+        let at = frame.checked_add(at)?.checked_mul(wire::PAGE as u64)?;
+        map.page(at)
+    };
+    let last = many.saturating_sub(1) as u64;
+    match page(0).filter(|_| frame != 0) {
+        Some(first) if page(last) == Some(first + last) => first,
+        _ => 0,
     }
 }
 
@@ -477,11 +481,15 @@ mod tests {
             stretch(0, 3 << 30, 0),
             stretch(4 << 30, 1 << 30, 3 << 30),
         ]);
-        assert_eq!(kept_in(&map, 77), 77);
-        assert_eq!(kept_in(&map, (4 << 18) + 77), (3 << 18) + 77);
-        assert_eq!(kept_in(&map, (3 << 18) + 77), 0, "nothing is in the hole");
-        assert_eq!(kept_in(&map, u64::MAX), 0);
-        assert_eq!(kept_in(&map, 0), 0, "it keeps none");
+        assert_eq!(kept_in(&map, 77, 1), 77);
+        assert_eq!(kept_in(&map, (4 << 18) + 77, 1), (3 << 18) + 77);
+        assert_eq!(kept_in(&map, (3 << 18) + 77, 1), 0, "nothing is in the hole");
+        assert_eq!(kept_in(&map, u64::MAX, 1), 0);
+        assert_eq!(kept_in(&map, 0, 1), 0, "it keeps none");
+        // Eight pages, one for each processor: all of them are in the memory, or none counts.
+        assert_eq!(kept_in(&map, (5 << 18) - 8, 8), (4 << 18) - 8);
+        assert_eq!(kept_in(&map, (5 << 18) - 7, 8), 0, "the last is past the end");
+        assert_eq!(kept_in(&map, (3 << 18) - 1, 8), 0, "the others are in the hole");
     }
 
     #[test]

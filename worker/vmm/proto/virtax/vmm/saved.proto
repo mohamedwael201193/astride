@@ -18,6 +18,14 @@ message State {
   // The slots whose device was taken away before the machine let go of it,
   // and whose eject it still owes: none from a build before.
   repeated uint32 owed = 13;
+  // The nodes that the machine booted with, which its kernel goes by for good:
+  // unknown for a build before.
+  optional Nodes nodes = 14;
+}
+
+// Where the memory of each node begins: none for a machine without any.
+message Nodes {
+  repeated uint64 from = 1;
 }
 
 enum Architecture {

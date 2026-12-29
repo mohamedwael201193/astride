@@ -247,6 +247,11 @@ impl Half {
                 self.hear_did(way, &said);
             }
             Kind::Timers => {
+                let last = head.at.saturating_add(self.seats.len() as u64);
+                anyhow::ensure!(
+                    last <= self.memory.size().0 / wire::PAGE as u64,
+                    "the timers are past the memory"
+                );
                 self.timers.store(head.at, Ordering::Release);
                 self.is_sent_threads.store(head.cpu != 0, Ordering::Release);
             }

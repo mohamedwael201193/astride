@@ -75,7 +75,7 @@ mod usage;
 mod wire;
 
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -91,7 +91,7 @@ use crate::vm::arch;
 use crate::vm::bus::lock;
 pub use devices::Access;
 pub use follows::GOES;
-pub use home::{Home, Lender};
+pub use home::{Home, Lender, kernel_of};
 pub(super) use processors::message;
 pub(super) use standin::NMI;
 use talk::{Line, Talk, Way};
@@ -128,15 +128,19 @@ const SAYS: Duration = Duration::from_millis(100);
 
 /// The machine of this vmm lost a half: nothing read from its memory since is
 /// passed on. A vmm has one machine at a time.
-static LOST: AtomicBool = AtomicBool::new(false);
+static LOST: AtomicU32 = AtomicU32::new(0);
+/// Which machine of this vmm's it is that runs, counted from 1: one that ended is
+/// followed by the next in the same process, and a thread of the one before may say only
+/// then that that one was lost.
+static MACHINES: AtomicU32 = AtomicU32::new(1);
 
 pub fn is_lost() -> bool {
-    LOST.load(Ordering::Acquire)
+    LOST.load(Ordering::Acquire) == MACHINES.load(Ordering::Acquire)
 }
 
 /// A machine starts afresh in this vmm.
 pub fn afresh() {
-    LOST.store(false, Ordering::Release);
+    MACHINES.fetch_add(1, Ordering::AcqRel);
 }
 
 /// How long the other half may leave what was sent to it unacknowledged, or
@@ -356,6 +360,8 @@ pub struct Counts {
     pub lots_us: AtomicU64,
     pub kept: AtomicU64,
     pub bad_lots: AtomicU64,
+    /// Lots put off to the next, as a processor did not come out for them.
+    pub late_lots: AtomicU64,
     /// The pages it gave that home knew all of already.
     pub known: AtomicU64,
     /// The pages asked for as they followed the last times, and those of them
@@ -393,6 +399,8 @@ pub struct Half {
     ended: Mutex<Option<String>>,
     over: AtomicBool,
     falling: AtomicBool,
+    /// Which of this vmm's machines it is a half of ([`MACHINES`]).
+    machine: u32,
     /// Every other half is gone and none had anything of the machine, which goes
     /// on here.
     alone: AtomicBool,
@@ -505,6 +513,7 @@ impl Half {
             ended: Mutex::new(None),
             over: AtomicBool::new(false),
             falling: AtomicBool::new(false),
+            machine: MACHINES.load(Ordering::Acquire),
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
             is_sent_threads: AtomicBool::new(false),
@@ -656,7 +665,7 @@ impl Half {
             if !half.all_out() {
                 tracing::warn!("a processor's thread is held up outside the machine");
             }
-            LOST.store(true, Ordering::Release);
+            LOST.store(half.machine, Ordering::Release);
             let _ = half.memory.lose();
             tracing::info!(took = ?began.elapsed(), "the machine's processors are out, and its memory is said to be lost");
             (half.fallen)(&why);
@@ -801,5 +810,22 @@ impl Half {
         let mut talk = self.line.lock();
         talk.ways[way].tell(head, body);
         self.ends(talk);
+    }
+}
+
+#[cfg(test)]
+mod machines {
+    use super::*;
+
+    /// The thread that says it of the machine before may run only once the next is there.
+    #[test]
+    fn a_machine_is_not_lost_as_the_one_before_it_was() {
+        let first = MACHINES.load(Ordering::Acquire);
+        LOST.store(first, Ordering::Release);
+        assert!(is_lost());
+        afresh();
+        assert!(!is_lost());
+        LOST.store(first, Ordering::Release);
+        assert!(!is_lost(), "said late, of the one before");
     }
 }
