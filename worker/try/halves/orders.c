@@ -43,7 +43,7 @@
 #include <unistd.h>
 
 #define MOST 4096
-/* As much as can come at once, from 256 connections: nobody is passed over for want of room, again and again. */
+/* As much as can come at once, from 256 connections. */
 #define BATCH (256 * 64)
 
 struct order {
@@ -178,7 +178,7 @@ static void *serve(void *own)
 	struct counter *counter = own;
 	struct epoll_event ready[256], wants = { .events = EPOLLIN };
 	struct sockaddr_in at = { .sin_family = AF_INET, .sin_port = htons(counter->port) };
-	int door = socket(AF_INET, SOCK_STREAM, 0), all = epoll_create1(0), yes = 1, journal;
+	int door = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0), all = epoll_create1(0), yes = 1, journal;
 	struct order *orders = malloc(CLERKS * BATCH * sizeof(*orders));
 	char name[256];
 
@@ -203,12 +203,12 @@ static void *serve(void *own)
 			ssize_t got;
 
 			if (line == door) {
-				line = accept(door, NULL, NULL);
-				if (line < 0)
-					continue;
-				setsockopt(line, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
-				wants.data.fd = line;
-				epoll_ctl(all, EPOLL_CTL_ADD, line, &wants);
+				/* All that wait there: one for each round had the last wait for all rounds before it. */
+				while ((line = accept(door, NULL, NULL)) >= 0) {
+					setsockopt(line, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+					wants.data.fd = line;
+					epoll_ctl(all, EPOLL_CTL_ADD, line, &wants);
+				}
 				continue;
 			}
 			got = recv(line, some, sizeof(some), MSG_PEEK | MSG_DONTWAIT);
