@@ -776,10 +776,26 @@ def asked_of(given, say, every):
     return bool(control and controls and not failed)
 
 
+def by_program(out):
+    """What each program of `rate live` did in each tenth of a second: as each
+    said it at its end, or as far as it had come out when they came to none."""
+    whole = [[float(one) for one in line.split()] for line in re.findall(r"^program \d+: (.*)$", out, re.M)]
+    if whole:
+        return whole
+    lines = [[float(one) for one in line.split()[1:]] for line in out.splitlines() if re.fullmatch(r"[\d.]+( [\d.]+)+", line)]
+    return [list(one) for one in zip(*(line for line in lines if len(line) == len(lines[0])))]
+
+
+def longest_gap(did):
+    """The most tenths of a second in a row in which it did nothing, in seconds."""
+    return max((len(list(some)) for none, some in itertools.groupby(did, lambda one: one == 0) if none), default=0) / 10
+
+
 def flight(given, say, every):
     """What is done when: "5 fetch, 15 send, 40 die"."""
     files, steps, most = built("rate"), [step.split() for step in given.steps.split(",")], every[0].cpus * len(every)
-    seconds = int(max(float(step[0]) for step in steps)) + 12
+    # Long enough after the last step for the machine to be on all servers again.
+    seconds = int(max(float(step[0]) for step in steps)) + 30
     with Machine(most, given.memory, name="web", files=files) as machine:
         # Until the first order the vmm itself judges who goes, as ever.
         machine.spread(len(every) - 1)
@@ -822,15 +838,19 @@ def flight(given, say, every):
         time.sleep(2)
         over.set()
         looker.join()
-        wall, tenths = re.search(r"began (\S+)", out), [float(line) for line in out.splitlines() if re.fullmatch(r"[\d.]+", line)]
-        done = next((line for line in out.splitlines() if "programs:" in line), f"the programs ended with the machine, and what they did in their first {len(tenths) / 10} s had come out")
+        wall = re.search(r"began (\S+)", out)
+        each_program = by_program(out)
+        tenths_ = [round(sum(some), 2) for some in zip(*each_program)]
+        done = next((line for line in out.splitlines() if "programs:" in line), f"the programs ended with the machine, and what they did in their first {len(tenths_) / 10} s had come out")
         given.flight.write_text(json.dumps({
             "processors": most, "on_each_server": every[0].cpus, "servers": [one.name for one in every], "lent": lent,
-            "work": {"began": float(wall[1]) if wall else None, "said": done, "each_tenth": tenths},
+            "work": {"began": float(wall[1]) if wall else None, "said": done, "each_tenth": tenths_, "each_program": each_program},
             "events": events, "looks": samples, "phases": phases, "after": machine.state()}))
-    say(f"{given.flight.name}: {len(samples)} looks, {len(tenths)} tenths of a second; {done}")
+    say(f"{given.flight.name}: {len(samples)} looks, {len(tenths_)} tenths of a second; {done}")
+    gaps = [longest_gap(one) for one in each_program]
+    say(f"the longest that each program did nothing, s: {', '.join(f'{one:.1f}' for one in gaps)}")
     say(f"it was {phases[-1]['phase']} at the end; done to it: {', '.join(one['what'] + (' on ' + one['server'] if 'server' in one else '') for one in events)}")
-    say.ends(looks=len(samples), tenths=len(tenths), servers=len(every))
+    say.ends(looks=len(samples), tenths=len(tenths_), longest_gap_of_a_program_s=f"{max(gaps, default=0):.1f}", servers=len(every))
     return True
 
 

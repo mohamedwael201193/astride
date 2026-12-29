@@ -230,6 +230,16 @@ class States(unittest.TestCase):
             self.assertEqual(states_in(line), many, line)
 
 
+class Flight(unittest.TestCase):
+    def test_each_program_is_as_it_says_at_its_end_or_as_far_as_it_came(self):
+        measure = program("measure")
+        live = "began 1798.250\n10.0 5.00 5.00\n5.0 5.00 0.00\n12.0 5.00 7.00\n"
+        self.assertEqual(measure.by_program(live), [[5, 5, 5], [5, 0, 7]])
+        self.assertEqual(measure.by_program(live + "2 programs: 9.0 thousand passes a second for 0.3 s, and ended after 0.30 s\nprogram 0: 5.00 5.00 5.00\nprogram 1: 5.00 1.00 7.00\n"), [[5, 5, 5], [5, 1, 7]])
+        self.assertEqual(measure.by_program(""), [])
+        self.assertEqual((measure.longest_gap([5, 0, 0, 3, 0]), measure.longest_gap([1, 2])), (0.2, 0))
+
+
 class Speed(unittest.TestCase):
     def test_the_ramp_ends_when_a_whole_second_is_as_fast_as_what_follows(self):
         measure = program("measure")

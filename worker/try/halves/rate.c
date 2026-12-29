@@ -10,8 +10,11 @@
  * depends on what else the server does then.
  *
  * With `live` each tenth is printed as it ends, for a machine that may end in
- * the middle of it. Without, the programs keep their counts to themselves until
- * they are done, so that nothing is shared between processors.
+ * the middle of it: what all did, and then each program by itself. One that
+ * stands still as a tenth ends has not said yet what it did in it, so once all
+ * are done each says it all again, in a line of its own. Without `live` the
+ * programs keep their counts to themselves until they are done, so that nothing
+ * is shared between processors.
  *
  * They tell the time by the processor's own count. The kernel's clock is read
  * from a page that the kernel writes all along, which on a machine in two halves
@@ -111,7 +114,10 @@ int main(int count, char **words)
 			usleep(left * 1e6);
 		for (int which = 0; which < programs; which++)
 			all += did[which][at];
-		printf("%.1f\n", all / 100);
+		printf("%.1f", all / 100);
+		for (int which = 0; which < programs; which++)
+			printf(" %.2f", did[which][at] / 100);
+		printf("\n");
 		fflush(stdout);
 	}
 	while (wait(NULL) > 0)
@@ -122,6 +128,12 @@ int main(int count, char **words)
 			total += did[which][at];
 	printf("%d programs: %.1f thousand passes a second for %.1f s, and ended after %.2f s\n", programs,
 	       total / seconds / 1000, seconds, clock_of(CLOCK_MONOTONIC) - began);
+	for (int which = 0; live && which < programs; which++) {
+		printf("program %d:", which);
+		for (int at = 0; at < tenths; at++)
+			printf(" %.2f", did[which][at] / 100);
+		printf("\n");
+	}
 	if (live)
 		return 0;
 	printf("began %.3f\n", wall);
