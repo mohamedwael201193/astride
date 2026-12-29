@@ -550,3 +550,82 @@ fn in_order(far: usize) {
     assert!(twins > 0, "the table was no twin: nothing is shown of it");
     ends(&sides);
 }
+
+/// A lock alone on its page, which is all zeros while the lock is free. A far
+/// processor takes it, lets it go, home looks, the far one takes it again, and home
+/// looks once more: each time what it saw.
+fn a_lock_taken_again(is_kept: bool) -> [u64; 3] {
+    let _in_time = InTime::new();
+    let sides = halves(DATA + 1, 1);
+    // As a half has it that home can go on without.
+    sides[1].half.line.lock().is_kept = is_kept;
+    let home = &sides[0].words(DATA)[8];
+    let far = &sides[1].words(DATA)[8];
+    home.store(1, Ordering::SeqCst);
+    let was = far.swap(1, Ordering::SeqCst);
+    far.store(0, Ordering::SeqCst);
+    let free = home.load(Ordering::SeqCst);
+    // The page is again as it once came: home has zeros in its place now.
+    far.store(1, Ordering::SeqCst);
+    let held = home.load(Ordering::SeqCst);
+    ends(&sides);
+    [was, free, held]
+}
+
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_page_that_was_zeros_in_between_is_told_whole() {
+    assert_eq!(a_lock_taken_again(false), [1, 0, 1], "nothing is remembered");
+    assert_eq!(a_lock_taken_again(true), [1, 0, 1], "as far halves run");
+}
+
+/// Two threads of one program on the far half: one in its own code, and one in the
+/// kernel, which wrote 300 pages of the program's memory for it.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn who_has_the_kernel_write_is_slowed_once_much_waits() {
+    use zerocopy::IntoBytes;
+    const BUFFER: usize = 300;
+    let _in_time = InTime::new();
+    let sides = halves(DATA + 4 + BUFFER, 1);
+    let far = &sides[1];
+    let entry = |level: usize, at: usize, page: usize| {
+        far.words(DATA + level)[at].store((page as u64) << 12 | 7, Ordering::SeqCst);
+    };
+    (0..3).for_each(|level| entry(level, 0, DATA + level + 1));
+    (0..BUFFER).for_each(|at| entry(3, at, DATA + 4 + at));
+    let pages: Vec<u64> = (0..BUFFER).map(|at| (DATA + 4 + at) as u64).collect();
+    let processor = |cpu: u32, ring: u8, top: usize| {
+        let mut sregs = kvm_bindings::kvm_sregs::default();
+        sregs.cs.dpl = ring;
+        sregs.cr3 = (top as u64) << 12;
+        proto::HalvesLeft {
+            cpu,
+            state: Some(saved::Processor {
+                sregs: sregs.as_bytes().to_vec(),
+                mp_state: kvm_bindings::kvm_mp_state::default().as_bytes().to_vec(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    };
+    let slowed = |left: &[proto::HalvesLeft], waits: usize| {
+        let mut talk = far.half.line.lock();
+        talk.ways[super::memory::HOME].has_waiting(waits);
+        let found = far.half.writers(&talk, &pages, left).expect("told");
+        talk.ways[super::memory::HOME].has_waiting(0);
+        found
+    };
+    let (computes, writes) = (processor(2, 3, DATA), processor(3, 0, DATA));
+    // Of another program, whose tables are elsewhere.
+    let another = processor(1, 3, DATA + 4);
+    const MUCH: usize = 20 << 20;
+    let both = [computes, writes.clone()];
+    assert_eq!(slowed(&both, 0), [2], "it may hold what others wait for");
+    assert_eq!(slowed(&both, MUCH), [2, 3], "it writes on for as long");
+    let others = [another.clone(), writes];
+    assert_eq!(slowed(&others, 0), [0; 0], "the other program wrote nothing");
+    assert_eq!(slowed(&others, MUCH), [3]);
+    assert_eq!(slowed(&[another], 0), [1], "nobody else is there");
+    ends(&sides);
+}

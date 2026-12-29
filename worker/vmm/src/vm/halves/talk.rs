@@ -284,6 +284,12 @@ impl Way {
         self.sealed.len()
     }
 
+    /// So much waits for the line, in a test.
+    #[cfg(test)]
+    pub fn has_waiting(&mut self, many: usize) {
+        self.sealed = vec![0; many];
+    }
+
     /// Whether what is said is said to somebody.
     pub fn is_there(&self) -> bool {
         self.stream.is_some()

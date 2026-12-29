@@ -271,6 +271,8 @@ struct Seat {
     /// On the far side: it wrote more than the line has taken by now, and stays out
     /// of the machine until it has; and how long it did so far, in nanoseconds.
     slowed: AtomicBool,
+    /// Something was sent to it since it last went in for that while it was slowed.
+    is_called: AtomicBool,
     slowed_ns: AtomicU64,
 }
 
@@ -300,6 +302,7 @@ impl Seat {
             reads_again: Mutex::default(),
             unblocks: AtomicBool::new(false),
             slowed: AtomicBool::new(false),
+            is_called: AtomicBool::new(false),
             slowed_ns: AtomicU64::new(0),
         }
     }

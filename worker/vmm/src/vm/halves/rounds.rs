@@ -148,8 +148,8 @@ impl Half {
     /// A processor that is here is sent `vector` by one at home. One that
     /// sleeps is woken by it, and needs no tick to see what is new.
     pub(super) fn hears_vector(&self, seat: &Seat, vector: u8) {
-        // Another processor may wait for it to answer this.
-        seat.slowed.store(false, Ordering::Release);
+        // Another processor may wait for it to answer this, though it is slowed.
+        seat.is_called.store(true, Ordering::Release);
         if self.side == Side::Far
             && WAKES.contains(&vector)
             && !seat.clock.sleeps.load(Ordering::Acquire)

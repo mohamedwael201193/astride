@@ -33,7 +33,7 @@
 //! it. A read the processor makes once more, before anything can interrupt it,
 //! and home answers it with what it read the first time.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use virtax_host_module::{Control, RegionName};
 
@@ -76,6 +76,9 @@ const MUCH: usize = 256;
 const PAYS_FOR: Duration = Duration::from_micros(300);
 /// Of how many pages it is remembered what home was told.
 const REMEMBERED: usize = 2 * LOOKED_AT;
+/// With this much on its way none here goes in, whoever wrote it and whoever waits
+/// for it: the line takes that without any of them.
+const TOO_MUCH: usize = 64 << 20;
 /// The largest lot.
 const MOST_LOT: u32 = 1 << 30;
 /// Those that wrote much go on once no more than this is on its way still.
@@ -381,10 +384,11 @@ impl Half {
     }
 
     /// Which of these processors wrote these pages, more or less: those that are in a
-    /// program which may write a good part of them. If it was none of these, all that
-    /// are in one. One that is in the kernel may hold what others wait for: it is one
-    /// of these only if a great deal waits for the line, and nobody else wrote it.
-    fn writers(
+    /// program which may write a good part of them. One that is in the kernel may have
+    /// written them for its program, and may hold what others wait for: it is one of
+    /// these only if a great deal waits for the line. If it was none of all these, those
+    /// that are in a program. One that was kept out all along wrote nothing.
+    pub(super) fn writers(
         &self,
         talk: &Talk,
         pages: &[u64],
@@ -394,7 +398,10 @@ impl Half {
         let (mut some, mut all, mut kernel) = (Vec::new(), Vec::new(), Vec::new());
         for left in left {
             let state = left.state.as_ref().context("no state")?;
-            if left.leaves || arch::slept(state)? {
+            let was_out = self
+                .seat(left.cpu as usize)
+                .is_ok_and(|seat| seat.slowed.load(Ordering::Acquire));
+            if left.leaves || was_out || arch::slept(state)? {
                 continue;
             }
             if arch::was_in_kernel(state)? {
@@ -412,10 +419,13 @@ impl Half {
                 some.push(left.cpu as usize);
             }
         }
-        if some.is_empty() && talk.ways[HOME].waits() > MOST_WAITS {
-            all.append(&mut kernel);
+        if some.is_empty() && kernel.is_empty() {
+            return Ok(all);
         }
-        Ok(if some.is_empty() { all } else { some })
+        if talk.ways[HOME].waits() > MOST_WAITS {
+            some.append(&mut kernel);
+        }
+        Ok(some)
     }
 
     /// Those that wrote much of what has just been said wait until the line has taken
@@ -424,8 +434,15 @@ impl Half {
         let Some(keeper) = self.keeper.get() else {
             return;
         };
-        let writers = std::mem::take(&mut *lock(&keeper.writers));
-        if writers.is_empty() || self.line.lock().ways[HOME].has_room(ROOM) {
+        let mut writers = std::mem::take(&mut *lock(&keeper.writers));
+        let (has_room, waits) = {
+            let talk = self.line.lock();
+            (talk.ways[HOME].has_room(ROOM), talk.ways[HOME].waits())
+        };
+        if waits > TOO_MUCH {
+            writers = (0..self.seats.len()).collect();
+        }
+        if has_room {
             return;
         }
         for seat in writers.iter().filter_map(|id| self.seat(*id).ok()) {
@@ -434,21 +451,30 @@ impl Half {
     }
 
     /// On the thread of a processor, before it goes into the machine: waits for as
-    /// long as it is slowed.
+    /// long as it is slowed. One that somebody waits for goes in once for that, and is
+    /// slowed still when it comes out: else whoever is asked often is never slowed.
     pub(super) fn pays(&self, seat: &Seat) {
         if !seat.slowed.load(Ordering::Acquire) {
             return;
         }
         let since = Instant::now();
-        while seat.slowed.load(Ordering::Acquire)
-            && seat.here.load(Ordering::Acquire)
-            && !self.is_done()
-            && lock(&seat.turn).ask.is_none()
-            && !self.line.lock().ways[HOME].has_room(ROOM)
-        {
+        let is_out = loop {
+            let (has_room, waits) = {
+                let talk = self.line.lock();
+                (talk.ways[HOME].has_room(ROOM), talk.ways[HOME].waits())
+            };
+            if has_room || self.is_done() || !seat.here.load(Ordering::Acquire) {
+                break false;
+            }
+            if lock(&seat.turn).ask.is_some() {
+                break true;
+            }
+            if waits <= TOO_MUCH && seat.is_called.swap(false, Ordering::AcqRel) {
+                break true;
+            }
             std::thread::sleep(PAYS_FOR);
-        }
-        seat.slowed.store(false, Ordering::Release);
+        };
+        seat.slowed.store(is_out, Ordering::Release);
         let took = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
         seat.slowed_ns.fetch_add(took, Ordering::Relaxed);
     }
@@ -712,6 +738,9 @@ pub struct Known {
     interrupts_said: u64,
     /// The last read of a device that each processor there made.
     made: HashMap<u32, Made>,
+    /// Those that came home from there with all they are, whether their threads here
+    /// have taken that in or not.
+    back: HashSet<u32>,
 }
 
 /// A processor that goes on at home.
@@ -735,12 +764,14 @@ impl Known {
 
     /// The processor goes there, and is this.
     pub fn sent(&mut self, cpu: u32, state: saved::Processor) {
+        self.back.remove(&cpu);
         self.sent.insert(cpu, state);
     }
 
     /// The processor has come back from there: the interrupts that it may not
     /// have had.
     pub fn is_back(&mut self, cpu: u32) -> Vec<u8> {
+        self.back.insert(cpu);
         self.sent.remove(&cpu);
         self.left.remove(&cpu);
         let mut may_have_missed = Vec::new();
@@ -752,6 +783,12 @@ impl Known {
             !is_its
         });
         may_have_missed
+    }
+
+    /// Whether the processor has come from there with all it is: it goes on by
+    /// itself, whatever becomes of that half.
+    pub fn has_come(&self, cpu: usize) -> bool {
+        u32::try_from(cpu).is_ok_and(|cpu| self.back.contains(&cpu))
     }
 
     pub fn made(&mut self, cpu: u32, made: Made) {
@@ -934,5 +971,20 @@ mod tests {
             let on = known.goes_on(2).expect("known");
             assert_eq!(on.reads, again, "in access {number} after {last}");
         }
+    }
+
+    /// It is on its way in its own thread here, which takes in what it is.
+    #[test]
+    fn a_processor_that_has_come_home_goes_on_by_itself() {
+        let mut known = Known::default();
+        known.hears(account(vec![left(2, 1), left(3, 1)], 0));
+        assert!(!known.has_come(2));
+        known.is_back(2);
+        assert!(known.has_come(2) && !known.has_come(3));
+        assert_eq!(known.cannot(&[3]), None);
+        // It goes there again, and comes no more.
+        known.sent(2, left(2, 1).state.expect("a state"));
+        assert!(!known.has_come(2));
+        assert_eq!(known.cannot(&[2, 3]), None);
     }
 }
