@@ -429,6 +429,9 @@ impl Half {
             .filter(|at| some.has(*at))
             .map(|at| from.saturating_add(at))
         {
+            if home {
+                talk.ways[way].at_hand.leaves(page);
+            }
             let says = match home {
                 true => Says::Back { bytes: true },
                 false => Says::Along(Need::Write),

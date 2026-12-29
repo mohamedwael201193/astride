@@ -295,6 +295,8 @@ MISTAKES = [
      MODULE + "zig/fault.zig", "            if (@atomicLoad(?*Apart, &memory.apart, .acquire)) |halves| if (!halves.allows(offset, write) and !halves.isGiven(offset, fault))\n                return elsewhere(halves, region, bucket, index, offset, fault, write, current);\n", "", "parted"),
     ("module-gives-up-at-once", "a worker that stood still for ten seconds loses the memory as it goes on",
      MODULE + "c/apart.c", "		WRITE_ONCE(apart->doubts, jiffies | 1);\n		return;\n", "		virtax_apart_lose(apart);\n		return;\n", "parted"),
+    ("first-of-a-stretch-forgotten", "home forgets what it has at hand of a page that a word about others names",
+     HALVES + "memory.rs", "Kind::Want | Kind::Kept | Kind::Part | Kind::Changed | Kind::Untouched", "Kind::Want | Kind::Kept | Kind::Part | Kind::Changed", TWO),
     ("rep-read-refused", "an instruction that reads a port many times over ends the machine",
      HALVES + "devices.rs", "    let most = if port { wire::PAGE as u32 } else { 8 };", "    let most = if port { 8 } else { 8 };", "halves::devices"),
     ("time-jumps", "an answer that was held up one way is taken for the time",

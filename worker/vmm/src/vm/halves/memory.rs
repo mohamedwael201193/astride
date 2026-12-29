@@ -687,7 +687,9 @@ impl Half {
         if home
             && !matches!(
                 head.kind,
-                Kind::Want | Kind::Kept | Kind::Part | Kind::Changed
+                // This one names the first page of a stretch, and that need not be one of
+                // those that it is about: they are gone through as it is heard.
+                Kind::Want | Kind::Kept | Kind::Part | Kind::Changed | Kind::Untouched
             )
         {
             talk.ways[way].at_hand.leaves(page);

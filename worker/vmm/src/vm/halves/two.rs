@@ -740,6 +740,41 @@ fn a_lender_is_lost_while_a_processor_goes_to_another() {
     lock(&home.seat(1).expect("its seat").turn).ask = None;
 }
 
+/// A far half gives home what nothing has written around a page, all of it in one word that
+/// names the first page of the stretch. That one it has written itself, home has it at hand
+/// as it was told it, and hears what changes in it as before.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_page_beside_those_that_nothing_wrote_is_still_at_hand() {
+    let _in_time = InTime::new();
+    const PAGES: usize = 64;
+    const FIRST: usize = PAGES / 2;
+    let held = Held::make((PAGES * wire::PAGE) as u64).expect("a memory in the host module");
+    let sides = parted_with(held, PAGES);
+    let far = &sides[1];
+    let keeper = far._held.keeper(vec![]).expect("a keeper");
+    assert!(far.half.keeper.set(keeper).is_ok());
+    is_at_its_house(&sides, FIRST);
+    is_at_its_house(&sides, PAGES - 1);
+    let tells = || {
+        far.half.step(|talk| {
+            talk.ways[super::memory::HOME].shows = true;
+            Ok(())
+        })
+    };
+    far.words(FIRST)[0].store(7, Ordering::SeqCst);
+    tells().expect("it is told whole");
+    let gives = |page| far.half.step(|talk| far.half.gives_those_around(talk, page));
+    gives(FIRST as u64 + 1).expect("those around go");
+    let has = far.half.line.lock().pages.has(FIRST as u64 + 1);
+    assert_eq!(has.expect("a page"), pages::Has::Nothing, "nothing was given");
+    far.words(FIRST)[1].store(8, Ordering::SeqCst);
+    tells().expect("its change is told");
+    let home = sides[0].words(FIRST);
+    assert_eq!([0, 1].map(|at| home[at].load(Ordering::SeqCst)), [7, 8]);
+    ends(&sides);
+}
+
 /// Two threads of one program on the far half: one in its own code, and one in the
 /// kernel, which wrote 300 pages of the program's memory for it.
 #[test]
