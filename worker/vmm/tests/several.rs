@@ -946,18 +946,26 @@ async fn a_half_is_killed_with_a_program_in_the_kernel_and_it_goes_on() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
-async fn control_a_half_that_is_held_still_is_silence() {
+async fn a_half_that_is_held_still_is_taken_for_gone_and_nothing_is_lost() {
     let mut machine = Machine::new(SMALL).await;
-    let _calls = machine.runs(&["/one", "calls", "3", "8"]);
+    let calls = machine.runs(&["/one", "calls", "3", "8"]);
     machine.sends(&[2, 3]).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     machine.others[1].holds_still();
-    // It is not taken for gone yet.
-    let came = machine.comes_of_it(Duration::from_secs(2)).await;
+    // It is not taken for gone yet: the control for what silence looks like.
+    let came = machine.comes_of_it(Duration::from_millis(150)).await;
     assert_eq!(came, Came::Silence);
+    let since = Instant::now();
+    assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+    let took = since.elapsed();
+    is_right(&calls.ends().await);
     did(
-        "control: the same half held still, and looked at before it is taken for gone",
-        "silence, and found to be that",
+        "a half is held still and says nothing, as a server without power",
+        &format!(
+            "after 150 ms there is silence, and {} ms later the machine went on without it and nothing was lost ({})",
+            took.as_millis(),
+            told(&machine)
+        ),
     );
 }
 
