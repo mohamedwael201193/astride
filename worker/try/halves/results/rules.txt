@@ -1,27 +1,27 @@
-# 2026-12-29 02:07:23 UTC, on one Intel(R) Core(TM) i7-14700HX, Linux 6.18.58.1-microsoft-standard-WSL2; worker/vmm is the git tree ccf7f95a9448e511bba0f8d7077a40a930c3c953
+# 2026-12-29 03:07:50 UTC, on one Intel(R) Core(TM) i7-14700HX, Linux 6.18.58.1-microsoft-standard-WSL2; worker/vmm is the git tree 2a406a7418e28bbe72cb4b24746937cc4eb225fc
 # made by: worker/try/halves/measure rules
 
 The rules by which servers pass a page and a page table are run by themselves, through every order in which things can happen, and what must
 never be is looked for in every state. These are the functions the vmm runs, and not a drawing of them. The control is a mistake planted in them.
 
-pages.rs, a page between two halves: 7 tests passed, 0 failed, 0 not run; 71 s
+pages.rs, a page between two halves: 7 tests passed, 0 failed, 0 not run; 81 s
     774 pairs of two steps, 927 of three, every order of each
     18813 states, every one gone through
 
-star.rs, a page between home and several: 4 tests passed, 0 failed, 1 not run; 66 s
+star.rs, a page between home and several: 4 tests passed, 0 failed, 1 not run; 69 s
     34276 states with one far half, 750294 with two, every one gone through
     224 times three programs, every order of each
 
-twins.rs, the page tables, one at a time: 20 tests passed, 0 failed, 0 not run; 1 s
+twins.rs, the page tables, one at a time: 21 tests passed, 0 failed, 0 not run; 1 s
 
-star_tables.rs, a page table that several keep: 5 tests passed, 0 failed, 1 not run; 36 s
+star_tables.rs, a page table that several keep: 5 tests passed, 0 failed, 1 not run; 38 s
     42521 worlds with 2 far, one that waits: every one gone through
     155220 worlds with 2 far, one that waits, and both may be lost: every one gone through
     478495 worlds with 2 far, asks of all: every one gone through
     364385 worlds with 1 far, one that waits and all that goes unasked: every one gone through
     5564 orders, in each of 498 states
 
-kept_model.rs, a server lost at any moment: 3 tests passed, 0 failed, 2 not run; 48 s
+kept_model.rs, a server lost at any moment: 3 tests passed, 0 failed, 2 not run; 49 s
     27 scenes, 339479 states, every one gone through
     135 times some programs, 119360 states
     32 times some programs, 603827 states
@@ -65,6 +65,6 @@ kept.rs, what home goes on from: 3 tests passed, 0 failed, 0 not run; 0 s
 unkept.rs, a program that writes more than the line carries: 4 tests passed, 0 failed, 0 not run; 0 s
 
 The control, and the mistake:
-control   halves::pages          the code as it is: every test passes [152 s]
+control   halves::pages          the code as it is: every test passes [156 s]
 found     old-ignored            far goes on reading a copy that home said is old [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 8 s]
-In numbers: tests: 46; states: 2906670; failed: none; control: found
+In numbers: tests: 47; states: 2906670; failed: none; control: found
