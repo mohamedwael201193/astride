@@ -113,13 +113,14 @@ A thread that computes gains by a processor of its own on another server. One th
 kernel is what all processors share, and each thing it touches is a page to be fetched. Linux cannot know that, and gives an
 idle processor whatever waits, most often a program that has just begun, which is nothing but work for the kernel.
 
-So the machine's guest module places them (`guest/kernel/c/split.c`). Each takes the step itself, on its way back to its program. A thread stays at home until it has computed for a
-tenth of a second and has to take turns with another that computes. Then it is sent to a processor that has nothing to do,
-one at a time, and none while those at home wait for pages a lot. One that sleeps away without computing much wakes at home.
+So the machine's guest module places them (`guest/kernel/c/split.c`). Each takes the step itself, on its way back to its
+program. A thread stays at home until it has computed for a tenth of a second and has to take turns with another that
+computes. Then it is sent to a processor that has nothing to do, one at a time, and none while those at home wait for pages a
+lot. Two that share a lent processor part in the same way. One that sleeps away without computing much wakes at home.
 And ten times a second home reckons what the machine gains by each: what it gets done there, less what the processors at
 home wait on its account (`halves/need.rs`). If that is nothing, it comes home, for longer each time.
 
-A Linux kernel also shares memory between its processors on every tick, a thousand times a second. A processor that is away
+A Linux kernel also shares memory between its processors on every tick, 250 times a second. A processor that is away
 ticks when the module says that something is due there: a timer, or the end of a turn. The pages that ticks are known to use
 are fetched before them, and the others ahead as they followed one another the last times (`halves/rounds.rs`, `ahead.rs`,
 `chains.rs`). And the machine's kernel is told that a processor there which runs a program has let go of
@@ -152,18 +153,19 @@ than its worker runs on it whole for that moment, slowly.
   has shown to the world, and it starts again from its disks as any machine.
 - Home needs room for all of the memory for a loss to cost nothing.
 - A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
-- x86-64 with KVM. Tried on AMD.
+- x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind.
 
 ## How it is tested
 
 | What | Where |
 |---|---|
 | Every order of a page's life for two and for several halves, and every short program | `cargo test -p virtax-vmm --lib halves::` |
-| A loss at every point of what home is told, 34 planted mistakes found | `... halves::kept_model` |
+| A loss at every point of what home is told, 34 planted mistakes found; every three short programs with two losses with `--ignored` | `... halves::kept_model` |
 | Halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
 | A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
 | The cluster's old states and logs still give the same state | `cargo test -p virtax-cluster` |
 | Mistakes planted in the code one at a time, each must be found | `worker/try/halves/mistakes` |
+| Hours in which customers place orders and servers are lost, killed or reset | `worker/try/halves/marathon` |
 | On four real servers: speed, order of memory, losses, everyday use, real programs, a machine larger than any server | `worker/try/halves/measure` |
 
 What was printed is in [`worker/try/halves/results`](worker/try/halves/results).
