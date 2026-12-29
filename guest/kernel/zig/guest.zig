@@ -234,7 +234,22 @@ export fn virtax_guest_stays_for(had: u64, since: u64, second: u64) callconv(.c)
 // processor in all; `slept`: how often it gave one up by itself. In nanoseconds.
 export fn virtax_guest_computes(user: u64, in_kernel: u64, ran: u64, slept: u64) callconv(.c) bool {
     const ms = 1_000_000;
-    return user >= 100 * ms and user / 4 >= in_kernel and ran / (2 * ms) >= slept;
+    return user >= 100 * ms and user / 4 >= in_kernel and virtax_guest_seldom_sleeps(ran, slept);
+}
+
+// Whether a thread that `ran` for so long, and gave its processor away so many times, keeps
+// it busy: each time for two milliseconds or more.
+export fn virtax_guest_seldom_sleeps(ran: u64, slept: u64) callconv(.c) bool {
+    const ms = 1_000_000;
+    return ran >= 100 * ms and ran / (2 * ms) >= slept;
+}
+
+test "one that keeps its processor busy is told from one that waits all the time" {
+    const std = @import("std");
+    const ms = 1_000_000;
+    try std.testing.expect(virtax_guest_seldom_sleeps(100 * ms, 50));
+    try std.testing.expect(!virtax_guest_seldom_sleeps(100 * ms, 51));
+    try std.testing.expect(!virtax_guest_seldom_sleeps(99 * ms, 0));
 }
 
 // Whether a thread does little but have the kernel work for it: on another worker

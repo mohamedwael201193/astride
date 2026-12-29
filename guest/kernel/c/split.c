@@ -99,6 +99,7 @@ void virtax_guest_places(struct virtax_page *page, bool does);
 int virtax_guest_takes_free(struct virtax_page *page, const unsigned long *may, u32 words);
 bool virtax_guest_computes(u64 user, u64 in_kernel, u64 ran, u64 slept);
 bool virtax_guest_asks_kernel(u64 user, u64 in_kernel);
+bool virtax_guest_seldom_sleeps(u64 ran, u64 slept);
 bool virtax_guest_may_begin(const struct virtax_page *page, u32 cpu);
 bool virtax_guest_is_worth(u64 user, u64 lasts, u64 pages, u64 each);
 int virtax_guest_goes_home(bool asks, bool takes, bool ordered, bool program, bool idle);
@@ -348,6 +349,7 @@ static bool takes_memory(u64 user, u64 took)
  * worth it for one that goes on for as long as it did by now.
  */
 #define VIRTAX_PAGE_MOVES (100 * NSEC_PER_USEC)
+#define VIRTAX_GUESS_MOVES (3 * VIRTAX_PAGE_MOVES)
 
 /*
  * How long programs compute, by the file that they are of. Who has eight files to pack
@@ -372,6 +374,9 @@ static struct virtax_kind {
 	const struct task_struct *scout;
 	unsigned long since, until, length;
 	bool does_well;
+	/* How many were had home of late, of one that does well, and when the last. */
+	unsigned int homes;
+	unsigned long homed;
 } kinds[256];
 
 /* A scout that is away for so long, and is not had home, has shown that they do well. */
@@ -379,6 +384,9 @@ static struct virtax_kind {
 /* How long none of a kind goes after one was had home, at first and at the most. */
 #define VIRTAX_AVOIDS (60 * HZ)
 #define VIRTAX_AVOIDS_MOST (16 * VIRTAX_AVOIDS)
+/* Of a kind that does well one may lose for a while. So many, one soon after another, are all. */
+#define VIRTAX_HOMES 3
+#define VIRTAX_HOMES_WITHIN (5 * HZ)
 
 static struct virtax_kind *kind_of(struct mm_struct *mm)
 {
@@ -438,6 +446,15 @@ static void has_scouted(const struct task_struct *thread, bool goes_home)
 
 	if (!kind)
 		return;
+	if (goes_home && READ_ONCE(kind->does_well)) {
+		if (time_after(beats(), READ_ONCE(kind->homed) + VIRTAX_HOMES_WITHIN))
+			WRITE_ONCE(kind->homes, 0);
+		WRITE_ONCE(kind->homed, beats());
+		WRITE_ONCE(kind->homes, READ_ONCE(kind->homes) + 1);
+		if (READ_ONCE(kind->homes) < VIRTAX_HOMES)
+			return;
+		WRITE_ONCE(kind->homes, 0);
+	}
 	if (goes_home && time_after_eq(beats(), READ_ONCE(kind->until))) {
 		length = clamp(2 * READ_ONCE(kind->length), (unsigned long)VIRTAX_AVOIDS,
 			       (unsigned long)VIRTAX_AVOIDS_MOST);
@@ -456,15 +473,17 @@ static bool is_worth_its_memory(const struct task_struct *thread, u64 user)
 {
 	const struct virtax_kind *kind;
 
-	/*
-	 * Another's memory may be gone at any moment. And one that is away has had its memory
-	 * come there already.
-	 */
-	if (thread != current || !thread->mm || cpumask_test_cpu(raw_smp_processor_id(), &lent))
+	if (!thread->mm)
 		return true;
 	kind = kind_of(thread->mm);
+	/*
+	 * The first of its kind is a guess, and one with much memory a dear one: those at
+	 * home wait while it goes, and once more as it comes back.
+	 */
 	return virtax_guest_is_worth(user, kind ? READ_ONCE(kind->lasts) : 0,
-				     get_mm_rss(thread->mm), VIRTAX_PAGE_MOVES);
+				     get_mm_rss(thread->mm),
+				     !kind || READ_ONCE(kind->does_well) ? VIRTAX_PAGE_MOVES :
+									   VIRTAX_GUESS_MOVES);
 }
 
 #define VIRTAX_OF_LATE (2 * HZ)
@@ -517,7 +536,7 @@ static bool computes(const struct task_struct *thread)
 	u64 took = READ_ONCE(thread->min_flt);
 	bool is_known, does;
 
-	if (thread->flags & PF_KTHREAD || stays_home(thread) || !is_worth_its_memory(thread, user))
+	if (thread->flags & PF_KTHREAD || stays_home(thread))
 		return false;
 	if (virtax_guest_computes(user, in_kernel, ran, slept) && !takes_memory(user, took))
 		return true;
@@ -896,16 +915,20 @@ static bool shares_its_turns(const struct task_struct *thread)
 /* A tick found this one in its program, on a processor at home. */
 static void take_turns(struct task_struct *thread)
 {
-	if (!computes(thread)) {
-		has_short_turns(thread);
-		return;
-	}
-	if (!cpumask_empty(&lent))
+	/* Whether it has the kernel work for it or not: it is the caches that a turn fills. */
+	if (!cpumask_empty(&lent) &&
+	    virtax_guest_seldom_sleeps(READ_ONCE(thread->se.sum_exec_runtime),
+				       READ_ONCE(thread->nvcsw)))
 		has_long_turns(thread);
+	else
+		has_short_turns(thread);
+	if (!computes(thread))
+		return;
 	computes_at(thread, smp_processor_id());
 	lasts_for(thread, READ_ONCE(thread->utime));
 	/* The rest of its program is away already. */
-	if (shares_its_turns(thread) || lives_there(thread->mm))
+	if ((shares_its_turns(thread) || lives_there(thread->mm)) &&
+	    is_worth_its_memory(thread, READ_ONCE(thread->utime)))
 		go_away(thread, false);
 }
 
