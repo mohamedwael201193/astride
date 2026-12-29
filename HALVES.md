@@ -103,6 +103,13 @@ as long as it runs. It is slowed, and it alone. The next lot goes once 8 MiB wer
 most of a lot stay out of the machine until the line has taken it. The machine gains nothing by having such a program there, so
 the vmm brings it home like any other that does not, and there it has its full speed again (`worker/try/halves/floods.c`).
 
+A program that writes all over a large memory loses in another way. After each lot the pages in it are protected, so that the
+next one has what is written since, and such a program meets a protected page at almost every write. The host counts that as time
+in which the machine ran. So each lender measures once what such a fault costs there, which differs many times over between a
+server and one that is a virtual machine itself, and counts the faults of each processor (`halves/faults.rs`). What goes into
+them is no work done. Where home has a processor for it, such a program comes home. Before that eight of them had not done one
+round on the other servers in ten minutes; now all eight are through with sixty rounds in 52 seconds.
+
 How long the machine stands still depends on how the server goes. If its vmm is killed or its kernel ends the connection, home
 knows at once. A server that loses its power says nothing: after 0.4 seconds of silence, four words that did not come, it is
 taken for gone. If it was only held up for that long, that costs the way home and back and nothing else. Until then whoever at home needs one of its pages waits.
@@ -112,7 +119,9 @@ Then the cluster lends the machine processors again.
 ## The line
 
 What goes between two servers is the machine's memory. The line is sealed (`halves/sealed.rs`): a key made for this machine
-and this once, X25519 for the connection, AES-256-GCM for each record. Who listens learns how much is said and when.
+and this once, X25519 for the connection, AES-256-GCM for each record. Who listens learns how much is said and when. The key comes over the channel by which virtax's
+workers speak to each other, which is not sealed itself: against somebody who sits between them and changes what they say, this
+line is as safe as that one.
 
 ## Which threads go away
 
@@ -153,6 +162,8 @@ than its worker runs on it whole for that moment, slowly.
 - A program whose threads write the same memory all the time, or that starts processes all the time, gains nothing. It ends up
   at home and has what home has.
 - A program that forks all the time with much memory of its own is slow away, and is brought home.
+- While all processors at home are busy, a program that writes all over a large memory stays away and gets next to nothing done
+  there, until there is room for it.
 - A program that writes more than the network takes is as slow as the network while it is away, for the second or two until it is
   brought home. One that is bound to a processor there stays slow.
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.

@@ -1,10 +1,12 @@
-//! The line between two halves, sealed: whoever carries it can neither read
-//! the machine's memory nor change it, and nobody who was not given the key
-//! can be a half of the machine.
+//! The line between two halves, sealed: whoever listens to it cannot read the
+//! machine's memory, and nobody who was not given the key can change it or be a
+//! half of the machine.
 //!
 //! The key is made by the lending vmm for this machine and this once, and
-//! reaches the machine's home over the workers' own channel. It never goes
-//! over this line. Both sides make a pair of keys for the connection alone
+//! reaches the machine's home over the workers' own channel, as all that workers
+//! say to one another does. It never goes over this line. So this line is as safe
+//! as that channel is against somebody who can change what goes through it, and
+//! safer against somebody who only listens to it. Both sides make a pair of keys for the connection alone
 //! (X25519), and each shows with the given one that it saw the public parts of
 //! both, and which side it is. What they have in common, and the given key,
 //! make a key for each direction: so neither a line that was listened to and
