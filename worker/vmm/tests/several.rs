@@ -851,7 +851,9 @@ async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
             shared * 100
         ),
     );
-    assert!(shared <= 20, "they shared it for {shared} looks of 100");
+    // Those that nobody parts share it at all 100 looks. Seven runs on a server that was
+    // busy with other work had 4 to 32: how soon it is depends on when a turn ends there.
+    assert!(shared <= 50, "they shared it for {shared} looks of 100");
 }
 
 #[tokio::test(flavor = "multi_thread")]
