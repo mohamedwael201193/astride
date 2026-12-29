@@ -284,6 +284,8 @@ async fn an_answer_comes_back_in_the_spec_shape() {
             "labels": { "team": "storage" },
             "tags": ["web"],
             "lent": [],
+            "lacks": false,
+            "notLentBy": [],
         })
     );
 }

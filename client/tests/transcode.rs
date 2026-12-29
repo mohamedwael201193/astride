@@ -90,6 +90,8 @@ fn an_answer_comes_back_in_the_spec_shape() {
         "tags": ["web"],
         "needs": { "architecture": "x86-64" },
         "lent": [],
+        "lacks": false,
+        "notLentBy": [],
     });
 
     assert_eq!(
