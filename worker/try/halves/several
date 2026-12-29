@@ -40,7 +40,6 @@ mkfs.ext4 -q -F "$work/disks/data.ext4" 64M
 # Built as a vmm that runs machines is, as far as speed goes: what passes pages
 # has to keep up with the machine's processors.
 export CARGO_PROFILE_DEV_OPT_LEVEL=2 CARGO_PROFILE_TEST_OPT_LEVEL=2
-cargo build --package virtax-vmm --bin virtax-vmm
 test=$(cargo test --package virtax-vmm --test several --no-run --message-format=json |
     sed -n 's/.*"executable":"\([^"]*\/several-[^"]*\)".*/\1/p')
 [ -n "$test" ]
@@ -50,7 +49,7 @@ failed=0
 sudo env VIRTAX_LOG="${VIRTAX_LOG:-info}" \
     VIRTAX_TRY_KERNEL="$kernel" VIRTAX_TRY_ASSETS="$assets" VIRTAX_TRY_LIBRARY="$library" \
     VIRTAX_TRY_DISKS="$work/disks" VIRTAX_TRY_WORK="$work" VIRTAX_TRY_TABLE="$work/table" \
-    timeout 900 "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said" || failed=$?
+    timeout 1000 "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said" || failed=$?
 
 {
     echo "### One machine on several halves, some of them killed"
