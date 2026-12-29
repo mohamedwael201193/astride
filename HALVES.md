@@ -141,7 +141,8 @@ A thread that is sent to another server would find nothing of its program there 
 goes ahead of it. The guest module says which thread goes where before it runs there, and home sends along the tables of its
 memory, its stack and what it used last, for as long as nobody waits for anything else (`halves/follows.rs`, `along.rs`). What a processor waits for always goes
 first. The lender maps all that came at once (`halves/sight.rs`), so that the first touch of each page is no fault. When the
-program ends or goes home, what came for it goes back.
+program ends, what came for it goes back, and when it goes home its memory goes with it in the same way: a hundred
+megabytes in a fifth of a second. Asked for page by page they took ten seconds.
 
 ## Which threads go away
 
@@ -154,17 +155,32 @@ program. A thread stays at home until it has computed for a tenth of a second an
 computes. Then it is sent to a processor that has nothing to do, one at a time, and none while those at home wait for pages a
 lot. Two that share a lent processor part in the same way. One that sleeps away without computing much wakes at home.
 One that takes memory from the kernel all the time, thousands of new pages a second, stays at home: each of them is
-an entry in lists that all processors share. A thread that only helps another of its program wakes where that one runs.
+an entry in lists that all processors share. A program goes whole: its other threads wake where it lives, for with one at home and one away the pages that both use
+go to and fro.
 And ten times a second home reckons what the machine gains by each: what it gets done there, less what the processors at
 home wait on its account (`halves/need.rs`). If that is nothing, it comes home, for longer each time.
 
 Each can seem to gain while all of them together lose. So home also reckons what the whole machine gets done against what
-its own processors would alone. If that is not a tenth more for two seconds, everything comes home, and nothing is sent for eight
+its own processors did alone. If that is not a tenth more for three seconds, everything comes home, and nothing is sent for eight
 seconds, then sixteen, up to two minutes. A lender with nothing to do gives back what programs wrote there, in the
 background, so that home is then as fast as a server by itself. What such a machine can lose is the tries.
 
 A program with much memory has more to move. It goes once it has computed for a tenth of a millisecond for each of its
 pages: a program of 100 MB after two and a half seconds.
+
+The module remembers programs by the file they are of. One of a kind goes first, alone. If it is still there after two and
+a half seconds, the others of its kind follow; if it was had home, none goes for a minute, then two, up to sixteen. And
+once a kind is known to compute for long and to do well, the next one that is started while home is busy begins on a lent
+processor, before it has any memory: then none has to follow it.
+
+While they are at home, threads that compute take longer turns, a tenth of a second and up to three for one with much
+memory. Eight compressors of 100 MB on two processors took 90 seconds with the kernel's own turns and 72 with these, where two
+after two take 67.
+
+What the kernel does by itself had to be kept from looking. A processor at home that balances its load reads the queue of each
+other processor, and those of lent ones are three pages each that change all the time. Now only one that has nothing to do
+looks there, five times a second. And the module itself tells time by the processor's own counter: the kernel's is written at home
+on every tick, and to read it from another server is to fetch its page.
 
 A Linux kernel also shares memory between its processors on every tick, 250 times a second. A processor that is away
 ticks when the module says that something is due there: a timer, or the end of a turn. The pages that ticks are known to use

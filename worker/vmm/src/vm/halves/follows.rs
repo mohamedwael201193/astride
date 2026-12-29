@@ -148,6 +148,27 @@ impl Half {
         Ok(())
     }
 
+    /// On the far side, on the thread of a processor whose program is about to go home, as
+    /// it `says`: its memory is to go now. Else it asked for that at home a page at a
+    /// time, each a way there and back, and stood still for longer than it had computed here.
+    pub(super) fn goes_home_with(&self, vcpu: &VcpuFd, says: u32) -> anyhow::Result<()> {
+        if says & GOES_SHARES != 0 {
+            // Others of its threads use the memory on.
+            return Ok(());
+        }
+        let arch::Goes { top, levels, .. } = arch::goes(vcpu)?;
+        let top = top & twins::FRAME;
+        // It is no guest here any more.
+        lock(&self.follows.guests).remove(&u32::try_from(top >> 12).unwrap_or(0));
+        self.is_to_follow(Left {
+            id: says as usize,
+            top,
+            levels,
+            told: Some((Vec::new(), false)),
+        });
+        Ok(())
+    }
+
     /// Whether a processor other than `id` was last seen in the memory whose tables
     /// begin at `top`, wherever it is.
     fn is_shared(&self, id: usize, top: u64) -> bool {
@@ -272,7 +293,10 @@ impl Half {
             }));
             Ok(())
         })?;
-        let way = self.seat(left.id)?.way();
+        let (way, goes_home) = match self.side {
+            Side::Home => (self.seat(left.id)?.way(), false),
+            Side::Far => (memory::HOME, true),
+        };
         let before = self.counts.along.load(Ordering::Relaxed);
         let found = since.elapsed();
         for some in pages.chunks(STEP) {
@@ -283,7 +307,7 @@ impl Half {
                 }
                 std::thread::sleep(LOOKS_EVERY);
             }
-            if self.is_done() || self.seat(left.id)?.here.load(Ordering::Acquire) {
+            if self.is_done() || !goes_home && self.seat(left.id)?.here.load(Ordering::Acquire) {
                 return Ok(());
             }
             self.send_all(way, some, u32::try_from(left.top >> 12).unwrap_or(0))?;

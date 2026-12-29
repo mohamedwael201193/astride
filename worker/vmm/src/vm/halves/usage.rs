@@ -42,6 +42,8 @@ const PLACES_AT: usize = 536;
 const HOME_AT: usize = 544;
 /// And where it says which of them have nothing to do: a bit for each.
 const FREE_AT: usize = 584;
+/// And on which a program that begins may do so: a bit for each.
+const BEGINS_AT: usize = 616;
 /// How many processors these have a bit for.
 const BITS: usize = 256;
 
@@ -285,8 +287,9 @@ impl Half {
     }
 
     /// Tells the machine's module which of those that are away it may send
-    /// something to run, and that it is to bring home what `back` run.
-    fn tells_module(&self, free: &[usize], back: &[usize]) {
+    /// something to run, on which a program may begin, and that it is to bring home what
+    /// `back` run.
+    fn tells_module(&self, free: &[usize], begins: &[usize], back: &[usize]) {
         let page = self.map.page(arch::COMEBACK);
         let Some(words) = page.and_then(|page| self.map.table(page)) else {
             return;
@@ -298,8 +301,10 @@ impl Half {
             }
             bits
         };
-        for (word, bits) in words[FREE_AT / 8..].iter().zip(bits(free)) {
-            word.store(bits, Ordering::Release);
+        for (at, which) in [(FREE_AT, free), (BEGINS_AT, begins)] {
+            for (word, bits) in words[at / 8..].iter().zip(bits(which)) {
+                word.store(bits, Ordering::Release);
+            }
         }
         if back.is_empty() {
             return;
@@ -385,13 +390,15 @@ impl Half {
         if places {
             let (now, mut back) = (since.elapsed(), Vec::new());
             let mut free = judge.have_room_for_more(&home, &away);
+            let mut begins: Vec<usize> = away.iter().map(|(cpu, _)| *cpu).collect();
             if self.is_larger {
                 back = judge.gain_nothing(now, &home, &away);
                 if let Some(all) = judge.is_better_alone(now, self.cpus, &home, &away) {
                     (free, back) = (Vec::new(), all);
+                    begins.clear();
                 }
             }
-            self.tells_module(&free, &back);
+            self.tells_module(&free, &begins, &back);
         }
         // What each did, in hundredths: ran, waited for a processor, waited for
         // pages, and for those that had been there, was in the kernel; and how
@@ -422,8 +429,10 @@ impl Half {
         if !self.by_itself.load(Ordering::Acquire) {
             return Vec::new();
         }
-        let mut moves = if self.is_housed() {
-            // Each is where its memory is, and stays there.
+        let mut moves = if self.is_housed() || self.is_larger && places {
+            // Each is where its memory is, and stays there. Or the machine's module sees to
+            // what runs there: were the processor itself had home, those at home would share
+            // the worker with one more, whatever it runs next.
             let is_home = |cpu: &usize| home.iter().any(|(here, _)| here == cpu);
             let may_go = self.may_go().into_iter().map(|cpu| cpu as usize);
             let is_up = self.up.load(Ordering::Acquire);
@@ -483,13 +492,25 @@ mod tests {
         ]);
         assert_eq!(kept_in(&map, 77, 1), 77);
         assert_eq!(kept_in(&map, (4 << 18) + 77, 1), (3 << 18) + 77);
-        assert_eq!(kept_in(&map, (3 << 18) + 77, 1), 0, "nothing is in the hole");
+        assert_eq!(
+            kept_in(&map, (3 << 18) + 77, 1),
+            0,
+            "nothing is in the hole"
+        );
         assert_eq!(kept_in(&map, u64::MAX, 1), 0);
         assert_eq!(kept_in(&map, 0, 1), 0, "it keeps none");
         // Eight pages, one for each processor: all of them are in the memory, or none counts.
         assert_eq!(kept_in(&map, (5 << 18) - 8, 8), (4 << 18) - 8);
-        assert_eq!(kept_in(&map, (5 << 18) - 7, 8), 0, "the last is past the end");
-        assert_eq!(kept_in(&map, (3 << 18) - 1, 8), 0, "the others are in the hole");
+        assert_eq!(
+            kept_in(&map, (5 << 18) - 7, 8),
+            0,
+            "the last is past the end"
+        );
+        assert_eq!(
+            kept_in(&map, (3 << 18) - 1, 8),
+            0,
+            "the others are in the hole"
+        );
     }
 
     #[test]

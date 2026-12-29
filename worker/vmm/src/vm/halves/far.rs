@@ -720,6 +720,20 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
         half.goes_in(id);
         half.looks_again(id, &vcpu);
         let ran = vcpu.run();
+        // A program is about to go home from here, and its memory with it.
+        if let Ok(VcpuExit::IoOut(super::GOES, data)) = &ran
+            && !away
+        {
+            let says = data.first_chunk().map(|says| u32::from_le_bytes(*says));
+            while crate::vm::vcpu::settled(&mut vcpu).is_some() {}
+            if let Some(says) = says
+                && let Err(error) = half.goes_home_with(&vcpu, says)
+            {
+                tracing::debug!("what a program uses does not go home with it: {error:#}");
+            }
+            half.comes_out(id);
+            continue;
+        }
         let written = match &ran {
             Ok(VcpuExit::IoOut(port, data)) if !away => {
                 Some((true, u64::from(*port), data.to_vec()))
@@ -941,8 +955,16 @@ mod tests {
         let since = Instant::now();
         let met = Sealed::greets(line, "k".repeat(64).as_bytes(), PAGES);
         let took = since.elapsed();
+        let tasks = std::fs::read_dir("/proc/self/task").expect("this process has threads");
+        let is_greeting =
+            |name: std::io::Result<String>| name.is_ok_and(|name| name.trim() == "virtax-greets");
+        let greets = tasks
+            .flatten()
+            .filter(|task| is_greeting(std::fs::read_to_string(task.path().join("comm"))))
+            .count();
         over.store(true, Ordering::Release);
         assert!(go_on.join().expect("strangers") > AT_ONCE);
+        assert!(greets < 5, "{greets} threads were given to strangers");
         assert!(
             met.is_ok(),
             "home is not let in after {took:?}: {:#}",

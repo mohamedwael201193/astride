@@ -154,6 +154,41 @@ export fn virtax_guest_takes_free(page: *Page, may: [*]const u64, words: u32) ca
     return -1;
 }
 
+// The lent processors on which a program may begin: a bit for each. None while the
+// machine does better without them.
+const begins_at = 616;
+
+export fn virtax_guest_may_begin(page: *const Page, cpu: u32) callconv(.c) bool {
+    if (cpu >= ticks_most) return false;
+    const may: *const [ticks_most / 64]u64 = @ptrFromInt(@intFromPtr(page) + begins_at);
+    return @atomicLoad(u64, &may[cpu / 64], .monotonic) >> @intCast(cpu % 64) & 1 == 1;
+}
+
+// Whether a program that had `user` time so far, and has so many `pages`, is worth
+// having them all go to another worker and back, which costs the machine `each` for one:
+// it is once it goes on for as long as that. By what others of the same file did, up to
+// `lasts`, it is known before; else it is taken to go on for as long as it did by now.
+export fn virtax_guest_is_worth(user: u64, lasts: u64, pages: u64, each: u64) callconv(.c) bool {
+    return @max(user, (lasts -| user) / 2) >= pages *| each;
+}
+
+test "a program goes early if others of its kind went on for long" {
+    const std = @import("std");
+    const ms = 1_000_000;
+    // A hundred megabytes: two and a half seconds, by itself.
+    try std.testing.expect(!virtax_guest_is_worth(500 * ms, 0, 25_000, ms / 10));
+    try std.testing.expect(virtax_guest_is_worth(2500 * ms, 0, 25_000, ms / 10));
+    try std.testing.expect(virtax_guest_is_worth(500 * ms, 8000 * ms, 25_000, ms / 10));
+    // Near its end it is not worth it any more, unless it goes on past what they did.
+    try std.testing.expect(!virtax_guest_is_worth(2400 * ms, 3000 * ms, 25_000, ms / 10));
+    try std.testing.expect(virtax_guest_is_worth(9000 * ms, 8000 * ms, 25_000, ms / 10));
+    var bytes: [4096]u8 align(8) = @splat(0);
+    bytes[begins_at + 8] = 0b10;
+    try std.testing.expect(virtax_guest_may_begin(@ptrCast(&bytes), 65));
+    try std.testing.expect(!virtax_guest_may_begin(@ptrCast(&bytes), 64));
+    try std.testing.expect(!virtax_guest_may_begin(@ptrCast(&bytes), 256));
+}
+
 // The vmm has the threads that run on some lent processors come home: a bit for
 // each of these, and a count that goes up each time (its halves/usage.rs).
 const home_at = 544;

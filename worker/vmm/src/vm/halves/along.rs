@@ -438,6 +438,7 @@ impl Half {
             cpu: of,
             ..Head::new(Kind::Along)
         };
+        tracing::trace!(page, way, "goes along");
         talk.ways[way].tell(head, body);
         Ok(())
     }
