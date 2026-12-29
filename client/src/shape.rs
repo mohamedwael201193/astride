@@ -1267,6 +1267,8 @@ mod tests {
             "made": "2026-11-30T01:03:12Z",
             "needs": {"architecture": "x86-64"},
             "lent": [],
+            "lacks": false,
+            "notLentBy": [],
         })
     }
 
