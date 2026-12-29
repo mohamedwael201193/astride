@@ -459,12 +459,6 @@ impl Machine {
         Came::Silence
     }
 
-    /// Takes away the guest module's word that it knows of losses.
-    async fn forgets(&self) {
-        let ran = self.ran(&["/one", "forgets"]).await;
-        assert_eq!(ran.ended, "0", "{}", ran.output);
-    }
-
     /// The processors that are on other halves now.
     async fn away(&mut self) -> Vec<u32> {
         self.asks(Order::Look(HalvesLook {})).await.away
@@ -1108,7 +1102,7 @@ async fn shared_pages_are_whole_whatever_becomes_of_the_program_that_wrote_them(
     kill(&mut machine, &[1]);
     assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
     is_right(&beside.ends().await);
-    is_right(&writes.ends().await);
+    assert_eq!(writes.ends().await.ended, "0");
     let [whole, lost, wrong] = pages_by("/one-large", &machine, "/dev/shm/shared").await;
     assert_eq!([whole, lost, wrong], [4096, 0, 0]);
     did(
