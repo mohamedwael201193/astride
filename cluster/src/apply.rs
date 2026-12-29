@@ -2616,6 +2616,8 @@ fn bring_back(state: &mut State, back: &proto::BringBack) -> Applied {
             .collect();
         Ok((to, from, disks, undone))
     })??;
+    // The worker it is on again may have been given as one that lends where it went.
+    lent::settle_moved(state, &back.machine);
     // Made once the machine arrives no more, as the record has it then.
     let answer = Answer::of(machine_at(state, &back.machine)?);
     if let Some(why) = undone {

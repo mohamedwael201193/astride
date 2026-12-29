@@ -552,6 +552,60 @@ fn a_machine_that_moves_onto_a_lender_is_lent_those_by_another() {
     }
 }
 
+/// It goes to the worker that lends to it, is lent processors by the one it left, and is
+/// brought back there before the other ran it.
+#[test]
+fn a_machine_that_is_brought_back_is_not_lent_processors_by_its_own_worker() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "m", 8, GIB, "w1"));
+    runs(&mut state, "m", "w1");
+    done::<proto::Placed>(lend(&mut state, "m", "w2", 4));
+    done::<proto::Placed>(apply_to(
+        &mut state,
+        change(Change::MoveMachine(proto::MoveMachine {
+            machine: String::from("m"),
+            to: String::from("w2"),
+            ..Default::default()
+        })),
+    ));
+    done::<proto::Placed>(apply_to(
+        &mut state,
+        change(Change::Switch(proto::Switch {
+            machine: String::from("m"),
+            from: String::from("w1"),
+            to: String::from("w2"),
+            volumes: vec![proto::switch::Volume {
+                volume: String::from("d-m"),
+                live: String::from("m-live"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })),
+    ));
+    assert_eq!(each(&state, "m"), "w1 4", "by the one it left");
+    done::<proto::Placed>(apply_to(
+        &mut state,
+        change(Change::BringBack(proto::BringBack {
+            machine: String::from("m"),
+            from: String::from("w1"),
+            to: String::from("w2"),
+        })),
+    ));
+    let machine = machine_at(&state, "m").unwrap();
+    assert_eq!(machine.on.as_deref(), Some("w1"));
+    assert_eq!(each(&state, "m"), "w2 4");
+}
+
+#[test]
+fn a_machine_is_on_no_more_workers_than_a_vmm_takes() {
+    let mut state = cluster(&[1; 18]);
+    done::<proto::Placed>(create(&mut state, "m", 16, GIB, ""));
+    assert_eq!(machine_at(&state, "m").unwrap().lent.len(), 15);
+    let mut state = cluster(&[1; 18]);
+    let refusal = refused(create(&mut state, "n", 17, GIB, ""));
+    assert_eq!(refusal.detail_type, "virtax.machine.NoRoom");
+}
+
 #[test]
 fn a_dead_or_draining_lender_is_replaced_as_soon_as_another_can() {
     let mut state = cluster(&[8, 4, 4]);

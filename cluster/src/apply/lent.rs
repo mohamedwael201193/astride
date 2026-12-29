@@ -58,10 +58,12 @@ fn covers(member: &proto::Member, need: &Need) -> bool {
 }
 
 /// Whether a machine of `need` can be on several workers at all: the vmm has halves
-/// for x86-64 only.
+/// for x86-64 only, and for as many processors as a local APIC has numbers for.
 fn can_be_lent(need: &Need) -> bool {
-    need.needs
-        .is_none_or(|needs| needs.architecture() == model::Architecture::X8664)
+    need.cpus <= MOST_CPUS
+        && need
+            .needs
+            .is_none_or(|needs| needs.architecture() == model::Architecture::X8664)
 }
 
 /// The most processors `member` may lend a machine of `need`: as many as it
@@ -184,12 +186,14 @@ fn lenders_but(
         left -= share.cpus;
         shares.push(share);
     }
+    let more_may = |shares: &[Share]| shares.len() < MOST_LENDERS;
     for share in shares.iter_mut().rev() {
         let more = left.min(share.most - share.cpus);
         share.cpus += more;
         left -= more;
     }
     while left > 0
+        && more_may(&shares)
         && let Some((by, most)) = others.next()
     {
         let cpus = left.min(most);
@@ -294,6 +298,10 @@ fn lent_the_rest(
 /// How many homes a machine whose memory is shared out is tried on, once it
 /// goes on them, for one that needs fewer lenders.
 const HOMES_TRIED: usize = 8;
+/// As many as may lend to one machine, and the most processors that it has on several: what
+/// a vmm takes (its halves/pages.rs, and KVM's numbers of a local APIC).
+const MOST_LENDERS: usize = 15;
+const MOST_CPUS: u32 = 255;
 
 /// Whether these have the processors and the room a machine of `need` takes.
 fn enough<'a>(need: &Need, of: impl Iterator<Item = &'a Could> + Clone) -> bool {
@@ -384,7 +392,7 @@ fn spread_from(home: &(&str, Could), orders: [&[(&str, Could)]; 2], need: &Need)
             .collect::<Vec<_>>()
     });
     let most = usize::try_from(need.cpus).unwrap_or(usize::MAX);
-    (2..=orders[0].len().min(most)).find_map(|few| {
+    (2..=orders[0].len().min(most).min(MOST_LENDERS + 1)).find_map(|few| {
         orders.iter().find_map(|order| {
             let on = &order[..few];
             if !enough(need, on.iter().map(|(_, could)| could)) {
@@ -798,7 +806,7 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
     let need = need_of_all(state, machine);
     if change.cpus > 0 && !can_be_lent(&need) {
         return Err(no_room(String::from(
-            "only an x86-64 machine can have its processors on several workers",
+            "only an x86-64 machine of at most 255 processors can have them on several workers",
         )));
     }
     let before = machine.clone();
