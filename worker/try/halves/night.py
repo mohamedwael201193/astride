@@ -62,6 +62,17 @@ def cleared():
             vx("disk", "remove", one["id"], check=False)
 
 
+def with_programs(into, say):
+    """The disk that `programs` needs, made if there is none."""
+    out, code = run(["vx", "disk", "list", "--json"])
+    if code != 0 or any(one["name"] == os.environ.get("PROGRAMS_DISK", "programs") for one in json.loads(out)["disks"]):
+        return
+    began = time.time()
+    with (into / "disk.log").open("w") as log:
+        code = subprocess.run([sys.executable, "-u", str(HERE / "measure"), "disk"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=1800).returncode
+    say(f"{time.strftime('%H:%M', time.gmtime())} the disk for `programs`: {'made' if code == 0 else 'NOT MADE, see disk.log'} in {(time.time() - began) / 60:.0f} min")
+
+
 def tried(name, words, minutes, into, say):
     """One of them, in a process of its own: whether its result is whole."""
     file, log = into / f"{name}.txt", into / f"{name}.log"
@@ -114,6 +125,8 @@ def everything(given):
             # A server that was lost or reset may be on its way back still.
             every = lambda: all(member["health"] == "alive" for member in json.loads(run(["vx", "node", "list", "--json"])[0] or '{"members":[{"health":"?"}]}')["members"])
             until(300, every, every=5)
+            if name == "programs":
+                with_programs(into, say)
         # What is left is shared by the two that take what they are given, once the resets have theirs.
         left = max(0.2, (end - time.time()) / 3600 - (1 if "reset" in names else 0))
         words = words.format(programs=f"{left * 0.6 if 'order' in names else left:.2f}", order=f"{max(5, left * 60 - 10):.0f}", after=given.after or "true")
