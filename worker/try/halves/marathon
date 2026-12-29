@@ -83,12 +83,16 @@ class Marathon:
                     raise RuntimeError(f"it is not lent processors again within 300 s: {look}")
                 time.sleep(0.1)
         lenders = " ".join(f"{far[1]}={far[2]}" for far in self.asked.far)
-        for _ in range(12):
+        for tries in range(20):
             try:
                 self.halves("part", self.machine, lenders)
                 break
-            except (RuntimeError, ValueError):
+            except (RuntimeError, ValueError) as error:
                 time.sleep(0.5)
+                for far in self.asked.far:
+                    # One that did not begin, its port taken still, is begun again.
+                    if tries % 4 == 3 and far[1] in str(error):
+                        sh(far[4], check=False)
         else:
             raise RuntimeError("it is on no other servers any more")
         away = list(range(self.asked.home, self.asked.home + sum(int(far[2]) for far in self.asked.far)))
