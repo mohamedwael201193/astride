@@ -97,6 +97,7 @@ void virtax_guest_places(struct virtax_page *page, bool does);
 int virtax_guest_takes_free(struct virtax_page *page, const unsigned long *may, u32 words);
 bool virtax_guest_computes(u64 user, u64 in_kernel, u64 ran, u64 slept);
 bool virtax_guest_asks_kernel(u64 user, u64 in_kernel);
+int virtax_guest_goes_home(bool asks, bool takes, bool ordered, bool program, bool idle);
 bool virtax_guest_asks_home(struct virtax_page *page, u64 *seen);
 bool virtax_guest_comes_home(struct virtax_page *page, u32 cpu);
 u64 virtax_guest_stays_for(u64 had, u64 since, u64 second);
@@ -328,6 +329,40 @@ static bool is_worth_its_memory(const struct task_struct *thread, u64 user)
 }
 
 #define VIRTAX_OF_LATE (2 * HZ)
+
+/*
+ * What each processor's ticks last found its thread to have done, and when: whether it has
+ * the kernel work for it is judged by what it did since then. One that worked through its
+ * files for seconds as it began, and computes now, was sent home for that again and again.
+ */
+struct virtax_of_late {
+	const struct task_struct *thread;
+	unsigned long since;
+	u64 user, in_kernel, was_user, was_in_kernel;
+};
+
+static DEFINE_PER_CPU(struct virtax_of_late, of_late);
+
+static bool asks_kernel(const struct task_struct *thread)
+{
+	struct virtax_of_late *here = this_cpu_ptr(&of_late);
+	u64 user = READ_ONCE(thread->utime), in_kernel = READ_ONCE(thread->stime);
+
+	if (here->thread != thread || user < here->user || in_kernel < here->in_kernel) {
+		here->thread = thread;
+		here->since = jiffies;
+		here->user = here->was_user = user;
+		here->in_kernel = here->was_in_kernel = in_kernel;
+	} else if (time_after(jiffies, here->since + HZ / 2)) {
+		/* By the last half second and what there is of the next. */
+		here->since = jiffies;
+		here->was_user = here->user;
+		here->was_in_kernel = here->in_kernel;
+		here->user = user;
+		here->in_kernel = in_kernel;
+	}
+	return virtax_guest_asks_kernel(user - here->was_user, in_kernel - here->was_in_kernel);
+}
 
 static bool computes(const struct task_struct *thread)
 {
@@ -757,6 +792,8 @@ static void on_load(void *data, struct sched_entity *entity)
 {
 	unsigned int cpu = smp_processor_id();
 	struct pt_regs *regs;
+	bool is_in_program;
+	int goes, idle;
 
 #ifdef CONFIG_SCHED_MM_CID
 	struct mm_struct *mm = current->mm;
@@ -780,15 +817,19 @@ static void on_load(void *data, struct sched_entity *entity)
 		 * goes only where nobody has to share with it: many of them on the few
 		 * processors at home would have all else there wait.
 		 */
-		if (virtax_guest_asks_kernel(READ_ONCE(current->utime), READ_ONCE(current->stime)))
-			send_home(idle_home_of(current));
-		else if (regs && user_mode(regs) && !computes(current) &&
-			 takes_memory(READ_ONCE(current->utime), READ_ONCE(current->min_flt)))
-			send_home(home_of(current));
-		else if (READ_ONCE(due_of(cpu)->sends_home) && regs && user_mode(regs)) {
+		is_in_program = regs && user_mode(regs);
+		idle = idle_home_of(current);
+		goes = virtax_guest_goes_home(asks_kernel(current),
+					      is_in_program && !computes(current) &&
+						      takes_memory(READ_ONCE(current->utime),
+								   READ_ONCE(current->min_flt)),
+					      READ_ONCE(due_of(cpu)->sends_home), is_in_program,
+					      idle >= 0);
+		if (goes == 3)
 			WRITE_ONCE(due_of(cpu)->sends_home, 0);
-			send_home(home_of(current));
-		} else if (regs && user_mode(regs) && !single_task_running() && computes(current))
+		if (goes)
+			send_home(goes == 1 ? idle : home_of(current));
+		else if (is_in_program && !single_task_running() && computes(current))
 			/*
 			 * A turn has ended here and another waits for its own, which can be
 			 * long. The kernel has only processors at home see to that for those

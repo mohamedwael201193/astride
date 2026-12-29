@@ -208,6 +208,27 @@ export fn virtax_guest_asks_kernel(user: u64, in_kernel: u64) callconv(.c) bool 
     return in_kernel >= 30_000_000 and in_kernel > user / 2;
 }
 
+// What a lent processor does with the thread that its tick found: `asks` the kernel all
+// along, `takes` memory all along or not, is `ordered` home by the vmm, is in its
+// `program`, and whether a processor at home is `idle`. 0: it stays; 1: it goes to the
+// idle one; 2: to its own at home, whoever is there; 3: as 2, and the order is done.
+export fn virtax_guest_goes_home(asks: bool, takes: bool, ordered: bool, program: bool, idle: bool) callconv(.c) c_int {
+    if (asks and idle) return 1;
+    if (program and ordered) return 3;
+    if (program and takes) return 2;
+    return 0;
+}
+
+test "an order to come home is not put off by a thread that asks the kernel" {
+    const std = @import("std");
+    // It asks, and nobody at home is idle: the vmm's order counts all the same.
+    try std.testing.expectEqual(3, virtax_guest_goes_home(true, false, true, true, false));
+    try std.testing.expectEqual(1, virtax_guest_goes_home(true, false, true, true, true));
+    try std.testing.expectEqual(0, virtax_guest_goes_home(true, false, true, false, false));
+    try std.testing.expectEqual(0, virtax_guest_goes_home(true, false, false, true, false));
+    try std.testing.expectEqual(2, virtax_guest_goes_home(false, true, false, true, false));
+}
+
 test "one that has the kernel work for it all along is told from one that computes" {
     const std = @import("std");
     const ms = 1_000_000;
