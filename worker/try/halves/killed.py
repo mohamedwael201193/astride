@@ -619,7 +619,10 @@ def tries(given, say, every, resets):
     say(f"serial port, a device. {'One other server is' if given.at_once == 1 else f'{given.at_once} OTHER SERVERS AT ONCE are'} lost in each try: which is drawn by lot, and when: in every other try in the first second of the programs. The lots are")
     say(f"those of seed {seed}. All processors that may be away are sent there by order before.")
     if given.beside == "home":
-        say("What runs beside the programs, runs on the processors at home: nothing on another server speaks to a device but the programs themselves.")
+        say("What runs beside the programs, runs on the processors at home, where the machine leaves programs that do not compute: it sends away by itself only threads that do.")
+    else:
+        say("The machine itself would leave at home what does not compute. Here such programs are put on the other servers on purpose, which is the harder case: each message to")
+        say("one of them has pages of the network's cross, and that keeps the processors at home from other work.")
     say("Whether anything was lost: every word that a program writes comes of all that it did before, and so does each line that it says. The same programs were run on this")
     say("server itself, in no machine, and once in the machine with no loss; after a loss every line has to be the same as there, each once and in its turn.")
     say("What a loss cost: nothing, when every program, connection, file and number is there as if there had been none; connections, when a session of vx or a connection broke")

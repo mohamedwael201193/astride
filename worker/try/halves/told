@@ -109,7 +109,7 @@ def trips():
 
 NUMBERS = {
     "programs": programs, "rounds": rounds, "servers": servers, "ping": trips,
-    **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "reset")},
+    **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-everywhere", "reset")},
     "daily": daily,
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": lambda: f"{int(number('memory', 'machine mib')) / 1024:.1f} GiB on servers of {int(number('memory', 'largest server mib')) / 1024:.1f}, {number('memory', 'wrong')} words wrong",

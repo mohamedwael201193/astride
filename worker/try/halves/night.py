@@ -20,10 +20,11 @@ from servers import HERE, run, until, vx
 LIST = [
     ("speed", "speed", 60),
     ("daily", "daily", 30),
-    ("lost", "lost --times 9 --kinds counts holds mixed", 100),
-    ("lost-kernel", "lost --times 10 --kinds kernel", 60),
-    ("lost-two", "lost --times 10 --kinds counts --at-once 2", 60),
-    ("lost-flood", "lost --times 4 --kinds flood", 40),
+    ("lost", "lost --times 9 --kinds counts holds mixed --beside home", 100),
+    ("lost-kernel", "lost --times 10 --kinds kernel --beside home", 60),
+    ("lost-two", "lost --times 10 --kinds counts --at-once 2 --beside home", 60),
+    ("lost-flood", "lost --times 4 --kinds flood --beside home", 40),
+    ("lost-everywhere", "lost --times 4 --kinds counts --beside everywhere", 30),
     ("memory", "memory", 30),
     ("asked", "asked", 30),
     ("secret", "secret", 15),
@@ -34,7 +35,7 @@ LIST = [
     ("made", "refused", 10),
     ("programs", "programs --alone 1 --hours {programs}", None),
     ("order", "order --minutes {order}", None),
-    ("reset", "reset --times 5 --kinds counts --after '{after}'", 60),
+    ("reset", "reset --times 5 --kinds counts --beside home --after '{after}'", 60),
 ]
 # Those that need this repository with cargo, and no server.
 SOURCES = [("rules", "rules", 60), ("mistakes", "mistakes", 240)]
