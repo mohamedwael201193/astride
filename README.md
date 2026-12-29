@@ -83,13 +83,13 @@ memory between its processors a thousand times a second, so all of that has to b
 
 | Tried | Came of it |
 |---|---|
-| Every order of messages about a page, by a program that goes through all of them on the code that runs | <!--states--><!--/-->, no old page read, nobody waits for ever |
+| Every order of messages about a page, by a program that goes through all of them on the code that runs | <!--states-->2,906,670 states<!--/-->, no old page read, nobody waits for ever |
 | The order of memory between processors of both servers (message passing, store buffering, independent reads, ...) | <!--order--><!--/--> |
 | Processors sent over and fetched back all the time, while every write inside is checked | <!--moves--><!--/--> |
 | One of the two vmms killed at named places in its own code | <!--deaths--><!--/--> |
 | New machines one after another, three jobs each | <!--soak--><!--/--> |
 | The other server reset, as if its power had failed | The machine ended <!--reset--><!--/--> after the order. Started again on its own server, it had every file it had confirmed |
-| Mistakes planted in this code one at a time | <!--mistakes--><!--/--> |
+| Mistakes planted in this code one at a time | <!--mistakes-->25 of 25 are found by a test<!--/--> |
 
 Reading a page that was lost with a server fails, for a program and for a disk alike. Nothing is made up.
 

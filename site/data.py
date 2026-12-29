@@ -160,8 +160,8 @@ def marathons():
         end, last = json.loads((run / "end.json").read_text(encoding="utf-8")), seconds[-1]
         journals = end.get("journals")
         whole = bool(last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"] and end["nothing_lost"])
-        one = "one server" if said["where"].startswith("one server") else "real servers"
-        all_ = kinds.setdefault((one, said["how"]), {"where": said["where"], "real": one == "real servers", "how": said["how"], "day": said["began_utc"][:10], "tree": said["tree"][:12], "runs": 0, "failed": 0,
+        one = "one server" if said["where"].startswith("one server") else "Intel" if "Intel" in said["where"] else "AMD"
+        all_ = kinds.setdefault((one, said["how"]), {"where": said["where"], "real": one != "one server", "how": said["how"], "day": said["began_utc"][:10], "tree": said["tree"][:12], "runs": 0, "failed": 0,
                                                      "losses": 0, "orders": 0, "connections": 0, "broken": 0, "wrong": 0, "hours": 0, "line": [], "lost_at": []})
         all_["runs"] += 1
         all_["failed"] += not whole
@@ -182,7 +182,7 @@ def marathons():
     for all_ in kinds.values():
         all_.pop("drawn", None)
         all_["hours"] = round(all_["hours"], 1)
-    return sorted(kinds.values(), key=lambda one: (not one["real"], one["how"] != "reset")) or None
+    return sorted(kinds.values(), key=lambda one: (not one["real"], "Intel" in one["where"], one["how"] != "reset")) or None
 
 
 def receipts():
@@ -199,7 +199,7 @@ def receipts():
         written = [(number, line) for number, line in enumerate(text_of(run / "losses.jsonl").splitlines(), 1) if '"loss"' in line]
         if written:
             real = not said["where"].startswith("one server")
-            runs.append(((not real, said["how"] != "reset", -len(written), run.name), run, said, real, written))
+            runs.append(((not real, "Intel" in said["where"], said["how"] != "reset", -len(written), run.name), run, said, real, written))
     if not runs:
         return None
     _, run, said, real, written = min(runs, key=lambda one: one[0])
