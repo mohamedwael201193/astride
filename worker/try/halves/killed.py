@@ -32,7 +32,7 @@ KINDS = {
     "holds": "each program writes 24 MiB, sleeps half a second and finds it as it was",
     "forks": "each program writes 48 MiB four times over and forks, and the child looks whether it has all of it as it was then",
     "direct": "each program writes 24 MiB all along, and the disk reads from that memory itself (O_DIRECT)",
-    "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is lost with its server",
+    "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is slowed to what does, and goes home",
 }
 # How many rounds of each take some ten to thirty seconds on several servers.
 ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 120, "holds": 20, "flood": 400, "forks": 60, "direct": 20, "repeats": 60}

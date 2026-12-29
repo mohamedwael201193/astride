@@ -137,7 +137,7 @@ fn say(answer: &proto::HalvesAnswer) {
         .if_lost
         .iter()
         .map(|one| match one.ends.as_str() {
-            "" => format!("{{\"programs\":{}}}", one.programs),
+            "" => "{\"programs\":0}".to_owned(),
             why => format!("{{\"ends\":{why:?}}}"),
         })
         .collect();

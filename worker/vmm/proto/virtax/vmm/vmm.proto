@@ -133,10 +133,8 @@ message HalvesAnswer {
 }
 
 message HalvesIfLost {
-  // The machine would go on, and lose this many programs: those that run there.
-  uint32 programs = 1;
-  // Why it would end instead: empty when it would not.
-  string ends = 2;
+  // Why the machine would end: empty when it would go on and lose nothing.
+  string ends = 1;
 }
 
 // What a home says to the worker that is to have the other half.

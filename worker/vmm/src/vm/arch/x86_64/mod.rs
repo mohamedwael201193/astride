@@ -24,10 +24,10 @@ pub use legacy::{AcpiTimer as Timer, Clock};
 pub use shown::{NotShown, Shown};
 pub use state::{
     Breakpoint, LatePages, WrittenFor, arrive_processor, blocks_interrupts, change, changed,
-    cut_from_memory, deadline, forgets_breakpoint, go_on_processor, hold_late_pages, hush_timer,
-    is_at, is_breakpoint, is_busy, is_started, leave_processor, let_timer, meets_breakpoint,
-    own_area, page_tables, pending, quiet_processor, runs_in, seat_processor, see_breakpoints,
-    set_deadline, set_time_offset, slept, tell_late_pages, time_here, time_offset, was_in_kernel,
+    deadline, forgets_breakpoint, go_on_processor, hold_late_pages, hush_timer, is_at,
+    is_breakpoint, is_busy, is_started, leave_processor, let_timer, meets_breakpoint, own_area,
+    page_tables, pending, quiet_processor, runs_in, seat_processor, see_breakpoints, set_deadline,
+    set_time_offset, slept, tell_late_pages, time_here, time_offset, was_in_kernel,
     watch_processor,
 };
 pub use state::{

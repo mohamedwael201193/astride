@@ -406,9 +406,6 @@ impl Half {
             };
             talk.pages
                 .change(page, way, |page| page.hears(says, home))??;
-            if home {
-                talk.ways[way].known.has_kept(page);
-            }
         }
         self.memory
             .pass_untouched(from, &mut some, false)

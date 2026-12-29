@@ -88,13 +88,7 @@ fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64
 }
 
 /// The page at the kernel's address `at`, if the tables to it are here.
-pub(super) fn page_at(
-    map: &Map,
-    top: u64,
-    levels: u8,
-    at: u64,
-    here: &dyn Fn(u64) -> bool,
-) -> Option<u64> {
+fn page_at(map: &Map, top: u64, levels: u8, at: u64, here: &dyn Fn(u64) -> bool) -> Option<u64> {
     let mut table = top;
     for level in (1..=levels).rev() {
         let page = map.page(table & twins::FRAME).filter(|page| here(*page))?;
@@ -119,13 +113,12 @@ struct Walk<'a> {
     found: Vec<(u64, Need)>,
 }
 
-/// The pages that the program whose tables begin at `top` may write, wherever
-/// each is, and the tables that say so: one that is not in this half is passed
-/// over, and is among them.
-pub(super) fn program(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> (Seen, Seen) {
-    let (mut seen, mut tables) = (Seen::of(map), Seen::of(map));
-    writable(map, top, levels, 0..256, here, &mut seen, &mut tables);
-    (seen, tables)
+/// The pages that the program whose tables begin at `top` may write, wherever each
+/// is. A table that is not in this half is passed over.
+pub(super) fn program(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Seen {
+    let mut seen = Seen::of(map);
+    writable(map, top, levels, 0..256, here, &mut seen);
+    seen
 }
 
 fn writable(
@@ -135,21 +128,17 @@ fn writable(
     entries: std::ops::Range<usize>,
     here: &dyn Fn(u64) -> bool,
     seen: &mut Seen,
-    tables: &mut Seen,
 ) {
-    let Some(page) = map.page(at & twins::FRAME) else {
+    let page = map.page(at & twins::FRAME).filter(|page| here(*page));
+    let Some(page) = page else {
         return;
     };
-    tables.insert(page);
-    if !here(page) {
-        return;
-    }
     for entry in map.entries(page, entries) {
         if !entry.may_be_written() || !entry.is_programs() {
             continue;
         }
         if let Some(below) = entry.below(level) {
-            writable(map, below, level - 1, 0..512, here, seen, tables);
+            writable(map, below, level - 1, 0..512, here, seen);
         } else if let Some((from, many)) = entry.maps(level).filter(|(_, many)| *many <= 512)
             && let Some(first) = map.page(from)
         {
@@ -180,28 +169,13 @@ impl Seen {
     }
 
     /// All of them, in their order.
-    pub(super) fn pages(&self) -> impl Iterator<Item = u64> {
+    #[cfg(test)]
+    fn pages(&self) -> impl Iterator<Item = u64> {
         let words = self.0.iter().enumerate().filter(|(_, word)| **word != 0);
         words.flat_map(|(at, word)| {
             let bits = (0..64).filter(move |bit| word >> bit & 1 == 1);
             bits.map(move |bit| at as u64 * 64 + bit)
         })
-    }
-
-    /// Those of them that are not among the others.
-    pub(super) fn without(&self, others: &Self) -> Vec<u64> {
-        let left = self.0.iter().zip(&others.0);
-        let left = Self(left.map(|(own, other)| own & !other).collect());
-        left.pages().collect()
-    }
-
-    /// Whether it was among them.
-    pub(super) fn remove(&mut self, page: u64) -> bool {
-        let had = self.has(page);
-        if let Some(word) = self.0.get_mut((page / 64) as usize) {
-            *word &= !(1 << (page % 64));
-        }
-        had
     }
 
     /// Whether it is new.
@@ -518,13 +492,11 @@ mod tests {
     #[test]
     fn what_a_program_may_write_is_its_own_and_not_what_it_only_reads() {
         let map = machine();
-        let (found, tables) = program(&map, 1 << 12 | 5, 4, &|_| true);
-        let pages: Vec<u64> = (0..4608).filter(|page| found.has(*page)).collect();
+        let own = program(&map, 1 << 12 | 5, 4, &|_| true);
         // 102 it may write and has not: it may at any moment.
-        assert_eq!(pages, [100, 101, 102, 104]);
-        assert!([1, 6].iter().all(|table| tables.has(*table)) && !tables.has(100));
-        let (found, tables) = program(&map, 1 << 12 | 5, 4, &|page| page != 6);
-        assert!(!found.has(104) && tables.has(6), "it may come here");
+        assert_eq!(own.pages().collect::<Vec<_>>(), [100, 101, 102, 104]);
+        let own = program(&map, 1 << 12 | 5, 4, &|page| page != 6);
+        assert!(!own.has(104), "it is said by a table that is elsewhere");
     }
 
     #[test]

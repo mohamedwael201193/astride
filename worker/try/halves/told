@@ -11,6 +11,7 @@ A result that was broken off has no such line, and one whose control was not
 found, or in which something was not as it should be, is said here as well: the
 README has to say so too."""
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -107,7 +108,30 @@ def trips():
     return f"{min(found):.2f} ms" if min(found) == max(found) else f"{min(found):.2f} to {max(found):.2f} ms"
 
 
+def marathon(where, how):
+    """The runs of `marathon` on real servers or on one alone, all of them: one that
+    failed is said as well."""
+    from importlib.machinery import SourceFileLoader
+
+    runs = []
+    for about in sorted((HERE / "results/marathon").glob("*/about.json")):
+        said = json.loads(about.read_text(encoding="utf-8"))
+        if (said["where"].startswith("one server")) == (where == "one") and said["how"] == how and (about.parent / "end.json").exists():
+            runs.append(about.parent)
+    if not runs:
+        raise Missing(f"results/marathon has no run with servers {how} on {where}")
+    sys.dont_write_bytecode = True
+    all_ = SourceFileLoader("marathon", str(HERE / "marathon")).load_module().told(runs)
+    said = f"{many(all_['losses'])} losses under {many(all_['connections'])} open connections, {many(all_['orders'])} orders confirmed"
+    said += ", each once and in its place, no connection broken" if not (all_["broken"] or all_["wrong"] or all_["unanswered"] or all_["failed runs"]) else ""
+    said += "".join(f", {many(all_[what])} {what.upper()}" for what in ("broken", "wrong", "unanswered", "failed runs") if all_[what])
+    return said
+
+
 NUMBERS = {
+    "marathon-reset": lambda: marathon("several", "reset"),
+    "marathon-killed": lambda: marathon("several", "killed"),
+    "marathon-lab": lambda: marathon("one", "killed"),
     "programs": programs, "rounds": rounds, "servers": servers, "ping": trips,
     **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": daily,

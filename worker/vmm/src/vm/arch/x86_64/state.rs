@@ -659,31 +659,6 @@ pub fn change(was: &mut saved::Processor, now: saved::Processor) {
     }
 }
 
-/// Has the processor, in such a state, find no memory of its program's that it
-/// reads or writes from there on, in the program and in the kernel for it: its
-/// protection keys allow none, until it runs another. What the kernel does for
-/// a program that has lost memory ends so, and is not done with what lies there
-/// instead. Not on a machine whose kernel uses no such keys.
-pub fn cut_from_memory(saved: &mut saved::Processor) -> anyhow::Result<()> {
-    const CR4_PKE: u64 = 1 << 22;
-    const PKRU: u32 = 9;
-    const NONE: [u8; 4] = [0x55; 4];
-    /// Where an XSAVE area says which of its parts are not as they begin.
-    const PARTS: usize = 512;
-    let sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers")?;
-    anyhow::ensure!(
-        sregs.cr4 & CR4_PKE != 0,
-        "the machine's processors have no protection keys to cut a program from its memory with"
-    );
-    let at = std::arch::x86_64::__cpuid_count(0xd, PKRU).ebx as usize;
-    let part = saved.xsave.get_mut(at..at + NONE.len()).filter(|_| at > 0);
-    part.context("no protection keys in an XSAVE area")?
-        .copy_from_slice(&NONE);
-    let parts = saved.xsave.get_mut(PARTS + 1);
-    *parts.context("an XSAVE area without its head")? |= 1 << (PKRU - 8);
-    Ok(())
-}
-
 /// Which instruction the processor was at in such a state: for a log.
 pub fn is_at(saved: &saved::Processor) -> String {
     let regs = read::<kvm_bindings::kvm_regs>(&saved.regs, "registers");

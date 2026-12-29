@@ -1829,9 +1829,9 @@ fn short_programs_find_with_a_loss_what_they_could_in_one_memory() {
 }
 
 #[test]
-#[ignore = "29 million states: a minute and more when optimised"]
+#[ignore = "about 135 million states: some minutes when optimised"]
 fn every_short_program_finds_with_a_loss_what_it_could_in_one_memory() {
-    some_short(1, 149);
+    some_short(1, 29);
 }
 
 /// The scenes with more of all that nothing calls for: some 200,000 states for

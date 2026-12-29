@@ -580,6 +580,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         )
         .await;
         if let Err(error) = parted {
+            // It may be done all the same, after this stopped waiting for it.
+            running.lenders = Lenders::NotKnown;
             // It names the one that it does not reach. When it names none, it is
             // not for the sake of any of them.
             let said = format!("{error:#}");
@@ -754,19 +756,39 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     }
 }
 
-/// Waits until the vmm has no part in any machine, or is gone.
+/// How often a vmm that does not say what it has is asked again before it is taken
+/// for gone, and how soon.
+const ASKED_SPARE: u32 = 10;
+const ASKED_SPARE_EVERY: Duration = Duration::from_millis(300);
+
+/// Waits until the vmm has no part in any machine, or is gone. That it cannot be
+/// asked for a moment is neither: it may run processors of a machine.
 async fn until_spare(socket: &Path) {
+    let mut failed = 0;
+    while failed < ASKED_SPARE {
+        match is_spare(socket).await {
+            Some(true) => return,
+            Some(false) => failed = 0,
+            None => failed += 1,
+        }
+        tokio::time::sleep(ASKED_SPARE_EVERY).await;
+    }
+}
+
+/// Whether it says so before the line to it breaks: none if it said nothing at all.
+async fn is_spare(socket: &Path) -> Option<bool> {
     let mut orders = crate::vmm::orders(socket);
-    let Ok(changes) = orders.changes(vmm::ChangesRequest {}).await else {
-        return;
-    };
+    let changes = orders.changes(vmm::ChangesRequest {}).await.ok()?;
     let mut changes = changes.into_inner();
+    let mut said = None;
     while let Ok(Some(change)) = changes.message().await {
         if matches!(
             change.holding,
             Some(vmm::proto::changes_answer::Holding::Spare(_))
         ) {
-            return;
+            return Some(true);
         }
+        said = Some(false);
     }
+    said
 }

@@ -8,7 +8,7 @@ const crossing = measured.order && number(measured.order, 'word there and back u
 
 const COSTS = [
   ['The one server that is its home must live.', 'The disks, the network and all that the machine has shown the world are there. If home dies, the machine ends, and starts again from its disks.'],
-  ['A program that writes too much too fast is not carried.', 'More than 32 MiB in a second, away from home, would fill the line. If its server dies, that program is lost with it, alone.'],
+  ['A program that writes more than the network takes is slowed.', 'It alone, and for the second or two until the machine has it home again. Nothing that it wrote is lost if its server dies meanwhile.'],
   ['Home needs room for all of the memory.', 'Only then does the loss of another server cost nothing. A machine with more memory than any server has ends with each server it is on, and says why.'],
   ['What shares memory gains nothing.', `Nor does a build that starts a hundred short processes. What they share crosses the network${crossing ? `, ${crossing} µs there and back` : ''}. The machine sees it and keeps them at home.`],
   ['Everyday work is slower.', 'Starting a process touches what all processors share. Eight programs that begin at once and write their output line by line hold everything up for a second or two.'],

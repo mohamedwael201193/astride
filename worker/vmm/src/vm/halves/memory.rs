@@ -627,9 +627,6 @@ impl Half {
             Kind::Give | Kind::Back | Kind::Along => {
                 let need = need_of(head.how)?;
                 let had = talk.pages.has(page)?;
-                if home {
-                    talk.ways[way].known.has_kept(page);
-                }
                 let says = match head.kind {
                     Kind::Give => Says::Give {
                         need,
@@ -784,7 +781,6 @@ impl Half {
                     // A table that both let go of: it is home's.
                     return Ok(());
                 }
-                talk.ways[way].known.has_kept(page);
                 self.memory
                     .keep(page, &holds)
                     .with_context(|| format!("page {page:#x} cannot be kept"))?;

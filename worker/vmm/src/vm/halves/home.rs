@@ -15,6 +15,9 @@ const MOVES_WITHIN: Duration = Duration::from_secs(3);
 /// How many pages are asked for at once as the machine is gathered.
 const AT_ONCE: usize = 512;
 
+/// How long a lender may take to answer that it is there.
+const REACHED_WITHIN: Duration = Duration::from_secs(2);
+
 /// What the home half is made of.
 pub struct Home<'a> {
     pub vm: Arc<VmFd>,
@@ -96,7 +99,12 @@ pub struct Lender {
 
 /// A connection to a lender, sealed with its key.
 fn reaches(lender: &Lender, what: &str) -> anyhow::Result<Sealed> {
-    let stream = TcpStream::connect(&lender.with)?;
+    use std::net::ToSocketAddrs;
+    // One that has lost its power says nothing, and all other orders of the
+    // machine wait for this one.
+    let at = lender.with.to_socket_addrs()?.next();
+    let at = at.with_context(|| format!("no address: {}", lender.with))?;
+    let stream = TcpStream::connect_timeout(&at, REACHED_WITHIN)?;
     watch(&stream)?;
     stream.set_read_timeout(Some(PATIENCE))?;
     Sealed::greets(stream, lender.key.as_bytes(), what)

@@ -107,6 +107,9 @@ struct Shared {
     storage: Storage,
     assets: PathBuf,
     holding: Mutex<Holding>,
+    /// Held while the machine's init is told on how many workers it is: what it hears
+    /// last is what is so.
+    telling: tokio::sync::Mutex<()>,
     /// Told whenever a machine that ended itself is stopped, for what waits
     /// for that without holding `holding`.
     ended: std::sync::Condvar,
@@ -676,6 +679,7 @@ impl Orders {
                 storage,
                 assets,
                 holding: Mutex::new(holding),
+                telling: tokio::sync::Mutex::default(),
                 ended: std::sync::Condvar::new(),
                 changes,
                 out,
@@ -1514,9 +1518,8 @@ impl vmm_server::Vmm for Orders {
                         starting,
                         if_lost: if_lost
                             .into_iter()
-                            .map(|loses| proto::HalvesIfLost {
-                                programs: loses.as_ref().map_or(0, |programs| *programs as u32),
-                                ends: loses.err().unwrap_or_default(),
+                            .map(|ends| proto::HalvesIfLost {
+                                ends: ends.unwrap_or_default(),
                             })
                             .collect(),
                         lenders: half.as_ref().map_or(0, |half| half.lenders() as u32),

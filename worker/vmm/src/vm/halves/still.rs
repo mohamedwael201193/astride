@@ -105,6 +105,7 @@ impl Half {
     /// On the thread of a processor, right before it goes into the machine.
     pub fn goes_in(&self, id: usize) {
         if let Ok(seat) = self.seat(id) {
+            self.pays(seat);
             self.still.enter(&seat.inside);
         }
     }

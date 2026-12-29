@@ -156,12 +156,20 @@ impl Half {
             }
             std::hint::spin_loop();
         }
-        while !readable(quick, BEATS)? {
+        // By the looks that were made: a worker that stood still itself for a while
+        // heard nobody meanwhile.
+        let mut heard_nothing = Duration::ZERO;
+        loop {
+            let look = Instant::now();
+            if readable(quick, LOOKS_FOR_IT)? {
+                break;
+            }
             if self.is_done() {
                 return Ok(false);
             }
+            heard_nothing += look.elapsed().min(2 * LOOKS_FOR_IT);
             anyhow::ensure!(
-                silent.elapsed() < gone_after,
+                heard_nothing < gone_after,
                 "nothing was heard of it for {gone_after:?}"
             );
         }
@@ -187,9 +195,6 @@ impl Half {
             Kind::Timers => {
                 self.timers.store(head.at, Ordering::Release);
                 self.is_sent_threads.store(head.cpu != 0, Ordering::Release);
-                let how = wire::body(from, head)?;
-                let how = how.first_chunk().map_or(0, |how| u64::from_le_bytes(*how));
-                *lock(&self.frames) = frames::Shape::of(head.more, how);
             }
             Kind::Account => {
                 let account = proto::HalvesAccount::decode(wire::body(from, head)?.as_slice())?;
@@ -200,11 +205,6 @@ impl Half {
                 self.moves_out()?;
             }
             Kind::MovedOut => self.line.lock().ways[way].moved_out = true,
-            Kind::Unkept => {
-                let said = wire::body(from, head)?;
-                let pages = said.as_chunks().0.iter().map(|at| u64::from_le_bytes(*at));
-                self.line.lock().ways[way].known.is_unkept(head.at, pages);
-            }
             Kind::Interrupt => {
                 // Passed on and counted, with no account in between.
                 let mut heard = lock(&self.accounts.interrupts);

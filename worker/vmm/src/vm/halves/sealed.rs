@@ -39,6 +39,8 @@ pub const AT_ONCE: usize = 256 << 10;
 const PUBLIC: usize = 32;
 /// Said first, that no other program is taken for one of these.
 const NAMED: &[u8; 16] = b"virtax halves 1\n";
+/// So much whoever comes to a lender says first.
+pub const GREETS: usize = NAMED.len() + PUBLIC;
 
 /// Who is at which end.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -20,10 +20,6 @@ const knows_resumes: u32 = 1;
 // "virtax,slots"): the vmm plugs into or unplugs from a running machine only
 // while this is set (its comeback.rs, KNOWS_SLOTS).
 const knows_slots: u32 = 2;
-// The module sees to what is lost with a worker (c/lost.c): the vmm has a
-// machine go on without one only while this is set (its halves/lost.rs).
-const knows_lost: u32 = 4;
-
 const Taken = extern struct {
     sequence: u64,
     time: u64,
@@ -56,14 +52,6 @@ export fn virtax_guest_resumes(page: *const volatile Page) callconv(.c) u64 {
 
 export fn virtax_guest_know_resumes(page: *volatile Page) callconv(.c) void {
     page.knows |= knows_resumes;
-}
-
-export fn virtax_guest_know_lost(page: *volatile Page) callconv(.c) void {
-    page.knows |= knows_lost;
-}
-
-export fn virtax_guest_forget_lost(page: *volatile Page) callconv(.c) void {
-    page.knows &= ~knows_lost;
 }
 
 export fn virtax_guest_take(page: *volatile Page, taken: *Taken) callconv(.c) void {
@@ -135,20 +123,6 @@ const timers_at = 512;
 export fn virtax_guest_timers_at(page: *volatile Page, frame: u64) callconv(.c) void {
     const at: *volatile u64 = @ptrFromInt(@intFromPtr(page) + timers_at);
     at.* = frame;
-}
-
-// Where the vmm finds what the kernel keeps of each page of its memory: the
-// kernel's address of that of page 0, how large each is, where in it stand its
-// mapping, its head, its type and, for free ones that lie together, how many
-// they are, the type of these, how many have it, and how often some that go
-// together are mapped: a byte each.
-const pages_at = 520;
-
-export fn virtax_guest_pages_at(page: *volatile Page, first: u64, how: u64) callconv(.c) void {
-    const at: *volatile u64 = @ptrFromInt(@intFromPtr(page) + pages_at);
-    const shape: *volatile u64 = @ptrFromInt(@intFromPtr(page) + pages_at + 8);
-    at.* = first;
-    shape.* = how;
 }
 
 // Whether the module sees to where the machine's threads run while some of its
@@ -226,6 +200,20 @@ export fn virtax_guest_stays_for(had: u64, since: u64, second: u64) callconv(.c)
 export fn virtax_guest_computes(user: u64, in_kernel: u64, ran: u64, slept: u64) callconv(.c) bool {
     const ms = 1_000_000;
     return user >= 100 * ms and user / 4 >= in_kernel and ran / (2 * ms) >= slept;
+}
+
+// Whether a thread does little but have the kernel work for it: on another worker
+// that has every processor wait for what they share. By a few ticks there.
+export fn virtax_guest_asks_kernel(user: u64, in_kernel: u64) callconv(.c) bool {
+    return in_kernel >= 30_000_000 and in_kernel > user / 2;
+}
+
+test "one that has the kernel work for it all along is told from one that computes" {
+    const std = @import("std");
+    const ms = 1_000_000;
+    try std.testing.expect(virtax_guest_asks_kernel(0, 30 * ms));
+    try std.testing.expect(!virtax_guest_asks_kernel(0, 20 * ms));
+    try std.testing.expect(!virtax_guest_asks_kernel(1000 * ms, 400 * ms));
 }
 
 // The timers of one processor that the kernel keeps in its wheel, by when they
@@ -362,14 +350,11 @@ test "ticks are counted past the page's fields and within the page" {
     virtax_guest_switched(@ptrCast(&bytes), 255);
     virtax_guest_switched(@ptrCast(&bytes), 256);
     virtax_guest_timers_at(@ptrCast(&bytes), 7);
-    virtax_guest_pages_at(@ptrCast(&bytes), 9, 5);
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2048..2052], .little));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4092..4096], .little));
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[1024..1028], .little));
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[2044..2048], .little));
     try std.testing.expectEqual(@as(u64, 7), std.mem.readInt(u64, bytes[512..520], .little));
-    try std.testing.expectEqual(@as(u64, 9), std.mem.readInt(u64, bytes[520..528], .little));
-    try std.testing.expectEqual(@as(u64, 5), std.mem.readInt(u64, bytes[528..536], .little));
     virtax_guest_places(@ptrCast(&bytes), true);
     try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[536..540], .little));
     const free: *[4]u64 = @ptrCast(@alignCast(bytes[584..616]));

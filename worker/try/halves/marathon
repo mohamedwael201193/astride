@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""marathon MACHINE --into DIRECTORY: servers under a running machine are lost one
+after another, for hours, while customers outside place orders in it.
+
+Every order has to be confirmed once, in its place, over a connection that never
+breaks, with a sum that comes of all the orders before it (orders.c); a program on
+all processors adds to the same words under a lock (check.c); and the machine's own
+kernel has to log no fault. The first thing that is not so ends the run, with the
+machine left as it is.
+
+What is written as it happens, a line of JSON for each, is the receipt:
+  losses.jsonl      each loss: when, who, what the machine's home said that it would
+                    cost, how long until the machine went on
+  customers.jsonl   each second: how many orders were confirmed, what broke, the
+                    longest silence just then
+  end.json          the sums of both, and what the journals on the disk have
+  about.json        when, where, with which build, and how the servers were lost
+
+The other halves are named with how each is lost and begun again:
+  --far NAME ADDRESS:PORT PROCESSORS 'how it is lost' 'how it is begun'
+`marathon told DIRECTORY...` reads such directories and says their sums."""
+
+import argparse
+import json
+import random
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FAULTS = ("BUG", "Oops", "EXT4-fs error", "WARNING: CPU", "blocked for more", "detected stall")
+
+
+def sh(line, within=30, check=True):
+    done = subprocess.run(["bash", "-c", line], capture_output=True, text=True, timeout=within)
+    if check and done.returncode:
+        raise RuntimeError(f"{line[:120]}: {done.returncode}: {(done.stderr or done.stdout)[-300:]}")
+    return done.stdout
+
+
+class Marathon:
+    def __init__(self, asked):
+        self.asked, self.machine = asked, asked.machine
+        self.into = Path(asked.into)
+        self.into.mkdir(parents=True, exist_ok=False)
+        self.losses = open(self.into / "losses.jsonl", "a", buffering=1)
+        self.last, self.over, self.lost, self.rounds = {}, None, 0, 0
+        about = {"began_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "where": asked.where, "how": asked.how, "tree": asked.tree, "servers_lost_at_most_at_once": asked.each}
+        (self.into / "about.json").write_text(json.dumps(about) + "\n")
+        self.took, self.again, self.asked_for = [], [], 0.0
+
+    def inside(self, *words, within=20):
+        words = " ".join(shlex.quote(str(word)) for word in words)
+        return sh(f"timeout -k 1 {within} vx machine exec {self.machine} -- {words}", within + 5)
+
+    def halves(self, *words, within=30):
+        return json.loads(sh(f"sudo HALVES_KEY=$HALVES_KEY timeout {within} halves {' '.join(map(str, words))}", within + 5))
+
+    def puts(self, program):
+        sh(f"cd {HERE} && gcc -O2 -static -pthread -o /tmp/marathon-{program} {program}.c && vx machine fs write {self.machine} /{program} < /tmp/marathon-{program}", 60)
+        self.inside("chmod", "755", f"/{program}")
+
+    def parted(self):
+        if self.asked.cluster:
+            # The machine's worker finds others by itself, as in any cluster.
+            want = sum(int(far[2]) for far in self.asked.far)
+            began = time.time()
+            while True:
+                look = self.halves("look", self.machine)
+                if look["lenders"] == len(self.asked.far):
+                    # What mostly has the kernel work for it would stay at home, and
+                    # no loss would cost it anything: so they are sent by order.
+                    away = list(range(self.asked.home, self.asked.home + want))
+                    left = [cpu for cpu in away if cpu not in look["away"]]
+                    if not left:
+                        return away
+                    # The vmm may be moving one of them itself just now.
+                    sh(f"sudo HALVES_KEY=$HALVES_KEY timeout 9 halves send {self.machine} {' '.join(map(str, left))}", check=False)
+                if time.time() - began > 300:
+                    raise RuntimeError(f"it is not lent processors again within 300 s: {look}")
+                time.sleep(0.1)
+        lenders = " ".join(f"{far[1]}={far[2]}" for far in self.asked.far)
+        for _ in range(12):
+            try:
+                self.halves("part", self.machine, lenders)
+                break
+            except (RuntimeError, ValueError):
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("it is on no other servers any more")
+        away = list(range(self.asked.home, self.asked.home + sum(int(far[2]) for far in self.asked.far)))
+        self.halves("send", self.machine, *away)
+        return away
+
+    def begins(self):
+        for program in ("orders", "check"):
+            self.puts(program)
+        self.inside("mkdir", "-p", "/shop")
+        cpus = self.asked.home + sum(int(far[2]) for far in self.asked.far)
+        self.parted()
+        quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        exec_ = ["vx", "machine", "exec", self.machine, "--"]
+        self.shop = subprocess.Popen([*exec_, "/orders", "serve", "7000", "/shop", *map(str, range(cpus))], **quiet)
+        self.adds = subprocess.Popen([*exec_, "/check", str(int(self.asked.hours * 3600) + 600), str(cpus)], stdout=open(self.into / "check.txt", "w"), stderr=subprocess.STDOUT) if self.asked.adds else None
+        time.sleep(1.5)
+        address = self.asked.address or sh(f"vx machine get {self.machine} --json | jq -r '[.. | strings | select(test(\"^10[.][0-9]+[.][0-9]+[.][0-9]+$\"))][0]'").strip()
+        self.buys = subprocess.Popen(
+            ["/tmp/marathon-orders", "buy", address, "7000", str(cpus), str(self.asked.connections), str(self.asked.hours * 3600), str(self.asked.window)],
+            stdout=subprocess.PIPE, text=True,
+        )
+        threading.Thread(target=self.hears, daemon=True).start()
+
+    def hears(self):
+        with open(self.into / "customers.jsonl", "a", buffering=1) as kept:
+            for line in self.buys.stdout:
+                kept.write(line)
+                said = json.loads(line)
+                if said.get("over"):
+                    self.over = said
+                else:
+                    self.last = said
+
+    def is_well(self):
+        """Why the run ends here: none while all is as it has to be."""
+        for what in ("wrong", "broken"):
+            if self.last.get(what):
+                return f"customers: {self.last}"
+        if self.last.get("silent_s", 0) > 20:
+            return f"a customer waits: {self.last}"
+        if self.buys.poll() is not None and self.over is None:
+            return "the customers are gone"
+        if self.adds and self.adds.poll() is not None:
+            return "check ended"
+        return None
+
+    def log_says(self):
+        began = time.time()
+        try:
+            log = self.inside("dmesg", within=90)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            return "the machine does not say its log within 90 s"
+        self.asked_for = max(self.asked_for, time.time() - began)
+        found = [line for line in log.splitlines() if any(fault in line for fault in FAULTS)]
+        (self.into / "kernel.log").write_text(log)
+        return found[0] if found else None
+
+    def loses(self, far):
+        """That one, now: how long until the machine is on without it."""
+        name, address = far[0], far[1]
+        before = self.halves("look", self.machine)
+        foretold = before["if_lost"]
+        confirmed = self.last.get("confirmed", 0)
+        at = time.time()
+        sh(far[3], check=False)
+        killed = time.time()
+        while self.halves("look", self.machine)["lenders"] >= before["lenders"]:
+            if time.time() - killed > 15:
+                raise RuntimeError(f"it is not seen that {name} is lost")
+        self.lost += 1
+        on = time.time() - at
+        self.took.append(on)
+        self.losses.write(json.dumps({"loss": self.lost, "round": self.rounds, "unix": round(at, 3), "far": name, "at": address, "would_cost": foretold, "away": before["away"], "seen_after_s": round(on, 3), "confirmed_before": confirmed}) + "\n")
+
+    def runs(self):
+        while self.last.get("in_it", 0) == 0:
+            if self.buys.poll() is not None:
+                return "the customers are gone"
+            time.sleep(0.2)
+        end = time.time() + self.asked.hours * 3600 - 30
+        why = None
+        while time.time() < end and self.lost < self.asked.losses:
+            self.rounds += 1
+            fars = random.sample(self.asked.far, len(self.asked.far))
+            time.sleep(random.uniform(0.2, self.asked.rest))
+            for far in fars[: self.asked.each]:
+                self.loses(far)
+                time.sleep(random.uniform(0.0, self.asked.rest))
+            why = self.is_well() or (self.log_says() if self.rounds % 5 == 0 else None)
+            if why:
+                break
+            begin = [threading.Thread(target=sh, args=(far[4], 240, False)) for far in fars[: self.asked.each]]
+            for one in begin:
+                one.start()
+            for one in begin:
+                one.join()
+            if not self.asked.cluster:
+                time.sleep(0.3)
+                try:
+                    self.halves("gather", self.machine)
+                except (RuntimeError, ValueError) as error:
+                    why = f"it is not brought together: {error}"
+                    break
+            began = time.time()
+            self.parted()
+            self.again.append(time.time() - began)
+        return why
+
+    def ends(self, why):
+        said = {"why_it_ended": why or "as it was asked", "losses": self.lost, "rounds": self.rounds, "machine_kernel": self.log_says(), "longest_exec_s": round(self.asked_for, 2)}
+        if self.took:
+            took = sorted(self.took)
+            said |= {"seen_after_median_s": round(took[len(took) // 2], 3), "seen_after_longest_s": round(took[-1], 3)}
+        if self.again:
+            said["on_all_again_after_median_s"] = round(sorted(self.again)[len(self.again) // 2], 1)
+        if why is None:
+            # They stop when their time is over: what is under way is answered first.
+            until = time.time() + self.asked.hours * 3600 + 120
+            while self.over is None and time.time() < until:
+                time.sleep(0.5)
+            said["customers"] = self.over
+            try:
+                said["journals"] = json.loads(self.inside("/orders", "check", "/shop", self.asked.home + sum(int(far[2]) for far in self.asked.far), within=120))
+                said["journals_have_all"] = self.over is not None and said["journals"]["numbers"] == self.over["heard"] and not said["journals"]["twice"] and not said["journals"]["missing"]
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                said["journals"] = str(error)
+        else:
+            said["customers"] = self.last
+        said["nothing_lost"] = why is None and bool(said.get("journals_have_all")) and not said["machine_kernel"] and self.over is not None and not (self.over["wrong"] or self.over["broken"] or self.over["unanswered"])
+        (self.into / "end.json").write_text(json.dumps(said) + "\n")
+        short = {key: value for key, value in said.items() if key not in ("customers", "journals")}
+        print(json.dumps(short | {"confirmed": (said["customers"] or {}).get("confirmed"), "connections": self.asked.connections}))
+        return 0 if said["nothing_lost"] else 1
+
+
+def told(directories):
+    """The sums of runs, counted anew from what was written as it happened: what
+    end.json says of itself is not believed."""
+    all_ = {"runs": 0, "failed runs": 0, "losses": 0, "orders": 0, "connections": 0, "broken": 0, "wrong": 0, "unanswered": 0, "hours": 0.0, "longest silence s": 0.0}
+    for directory in map(Path, directories):
+        lines = [json.loads(line) for line in (directory / "customers.jsonl").read_text().splitlines()]
+        last, end = lines[-1], json.loads((directory / "end.json").read_text())
+        journals = end.get("journals")
+        is_whole = last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"]
+        all_["runs"] += 1
+        all_["failed runs"] += not (is_whole and end["nothing_lost"])
+        all_["losses"] += len((directory / "losses.jsonl").read_text().splitlines())
+        all_["orders"] += last["confirmed"]
+        all_["connections"] += last.get("connections", last.get("open", 0) + last["broken"])
+        for what in ("broken", "wrong", "unanswered"):
+            all_[what] += last.get(what, 0)
+        all_["hours"] += last.get("seconds", last.get("s", 0)) / 3600
+        all_["longest silence s"] = max(all_["longest silence s"], last.get("longest_silence_s", 0))
+    return all_
+
+
+def main():
+    if sys.argv[1:2] == ["told"]:
+        print(json.dumps(told(sys.argv[2:])))
+        return 0
+    asks = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    asks.add_argument("machine")
+    asks.add_argument("--into", required=True)
+    asks.add_argument("--far", nargs=5, action="append", required=True, metavar=("NAME", "ADDRESS", "PROCESSORS", "LOSES", "BEGINS"))
+    asks.add_argument("--where", default="not said", help="what this ran on, in words: it is in the receipt")
+    asks.add_argument("--how", default="killed", choices=("killed", "reset"), help="how servers are lost here")
+    asks.add_argument("--tree", default="not said", help="the git tree of worker/vmm that was built")
+    asks.add_argument("--home", type=int, default=2, help="how many processors stay at home")
+    asks.add_argument("--address", help="where the machine is reached")
+    asks.add_argument("--hours", type=float, default=1.0)
+    asks.add_argument("--losses", type=int, default=10**9)
+    asks.add_argument("--each", type=int, default=1, help="how many are lost, one after another, before others take their place")
+    asks.add_argument("--rest", type=float, default=0.8, help="the longest time between two, in seconds")
+    asks.add_argument("--connections", type=int, default=100)
+    asks.add_argument("--window", type=int, default=4)
+    asks.add_argument("--cluster", action="store_true", help="the machine's own cluster lends it processors, and does so again after a loss")
+    asks.add_argument("--adds", action="store_true", help="a program on all processors adds to the same words")
+    asked = asks.parse_args()
+    run = Marathon(asked)
+    run.begins()
+    try:
+        why = run.runs()
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        why = str(error)
+    # Nobody orders any more after this, whatever is left of the time.
+    if why is None and run.over is None and run.lost >= asked.losses:
+        run.asked.hours = 0
+        run.buys.send_signal(15)
+    return run.ends(why)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
