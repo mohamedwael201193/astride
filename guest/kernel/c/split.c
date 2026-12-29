@@ -661,6 +661,7 @@ static ssize_t lent_store(struct kobject *object, struct kobj_attribute *attribu
 			  const char *buffer, size_t count)
 {
 	cpumask_var_t now;
+	unsigned int cpu;
 	int error;
 
 	if (!zalloc_cpumask_var(&now, GFP_KERNEL))
@@ -668,6 +669,17 @@ static ssize_t lent_store(struct kobject *object, struct kobj_attribute *attribu
 	error = cpulist_parse(buffer, now);
 	if (!error) {
 		mutex_lock(&splitting);
+		/*
+		 * What takes turns on one that is lent from now on may have begun
+		 * to before this was said, or the processor has left already: a
+		 * tick there finds how it stands.
+		 */
+		for_each_cpu(cpu, now) {
+			if (cpu >= nr_cpu_ids || cpumask_test_cpu(cpu, &lent))
+				continue;
+			cpumask_set_cpu(cpu, &lent);
+			is_due(&due_of(cpu)->turn, count_in(VIRTAX_SHORT_TURN));
+		}
 		cpumask_copy(&lent, now);
 		mutex_unlock(&splitting);
 	}

@@ -1,117 +1,172 @@
-# One machine on two servers: how it works
+# One machine on several servers: how it works
 
 This is for whoever reads the code. The [README](README.md) says what it is for, what it gains and what it costs. Every
-part named here says more in its own first lines.
+part named here says more in its own first lines, and [`halves/mod.rs`](worker/vmm/src/vm/halves/mod.rs) has the list of
+them.
 
 ## The idea in one paragraph
 
 A live move sends a machine's memory and then its processors to another worker, and for a moment both workers have a
-part of it. This stops the move there, for as long as you like. Each worker runs a vmm with all of the machine's memory
-and all of its processors, and the two agree, page by page, who has what. A processor runs the machine on one side; on
-the other a stand-in sleeps in its place. Processors go over and come back one by one while the others run.
+part of it. This stops the move there, for as long as you like, towards as many workers as you like. Each of them runs a
+vmm with all of the machine's memory and all of its processors, a **half**, and home and each other half agree, page by
+page, who has what. A processor runs the machine in one half; in the others a stand-in sleeps in its place.
 
 ```
-        worker-0, the machine's home                      worker-1, the lender
-  +--------------------------------------+        +--------------------------------------+
-  | cpu0  cpu1  cpu2  cpu3 |  s4..s7     |        |  s0..s3  | cpu4  cpu5  cpu6  cpu7    |
-  | disks, network, console              |        |  no device                            |
-  | guest memory, page by page           | <----> | guest memory, page by page           |
-  +--------------------------------------+  TCP   +--------------------------------------+
+              worker-1 (cpu2, cpu3)
+                    |
+                    |  pages, page tables, interrupts, device accesses,
+                    |  and all that home needs to go on without worker-1
+                    |
+  worker-0, the machine's home (cpu0, cpu1, disks, network, console)
+        |                                                 |
+        |                                                 |
+  worker-2 (cpu4, cpu5)                          worker-3 (cpu6, cpu7)
 ```
 
-The host's KVM is used as it is. The machine runs an ordinary Linux.
+The workers that lend never speak to one another, and none knows that there are more. The hosts' KVM is used as it
+ships. The machine runs an ordinary Linux, whose programs know of nothing.
 
 ## What virtax gave, and what is new
 
 | Used as it is | Added |
 |---|---|
-| The host module owns every mapping of a machine's memory | It may own a memory in two halves: a fault waits for a page the other half has (`worker/kernel/zig/Apart.zig`, `c/apart.c`) |
-| A move saves and sets all processors at once | One processor leaves and arrives alone, while the others run (`vm/arch/x86_64/state.rs`) |
-| Workers reach each other's vmms for a move | The same way leads to a lender, with a key for each machine |
-| The cluster's rules place a machine, and refuse one larger than any worker | The fourteenth rules lend: who, how many, and again after every change (`cluster/src/apply/lent.rs`) |
-| The guest module and init | They keep the kernel's own work at home while processors are away (`guest/kernel/c/split.c`, `guest/init/src/lent.rs`) |
+| The host module owns every mapping of a machine's memory | A memory may be in several halves: a fault waits for a page that another has, and home keeps what a page held after it gave it away (`worker/kernel/zig/Apart.zig`, `written.zig`) |
+| A move saves and sets all processors at once | One processor leaves and arrives alone while the others run, and can be looked at from outside (`arch/x86_64/state.rs`) |
+| Workers reach each other's vmms for a move | The same way leads to those that lend, with a key for each machine |
+| The cluster's rules place a machine, and refuse one larger than any worker | The fourteenth rules lend: who, how many processors, how much memory, and again after every change (`cluster/src/apply/lent.rs`) |
+| The guest module and init | They choose which threads go away, and see to what is lost (`guest/kernel/c/split.c`, `lost.c`, `guest/init/src/lent.rs`) |
 
-`vx machine lend MACHINE N`, the API and the three SDKs ask for it. A machine with more processors than its worker is
-lent the rest without being asked.
+`vx machine lend MACHINE N`, the API and the three SDKs ask for it. A machine larger than its worker is lent the rest
+without being asked.
 
 ## A page
 
-Either one half may write a page, or both may read it. The rules are in `halves/pages.rs`, with no socket, no clock and
-no memory in them, and the vmm runs those same functions. The tests go through every order in which things can happen
-to a page, and check in each state that no half reads an old copy, that the page is never in two hands to write and
-never in none, and that whoever waits can still be served. A second test runs every short program of both halves against
-the rules and against one plain memory, and wants the same outcomes: that is what makes it x86's memory and not
-something weaker. What a half sends unasked is bounded in the model; the number of writings is not.
+One half may write a page, or any number may read it. The rules for two are in `halves/pages.rs`, and what binds several
+together is in `halves/star.rs`: no socket, no clock and no memory in either, and the vmm runs those same functions. The
+tests go through every order in which things can happen to a page, and check in each state that no half reads an old copy,
+that nobody writes what another still has, and that whoever waits can still be served. A second test runs every short
+program against the rules and against one plain memory and wants the same outcomes: that is what makes it x86's memory and
+not something weaker. What a half sends unasked is bounded in the model; the number of writings is not.
 
-`halves/two.rs` runs both halves in one process on real pages of the host module, and
-[`litmus.c`](worker/try/halves/litmus.c) asks the same of real processors on two servers.
+`halves/two.rs` runs halves in one process on real pages of the host module, and
+[`litmus.c`](worker/try/halves/litmus.c) asks the same of real processors on several servers.
 
 ## Page tables
 
-On AMD a processor walks the machine's page tables as if it wrote them. A table could never be shared to read, and the
-top ones would cross all the time. So each half keeps a copy of its own of every table, a twin (`halves/twins.rs`).
-Before a half says anything by which the other could learn what was done here (a page, an interrupt, a processor), it
-sends what changed in its twins. A stale entry in a TLB is what x86 allows until an interrupt says otherwise, and that
-interrupt comes behind the change.
+A processor may write to the machine's page tables even as it only reads through them. So a table could never be shared to
+read, and the top ones would cross all the time. Each half keeps a copy of its own of every table, a twin
+(`halves/twins.rs`, `star_tables.rs`). Before a half says anything by which another could learn what was done here, it sends
+what changed in its twins. A stale entry in a TLB is what x86 allows until an interrupt says otherwise, and that interrupt
+comes behind the change.
 
-## Interrupts
+## Interrupts and devices
 
-KVM drops an interrupt sent to a processor it does not have. So each half has all of them, and in the place of an absent
-one runs a stand-in: a few lines of 32-bit code in a memory slot of their own, halted until something interrupts them.
-KVM delivers to it by its own rules, the handler says its vector with one `OUT`, and the other half sends the same to
-the real one (`halves/standin.rs`).
-
-## Time
-
-Home alone writes the machine's clock pages. The far half asks what time it is at home all along and sets its own count
-right, never back for any processor (`halves/clock.rs`). Processors that are away tick together, seldom, and with the
-pages a tick is known to use fetched before it (`halves/rounds.rs`). The guest module says when a timer of theirs is
-due, so none waits for the next round.
-
-## Who goes, and when
-
-`halves/need.rs` looks ten times a second at what each processor does: how long it ran, waited for a processor, waited
-for pages, and how much of it was the kernel. One goes when the machine waits for processors and it computes. It comes
-home when it sleeps, when home has room, or when it mostly waits for pages. All come home when the machine as a whole
-gets less than 5% more done than it did whole. The machine is then left whole for a while, longer each time.
-
-With a processor go the pages its program used last (`halves/along.rs`), and the rest of them follow while it runs
-(`halves/follows.rs`). A machine larger than its worker is shown to its kernel as two NUMA nodes, so that a program
-starts and gets its memory where it is.
+KVM drops an interrupt for a processor it does not have. So each half has all of them, and in the place of an absent one
+runs a stand-in: a few lines of 32-bit code in a memory slot of their own, halted until something interrupts them. KVM
+delivers to it by its own rules, the handler says its vector with one `OUT`, and the other half sends the same to the real
+one (`halves/standin.rs`). The devices stay at home. What a processor that is away reads and writes of them is done there,
+once, whatever becomes of its half (`halves/devices.rs`).
 
 ## When a server is lost
 
-The two halves say something to each other all the time. Silence for 5 seconds, a closed connection or a broken word
-means the other half is lost.
+This is the part we found no earlier system for. A server that lends can lose its power at any moment, with processors of
+the machine in the middle of anything, and the machine goes on with all of it: the programs that ran there too.
 
-- **Nothing of the machine is there.** Home has it all, goes on, and is lent processors again when the cluster has some.
-- **Something is.** Part of the memory is gone, and no one can say which program needs it. The machine ends, and its
-  record says why. Reading a lost page fails, for a program and for a device: nothing made up reaches the disk
-  (`worker/storage/src/vhost/mapped.rs`). What the machine had synced to its disks is there when it starts again.
+The rule is the one by which a pair of fault tolerant machines answers its network: **nobody sees anything of a far half
+that home could not go on from without it.** Whatever a far half says that shows what its processors did, a page they
+wrote, an entry of a table, an access of a device, an interrupt, goes out as one message, a lot (`halves/kept.rs`). The
+processors there are held out of the machine for that moment, and with what is said go
 
-It never goes on with memory it cannot vouch for, and it never waits without end.
+- what each of them is at, wherever in a program or in the kernel;
+- what every page holds that this half has alone and that was written since the last lot.
 
-## What a split machine does when asked for something else
+Home acts on a lot whole or not at all, and lays the bytes into its own memory under the mark that the page is elsewhere:
+nothing can read them there. When the half is gone, the marks are taken away, and its processors go on at home from the last
+lot (`halves/lost.rs`). Since then nobody had seen anything of them. So the machine that goes on is one that could have
+been without any loss, with those processors held still for a moment.
 
-Pausing, capturing, hibernating, resizing, moving: the vmm first brings the machine together at home, does what was
-asked as virtax always did, and is lent its processors again after. So none of those paths learned about halves.
+What makes that hard is in the edges. A device must not be written twice, and what was read must read the same again. An
+interrupt that had been sent and not yet taken has to come again. A half that is only cut off runs on for seconds, and must
+have no way to show anybody anything. `kept_model.rs` goes through all of that in every order, with a loss at every point,
+and finds each of the mistakes that were planted in it.
+
+A lot costs a write of what changed. A program that writes more than 32 MiB in a second would have the line full of itself,
+so it is left out (`halves/unkept.rs`): it runs at its own speed, and if its server is lost it is killed, alone. Its threads
+are cut from its memory with protection keys first, so that not even the kernel, in the middle of a system call for it, reads
+a page that is gone (`guest/kernel/c/lost.c`). `halves look MACHINE` says at any moment what a loss of each server would cost.
+
+Then the cluster lends the machine processors again.
+
+## The line
+
+What goes between two servers is the machine's memory. The line is sealed (`halves/sealed.rs`): a key made for this machine
+and this once, X25519 for the connection, AES-256-GCM for each record. Who listens learns how much is said and when.
+
+## Which threads go away
+
+A thread that computes gains by a processor of its own on another server. One that keeps the kernel busy loses there: the
+kernel is what all processors share, and each thing it touches is a page to be fetched. Linux cannot know that, and gives an
+idle processor whatever waits, most often a program that has just begun, which is nothing but work for the kernel.
+
+So the machine's guest module places them (`guest/kernel/c/split.c`). A thread stays at home until it has computed for a
+tenth of a second and has to take turns with another that computes. Then it is sent to a processor that has nothing to do,
+one at a time, and none while those at home wait for pages a lot. One that sleeps away without computing much wakes at home.
+And ten times a second home reckons what the machine gains by each: what it gets done there, less what the processors at
+home wait on its account (`halves/need.rs`). If that is nothing, it comes home, for longer each time.
+
+A Linux kernel also shares memory between its processors on every tick, a thousand times a second. A processor that is away
+ticks when the module says that something is due there: a timer, or the end of a turn. The pages that ticks are known to use
+are fetched before them, and the others ahead as they followed one another the last times (`halves/rounds.rs`, `ahead.rs`,
+`chains.rs`).
+
+## More memory than any server has
+
+A machine that is shown nodes to its kernel gives a program memory of the node it runs on. Each node's part has its house on
+the server that runs its processors, and before the machine uses it the untouched pages go there with no more than a bit
+for each (`halves/rooms.rs`). Where home has no room for all of the memory, a half gives back what it borrowed of another's
+part once it has too much of it. Such a machine cannot go on without one of its servers, as part of its memory is nowhere
+else, and `halves look` says so.
+
+## What such a machine does when asked for something else
+
+Pausing, capturing, hibernating, resizing, moving: the vmm first brings the machine together at home, does what was asked as
+virtax always did, and is lent its processors again after. So none of those paths learned about halves. One that is larger
+than its worker runs on it whole for that moment, slowly.
+
+## Its limits
+
+- A program whose threads write the same memory all the time, or that starts processes all the time, gains nothing. It ends up
+  at home and has what home has.
+- Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
+- Home is the one server that must not be lost: the disks, the network and the memory are there. So is all that the machine
+  has shown to the world, and it starts again from its disks as any machine.
+- Home needs room for all of the memory for a loss to cost nothing.
+- A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
+- x86-64 with KVM. Tried on AMD.
 
 ## How it is tested
 
 | What | Where |
 |---|---|
-| Every order of a page's life, and every short program | `cargo test -p virtax-vmm --lib halves::pages` |
-| Both halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
+| Every order of a page's life for two and for several halves, and every short program | `cargo test -p virtax-vmm --lib halves::` |
+| A loss at every point of what home is told, 34 planted mistakes found | `... halves::kept_model` |
+| Halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
+| A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
 | The cluster's old states and logs still give the same state | `cargo test -p virtax-cluster` |
-| Mistakes planted one at a time, each must be found | `worker/try/halves/mistakes` |
-| On two real servers: speed, order of memory, moves under checks, killed vmms, a cut cable, real programs | `worker/try/halves/measure` |
+| Mistakes planted in the code one at a time, each must be found | `worker/try/halves/mistakes` |
+| On four real servers: speed, order of memory, losses, everyday use, real programs, a machine larger than any server | `worker/try/halves/measure` |
 
 What was printed is in [`worker/try/halves/results`](worker/try/halves/results).
 
 ## Work this stands on
 
-[GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) (VEE 2020) spread one machine's processors over servers with
-QEMU and a changed KVM. [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) (EuroSys 2023) moves processors
-between servers while the machine runs, and lets it be whole again. vNUMA did it on Itanium before both. The idea is
-theirs. What is tried here is to have it as a part of a platform: with the host's KVM as it ships, plain TCP, and a
-machine that is captured, hibernated and moved like any other.
+[vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) ran one machine on several
+servers on Itanium in 2009. [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) (VEE 2020) did it with QEMU and a
+changed KVM, and [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) (EuroSys 2023) moves single processors between
+servers while the machine runs. Products did it as well (ScaleMP, TidalScale). The idea is theirs. That nobody outside may
+see what could still be undone is from fault tolerant pairs of machines, and that a part of a kernel may be lost and the
+rest go on is from Hive and Cellular Disco.
+
+What is tried here is to have it all as an ordinary part of a platform, with the hosts' KVM as it ships and plain TCP, for a
+machine that is captured, hibernated and moved like any other, and to have a server in the middle of it lose its power and
+nobody in the machine notice more than a moment.
