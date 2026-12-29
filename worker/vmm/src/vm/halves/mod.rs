@@ -278,7 +278,8 @@ struct Seat {
 }
 
 impl Seat {
-    fn new(here: bool) -> Self {
+    /// `time_offset`: what its count of time was set ahead by before it runs.
+    fn new(here: bool, time_offset: u64) -> Self {
         Self {
             here: AtomicBool::new(here),
             with: std::sync::atomic::AtomicUsize::new(memory::HOME),
@@ -291,7 +292,7 @@ impl Seat {
             says_top: AtomicBool::new(false),
             inside: AtomicBool::new(false),
             breakpoint: AtomicU64::new(0),
-            clock: clock::Clock::default(),
+            clock: clock::Clock::new(time_offset),
             out: AtomicBool::new(false),
             answer: Mutex::new(None),
             answered: Condvar::new(),
@@ -482,7 +483,7 @@ impl Half {
             host: arch::Host::new(&kvm_ioctls::Kvm::new()?)?,
             seats: present
                 .iter()
-                .map(|present| present.then(|| Seat::new(side == Side::Home)))
+                .map(|present| present.then(|| Seat::new(side == Side::Home, time_offset)))
                 .collect(),
             line: Arc::new(Line::new(Talk::new(pages, twins, ways))),
             ways: many,

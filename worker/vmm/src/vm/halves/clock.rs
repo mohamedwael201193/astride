@@ -47,6 +47,24 @@ pub(super) struct Clock {
 }
 
 impl Clock {
+    /// Of a processor whose count of time was set this far ahead. Were that not known
+    /// here, one that comes before its thread first looks would be taken for one that is
+    /// years off and may only be moved back a microsecond at a time: it would run by this
+    /// worker's own count, and the machine's kernel with it.
+    pub(super) fn new(offset: u64) -> Self {
+        Self {
+            offset: AtomicU64::new(offset),
+            ..Self::default()
+        }
+    }
+
+    /// What the count is to be ahead by now, if that is not so: at once for a stand-in,
+    /// which runs no program that could tell, and by a little at a time else.
+    fn off(&self, to: u64, here: bool) -> Option<u64> {
+        let mine = self.offset.load(Ordering::Acquire);
+        (mine != to).then(|| if here { moved(mine, to) } else { to })
+    }
+
     /// Whether it is halted at this moment, and so not in the machine.
     pub fn is_halted(&self) -> bool {
         self.halts.get().is_some_and(Halts::now)
@@ -373,13 +391,7 @@ impl Half {
         let seat = self.seat(id)?;
         let _own = lock(&seat.own_state);
         let to = self.time.0.load(Ordering::Acquire);
-        let mine = seat.clock.offset.load(Ordering::Acquire);
-        if mine != to {
-            // A stand-in runs no program that could tell.
-            let next = match seat.here.load(Ordering::Acquire) {
-                true => moved(mine, to),
-                false => to,
-            };
+        if let Some(next) = seat.clock.off(to, seat.here.load(Ordering::Acquire)) {
             seat.clock.offset.store(next, Ordering::Release);
             arch::set_time_offset(vcpu, next)?;
         }
@@ -570,6 +582,19 @@ mod tests {
         for drops in [false, true] {
             assert_eq!(goes_off(900, never, 700, drops), 900);
         }
+    }
+
+    /// The machine began when this worker had been up for seven hours. A processor came
+    /// before its thread had looked at its clock once, and ran by the worker's count.
+    #[test]
+    fn one_that_comes_before_its_first_look_counts_time_as_the_machine_does() {
+        let began = 84_061_000_000_000u64;
+        let offset = began.wrapping_neg();
+        let half = Seat::new(false, offset);
+        assert_eq!(half.clock.off(offset, true), None);
+        assert_eq!(half.clock.off(offset - 9000, true), Some(offset - 2500));
+        assert_eq!(half.clock.off(offset - 9000, false), Some(offset - 9000));
+        assert_eq!(half.clock.off(offset + 9000, true), Some(offset + 9000));
     }
 
     /// Fifty parts in a million either way, at 2.5 GHz and with a way of
