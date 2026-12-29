@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Counts anew every number that this fork states of itself, from what was written
+down as it was measured. It needs Python 3.9 and this repository: no KVM, no server,
+no network, some seconds.
+
+    ./verify              says what was counted, and ends with 1 if anything differs
+    ./verify --control    changes one thing at a time in a copy, and each has to be found
+
+What it does not do: it measures nothing again. That is `worker/try/halves/measure`,
+on servers. It shows that the README, the page and the sums at the end of each result
+say what the lines above them say, and with which build each was made."""
+
+import json
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+HALVES = Path("worker/try/halves")
+sys.dont_write_bytecode = True
+
+
+class Checks:
+    def __init__(self, root, loud=True):
+        self.root, self.results, self.loud, self.wrong, self.many = root, root / HALVES / "results", loud, [], 0
+
+    def say(self, line):
+        if self.loud:
+            print(line)
+
+    def holds(self, is_so, what):
+        self.many += 1
+        if not is_so:
+            self.wrong.append(what)
+            self.say(f"  WRONG: {what}")
+        return is_so
+
+    def numbers(self, path):
+        last = path.read_text(encoding="utf-8").strip().splitlines()[-1]
+        if not last.startswith("In numbers: "):
+            return {}
+        return dict(one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; "))
+
+    def written(self):
+        """The README and the page say what results/ say."""
+        for name, words in (("the README", [HALVES / "told", "--check"]), ("the page", [Path("site/data.py"), "--check"])):
+            done = subprocess.run([sys.executable, str(self.root / words[0]), *words[1:]], capture_output=True, text=True, cwd=self.root)
+            why = (done.stderr or done.stdout).strip().splitlines()
+            if self.holds(done.returncode == 0, f"{name}: {why[-1] if why else 'it differs'}"):
+                self.say(f"  {name} says what the results say")
+
+    def losses(self, path):
+        """Each try has a line that says what the loss cost: their count is the sum."""
+        text, every = path.read_text(encoding="utf-8"), self.numbers(path)
+        costs = {"NOTHING": "nothing", "CONNECTIONS AND NO PROGRAM": "connections", "THE MACHINE": "the machine"}
+        seen, bad = {}, 0
+        for one in re.split(r"\n  (?=\d+, )", text)[1:]:
+            found = re.match(r"\d+, (\w+): .*? It cost (NOTHING|CONNECTIONS AND NO PROGRAM|THE MACHINE|\d+ PROGRAMS)", one, re.S)
+            if not found:
+                continue
+            of = seen.setdefault(found[1], {})
+            cost = costs.get(found[2], "programs")
+            of[cost] = of.get(cost, 0) + 1
+        for block in re.split(r"\n  (?=\d+, |with )", text):
+            bad += "NOT AS IT SHOULD BE" in block.split("\nIn numbers")[0]
+        tries = 0
+        for kind, of in seen.items():
+            tries += sum(of.values())
+            self.holds(str(sum(of.values()) + int(every.get(f"{kind} not known", 0))) == every.get(f"{kind} losses"), f"{path.name}: {sum(of.values())} losses of {kind} in its lines, and {every.get(f'{kind} losses')} in its sum")
+            for cost in ("nothing", "connections", "programs", "the machine"):
+                self.holds(str(of.get(cost, 0)) == every.get(f"{kind} cost {cost}"), f"{path.name}: {of.get(cost, 0)} losses of {kind} cost {cost} by its lines, and {every.get(f'{kind} cost {cost}')} by its sum")
+        self.holds(str(bad) == every.get("not as they should be"), f"{path.name}: {bad} tries are not as they should be by its lines, and {every.get('not as they should be')} by its sum")
+        self.say(f"  {path.name}: {tries} losses, each with its line; {bad} not as they should be")
+
+    def programs(self, path):
+        text, took = path.read_text(encoding="utf-8"), {}
+        for name, place, seconds in re.findall(r"^round \d+, (\S+), (\S+): ([\d.]+) s", text, re.M):
+            took.setdefault((name, place), []).append(float(seconds))
+        rows = re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, (gains|LOSES|the same)", text, re.M)
+        for name, alone, all_, times, _ in rows:
+            middle = {place: statistics.median(of) for (one, place), of in took.items() if one == name}
+            best = min((of for place, of in middle.items() if place != "all"), default=0)
+            is_so = middle.get("all") and abs(middle["all"] - float(all_)) < 0.06 and abs(best / middle["all"] - float(times)) < 0.006
+            self.holds(is_so, f"{path.name}: {name} is {times} times by its table, and {best / middle['all'] if middle.get('all') else 0:.2f} by its rounds")
+        every = self.numbers(path)
+        self.holds(str(len(rows)) == str(int(every.get("programs", 0)) - int(every.get("failed", 0))), f"{path.name}: {len(rows)} programs in its table, and {every.get('programs')} in its sum")
+        self.say(f"  {path.name}: {len(rows)} programs, the middle of their rounds counted anew")
+
+    def marathons(self):
+        tool = SourceFileLoader("marathon", str(self.root / HALVES / "marathon")).load_module()
+        runs = [path.parent for path in sorted((self.results / "marathon").glob("*/end.json"))]
+        for run in runs:
+            end, all_ = json.loads((run / "end.json").read_text(encoding="utf-8")), tool.told([run])
+            losses = [one["loss"] for one in tool.lines_of(run, "losses.jsonl") if "loss" in one]
+            self.holds(losses == list(range(1, len(losses) + 1)), f"{run.name}: its losses are not numbered one after another")
+            self.holds(bool(end.get("nothing_lost")) == (all_["failed runs"] == 0), f"{run.name}: its end says other than its lines")
+            confirmed = [one["confirmed"] for one in tool.lines_of(run, "customers.jsonl") if "confirmed" in one]
+            self.holds(confirmed == sorted(confirmed), f"{run.name}: fewer orders are confirmed than a second before")
+        if runs:
+            all_ = tool.told(runs)
+            self.say(f"  {len(runs)} runs of marathon: {all_['losses']:,} losses, {all_['orders']:,} orders, {all_['broken']} connections broken, {all_['wrong']} answers wrong, {all_['failed runs']} runs failed")
+
+    def builds(self):
+        """With which build each result was made, and whether that is the one here."""
+        here = subprocess.run(["git", "rev-parse", "HEAD:worker/vmm"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
+        with_, others = [], {}
+        for path in sorted(self.results.glob("*.txt")):
+            found = re.search(r"worker/vmm is the git tree (\w+)", path.read_text(encoding="utf-8"))
+            (with_ if found and here.startswith(found[1][:12]) else others.setdefault(found[1][:12] if found else "no build named", [])).append(path.name)
+        self.say(f"  with the vmm that is here ({here[:12]}): {', '.join(with_) or 'none'}")
+        for tree, names in others.items():
+            self.say(f"  with another ({tree}): {', '.join(names)}")
+
+    def all(self):
+        for what, does in (("What is written", self.written), ("Losses, line by line", lambda: [self.losses(path) for path in sorted(self.results.glob("*.txt")) if re.match(r"lost|reset", path.name)]),
+                           ("Real programs", lambda: [self.programs(path) for path in self.results.glob("programs.txt")]), ("Hours of losses", self.marathons), ("Builds", self.builds)):
+            self.say(f"\n{what}:")
+            does()
+        return self.wrong
+
+
+def controls():
+    """One thing changed at a time: each has to be found."""
+    def replaces(file, pattern, put):
+        def change(root):
+            path = next(iter(sorted((root / HALVES / "results").glob(file))), None) if not file.endswith(".md") else root / file
+            if path is None:
+                return None
+            was = path.read_text(encoding="utf-8")
+            now = re.sub(pattern, put, was, count=1, flags=re.M | re.S)
+            if now == was:
+                return None
+            path.write_text(now, encoding="utf-8", newline="\n")
+            return path.name
+        return change
+
+    changes = {
+        "a number in the README": replaces("README.md", r"(<!--[a-z0-9:-]+-->[^<]*?)(\d)([^<]*<!--/-->)", lambda found: f"{found[1]}{(int(found[2]) + 1) % 10}{found[3]}"),
+        "a loss that cost nothing is said to have cost the machine": replaces("lost*.txt", r"It cost NOTHING", "It cost THE MACHINE"),
+        "the sum of the losses": replaces("lost*.txt", r"(In numbers: \w+ losses: )(\d+)", lambda found: f"{found[1]}{int(found[2]) + 1}"),
+        "how long one program took": replaces("programs.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
+        "a loss left out of a marathon": replaces("marathon/*/losses.jsonl", r"^[^\n]*\"loss\": 3[^\n]*\n", ""),
+        "orders that were confirmed and are not any more": replaces("marathon/*/customers.jsonl", r"(\"confirmed\": )(\d+)", r"\g<1>99999999999"),
+    }
+    missed = 0
+    for what, change in changes.items():
+        with tempfile.TemporaryDirectory() as into:
+            root = Path(into)
+            for part in ("README.md", str(HALVES), "site/data.py", "site/src/data"):
+                source = ROOT / part
+                (root / part).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(source, root / part) if source.is_dir() else shutil.copy(source, root / part)
+            where = change(root)
+            if where is None:
+                print(f"NOT TRIED  {what}: nothing here to change")
+                missed += 1
+                continue
+            wrong = Checks(root, loud=False).all()
+            missed += not wrong
+            print(f"{'found' if wrong else 'NOT FOUND':10} {what} ({where}): {wrong[0] if wrong else 'nothing is said to be wrong'}")
+    return missed
+
+
+def main():
+    if "--control" in sys.argv:
+        sys.exit(1 if controls() else 0)
+    checks = Checks(ROOT)
+    wrong = checks.all()
+    print(f"\n{checks.many} sums counted anew: {'all are as they are stated' if not wrong else f'{len(wrong)} ARE NOT'}.")
+    sys.exit(1 if wrong else 0)
+
+
+if __name__ == "__main__":
+    main()
