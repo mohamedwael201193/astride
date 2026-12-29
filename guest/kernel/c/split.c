@@ -91,6 +91,7 @@ u64 virtax_guest_wheel_next(struct virtax_wheel *wheel, u64 now);
 void virtax_guest_places(struct virtax_page *page, bool does);
 int virtax_guest_takes_free(struct virtax_page *page, const unsigned long *may, u32 words);
 bool virtax_guest_computes(u64 user, u64 in_kernel, u64 ran, u64 slept);
+bool virtax_guest_asks_kernel(u64 user, u64 in_kernel);
 bool virtax_guest_asks_home(struct virtax_page *page, u64 *seen);
 bool virtax_guest_comes_home(struct virtax_page *page, u32 cpu);
 u64 virtax_guest_stays_for(u64 had, u64 since, u64 second);
@@ -159,6 +160,8 @@ static bool may_wait(const struct hrtimer *timer)
 /* Which processor's ticks move the time on for all: NULL if it is not known. No processor has the last number. */
 static int *timekeeper;
 #define VIRTAX_NOBODY INT_MAX
+/* Which one had that before: it cannot be unplugged, and the others can. */
+static int keeper_before;
 
 /*
  * Kprobes look a name up before they see that this one is no place in the code
@@ -181,10 +184,13 @@ static void keep_time(unsigned int cpu, bool any_lent)
 	if (!timekeeper)
 		return;
 	keeper = READ_ONCE(*timekeeper);
-	if (any_lent && keeper >= 0 && keeper != VIRTAX_NOBODY)
-		WRITE_ONCE(*timekeeper, VIRTAX_NOBODY);
-	else if (!any_lent && keeper == VIRTAX_NOBODY)
-		WRITE_ONCE(*timekeeper, cpu);
+	if (any_lent && keeper >= 0 && keeper != VIRTAX_NOBODY) {
+		WRITE_ONCE(keeper_before, keeper);
+		smp_store_release(timekeeper, VIRTAX_NOBODY);
+	} else if (!any_lent && keeper == VIRTAX_NOBODY) {
+		keeper = READ_ONCE(keeper_before);
+		WRITE_ONCE(*timekeeper, cpu_online(keeper) ? keeper : cpu);
+	}
 }
 
 /*
@@ -364,14 +370,16 @@ static void take_step(struct callback_head *work)
 
 /*
  * What this processor runs is to take a step, on a tick here: the tick is its
- * own, so it does not end meanwhile, and only others add to what it is to do.
+ * own, so it does not end meanwhile, and only others add to what it is to do. The
+ * tick found it in its program, so it goes back there from here.
  */
 static bool has_to_step(unsigned int to)
 {
 	struct virtax_step *step = this_cpu_ptr(&steps);
 	struct callback_head *others = READ_ONCE(current->task_works);
 
-	if (smp_load_acquire(&step->taken) || current->flags & (PF_KTHREAD | PF_EXITING))
+	if (smp_load_acquire(&step->taken) ||
+	    current->flags & (PF_KTHREAD | PF_USER_WORKER | PF_EXITING))
 		return false;
 	step->taken = true;
 	step->to = to;
@@ -409,6 +417,8 @@ static void go_away(const struct task_struct *thread)
 	if (to < 0 || to >= ARRAY_SIZE(sent) || !cpumask_test_cpu(to, &lent) ||
 	    time_before(jiffies, sent[to] + VIRTAX_SENT_WITHIN) || !has_to_step(to))
 		return;
+	/* What was to be sent home from there was something else. */
+	WRITE_ONCE(due_of(to)->sends_home, 0);
 	sent[to] = jiffies;
 	WRITE_ONCE(sent_last, jiffies);
 }
@@ -445,6 +455,20 @@ static int home_of(const struct task_struct *thread)
 	return home;
 }
 
+/* Whether it has nothing to run, by its last switch: one at home. */
+static DEFINE_PER_CPU(bool, idles);
+
+/* One at home that has nothing to do: -1 for none. */
+static int idle_home_of(const struct task_struct *thread)
+{
+	unsigned int cpu;
+
+	for_each_cpu_andnot(cpu, cpu_online_mask, &lent)
+		if (cpumask_test_cpu(cpu, thread->cpus_ptr) && READ_ONCE(per_cpu(idles, cpu)))
+			return cpu;
+	return -1;
+}
+
 /*
  * A thread that is about to sleep on a lent processor is to wake at home: the
  * kernel begins to look for a place where this says it was last. It is still on
@@ -458,13 +482,12 @@ static void wakes_at_home(struct task_struct *thread)
 		WRITE_ONCE(thread->wake_cpu, home);
 }
 
-/* On a tick of a lent processor: what it runs goes home, and stays there for a while. */
-static void send_home(void)
+/* On a tick of a lent processor: what it runs goes home, to this one, and stays there for a while. */
+static void send_home(int home)
 {
 	struct virtax_stay *stay = stay_of(current);
 	bool again = READ_ONCE(stay->thread) == current;
 	unsigned long until = READ_ONCE(stay->until);
-	int home = home_of(current);
 
 	if (home < 0 || !has_to_step(home))
 		return;
@@ -509,9 +532,18 @@ static void on_load(void *data, struct sched_entity *entity)
 	if (!in_hardirq())
 		return;
 	if (cpumask_test_cpu(cpu, &lent)) {
-		if (READ_ONCE(due_of(cpu)->sends_home) && !(current->flags & PF_KTHREAD)) {
+		regs = get_irq_regs();
+		/*
+		 * One that this finds in the kernel takes no step before it comes out,
+		 * and may sleep there first. One that asks all along is out soon. It
+		 * goes only where nobody has to share with it: many of them on the few
+		 * processors at home would have all else there wait.
+		 */
+		if (virtax_guest_asks_kernel(READ_ONCE(current->utime), READ_ONCE(current->stime)))
+			send_home(idle_home_of(current));
+		else if (READ_ONCE(due_of(cpu)->sends_home) && regs && user_mode(regs)) {
 			WRITE_ONCE(due_of(cpu)->sends_home, 0);
-			send_home();
+			send_home(home_of(current));
 		}
 		return;
 	}
@@ -577,12 +609,15 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 	unsigned int cpu = smp_processor_id();
 
 	virtax_lost_runs(after);
+	__this_cpu_write(idles, is_idle_task(after));
 	if (!cpumask_test_cpu(cpu, &lent)) {
 		virtax_guest_switched(page, cpu);
 		return;
 	}
 	if (!preempt && state && !is_idle_task(before) && !computes(before))
 		wakes_at_home(before);
+	if (is_idle_task(after))
+		WRITE_ONCE(due_of(cpu)->sends_home, 0);
 	begin_turn(cpu, after);
 }
 

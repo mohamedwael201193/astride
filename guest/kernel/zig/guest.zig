@@ -228,6 +228,20 @@ export fn virtax_guest_computes(user: u64, in_kernel: u64, ran: u64, slept: u64)
     return user >= 100 * ms and user / 4 >= in_kernel and ran / (2 * ms) >= slept;
 }
 
+// Whether a thread does little but have the kernel work for it: on another worker
+// that has every processor wait for what they share. By a few ticks there.
+export fn virtax_guest_asks_kernel(user: u64, in_kernel: u64) callconv(.c) bool {
+    return in_kernel >= 30_000_000 and in_kernel > user / 2;
+}
+
+test "one that has the kernel work for it all along is told from one that computes" {
+    const std = @import("std");
+    const ms = 1_000_000;
+    try std.testing.expect(virtax_guest_asks_kernel(0, 30 * ms));
+    try std.testing.expect(!virtax_guest_asks_kernel(0, 20 * ms));
+    try std.testing.expect(!virtax_guest_asks_kernel(1000 * ms, 400 * ms));
+}
+
 // The timers of one processor that the kernel keeps in its wheel, by when they
 // are due: the next ones of those started since the processor was lent. One
 // that was taken back is still here, and costs a tick for nothing.
