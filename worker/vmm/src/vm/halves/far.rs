@@ -133,15 +133,15 @@ impl Held {
             .freeze(&region, &own)?
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         if zeros {
-        control
-            .write_zeros(
-                &region,
-                virtax_host_module::Pages {
-                    from: Bytes(at * PAGE),
-                    size: Bytes(PAGE),
-                },
-            )?
-            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+            control
+                .write_zeros(
+                    &region,
+                    virtax_host_module::Pages {
+                        from: Bytes(at * PAGE),
+                        size: Bytes(PAGE),
+                    },
+                )?
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         }
         let mut made = Self {
             control,

@@ -687,7 +687,15 @@ fn parted_with(home_held: Held, pages: usize) -> Vec<Whose> {
 
 fn is_at_its_house(sides: &[Whose], page: usize) {
     let since = Instant::now();
-    while sides[1].half.line.lock().pages.has(page as u64).expect("a page") != pages::Has::Write {
+    while sides[1]
+        .half
+        .line
+        .lock()
+        .pages
+        .has(page as u64)
+        .expect("a page")
+        != pages::Has::Write
+    {
         assert!(since.elapsed() < PATIENCE, "it does not go to its house");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -761,5 +769,9 @@ fn zeros_are_zeros_still_when_the_machine_is_parted_again() {
     sides[0].half.gather().expect("whole again");
     let back = sides[0].words(page)[0].load(Ordering::SeqCst);
     assert_eq!(older, 0x0707_0707_0707_0707, "it came with what was there");
-    assert_eq!([first, far, back], [0, 0, 0], "whole, far again, home again");
+    assert_eq!(
+        [first, far, back],
+        [0, 0, 0],
+        "whole, far again, home again"
+    );
 }
