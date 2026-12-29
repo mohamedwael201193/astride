@@ -764,4 +764,17 @@ mod tests {
         assert_eq!(made_by("mch_half-4711"), None);
         assert_eq!(made_by("half-x-1"), None);
     }
+
+    #[test]
+    fn what_lies_past_the_memory_is_no_house_and_under_no_table() {
+        let mut far = setup();
+        let house = far.house.get_or_insert_default();
+        (house.from, house.bytes) = (MEMORY - 4096, 4096);
+        assert!(fits(&far, MEMORY).is_ok());
+        far.house.get_or_insert_default().bytes = 8192;
+        assert!(fits(&far, MEMORY).is_err(), "a house past the end");
+        let mut under = setup();
+        under.tables[0].above = Some(MEMORY / 4096);
+        assert!(fits(&under, MEMORY).is_err(), "a table under no page");
+    }
 }

@@ -312,6 +312,27 @@ comptime {
     }
 }
 
+test "a page of this version is taken, and its random bytes are not left in it" {
+    const std = @import("std");
+    var page = std.mem.zeroes(Page);
+    @memcpy(&page.magic, &magic);
+    page.version = version;
+    page.resumes = 3;
+    page.resumed = 900;
+    page.random = @splat(7);
+    try std.testing.expectEqual(@as(c_int, 1), virtax_guest_ready(&page));
+    var taken: Taken = undefined;
+    virtax_guest_take(&page, &taken);
+    try std.testing.expectEqual(@as(u64, 3), taken.resumes);
+    try std.testing.expectEqual(@as(u64, 900), taken.resumed);
+    for (taken.random, page.random) |had, left| {
+        try std.testing.expectEqual(@as(u8, 7), had);
+        try std.testing.expectEqual(@as(u8, 0), left);
+    }
+    page.version = version + 1;
+    try std.testing.expectEqual(@as(c_int, 0), virtax_guest_ready(&page));
+}
+
 test "slots are known and forgotten beside resumes, which stay known" {
     const std = @import("std");
     var page = std.mem.zeroes(Page);

@@ -447,6 +447,40 @@ mod tests {
     }
 
     #[test]
+    fn each_direction_has_a_key_of_its_own() {
+        let (mut home, mut lender) = pair();
+        let (mut homes, mut lenders) = (Vec::new(), Vec::new());
+        home.seals.seal(b"the same", &mut homes).expect("sealed");
+        lender
+            .seals
+            .seal(b"the same", &mut lenders)
+            .expect("sealed");
+        assert_ne!(homes, lenders, "one key and one number for two records");
+    }
+
+    #[test]
+    fn what_was_heard_is_not_heard_again() {
+        let (mut home, mut lender) = pair();
+        for said in [b"one", b"two"] {
+            home.write_all(said).expect("said");
+            let mut heard = [0; 3];
+            lender.read_exact(&mut heard).expect("heard");
+            assert_eq!(&heard, said);
+        }
+    }
+
+    #[test]
+    fn a_record_longer_than_any_there_is_ends_the_line() {
+        let (home, lender) = pair();
+        let (_, mut lender) = lender.parts();
+        let length = (MOST as u32 + 1).to_le_bytes();
+        home.stream().write_all(&length).expect("said");
+        drop(home);
+        let ended = lender.read_to_end(&mut Vec::new()).expect_err("it ends");
+        assert_eq!(ended.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
     fn neither_side_goes_on_with_one_that_has_another_key() {
         for (home, lender, whats) in [
             ("the key", "another", ("pages", "pages")),

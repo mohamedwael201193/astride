@@ -607,4 +607,16 @@ mod tests {
             "past nothing"
         );
     }
+
+    #[test]
+    fn each_answer_of_the_time_is_gone_by_once_and_slow_ones_seldom() {
+        let mut asks = Asks::new(crate::vm::halves::sealed::pair().0);
+        assert_eq!(asks.is_gone_by((100, 5)), Some((100, 5)));
+        assert_eq!(asks.is_gone_by((110, 7)), Some((110, 7)), "not the old one");
+        for _ in 1..SLOW {
+            assert_eq!(asks.is_gone_by((1000, 9)), None);
+        }
+        assert_eq!(asks.is_gone_by((900, 9)), Some((900, 9)), "one in so many");
+        assert_eq!(asks.is_gone_by((1000, 9)), None, "and then none again");
+    }
 }

@@ -987,4 +987,52 @@ mod tests {
         assert!(!known.has_come(2));
         assert_eq!(known.cannot(&[2, 3]), None);
     }
+
+    #[test]
+    fn what_home_knew_stays_through_an_account_it_cannot_go_on_from() {
+        let mut known = Known::default();
+        known.hears(account(vec![left(2, 1)], 0));
+        known.hears(proto::HalvesAccount {
+            unknown: true,
+            ..Default::default()
+        });
+        // The next one says only what changed since the last good one.
+        let mut changed = left(2, 0);
+        changed.state = Some(saved::Processor {
+            xsave: vec![9],
+            ..Default::default()
+        });
+        known.hears(account(vec![changed], 0));
+        let on = known.goes_on(2).expect("known").state;
+        assert_eq!((on.regs, on.xsave), (vec![1], vec![9]));
+    }
+
+    #[test]
+    fn the_last_interrupt_that_an_account_counts_is_not_sent_again() {
+        let mut known = Known::default();
+        known.sends(2, 50);
+        known.sends(2, 51);
+        known.hears(account(vec![left(2, 0)], 1));
+        assert_eq!(known.interrupts(), [(2, 51)]);
+    }
+
+    #[test]
+    fn what_home_was_told_of_a_page_is_forgotten_once_it_goes() {
+        let mut told = Told::default();
+        let holds = PageBuffer([7; wire::PAGE]);
+        told.comes(3, &holds);
+        assert!(told.has(3, &holds));
+        told.leaves(3);
+        assert!(!told.has(3, &holds), "another half writes it now");
+    }
+
+    #[test]
+    fn a_lot_larger_than_any_is_refused_before_it_is_read() {
+        let head = Head {
+            bytes: MOST_LOT + 1,
+            ..Head::new(Kind::Lot)
+        };
+        let why = lot(&mut [].as_slice(), &head).expect_err("too large");
+        assert!(why.to_string().starts_with("a lot of"), "{why}");
+    }
 }
