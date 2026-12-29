@@ -119,42 +119,73 @@ struct Walk<'a> {
     found: Vec<(u64, Need)>,
 }
 
-/// The pages that the program whose tables begin at `top` may write, wherever
-/// each is, and the tables that say so: one that is not in this half is passed
-/// over, and is among them.
-pub(super) fn program(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> (Seen, Seen) {
-    let (mut seen, mut tables) = (Seen::of(map), Seen::of(map));
-    writable(map, top, levels, 0..256, here, &mut seen, &mut tables);
-    (seen, tables)
+/// The pages of a program by its tables, wherever each is.
+pub(super) struct Own {
+    /// Those that it may write.
+    pub writes: Seen,
+    /// Those that it may read alone, each by itself: of a file, or its own since it
+    /// began another program that had them too.
+    pub reads: Seen,
+    /// The tables that say so: one that is not in this half is passed over, and is
+    /// among them.
+    pub tables: Seen,
 }
 
-fn writable(
+impl Own {
+    pub(super) fn none(map: &Map) -> Self {
+        Self {
+            writes: Seen::of(map),
+            reads: Seen::of(map),
+            tables: Seen::of(map),
+        }
+    }
+
+    pub(super) fn has(&self, page: u64) -> bool {
+        self.writes.has(page) || self.reads.has(page)
+    }
+}
+
+/// What the program has whose tables begin at `top`.
+pub(super) fn program(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Own {
+    let mut own = Own::none(map);
+    has(map, top, levels, 0..256, here, &mut own);
+    own
+}
+
+fn has(
     map: &Map,
     at: u64,
     level: u8,
     entries: std::ops::Range<usize>,
     here: &dyn Fn(u64) -> bool,
-    seen: &mut Seen,
-    tables: &mut Seen,
+    own: &mut Own,
 ) {
     let Some(page) = map.page(at & twins::FRAME) else {
         return;
     };
-    tables.insert(page);
+    own.tables.insert(page);
     if !here(page) {
         return;
     }
     for entry in map.entries(page, entries) {
-        if !entry.may_be_written() || !entry.is_programs() {
+        if !entry.is_programs() {
             continue;
         }
         if let Some(below) = entry.below(level) {
-            writable(map, below, level - 1, 0..512, here, seen, tables);
+            has(map, below, level - 1, 0..512, here, own);
+        } else if !entry.may_be_written() {
+            if let Some(page) = entry
+                .maps(level)
+                .filter(|(_, many)| *many == 1)
+                .and_then(|(from, _)| map.page(from))
+            {
+                own.reads.insert(page);
+            }
         } else if let Some((from, many)) = entry.maps(level).filter(|(_, many)| *many <= 512)
             && let Some(first) = map.page(from)
         {
             for page in first..first + many {
-                seen.insert(page);
+                own.writes.insert(page);
             }
         }
     }
@@ -518,13 +549,14 @@ mod tests {
     #[test]
     fn what_a_program_may_write_is_its_own_and_not_what_it_only_reads() {
         let map = machine();
-        let (found, tables) = program(&map, 1 << 12 | 5, 4, &|_| true);
-        let pages: Vec<u64> = (0..4608).filter(|page| found.has(*page)).collect();
+        let own = program(&map, 1 << 12 | 5, 4, &|_| true);
+        let pages: Vec<u64> = own.writes.pages().collect();
         // 102 it may write and has not: it may at any moment.
         assert_eq!(pages, [100, 101, 102, 104]);
-        assert!([1, 6].iter().all(|table| tables.has(*table)) && !tables.has(100));
-        let (found, tables) = program(&map, 1 << 12 | 5, 4, &|page| page != 6);
-        assert!(!found.has(104) && tables.has(6), "it may come here");
+        assert!(own.reads.has(103) && own.has(103) && own.has(104));
+        assert!([1, 6].iter().all(|table| own.tables.has(*table)) && !own.tables.has(100));
+        let own = program(&map, 1 << 12 | 5, 4, &|page| page != 6);
+        assert!(!own.has(104) && own.tables.has(6), "it may come here");
     }
 
     #[test]

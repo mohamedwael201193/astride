@@ -34,6 +34,8 @@ use crate::vm::bus::lock;
 /// for at once, many times over. A half that asks and does not read is gone.
 const MOST: usize = 256 << 20;
 const TAKES_WITHIN: Duration = Duration::from_secs(5);
+/// So much is given to the connection at a time.
+const TAKES: usize = 1 << 20;
 
 /// What is said to one other half, and what it is known to have heard.
 pub struct Way {
@@ -457,19 +459,26 @@ impl Line {
                 continue;
             }
             std::mem::swap(&mut bytes, &mut here.sealed);
-            let sent = match here.stream.as_ref().map(TcpStream::try_clone) {
-                None => return,
-                Some(stream) => {
-                    drop(talk);
-                    stream.and_then(|mut stream| stream.write_all(&bytes))
+            let stream = here.stream.as_ref().map(TcpStream::try_clone);
+            for some in bytes.chunks(TAKES) {
+                let sent = match &stream {
+                    None => return,
+                    Some(Err(error)) => Err(io::Error::from(error.kind())),
+                    Some(Ok(stream)) => {
+                        drop(talk);
+                        let mut stream = stream;
+                        let sent = stream.write_all(some);
+                        talk = self.lock();
+                        sent
+                    }
+                };
+                // It reads, however much there still is for it.
+                talk.ways[way].took = std::time::Instant::now();
+                if let Err(error) = sent {
+                    return talk.ways[way].is_lost(&format!("it is not reached: {error}"));
                 }
-            };
-            bytes.clear();
-            talk = self.lock();
-            talk.ways[way].took = std::time::Instant::now();
-            if let Err(error) = sent {
-                return talk.ways[way].is_lost(&format!("it is not reached: {error}"));
             }
+            bytes.clear();
         }
     }
 }

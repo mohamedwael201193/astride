@@ -24,9 +24,10 @@
 //!   If few of them are written meanwhile, all come back, little by little, and
 //!   home has it whole again. Else it stays out for twice as long.
 
-use super::along::Seen;
+use super::along::{Own, Seen};
 use super::frames::Frames;
-use std::collections::HashMap;
+use super::memory::HOME;
+use std::collections::{HashMap, HashSet};
 
 use super::pages::Has;
 use super::*;
@@ -39,6 +40,8 @@ const PER_S: f64 = 16_384.0;
 /// millisecond, and one that writes the same few pages all along has them in
 /// every one.
 const SMALL: usize = 64;
+/// And so many while the line has no room for more.
+const SMALLEST: usize = 16;
 /// How many pages go with a lot whosever they are.
 pub(super) const FEW: usize = 64;
 /// How long a program is left out before it is looked at again, at first and at
@@ -52,6 +55,13 @@ const LOOKS_FOR: Duration = Duration::from_millis(20);
 const BACK: usize = 512;
 const BACK_EVERY: Duration = Duration::from_millis(10);
 
+/// Whether a program that writes more than the line takes is left out, and may be
+/// lost. Else it is slowed to what the line takes ([`super::kept`]).
+pub(super) fn may_lose() -> bool {
+    static MAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MAY.get_or_init(|| std::env::var("VIRTAX_MAY_LOSE").is_ok_and(|may| may == "1"))
+}
+
 /// On the far side.
 #[derive(Default)]
 pub struct Unkept {
@@ -61,6 +71,21 @@ pub struct Unkept {
     /// out, with which these are, and some that are not any more: once somebody
     /// takes hold of one, its page there is among those that were written.
     words: HashMap<u64, Vec<u64>>,
+    /// Of both, the tables and these, the ones that may have changed with nobody
+    /// here writing them: they went to home, which may change them from then on.
+    changed: HashSet<u64>,
+}
+
+impl Unkept {
+    /// The page goes from here, or is not to be read here any more. If it says what
+    /// becomes of pages that were left out, home hears of all of those with the
+    /// same lot, before it can change it.
+    pub fn gives(&mut self, page: u64) {
+        let is_table = |program: &Program| program.many > 0 && program.tables.has(page);
+        if self.words.contains_key(&page) || self.programs.values().any(is_table) {
+            self.changed.insert(page);
+        }
+    }
 }
 
 struct Program {
@@ -107,13 +132,13 @@ impl Program {
         some.is_some_and(|(some, _)| some.contains(&page))
     }
 
-    /// Whether so many of its pages go with this lot.
-    fn has_room(&mut self, pages: usize, now: Instant) -> bool {
+    /// Whether so many of its pages go with this lot, `few` of which are not counted.
+    fn has_room(&mut self, pages: usize, few: usize, now: Instant) -> bool {
         if self.is_left_out() {
             return false;
         }
         let back = std::mem::take(&mut self.back);
-        let pages = pages.saturating_sub(back).saturating_sub(SMALL) as f64;
+        let pages = pages.saturating_sub(back).saturating_sub(few) as f64;
         self.room = (self.room + (now - self.since).as_secs_f64() * PER_S).min(AT_ONCE);
         self.since = now;
         let has = pages <= self.room;
@@ -171,14 +196,32 @@ fn say(lot: &mut Vec<u8>, top: u64, pages: &[u64]) {
 }
 
 impl Half {
+    /// Which of the kernel's own pages say who has each of these.
+    fn names(
+        &self,
+        mut words: HashMap<u64, Vec<u64>>,
+        frames: &mut Frames<'_>,
+        pages: &[u64],
+    ) -> HashMap<u64, Vec<u64>> {
+        for page in pages {
+            if let Some(at) = frames.words_of(*page) {
+                let named = words.entry(at).or_default();
+                if !named.contains(page) {
+                    named.push(*page);
+                }
+            }
+        }
+        words
+    }
+
     fn has_alone(&self, talk: &Talk, page: u64) -> bool {
         talk.pages.has(page).is_ok_and(|has| has == Has::Write) && !talk.twins.is_twin(page)
     }
 
     /// As a lot begins: which of the pages that were left out are their program's
     /// alone no more, by what was `written` since the last one, and some that may be
-    /// looked at again. All of these are told of from now on. `top`: that of any
-    /// program that runs here.
+    /// looked at again. All of these are told of from now on. `top`: the tables of
+    /// any program, by which the kernel's memory can be read.
     pub(super) fn takes_up(
         &self,
         talk: &mut Talk,
@@ -188,29 +231,50 @@ impl Half {
         let now = Instant::now();
         let moved = talk.twins.moved();
         let mut unkept = std::mem::take(&mut talk.unkept);
-        let (mut gone, mut back) = (Vec::new(), Vec::new());
-        if let Some(top) = top {
-            gone = self.are_held(talk, &mut unkept, written, top);
-        }
+        let changed = std::mem::take(&mut unkept.changed);
+        let mut back = Vec::new();
+        let named = written.iter().chain(&changed);
+        let named: Vec<u64> = named
+            .filter(|page| unkept.words.contains_key(page))
+            .copied()
+            .collect();
+        let mut gone = match top {
+            Some(top) => self.are_held(talk, &mut unkept, &named, top),
+            // Nobody is here by whose tables they could be read: the next time.
+            None => {
+                unkept.changed.extend(named);
+                Vec::new()
+            }
+        };
+        let mut frames = top.map(|top| Frames::new(self, talk, top));
         unkept.programs.retain(|top, program| {
             let page = self.map.page(top & twins::FRAME);
             let is_one =
                 page.is_some_and(|page| talk.is_here(page) && talk.twins.is_still_top(page));
-            // A table that is no twin is a page as any other.
+            // A table that is no twin is a page as any other, and may have gone to
+            // home and been changed there.
             let has_changed = moved.as_ref().is_none_or(|moved| {
-                let mut tables = moved.iter().chain(written);
+                let mut tables = moved.iter().chain(written).chain(&changed);
                 tables.any(|page| program.tables.has(*page))
             });
             if program.many > 0 && (has_changed || !is_one) {
-                let (own, tables) = match is_one {
+                let own = match is_one {
                     true => self.of_program(talk, *top),
-                    false => (Seen::of(&self.map), Seen::of(&self.map)),
+                    false => Own::none(&self.map),
                 };
-                program.tables = tables;
-                for page in program.left.without(&own) {
-                    program.takes(page);
-                    gone.push(page);
+                for page in program.left.without(&own.writes) {
+                    // After a fork it may only read them, until it writes each: they
+                    // are its own all the same once the other has none of them.
+                    let mut is_its = |page| {
+                        let frames = frames.as_mut();
+                        own.reads.has(page) && frames.is_some_and(|frames| frames.is_alone(page))
+                    };
+                    if !is_its(page) {
+                        program.takes(page);
+                        gone.push(page);
+                    }
                 }
+                program.tables = own.tables;
             }
             program.back = 0;
             if program.is_left_out() && program.looks.is_none() && now >= program.until {
@@ -229,10 +293,15 @@ impl Half {
             }
             is_one
         });
+        let missing = frames.map(|frames| frames.missing).unwrap_or_default();
         if unkept.programs.values().all(|program| program.many == 0) {
             unkept.words.clear();
+            unkept.changed.clear();
         }
         talk.unkept = unkept;
+        for page in missing {
+            self.need(talk, page, super::pages::Need::Read)?;
+        }
         self.memory.leave(&gone, false)?;
         self.memory.leave(&back, false)?;
         // Home has what they held before they were left out, or less: they go
@@ -242,13 +311,15 @@ impl Half {
     }
 
     /// Which pages that were left out somebody else has taken hold of, by what the
-    /// kernel wrote since the last lot: a device may be told of them with this one.
-    fn are_held(&self, talk: &Talk, unkept: &mut Unkept, written: &[u64], top: u64) -> Vec<u64> {
-        if unkept.words.is_empty() {
+    /// kernel wrote since the last lot into these of its own: a device may be told of
+    /// them with this one. Where one of its own is not here any more, all of which it
+    /// says something: home may write there that somebody has them.
+    fn are_held(&self, talk: &Talk, unkept: &mut Unkept, named: &[u64], top: u64) -> Vec<u64> {
+        if named.is_empty() {
             return Vec::new();
         }
         let mut frames = Frames::new(self, talk, top);
-        let named = written.iter().filter_map(|page| unkept.words.get(page));
+        let named = named.iter().filter_map(|page| unkept.words.get(page));
         let held: Vec<u64> = named
             .flatten()
             .copied()
@@ -279,7 +350,8 @@ impl Half {
     ) -> anyhow::Result<Vec<u64>> {
         let now = Instant::now();
         let mut out = Vec::new();
-        for (top, program) in &mut talk.unkept.programs {
+        let mut unkept = std::mem::take(&mut talk.unkept);
+        for (top, program) in &mut unkept.programs {
             let is_written = |page: u64| differ.binary_search(&page).is_ok();
             let Some(writes) = program.writes(is_written, now) else {
                 continue;
@@ -296,10 +368,21 @@ impl Half {
                 continue;
             }
             program.rests(now);
+            // Some may have been given back meanwhile, and be anybody's.
+            let own = self.of_program(talk, *top);
+            let mut frames = Frames::new(self, talk, *top);
+            let some: Vec<u64> = some
+                .into_iter()
+                .filter(|page| own.writes.has(*page) && self.has_alone(talk, *page))
+                .filter(|page| frames.is_private(*page) && !frames.is_held(*page))
+                .collect();
+            unkept.words = self.names(std::mem::take(&mut unkept.words), &mut frames, &some);
+            program.tables = own.tables;
             some.iter().for_each(|page| program.leaves(*page));
             say(lot, *top, &some);
             out.extend(some);
         }
+        talk.unkept = unkept;
         for page in &out {
             talk.told.leaves(*page);
         }
@@ -322,9 +405,13 @@ impl Half {
         lot: &mut Vec<u8>,
     ) -> anyhow::Result<Vec<u64>> {
         let now = Instant::now();
+        let few = match talk.ways[HOME].has_room(kept::ROOM) {
+            true => SMALL,
+            false => SMALLEST,
+        };
         let mut missing = std::collections::BTreeSet::new();
         for top in ran {
-            let (own, tables) = self.of_program(talk, *top);
+            let own = self.of_program(talk, *top);
             let mut unkept = std::mem::take(&mut talk.unkept);
             let program = unkept
                 .programs
@@ -332,23 +419,25 @@ impl Half {
                 .or_insert_with(|| Program::new(&self.map, now));
             let is_its = |page: &u64| own.has(*page) && !program.is_looked_at(*page);
             let many = alone.iter().filter(|page| is_its(page)).count();
-            if many == 0 || program.has_room(many, now) {
+            if many == 0 || program.has_room(many, few, now) {
                 talk.unkept = unkept;
                 continue;
             }
             let mut frames = Frames::new(self, talk, *top);
-            let out: Vec<u64> = own
-                .pages()
-                .filter(|page| !program.left.has(*page) && !program.is_looked_at(*page))
-                .filter(|page| self.has_alone(talk, *page))
-                .filter(|page| frames.is_private(*page) && !frames.is_held(*page))
-                .collect();
-            for page in &out {
-                if let Some(words) = frames.words_of(*page) {
-                    unkept.words.entry(words).or_default().push(*page);
-                }
-            }
-            program.tables = tables;
+            let mut is_new = |page: &u64| {
+                !program.left.has(*page)
+                    && !program.is_looked_at(*page)
+                    && self.has_alone(talk, *page)
+                    && match own.writes.has(*page) {
+                        true => frames.is_private(*page) && !frames.is_held(*page),
+                        false => frames.is_alone(*page),
+                    }
+            };
+            let mut out: Vec<u64> = own.writes.pages().filter(&mut is_new).collect();
+            let reads = own.reads.without(&own.writes);
+            out.extend(reads.into_iter().filter(&mut is_new));
+            unkept.words = self.names(std::mem::take(&mut unkept.words), &mut frames, &out);
+            program.tables = own.tables;
             missing.append(&mut frames.missing);
             if !program.is_left_out() && !out.is_empty() {
                 program.rests(now);
@@ -359,7 +448,10 @@ impl Half {
             let left = &program.left;
             alone.retain(|page| !left.has(*page));
             talk.unkept = unkept;
-            out.iter().for_each(|page| talk.told.leaves(*page));
+            for page in &out {
+                talk.told.leaves(*page);
+                talk.untold.remove(page);
+            }
         }
         if alone.len() > FEW
             && let Some(top) = ran.first()
@@ -406,17 +498,20 @@ mod tests {
     fn a_program_has_room_for_so_much_in_a_second() {
         let (mut program, start) = program();
         let after = |ms| start + Duration::from_millis(ms);
-        assert!(program.has_room(AT_ONCE as usize, after(0)));
-        assert!(!program.has_room(300, after(1)), "it had it all");
-        assert!(program.has_room(SMALL, after(1)), "so few are not counted");
-        assert!(program.has_room(100, after(50)));
+        assert!(program.has_room(AT_ONCE as usize, SMALL, after(0)));
+        assert!(!program.has_room(300, SMALL, after(1)), "it had it all");
+        assert!(
+            program.has_room(SMALL, SMALL, after(1)),
+            "so few are not counted"
+        );
+        assert!(program.has_room(100, SMALL, after(50)));
         // 400 pages at each of 20 lots in a second are within it.
         let mut had = 0;
         for lot in 0..100 {
-            had += usize::from(program.has_room(400, after(1000 + 50 * lot)));
+            had += usize::from(program.has_room(400, SMALL, after(1000 + 50 * lot)));
         }
         assert_eq!(had, 100);
-        assert!((0..10).any(|lot| !program.has_room(2000, after(7000 + 50 * lot))));
+        assert!((0..10).any(|lot| !program.has_room(2000, SMALL, after(7000 + 50 * lot))));
     }
 
     #[test]
@@ -427,7 +522,7 @@ mod tests {
         (0..10_000).for_each(|page| program.leaves(page));
         program.leaves(5);
         assert_eq!(program.many, 10_000);
-        assert!(!program.has_room(1, after(5000)));
+        assert!(!program.has_room(1, SMALL, after(5000)));
         let some: Vec<u64> = (0..SOME as u64).map(|page| page * 100).collect();
         some.iter().for_each(|page| program.takes(*page));
         program.looks = Some((some, after(1000)));
@@ -453,8 +548,22 @@ mod tests {
         program.returns = Some(start);
         program.room = 10.0;
         program.back = BACK;
-        assert!(program.has_room(BACK + 5, start));
-        assert!(!program.has_room(BACK, start));
+        assert!(program.has_room(BACK + 5, SMALL, start));
+        assert!(!program.has_room(BACK, SMALL, start));
+    }
+
+    #[test]
+    fn what_goes_to_home_may_be_changed_there() {
+        let (mut program, _) = program();
+        program.tables.insert(7);
+        let mut unkept = Unkept::default();
+        unkept.programs.insert(1 << 12, program);
+        unkept.words.insert(9, vec![100]);
+        unkept.gives(7);
+        assert!(unkept.changed.is_empty(), "nothing is left out by it");
+        unkept.programs.get_mut(&(1 << 12)).expect("it").leaves(100);
+        [7, 8, 9].into_iter().for_each(|page| unkept.gives(page));
+        assert_eq!(unkept.changed, [7, 9].into());
     }
 
     #[test]

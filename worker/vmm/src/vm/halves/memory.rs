@@ -444,8 +444,11 @@ impl Half {
             Lent::Bytes if bytes && !is_known => &room.0,
             _ => &[],
         };
-        if need == Need::Write && lent == Lent::Bytes {
-            talk.twins.seen(page, &room.0);
+        if need == Need::Write {
+            talk.unkept.gives(page);
+            if lent == Lent::Bytes {
+                talk.twins.seen(page, &room.0);
+            }
         }
         let head = Head {
             how: Holds::from(need).code(),
@@ -497,6 +500,7 @@ impl Half {
         talk.chains.was(page, used);
         let lent = self.memory.lend(page, Holds::Sole, false, room)?;
         let is_known = lent == Lent::Bytes && self.is_known(talk, page, room);
+        talk.unkept.gives(page);
         talk.kept.remove(&page);
         let (how, body): (_, &[u8]) = match (says, lent) {
             (Says::Back { bytes: false }, _) => (Holds::Shared, &[]),
@@ -720,6 +724,7 @@ impl Half {
                 talk.pages
                     .change(page, way, |page| page.hears(Says::Old, home))??;
                 if had != Has::Nothing {
+                    talk.unkept.gives(page);
                     self.memory.lend(page, Holds::Sole, false, &mut room.goes)?;
                 }
                 Ok(())
@@ -866,6 +871,7 @@ impl Half {
         room: &mut PageBuffer,
     ) -> anyhow::Result<()> {
         talk.told.leaves(page);
+        talk.unkept.gives(page);
         // What was asked for of a twin was asked for before it was one.
         talk.pages.change(page, way, |page| *page = Page::far())?;
         talk.since.remove(&page);

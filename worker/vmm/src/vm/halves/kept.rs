@@ -60,6 +60,14 @@ const LOOKED_AT: usize = 4096;
 const FAULT: Duration = Duration::from_micros(30);
 /// How the host module says that nothing has used a page yet since it came.
 const UNUSED: u32 = 8;
+/// How often it is looked how much was written, and from how much on the next lot
+/// goes at once: until it has gone nobody can be told anything.
+pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(5);
+const MOST_AT_ONCE: u64 = 8 << 20;
+/// From how many pages in a lot on it is asked who wrote them.
+const MUCH: usize = 256;
+/// How soon one that is slowed looks again.
+const PAYS_FOR: Duration = Duration::from_micros(300);
 /// Of how many pages it is remembered what home was told.
 const REMEMBERED: usize = 2 * LOOKED_AT;
 /// The largest lot.
@@ -69,6 +77,9 @@ const MOST_LOT: u32 = 1 << 30;
 /// that was left out has all of its memory be another's as well at once.
 const TOLD: usize = 4096;
 const LOOKED_FOR: usize = 4 * TOLD;
+/// They go once no more than this is on its way still: what a processor asks for
+/// meanwhile would stand behind all that waits here.
+pub(super) const ROOM: usize = 4 << 20;
 
 /// What a far half has for its lots.
 pub(super) struct Keeper {
@@ -84,6 +95,9 @@ pub(super) struct Keeper {
     /// How long it took to look at pages that were as home was told, since all
     /// were protected last.
     in_vain: Mutex<Duration>,
+    /// The processors that wrote the most of the last lot, if that was much.
+    writers: Mutex<Vec<usize>>,
+    looked: Mutex<Instant>,
     /// What was written is not known any more, as the host module failed.
     broken: AtomicBool,
 }
@@ -115,8 +129,27 @@ impl Keeper {
             }),
             vcpus,
             in_vain: Mutex::default(),
+            writers: Mutex::default(),
+            looked: Mutex::new(Instant::now()),
             broken: AtomicBool::new(false),
         }
+    }
+
+    /// Whether so much was written since the last lot that the next one is to go now.
+    /// Looked at now and then.
+    fn is_much(&self) -> bool {
+        let mut looked = lock(&self.looked);
+        if unkept::may_lose() || looked.elapsed() < LOOKS_EVERY {
+            return false;
+        }
+        *looked = Instant::now();
+        let written = self.control.looks_written(&self.region, LOOKED_AT);
+        written.is_ok_and(|written| {
+            written.is_ok_and(|written| {
+                let bytes: u64 = written.runs.iter().map(|run| run.size.0).sum();
+                bytes >= MOST_AT_ONCE || written.next.is_some()
+            })
+        })
     }
 
     /// The pages that may have been written since the last lot.
@@ -255,6 +288,7 @@ impl Half {
         // They are held out until what they did is on its way.
         let held = self.makes_lot(&mut talk);
         self.line.end(talk);
+        self.slows_writers();
         drop(held);
     }
 
@@ -336,6 +370,72 @@ impl Half {
         Some(held)
     }
 
+    /// Which of these processors wrote these pages, more or less: those that are in a
+    /// program which may write a good part of them. If it was none of these, all that
+    /// are in one: the kernel wrote them for some.
+    fn writers(
+        &self,
+        talk: &Talk,
+        pages: &[u64],
+        left: &[proto::HalvesLeft],
+    ) -> anyhow::Result<Vec<usize>> {
+        let mut known: HashMap<u64, bool> = HashMap::new();
+        let (mut some, mut all) = (Vec::new(), Vec::new());
+        for left in left {
+            let state = left.state.as_ref().context("no state")?;
+            // One that is in the kernel may hold what others wait for.
+            if left.leaves || arch::slept(state)? || arch::was_in_kernel(state)? {
+                continue;
+            }
+            let (top, _) = arch::page_tables(state)?;
+            let writes = *known.entry(top).or_insert_with(|| {
+                let own = self.of_program(talk, top);
+                let many = pages.iter().filter(|page| own.writes.has(**page)).count();
+                many >= pages.len() / 8
+            });
+            all.push(left.cpu as usize);
+            if writes {
+                some.push(left.cpu as usize);
+            }
+        }
+        Ok(if some.is_empty() { all } else { some })
+    }
+
+    /// Those that wrote much of what has just been said wait until the line has taken
+    /// it: whatever they compute meanwhile would only be further from what home has.
+    fn slows_writers(&self) {
+        let Some(keeper) = self.keeper.get() else {
+            return;
+        };
+        let writers = std::mem::take(&mut *lock(&keeper.writers));
+        if writers.is_empty() || self.line.lock().ways[HOME].has_room(ROOM) {
+            return;
+        }
+        for seat in writers.iter().filter_map(|id| self.seat(*id).ok()) {
+            seat.slowed.store(true, Ordering::Release);
+        }
+    }
+
+    /// On the thread of a processor, before it goes into the machine: waits for as
+    /// long as it is slowed.
+    pub(super) fn pays(&self, seat: &Seat) {
+        if !seat.slowed.load(Ordering::Acquire) {
+            return;
+        }
+        let since = Instant::now();
+        while seat.slowed.load(Ordering::Acquire)
+            && seat.here.load(Ordering::Acquire)
+            && !self.is_done()
+            && lock(&seat.turn).ask.is_none()
+            && !self.line.lock().ways[HOME].has_room(ROOM)
+        {
+            std::thread::sleep(PAYS_FOR);
+        }
+        seat.slowed.store(false, Ordering::Release);
+        let took = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        seat.slowed_ns.fetch_add(took, Ordering::Relaxed);
+    }
+
     /// How often each processor has slept and whether it does.
     fn slept(&self) -> Vec<(u64, bool)> {
         let of = |seat: &Seat| {
@@ -358,11 +458,21 @@ impl Half {
             return Ok(());
         };
         let last = lock(&keeper.last);
-        let every = if last.good { EVERY } else { SOON };
+        let mut every = if last.good { EVERY } else { SOON };
+        if last.runs() && last.at.elapsed() < every && keeper.is_much() {
+            every = Duration::ZERO;
+        }
         if last.at.elapsed() < every || last.good && last.slept == self.slept() && !last.runs() {
             return Ok(());
         }
+        let is_good = last.good;
         drop(last);
+        if !is_good {
+            let talk = self.line.lock();
+            if !talk.untold.is_empty() && !talk.ways[HOME].has_room(ROOM) {
+                return Ok(());
+            }
+        }
         self.step(|talk| {
             talk.ways[HOME].shows = true;
             Ok(())
@@ -467,9 +577,14 @@ impl Half {
         let mut written = keeper.written()?;
         let (many, asked) = (written.len(), began.elapsed());
         let ran = lost::tops_of(left)?;
-        self.takes_up(talk, &written, ran.first().copied())?;
+        self.takes_up(talk, &written, lost::any_top(left)?)?;
         // What a page holds that was a table until now was never told of.
-        let mut taken: Vec<u64> = talk.untold.iter().take(LOOKED_FOR).copied().collect();
+        let looked_for = match (unkept::may_lose(), talk.ways[HOME].has_room(ROOM)) {
+            (false, _) => usize::MAX,
+            (true, true) => LOOKED_FOR,
+            (true, false) => 0,
+        };
+        let mut taken: Vec<u64> = talk.untold.iter().take(looked_for).copied().collect();
         taken.sort_unstable();
         for page in &taken {
             talk.untold.remove(page);
@@ -503,10 +618,14 @@ impl Half {
         *lock(&keeper.in_vain) += (began.elapsed() - asked).mul_f64(in_vain);
         let out = self.judges_unkept(talk, &alone, lot)?;
         alone.retain(|page| out.binary_search(page).is_err());
-        if differ > unkept::FEW {
+        let may_lose = unkept::may_lose();
+        if !may_lose && differ > MUCH {
+            *lock(&keeper.writers) = self.writers(talk, &alone, left)?;
+        }
+        if may_lose && (differ > unkept::FEW || !talk.ways[HOME].has_room(ROOM)) && differ > 0 {
             alone = self.leaves_out(talk, alone, &ran, &taken, lot)?;
         }
-        if alone.len() > TOLD {
+        if may_lose && alone.len() > TOLD {
             talk.untold.extend(alone.drain(TOLD..));
         }
         for page in &alone {

@@ -13,7 +13,7 @@ use super::*;
 pub(super) struct Usage {
     /// By processor: how long its thread ran, waited for a processor of the
     /// worker, and waited for pages, in nanoseconds; and what its ticks found.
-    before: HashMap<usize, ([u64; 3], Counted)>,
+    before: HashMap<usize, ([u64; 3], Counted, u64)>,
     looked: Option<Instant>,
     /// The faults that waited for a page, and those whose page had been here.
     faults: [u64; 2],
@@ -147,18 +147,21 @@ impl Half {
                     kernel: kernel.load(Ordering::Relaxed),
                     switches: 0,
                 };
-                let paged = paged.get(&thread).copied().unwrap_or(0);
-                after.insert(id, ([ran, waited, paged], found));
+                let slowed = seat.slowed_ns.load(Ordering::Relaxed);
+                let paged = paged.get(&thread).copied().unwrap_or(0) + slowed;
+                after.insert(id, ([ran, waited, paged], found, slowed));
             }
         }
         let mut all: Vec<(usize, Did)> = Vec::new();
         if let Some(time) = time {
             let time = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
-            for (id, (spent, found)) in &after {
-                if let Some((before, was)) = usage.before.get(id) {
+            for (id, (spent, found, slowed)) in &after {
+                if let Some((before, was, slowed_then)) = usage.before.get(id) {
                     let spent = std::array::from_fn(|at| spent[at].wrapping_sub(before[at]));
                     let did = Did {
                         kernel: found.kernel(*was),
+                        slowed: (slowed.wrapping_sub(*slowed_then) as f64 / time.max(1) as f64)
+                            .min(1.0),
                         ..did(spent, time)
                     };
                     all.push((*id, did));
@@ -170,7 +173,7 @@ impl Half {
         let was = std::mem::replace(&mut usage.faults, faults);
         let again = (faults[1] - was[1]) as f64 / (faults[0] - was[0]).max(1) as f64;
         for (_, did) in &mut all {
-            did.again = did.paged * again;
+            did.again = ((did.paged - did.slowed).max(0.0) * again + did.slowed).min(1.0);
         }
         all.sort_by_key(|(id, _)| *id);
         all

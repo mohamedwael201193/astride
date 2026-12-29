@@ -44,6 +44,9 @@ pub struct Did {
     /// The share of the time that it waited for pages which had been there and
     /// that another half had taken back.
     pub again: f64,
+    /// And the share of that in which it was slowed, as it wrote more than the line
+    /// takes: known on its own side alone.
+    pub slowed: f64,
     /// Of the time it ran, the share in the machine's kernel and not in a
     /// program: 0 where nobody counts it.
     pub kernel: f64,
@@ -585,6 +588,7 @@ mod tests {
         waited: 0.0,
         paged: 0.0,
         again: 0.0,
+        slowed: 0.0,
         kernel: 0.02,
         switches: 2.0,
     };
@@ -593,6 +597,7 @@ mod tests {
         waited: 0.0,
         paged: 0.0,
         again: 0.0,
+        slowed: 0.0,
         kernel: 0.5,
         switches: 5.0,
     };
@@ -601,6 +606,7 @@ mod tests {
         waited: 0.0,
         paged: 0.8,
         again: 0.7,
+        slowed: 0.0,
         kernel: 0.02,
         switches: 2.0,
     };
@@ -610,6 +616,7 @@ mod tests {
         waited: 0.0,
         paged: 0.0,
         again: 0.0,
+        slowed: 0.0,
         kernel: 0.6,
         switches: 40.0,
     };
@@ -619,6 +626,7 @@ mod tests {
         waited: 0.0,
         paged: 0.0,
         again: 0.0,
+        slowed: 0.0,
         kernel: 0.05,
         switches: 300.0,
     };
@@ -935,6 +943,7 @@ mod tests {
                     waited: if away.contains(cpu) { 0.0 } else { 1.0 - ran },
                     paged: if away.contains(cpu) { 0.3 } else { 0.0 },
                     again: 0.0,
+                    slowed: 0.0,
                     kernel: if away.is_empty() { 0.05 } else { 0.4 },
                     switches: 4.0,
                 };
@@ -1086,6 +1095,7 @@ mod tests {
             waited: 0.0,
             paged: 0.2,
             again: 0.0,
+            slowed: 0.0,
             kernel: 0.02,
             switches: 2.0,
         };

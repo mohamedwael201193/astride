@@ -27,7 +27,7 @@
 
 use std::sync::atomic::AtomicU32;
 
-use super::along::{Seen, program};
+use super::along::{Own, program};
 use super::pages::{Has, Page};
 use super::*;
 
@@ -177,9 +177,9 @@ struct Loss {
 }
 
 impl Half {
-    /// The pages that the program whose tables begin at `top` may write, and its
-    /// tables.
-    pub(super) fn of_program(&self, talk: &Talk, top: u64) -> (Seen, Seen) {
+    /// What the program has whose tables begin at `top`, by those of them that are
+    /// here.
+    pub(super) fn of_program(&self, talk: &Talk, top: u64) -> Own {
         let levels = talk.twins.levels().unwrap_or(4);
         program(&self.map, top, levels, &|page| talk.is_here(page))
     }
@@ -285,7 +285,7 @@ impl Half {
             let talk = self.line.lock();
             let left_out = talk.ways[way].known.unkept();
             let misses = |top: &u64| {
-                let (own, _) = self.of_program(&talk, *top);
+                let own = self.of_program(&talk, *top);
                 let theirs = |page: &&u64| left_out.get(*page) == Some(top);
                 loss.pages.iter().filter(theirs).any(|page| own.has(*page))
             };
@@ -535,6 +535,18 @@ pub(super) fn tops_of<'a>(
     tops.sort_unstable();
     tops.dedup();
     Ok(tops)
+}
+
+/// Tables by which the kernel's part of the memory can be read: those of a program
+/// that runs here, or that a processor which sleeps here ran last.
+pub(super) fn any_top(left: &[proto::HalvesLeft]) -> anyhow::Result<Option<u64>> {
+    if let Some(top) = tops_of(left)?.first() {
+        return Ok(Some(*top));
+    }
+    let state = left.iter().find_map(|left| left.state.as_ref());
+    state
+        .map(|state| arch::page_tables(state).map(|(top, _)| top))
+        .transpose()
 }
 
 #[cfg(test)]

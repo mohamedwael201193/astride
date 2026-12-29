@@ -134,15 +134,28 @@ impl<'a> Frames<'a> {
         let mut look = || {
             let (shape, head) = self.of(page)?;
             let refs = self.int(head + shape.refs)?;
-            // The second of some that go together names the first.
-            let goes_together = self.word(head + shape.size + shape.head)? == head | 1;
-            let mapped = match goes_together {
-                true => self.int(head + shape.large)?,
-                false => self.int(head + shape.kind)?,
-            };
+            if !self.goes_together(shape, head)? {
+                // The one table that has it: another program's would be one more.
+                return Some(refs != 1);
+            }
+            let mapped = self.int(head + shape.large)?;
             Some(refs > mapped.wrapping_add(1))
         };
         look().unwrap_or(true)
+    }
+
+    /// The second of some that go together names the first.
+    fn goes_together(&mut self, shape: Shape, head: u64) -> Option<bool> {
+        Some(self.word(head + shape.size + shape.head)? == head | 1)
+    }
+
+    /// Whether a page that its program may only read is that one's alone all the
+    /// same, by what is known of it: it was another's too, since a fork, and that
+    /// one has ended or begun another program.
+    pub fn is_alone(&mut self, page: u64) -> bool {
+        let known = self.of(page);
+        let together = known.and_then(|(shape, head)| self.goes_together(shape, head));
+        together == Some(false) && self.is_private(page) && !self.is_held(page)
     }
 
     /// The page of the kernel's in which stands how many have this one.

@@ -266,6 +266,10 @@ struct Seat {
     reads_again: Mutex<Option<Option<kept::Made>>>,
     /// It has read it, and takes interrupts again before it next runs.
     unblocks: AtomicBool,
+    /// On the far side: it wrote more than the line has taken by now, and stays out
+    /// of the machine until it has; and how long it did so far, in nanoseconds.
+    slowed: AtomicBool,
+    slowed_ns: AtomicU64,
 }
 
 impl Seat {
@@ -293,6 +297,8 @@ impl Seat {
             writes: Mutex::default(),
             reads_again: Mutex::default(),
             unblocks: AtomicBool::new(false),
+            slowed: AtomicBool::new(false),
+            slowed_ns: AtomicU64::new(0),
         }
     }
 
