@@ -928,6 +928,10 @@ def rules(given, say):
 def mistakes(given, say):
     say("One mistake at a time is planted in the code, and the tests that go with it are run: each has to be found by one of them. The control is the")
     say("code as it is, with which the same tests have to pass.\n")
+    every = re.findall(r'^    \("([a-z-]+)", ', (HERE / "mistakes").read_text(), re.M)
+    left_out = [name for name in every if (given.only and name not in given.only) or (not given.only and name.startswith("module-"))]
+    if left_out:
+        say(f"Not planted in this run, for their tests need KVM, root and this tree's host module: {', '.join(left_out)}.\n")
     process = subprocess.Popen([sys.executable, "-u", str(HERE / "mistakes"), *(given.only or [])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = []
     for line in process.stdout:
@@ -939,7 +943,7 @@ def mistakes(given, say):
     control = bool(before) and all("every test passes" in line for line in before)
     if found + missed == 0:
         raise Stops("no mistake was planted")
-    say.ends(planted=found + missed, found=found, not_found=missed, control="passes" if control else "DOES NOT PASS")
+    say.ends(planted=found + missed, found=found, not_found=missed, not_planted=len(left_out), control="passes" if control else "DOES NOT PASS")
     return control and not missed and process.returncode == 0
 
 

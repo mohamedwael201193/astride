@@ -35,7 +35,7 @@ KINDS = {
     "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is lost with its server",
 }
 # How many rounds of each take some ten to thirty seconds on several servers.
-ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 60, "holds": 20, "flood": 400, "forks": 40, "direct": 60, "repeats": 60}
+ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 120, "holds": 20, "flood": 400, "forks": 150, "direct": 150, "repeats": 60}
 
 
 class Lines:
@@ -398,7 +398,7 @@ class Try:
         self.machine, self.kind, self.draw, self.number = machine, kind, draw, number
         self.others = [one for one in every if not one.is_here]
         self.resets, self.beside, self.right, self.at_once = resets, beside, right, at_once
-        self.bad, self.cost = [], None
+        self.bad, self.cost, self.quickest = [], None, RUNS
 
     def loses(self, pids):
         """When the servers or their vmms were ended, by this server's clock."""
@@ -469,7 +469,11 @@ class Try:
         self.load = Load(machine, self.kind, machine.processors, ROUNDS[self.kind])
         until(90, lambda: self.load.lines, "the programs do not begin")
         self.began = self.load.lines[0][0]
-        time.sleep(self.draw.uniform(*MOMENTS[(self.number - 1) % len(MOMENTS)]))
+        first, last = MOMENTS[(self.number - 1) % len(MOMENTS)]
+        # Not so late that programs which are quick today are over by then.
+        time.sleep(self.draw.uniform(first, min(last, max(first + 0.5, 0.6 * self.quickest))))
+        if self.victims and self.load.is_over():
+            self.bad.append("the programs were over before anything was lost")
         self.at = self.loses(far)
         ended = None
         while time.time() < self.began + 240:
@@ -677,10 +681,13 @@ def tries(given, say, every, resets):
             calm = Try(machine, kind, every, draw, 0, resets, rights[kind], given.beside, 0)
             say("  " + calm.run())
             good &= not calm.bad
+            quickest = calm.lasted
             for number in range(1, given.times + 1):
                 one = Try(machine, kind, every, draw, number, resets, rights[kind], given.beside, given.at_once)
+                one.quickest = quickest
                 try:
                     say("  " + one.run())
+                    quickest = min(quickest, getattr(one, "lasted", quickest))
                 except Stops as why:
                     if not hasattr(one, "at"):
                         # Nothing was lost yet: it is no try, and what is measured with does not work.
