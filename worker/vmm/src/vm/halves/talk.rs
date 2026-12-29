@@ -537,4 +537,71 @@ mod tests {
         done.store(true, std::sync::atomic::Ordering::Release);
         thread.join().expect("the writer");
     }
+
+    #[test]
+    fn a_lot_goes_as_one_message_with_what_it_counts_on_first() {
+        let (one, other) = crate::vm::halves::sealed::pair();
+        let stream = one.stream().try_clone().expect("the same");
+        let (seals, _heard) = one.parts();
+        let (_, mut other) = other.parts();
+        let line = Line::new(Talk::new(
+            Pages::new(1, 1, Page::home()),
+            Twins::new(Default::default(), None, [], 1),
+            vec![Way::new(stream, seals)],
+        ));
+        line.step(|talk| {
+            talk.ways[0].shows(Head::new(Kind::Give), &[]);
+            let mut account = Vec::new();
+            wire::put(&mut account, Head::new(Kind::Account), &[]);
+            talk.ways[0].has_lot(account);
+            Ok(())
+        })
+        .expect("a step");
+        let lot = wire::receive(&mut other).expect("a head");
+        assert_eq!(lot.kind, Kind::Lot);
+        for kind in [Kind::Give, Kind::Account] {
+            assert_eq!(wire::receive(&mut other).expect("in the lot").kind, kind);
+        }
+    }
+
+    #[test]
+    fn a_table_that_is_one_no_more_is_a_page_home_was_never_told_of() {
+        use crate::vm::halves::twins::{ENTRIES, Map, Stretch, Table};
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        #[repr(align(4096))]
+        struct Memory([[AtomicU64; ENTRIES]; 4]);
+        let memory = Box::leak(Box::new(Memory(std::array::from_fn(|_| {
+            std::array::from_fn(|_| AtomicU64::new(0))
+        }))));
+        let map = Map(vec![Stretch {
+            at: 0,
+            size: 4 << 12,
+            offset: 0,
+            here: memory.0.as_ptr().expose_provenance(),
+        }]);
+        memory.0[2][0].store(3 << 12 | 3, Ordering::Release);
+        let table = |level, above| Table {
+            level,
+            above,
+            program: false,
+        };
+        let tables = [(2, table(2, None)), (3, table(1, Some(2)))];
+        let mut twins = Twins::new(map, None, tables, 1);
+        twins.twin(2, 0).expect("a table");
+        twins.twin(3, 0).expect("a table under it");
+        let (one, other) = crate::vm::halves::sealed::pair();
+        let stream = one.stream().try_clone().expect("the same");
+        let (seals, _heard) = one.parts();
+        let _other = other;
+        let mut talk = Talk::new(
+            Pages::new(4, 1, Page::home()),
+            twins,
+            vec![Way::new(stream, seals)],
+        );
+        talk.is_kept = true;
+        memory.0[2][0].store(0, Ordering::Release);
+        talk.settle(0);
+        assert!(talk.untold.contains(&3), "what it holds is to be told yet");
+    }
 }
