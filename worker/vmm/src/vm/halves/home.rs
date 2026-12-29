@@ -338,8 +338,10 @@ impl Half {
         // may need a page of that half's for it, which would only come later.
         for seat in self.seats.iter().flatten().filter(|seat| seat.way() == way) {
             let until = Instant::now() + LEAVES_WITHIN;
-            while matches!(seat.own_state.try_lock(), Err(std::sync::TryLockError::WouldBlock))
-                && Instant::now() < until
+            while matches!(
+                seat.own_state.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ) && Instant::now() < until
             {
                 std::thread::sleep(NUDGE);
             }

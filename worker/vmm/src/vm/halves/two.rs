@@ -575,7 +575,11 @@ fn a_lock_taken_again(is_kept: bool) -> [u64; 3] {
 #[test]
 #[ignore = "needs /dev/kvm and the host module"]
 fn a_page_that_was_zeros_in_between_is_told_whole() {
-    assert_eq!(a_lock_taken_again(false), [1, 0, 1], "nothing is remembered");
+    assert_eq!(
+        a_lock_taken_again(false),
+        [1, 0, 1],
+        "nothing is remembered"
+    );
     assert_eq!(a_lock_taken_again(true), [1, 0, 1], "as far halves run");
 }
 
@@ -624,7 +628,11 @@ fn who_has_the_kernel_write_is_slowed_once_much_waits() {
     assert_eq!(slowed(&both, 0), [2], "it may hold what others wait for");
     assert_eq!(slowed(&both, MUCH), [2, 3], "it writes on for as long");
     let others = [another.clone(), writes];
-    assert_eq!(slowed(&others, 0), [0; 0], "the other program wrote nothing");
+    assert_eq!(
+        slowed(&others, 0),
+        [0; 0],
+        "the other program wrote nothing"
+    );
     assert_eq!(slowed(&others, MUCH), [3]);
     assert_eq!(slowed(&[another], 0), [1], "nobody else is there");
     ends(&sides);
