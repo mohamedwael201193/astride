@@ -93,9 +93,10 @@ and finds each of the mistakes that were planted in it.
 A lot costs a write of what changed. A program that writes more than 64 MiB in a second, or 16 MiB at once, would have the
 line full of itself, so it is left out (`halves/unkept.rs`): it runs at its own speed, and if its server is lost it is killed,
 alone. Its threads are cut from its memory with protection keys first, so that not even the kernel, in the middle of a system
-call for it, reads a page that is gone (`guest/kernel/c/lost.c`). A page of such a program that somebody else has hold of, a
-child since a fork or a device that is to read it, is told of like all others. `halves look MACHINE` says at any moment what a
-loss of each server would cost.
+call for it, reads a page that is gone (`guest/kernel/c/lost.c`). A page of such a program that somebody else has too, a
+child since a fork or a device that is to read it, is told of like all others. That goes by what is written on that server: if
+the program also has threads at home, and one of these has a device read such a page as the server dies, the machine ends.
+`halves look MACHINE` says at any moment what a loss of each server would cost.
 
 How long the machine stands still depends on how the server goes. If its vmm is killed or its kernel ends the connection, home
 knows at once. A server that loses its power says nothing: after two seconds of silence, twenty words that did not come, it is
@@ -123,8 +124,9 @@ home wait on its account (`halves/need.rs`). If that is nothing, it comes home, 
 A Linux kernel also shares memory between its processors on every tick, a thousand times a second. A processor that is away
 ticks when the module says that something is due there: a timer, or the end of a turn. The pages that ticks are known to use
 are fetched before them, and the others ahead as they followed one another the last times (`halves/rounds.rs`, `ahead.rs`,
-`chains.rs`). And the machine's kernel is told that it may leave these processors alone while a program runs there
-(`nohz_full`): else whoever frees something waits until each of them has ticked.
+`chains.rs`). And the machine's kernel is told that a processor there which runs a program has let go of
+all that the kernel shares, and to do its housekeeping elsewhere (`nohz_full`): else whoever frees something waits until each
+of them has ticked.
 
 ## More memory than any server has
 
@@ -144,12 +146,14 @@ than its worker runs on it whole for that moment, slowly.
 
 - A program whose threads write the same memory all the time, or that starts processes all the time, gains nothing. It ends up
   at home and has what home has.
-- A program that forks all the time with much memory of its own is slow away, and is brought home.
+- A program that forks all the time with much memory of its own is slow away, and is brought home. After each fork home is told
+  of that memory, some milliseconds for each megabyte, and if the server dies before that is done the machine ends.
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
 - Home is the one server that must not be lost: the disks, the network and the memory are there. So is all that the machine
   has shown to the world, and it starts again from its disks as any machine.
 - Home needs room for all of the memory for a loss to cost nothing.
-- A program that is left out is lost alone on processors with protection keys (x86 servers since about 2019). On others, or if a
+- A program that is left out is lost alone on processors with protection keys (Intel's server processors
+  since 2017, AMD's since the third EPYC, 2021). On others, or if a
   device at home is reading its memory at that very moment, the machine ends and says so.
 - A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
 - x86-64 with KVM. Tried on AMD.
