@@ -29,7 +29,7 @@ for name in sh sleep dd cat taskset seq; do ln -s busybox "$root/bin/$name"; don
 echo 'root:x:0:0:root:/:/bin/sh' >"$root/etc/passwd"
 echo 'root:x:0:' >"$root/etc/group"
 built() { gcc -O2 -static -pthread -Wall -Werror "$@"; }
-for program in check large locks one whole holds; do built -o "$root/$program" "$here/$program.c"; done
+for program in asks check large locks one whole holds; do built -o "$root/$program" "$here/$program.c"; done
 built -DOWN=14 -o "$root/check-small" "$here/check.c"
 built -DPAGES=4096 -o "$root/one-large" "$here/one.c"
 built -include "$here/unlocked.h" -o "$root/check-unlocked" "$here/check.c"

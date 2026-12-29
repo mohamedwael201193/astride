@@ -961,6 +961,46 @@ async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
     );
 }
 
+/// `asks` on the last processor, whose half is killed four times over while it waits
+/// for its answers: what it says at its end.
+async fn asks_as_halves_are_killed(words: &[&str]) -> String {
+    let mut machine = Machine::new(SMALL).await;
+    machine.sends(&[2, 3]).await;
+    let asks = machine.runs(words);
+    for time in 0..4 {
+        if time > 0 {
+            machine.is_on_others_again(SMALL).await;
+            machine.sends(&[2, 3]).await;
+        }
+        tokio::time::sleep(Duration::from_millis(700 + 130 * time)).await;
+        kill(&mut machine, &[1]);
+        assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+    }
+    let ran = asks.ends().await;
+    is_right(&ran);
+    ran.output.trim().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn halves_are_killed_with_a_processor_in_the_middle_of_a_device() {
+    let said = asks_as_halves_are_killed(&["/asks", "ports", "40", "3"]).await;
+    did(
+        "a half is killed four times over while a program there writes to a device and reads from it, each number once",
+        &said,
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn halves_are_killed_with_others_waiting_for_an_answer_from_there() {
+    let said = asks_as_halves_are_killed(&["/asks", "flushes", "40", "3", "0"]).await;
+    did(
+        "a half is killed four times over while a processor at home waits for the answer to an interrupt from there",
+        &said,
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn control_a_program_that_does_a_part_once_more_is_found() {
