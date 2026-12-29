@@ -1,7 +1,7 @@
 // The object: one engine on one shaft, whose cylinders are in as many blocks as there are servers. The pistons are the
 // machine's processors, the shaft is the machine: it does not stop while a piston crosses, while a block is bolted on, or
 // when one is lost. The first block is the machine's home. It has a bore for every processor, and where one is away a
-// brass cap stands in for it, as a stand-in does in the vmm.
+// brass cap stands in for it, as a stand-in does in the vmm. When a block is lost, its pistons go on in those bores.
 import * as THREE from 'three';
 
 import { box, drawn, Stage, stuff, turned, type StageOptions } from './kit';
@@ -39,7 +39,16 @@ const HIGH = 7.5;
 const COMES = 0.95;
 const GOES = 0.8;
 
-type Piston = { group: THREE.Group; at: number; to: number; from: number; phase: number; lift: number };
+type Piston = {
+  group: THREE.Group;
+  at: number;
+  to: number;
+  /** When it leaves, or less than 0; and where it leaves, if that is in the air. */
+  from: number;
+  out: THREE.Vector3 | null;
+  phase: number;
+  lift: number;
+};
 type Stands = 'off' | 'coming' | 'on' | 'lost' | 'going';
 
 export type Engine = ReturnType<typeof build>;
@@ -55,17 +64,22 @@ function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
   engine.rotation.y = o.turn ?? 0.6;
   stage.group.add(engine);
 
-  const total = o.servers.reduce((sum, one) => sum + one.runs.length, 0);
-  // Home has room for all, front row before back row, and another server for those it runs.
-  const every = Array.from({ length: total }, (_, id) => id);
-  const wide = o.servers.map((one, at) => Math.ceil((at ? one.runs.length : total) / 2) * PITCH + 0.22);
+  const every = o.servers.flatMap((one) => one.runs).sort((a, b) => a - b);
+  // A block has two rows, and home has the columns of all servers side by side: each processor stands there as it does
+  // in the block that it is lent to. A bore of nobody is -1.
+  const rows = o.servers.map(({ runs }) => {
+    const front = runs.slice(0, Math.ceil(runs.length / 2));
+    return [front, front.map((_, i) => runs[front.length + i] ?? -1)] as const;
+  });
+  const seated = rows.map(([front, back], at) => (at ? [...front, ...back] : [...rows.flatMap((one) => one[0]), ...rows.flatMap((one) => one[1])]));
+  const wide = seated.map((seats) => (seats.length / 2) * PITCH + 0.22);
   const length = wide.reduce((sum, one) => sum + one, 0) + JOINT * (wide.length - 1);
   engine.scale.setScalar(Math.min(1, WIDE / length));
 
   const paints = stuff.steel();
   let left = -length / 2;
   const blocks = o.servers.map((one, at) => {
-    const seats = at ? one.runs : every;
+    const seats = seated[at]!;
     const made = block(at ? o.other : o.home, one.name, seats.length, o.face);
     const x = left + wide[at]! / 2;
     left += wide[at]! + JOINT;
@@ -111,8 +125,9 @@ function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
   const pistons: Piston[] = every.map((id) => {
     const group = piston(id, o.servers.findIndex((one) => one.runs.includes(id)) > 0, o.face);
     engine.add(group);
-    return { group, at: 0, to: 0, from: -1, phase: (id * 3 * Math.PI) / 4, lift: 0.3 };
+    return { group, at: 0, to: 0, from: -1, out: null, phase: (id * 3 * Math.PI) / 4, lift: 0.3 };
   });
+  const by = new Map(every.map((id, i) => [id, pistons[i]!]));
   /** The server that runs this processor when it is away. */
   const away = every.map((id) => Math.max(0, o.servers.findIndex((one) => one.runs.includes(id))));
 
@@ -153,7 +168,8 @@ function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
       one.group.scale.y = 1 - one.thud * 0.035;
       one.keeps(one.stands === 'on', dt);
     }
-    pistons.forEach((p, id) => {
+    pistons.forEach((p, i) => {
+      const id = every[i]!;
       // One that has nothing to run on sinks where it stopped.
       const works = !ended && blocks[p.at]!.stands === 'on';
       const beat = works ? 0.16 + 0.2 * (1 + Math.sin(angle + p.phase)) : 0.04;
@@ -163,14 +179,16 @@ function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
         const t = (stage.clock - p.from) / CROSS;
         if (t >= 0 && t < 1) {
           const u = t * t * (3 - 2 * t);
-          p.group.position.lerpVectors(seat(id, p.at), seat(id, p.to), u);
+          const [out, into] = [p.out ?? seat(id, p.at), seat(id, p.to)];
+          p.group.position.lerpVectors(out, into, u);
           p.group.position.y += p.lift + Math.sin(Math.PI * u) * 1.7;
-          p.group.rotation.z = Math.sin(Math.PI * u) * (p.to > p.at ? -0.3 : 0.3);
+          p.group.rotation.z = Math.sin(Math.PI * u) * (into.x > out.x ? -0.3 : 0.3);
           return;
         }
         if (t >= 1) {
           p.at = p.to;
           p.from = -1;
+          p.out = null;
           blocks[p.at]!.thud = 1;
         }
       }
@@ -180,7 +198,8 @@ function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
     // A cap stands in each bore whose processor is elsewhere, and makes way before it comes.
     for (const [at, one] of blocks.entries())
       one.caps.forEach((cap, slot) => {
-        const p = pistons[one.seats[slot]!]!;
+        const p = by.get(one.seats[slot]!);
+        if (!p) return void cap.scale.setScalar(1);
         const t = p.from < 0 ? -1 : (stage.clock - p.from) / CROSS;
         const free = t < 0 ? p.at !== at : p.at === at ? t > 0.22 : p.to !== at || t < 0.5;
         const size = cap.scale.x + ((free ? 1 : 0) - cap.scale.x) * (1 - Math.exp(-dt * 16));
@@ -203,12 +222,15 @@ function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
     /** The processors that are away from now on, each at the server that runs it. At once, or by going there. */
     away(ids: number[], how: 'cross' | 'at once' = 'cross') {
       let order = 0;
-      pistons.forEach((p, id) => {
-        const goes = ids.includes(id) ? away[id]! : 0;
-        if (how === 'at once') Object.assign(p, { at: goes, to: goes, from: -1 });
+      pistons.forEach((p, i) => {
+        const goes = ids.includes(every[i]!) ? away[i]! : 0;
+        if (how === 'at once') Object.assign(p, { at: goes, to: goes, from: -1, out: null });
         else if (goes !== p.to) {
-          if (p.from < 0) p.from = stage.clock + LATER * order++;
+          // One that is in the air turns round where it is.
+          const flies = p.from >= 0 && stage.clock > p.from;
+          p.out = flies ? p.group.position.clone().setY(p.group.position.y - p.lift) : null;
           p.to = goes;
+          p.from = !flies && goes === p.at ? -1 : stage.clock + (flies ? 0 : LATER * order++);
         }
       });
     },
@@ -224,7 +246,7 @@ function build(host: HTMLElement, canvas: HTMLCanvasElement, o: EngineOptions) {
       one.lit(how === 'at once', true);
       stands(server, how === 'at once' ? 'on' : 'coming');
     },
-    /** The plug of a server is out: its pistons stop where they are, and the others go on. */
+    /** The plug of a server is out: nothing in its block moves by itself any more. */
     loses(server: number, how: 'now' | 'at once' = 'now') {
       const one = blocks[server]!;
       if (one.stands !== 'on') return;

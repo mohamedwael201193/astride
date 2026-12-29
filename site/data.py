@@ -65,7 +65,7 @@ def numbers(name):
 
 def alone(servers, each):
     """The best that one server of this size did, in thousand passes a second:
-    the middle of the rounds of the longest time."""
+    the middle of the rounds, once it was at full speed."""
     for path in sorted(RESULTS.glob("speed*.txt")):
         said = path.read_text(encoding="utf-8")
         build = head(said)
@@ -73,29 +73,64 @@ def alone(servers, each):
             continue
         if build["earlier"]:
             return statistics.median(float(one) for one in re.findall(r", home, .*?([\d.]+) thousand passes a second for 20\.0 s", said))
-        longest = re.findall(r"^\d+ s, middle of .*?(?=^\S|\Z)", said, re.M | re.S)[-1]
-        middles = re.findall(r"^  \S+ +([\d.]+) \([\d.]+ to [\d.]+\)$", longest, re.M)
-        return max(map(float, middles))
+        middles = re.findall(r"^  \S+ +whole run +[\d.]+ \([^)]*\), after the ramp +([\d.]+) \([^)]*\)$", said, re.M)
+        return max(map(float, middles), default=None)
     return None
 
 
 def speed():
+    """How much more several servers get done than the best one alone: over the
+    whole run and once the programs are spread, second by second, and with more
+    and fewer programs than the machine has processors."""
     said = text("speed")
     if not said:
         return None
-    build, rows = head(said), []
+    build = head(said)
     if build["earlier"]:
-        for seconds, times, share in re.findall(r"^(\d+) s, thousand .*?: ([\d.]+) times home alone, (\d+)%", said, re.M):
-            rows.append({"seconds": int(seconds), "servers": 2, "times": float(times), "share": int(share)})
-        return {"build": build, "rows": rows, "few": None}
+        rows = [{"seconds": int(seconds), "times": float(times), "share": int(share)}
+                for seconds, times, share in re.findall(r"^(\d+) s, thousand .*?: ([\d.]+) times home alone, (\d+)%", said, re.M)]
+        return {"build": build, "earlier": rows}
     every = numbers("speed")
     if not every:
         return None
-    for name, times in every.items():
-        if found := re.fullmatch(r"on (\d+) for (\d+) s times", name):
-            rows.append({"seconds": int(found[2]), "servers": int(found[1]), "times": times, "share": every[name.replace("times", "percent")]})
-    longest = max(row["seconds"] for row in rows)
-    return {"build": build, "rows": rows, "few": every.get(f"few programs for {longest} s times")}
+    of = lambda key: {"times": every[f"{key} times"], "after": every[f"{key} times after the ramp"], "ramp": every.get(f"{key} ramp s"), "share": every.get(f"{key} percent")}
+    on = [{"servers": many, **of(f"on {many}")} for many in range(2, every["servers"] + 1)]
+    some = sorted(int(found[1]) for found in (re.fullmatch(r"(\d+) programs times", name) for name in every) if found)
+    # The middle of the rounds in each second, against the best server alone.
+    lines = {}
+    for place, seconds in re.findall(r"^round \d+, (.+?), \d+ processors, \d+ programs: .*second by second: ([\d. ]+)$", said, re.M):
+        lines.setdefault(place, []).append(list(map(float, seconds.split())))
+    middle = {place: [statistics.median(at) for at in zip(*rounds)] for place, rounds in lines.items()}
+    best = max((middle[place] for place in middle if re.fullmatch(r"\S+", place)), key=statistics.median)
+    one = statistics.median(best)
+    curves = [{"servers": many, "times": [round(at / one, 2) for at in line]} for many, line in [(1, best), *((row["servers"], middle[f"{row['servers']} servers"]) for row in on)]]
+    return {"build": build, "rounds": every["rounds"], "seconds": every["seconds"], "on": on, "programs": [{"programs": some_, **of(f"{some_} programs")} for some_ in some], "curves": curves}
+
+
+DAILY = {"exec": "Running `true` in it, from vx to its end", "processes": "200 processes, one after another", "file": "64 MiB written to a file, read and summed", "lines": "400 lines of output"}
+
+
+def daily():
+    every = numbers("daily")
+    if not every:
+        return None
+    rows = [{"what": DAILY[found[1]], "beside": int(found[2]), "one": every[name], "all": every[f"{found[1]} {found[2]} on all ms"]}
+            for name, found in ((name, re.fullmatch(r"(\w+) (\d+) on one ms", name)) for name in every) if found]
+    return {"build": every["build"], "rounds": every["rounds"], "rows": rows}
+
+
+def losses():
+    """Every result in which servers were lost on purpose, by the kind of
+    programs that ran."""
+    rows = []
+    for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "reset"):
+        every = numbers(name)
+        for kind in [one.removesuffix(" losses") for one in every or {} if one.endswith(" losses")]:
+            what = lambda which: every[f"{kind} {which}"]
+            rows.append({"build": every["build"], "result": name, "kind": kind, "reset": name == "reset", "at_once": every["servers at once"], "losses": what("losses"), "nothing": what("cost nothing"), "connections": what("cost connections"),
+                         "programs": what("cost programs"), "machine": what("cost the machine"), "unknown": what("not known"), "silence": what("longest silence s"),
+                         "other": every["programs that said other than without a loss"], "files": every["files confirmed"], "files_lost": every["files lost"], "bad": every["not as they should be"]})
+    return rows or None
 
 
 def programs():
@@ -144,6 +179,8 @@ def flight(path):
         # When, who is away, pages asked for and given in all, and how many others have a part of it.
         "looks": [[round(look["at"] - began, 2), sum(1 << cpu for cpu in look["away"]), look["asked"] + look["lent"], look.get("lenders", len(names) - 1)] for look in keep],
     }
+    if was["work"].get("each_program"):
+        record["programs"] = was["work"]["each_program"]
     ended = next((one for one in was["phases"] if one["phase"] != "running"), None)
     if ended:
         at = round(ended["at"] - began, 1)
@@ -155,9 +192,10 @@ def flight(path):
 
 def main():
     runs = [run for run in map(flight, sorted(RESULTS.glob("flight*.json"))) if run]
-    # The newest build and the most servers first.
+    # What the machine did before it was as it is now is shown only while there is nothing newer.
+    runs = [run for run in runs if not run["build"]["earlier"]] or runs
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
-    measured = {"speed": speed(), "programs": programs(), **{name: numbers(name) for name in ("lost", "reset", "safe", "memory", "secret", "order", "moves", "rules")}}
+    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
     stale = []
     for name, what in (("runs", runs), ("measured", measured)):
         path = HERE / f"src/data/{name}.json"

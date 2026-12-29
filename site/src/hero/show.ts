@@ -1,5 +1,6 @@
 // What happens in the hero: blocks are bolted on one by one while the shaft turns, and whoever looks may pull the plug
-// of one. The machine loses what ran there and goes on, its processors come home, and a new block takes the place.
+// of one. What ran there goes on at home, in the bores that were kept for it, and after a while a new block takes the
+// place.
 import type { Engine, Server } from './engine';
 
 export type Now = { on: number; lost: number | null; coming: boolean };
@@ -10,10 +11,10 @@ export const SERVERS: Server[] = [0, 1, 2, 3].map((at) => ({ name: `worker-${at}
 const LAST = SERVERS.length - 1;
 /** Between a block that is there and the next one. */
 const NEXT = 0.55;
-/** A plug is out: its processors come home, the block is taken off, and a new one comes. */
-const HOME = 0.75;
-const OFF = 1.9;
-const ANEW = 2.75;
+/** A plug is out: its processors go on at home at once, the block is taken off, and a new one comes. */
+const HOME = 0.14;
+const OFF = 2.3;
+const ANEW = 3.5;
 /** How long all of it runs before a plug is pulled by itself, for whoever only looks. */
 const CALM = 7;
 

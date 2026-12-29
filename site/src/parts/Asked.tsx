@@ -4,6 +4,7 @@ import { Rise } from '../ui/Rise';
 const COMMAND = 'vx machine create debian --cpus 8 --memory 2G';
 const MORE = [
   ['Any number of servers.', 'The machine has a home, and home speaks to each of the others. It was tried on four.'],
+  ['Any it borrows may die.', 'What ran there goes on at home, from the last instant that anybody had seen. Then the machine is lent others.'],
   ['More memory than any one has.', 'Each server keeps a part of it, and pages go to where they are used.'],
   ['Nobody reads along.', 'What goes between the servers is encrypted, with keys made for that connection alone.'],
 ] as const;

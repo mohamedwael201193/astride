@@ -6,20 +6,17 @@ import { thousands, useFrames, useSeen } from '../lib/use';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
 import './rules.css';
-import { meaning, type Mistake, openRules, type Owner, place, READ, World, WRITE } from './world';
+import { type Mistake, openRules, place, READ, says, World, WRITE } from './world';
 
 const HAS = ['Has nothing', 'May read', 'May read and write'];
 const FAR = [1, 2, 3];
 const MISTAKES: [Mistake, string][] = [
   ['none', 'None'],
+  ['early', 'It is printed before home is told'],
   ['forgets', 'Home forgets the other servers'],
   ['deaf', 'worker-2 ignores “old”'],
   ['empty', 'A page is sent without its bytes'],
   ['overtakes', 'A word overtakes another'],
-];
-const OWNERS: [Owner, string][] = [
-  ['programs', 'Programs'],
-  ['kernel', 'The machine’s kernel'],
 ];
 const MOST = 2_000_000;
 
@@ -66,8 +63,9 @@ export function Rules() {
           </div>
           <Reveal>
             <p>
-              Four servers use one page of the machine&rsquo;s memory, and you are the network between them. Hold a word back as long as you like, or pull a plug. Every decision is made by{' '}
-              <a href={`${brand.source}/blob/main/worker/vmm/src/vm/halves/star.rs`}>the files the vmm runs</a>, compiled for your browser.
+              Four servers use one page of the machine&rsquo;s memory, and you are the network between them. Hold a word back, or pull a plug. Who may have the page is decided by{' '}
+              <a href={`${brand.source}/blob/main/worker/vmm/src/vm/halves/star.rs`}>the files the vmm runs</a>, compiled for your browser. What is done after a loss follows{' '}
+              <a href={`${brand.source}/blob/main/worker/vmm/src/vm/halves/kept.rs`}>its other rule</a>: nobody sees what could still be undone.
             </p>
           </Reveal>
         </div>
@@ -87,7 +85,7 @@ export function Rules() {
 
         <div className="rules__foot">
           <p className="rules__says" role="status" data-wrong={!!w?.wrong || undefined}>
-            {failed ? 'This browser cannot run WebAssembly, so the rules cannot be tried here.' : says(w, storm)}
+            {failed ? 'This browser cannot run WebAssembly, so the rules cannot be tried here.' : tells(w, storm)}
           </p>
           <dl className="rules__count num">
             <div>
@@ -97,6 +95,10 @@ export function Rules() {
             <div>
               <dt>Words heard</dt>
               <dd>{thousands(w?.heard ?? 0)}</dd>
+            </div>
+            <div>
+              <dt>Servers lost</dt>
+              <dd>{thousands(w?.losses ?? 0)}</dd>
             </div>
             <div data-wrong={!!w?.wrong || undefined}>
               <dt>Rules broken</dt>
@@ -130,7 +132,6 @@ export function Rules() {
             )}
           </div>
           <Choice name="mistake" legend="Plant a mistake" of={MISTAKES} is={w?.mistake ?? 'none'} pick={(to) => act((one) => one.begin(to))()} />
-          <Choice name="owner" legend="The page is used by" of={OWNERS} is={w?.owner ?? 'programs'} pick={(to) => act((one) => one.begin(undefined, to))()} />
         </div>
         {w?.wrong && (
           <ol className="rules__steps num" aria-label="The last steps before it">
@@ -153,20 +154,15 @@ function quiet(w: World) {
     }
 }
 
-function says(w: World | undefined, storm: boolean) {
+function tells(w: World | undefined, storm: boolean) {
   if (!w) return 'Loading the rules…';
   if (w.wrong) return `${w.mistake === 'none' ? '' : 'Caught. '}${w.wrong}`;
-  if (w.gone) {
-    const where = place(w.gone.side);
-    return w.gone.ends
-      ? `Only ${where} had the page, and it was the kernel’s. The machine ends and says why.`
-      : `Only ${where} had the page. The programs that ran there are ended, and the machine goes on. Nobody is given an old page in its place.`;
-  }
-  if (storm) return 'Reads, writes and words by chance, as fast as this browser can. Pull a plug while it runs.';
+  if (storm) return 'Reads, writes, prints and lost servers by chance, as fast as this browser can.';
   if (w.loss) return w.loss;
   if (w.sides.some((one) => one.waits !== null)) return 'A program waits. Let a word through.';
   if (w.onTheWay) return 'Words are on their way. Let them through when you like.';
-  return 'Quiet. Have a program read or write.';
+  if (w.mistake === 'early' && !w.uses) return 'Have a server write and print, let the first word through, and pull its plug.';
+  return 'Quiet. Have a program read, write or print.';
 }
 
 type Act = (run: (w: World) => void, stops?: boolean) => () => void;
@@ -177,9 +173,7 @@ function Card({ side, world: w, act, busy }: { side: number; world?: World; act:
   const waits = one?.waits ?? null;
   const lives = one?.lives ?? true;
   const old = !!w && !!has && one!.written !== w.latest;
-  // What only the lost server had is nowhere: home has the page again, and nothing in it.
-  const empty = !!w?.gone && !side;
-  const under = empty ? 'What was written is lost.' : !lives ? 'Lost, with all it had.' : !has ? 'Its bytes are not here.' : !old ? 'The last writing.' : w!.isTold(side) ? 'Old. The word that says so is on its way.' : 'Old, and nothing says so.';
+  const under = !lives ? 'What ran here goes on at home.' : !has ? 'Its bytes are not here.' : !old ? 'The last writing.' : w!.isTold(side) ? 'Old. The word that says so is on its way.' : 'Old, and nothing says so.';
   const name = place(side);
   return (
     <div className="half" data-home={!side || undefined} role="group" aria-label={side ? name : `${name}, home`}>
@@ -187,21 +181,26 @@ function Card({ side, world: w, act, busy }: { side: number; world?: World; act:
         {name}
         {!side && <small>the machine&rsquo;s home</small>}
       </h3>
-      <div className="page" data-has={lives && !empty ? has : 'lost'} data-old={(old && !empty) || undefined} data-wrong={(old && !w!.isTold(side)) || undefined}>
-        <span className="page__tab">{empty ? 'Given up' : lives ? HAS[has] : 'Gone'}</span>
+      <div className="page" data-has={lives ? has : 'lost'} data-old={old || undefined} data-wrong={(old && !w!.isTold(side)) || undefined}>
+        <span className="page__tab">{lives ? HAS[has] : 'Gone'}</span>
         <AnimatePresence mode="popLayout" initial={false}>
-          {has && !empty ? (
+          {has ? (
             <motion.b key={busy ? 'busy' : one!.written} className="num" initial={busy ? false : { y: 26, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
               {thousands(one!.written)}
             </motion.b>
           ) : (
             <motion.b key="none" className="page__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              {empty ? 'empty' : lives ? 'away' : 'lost'}
+              {lives ? 'away' : 'lost'}
             </motion.b>
           )}
         </AnimatePresence>
         <small>{under}</small>
       </div>
+      {!side && (
+        <p className="half__printed num">
+          Printed on its console: <b>{w?.printed === null || !w ? 'nothing' : `writing ${thousands(w.printed)}`}</b>
+        </p>
+      )}
       <div className="half__do">
         {lives ? (
           <>
@@ -210,6 +209,9 @@ function Card({ side, world: w, act, busy }: { side: number; world?: World; act:
                 {waits === what ? 'Waits' : what ? 'Write' : 'Read'}
               </button>
             ))}
+            <button onClick={act((all) => all.prints(side))} disabled={!has || waits !== null || w!.over || busy} aria-label={`A program on ${name} prints what it has`}>
+              Print
+            </button>
             {side > 0 && (
               <button className="half__pull" onClick={act((all) => all.loses(side), false)} disabled={!w || w.over} aria-label={`Pull the plug on ${name}`}>
                 Pull the plug
@@ -238,7 +240,7 @@ function Wire({ far, way, world: w, still, through }: { far: number; way: 'to' |
           {words.slice(0, 3).map((one, i) => (
             <motion.li key={one.id} layout={!still} initial={still ? false : { x: sign * 90, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={still ? { opacity: 0, transition: { duration: 0 } } : { x: -sign * 90, opacity: 0, transition: { duration: 0.2 } }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}>
               <button onClick={through} disabled={i > 0 || w?.over} title={i ? 'Words arrive in the order they were sent' : 'Let it through'}>
-                {meaning[one.word]}
+                {says(one)}
               </button>
             </motion.li>
           ))}

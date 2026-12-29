@@ -47,7 +47,7 @@
 .half[data-home] {
   grid-column: 1;
   grid-row: 1 / -1;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr auto auto;
   border-top: 8px solid var(--key-deep);
 }
 /* Another server: its page at the left, what can be done to it at the right. */
@@ -140,14 +140,22 @@
 .lane[data-lost] .half {
   border-right-color: var(--night-line);
 }
+.half__printed {
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--night-grey);
+}
+.half__printed b {
+  color: var(--night-text);
+}
 .half__do {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .half__do button {
   min-height: 46px;
-  padding: 0 8px;
+  padding: 0 4px;
   border-radius: 11px;
   border: 1px solid transparent;
   background: var(--night-text);
@@ -390,7 +398,7 @@
     grid-template-columns: 210px minmax(0, 1fr);
   }
   .lane {
-    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-columns: minmax(0, 1fr) 400px;
   }
 }
 @media (max-width: 1000px) {
@@ -425,8 +433,21 @@
 }
 @media (max-width: 480px) {
   .lane .half {
-    grid-template-columns: minmax(0, 1fr) 148px;
-    padding: 14px;
-    gap: 10px 14px;
+    grid-template-columns: minmax(0, 1fr) 136px;
+    padding: 12px;
+    gap: 10px 12px;
+  }
+  .lane .half__do {
+    gap: 6px;
+  }
+  .lane .half__do button {
+    font-size: 15px;
+  }
+  .rules__count {
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .rules__count dt {
+    font-size: 14px;
   }
 }

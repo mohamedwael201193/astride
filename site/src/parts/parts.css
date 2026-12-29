@@ -61,7 +61,7 @@
   margin: 64px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 28px;
 }
 .asked__more li {
@@ -99,14 +99,24 @@
 .losses__came i {
   flex-basis: 0;
 }
-.losses__came [data-is='on'] {
+.losses__came [data-is='nothing'] {
   background: var(--key-deep);
 }
-.losses__came [data-is='ended'] {
+.losses__came [data-is='connections'] {
+  background: #ffb58c;
+}
+.losses__came [data-is='programs'] {
   background: var(--other);
 }
-.losses__came [data-is='stood'] {
+.losses__came [data-is='machine'] {
+  background: var(--pair);
+}
+.losses__came [data-is='unknown'] {
   background: var(--ink);
+}
+.losses__how {
+  margin-top: 4px;
+  color: var(--grey);
 }
 .losses__kinds dl {
   display: flex;
@@ -167,7 +177,7 @@
 }
 .speed li {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr) 84px 240px;
+  grid-template-columns: 112px minmax(0, 1fr) 84px 240px;
   gap: 18px;
   align-items: center;
   padding: 4px 0;
@@ -189,6 +199,89 @@
   position: absolute;
   inset: 0 auto 0 0;
   background: var(--key-deep);
+}
+.speed__lane[data-faint] {
+  height: 12px;
+}
+.speed__lane[data-faint] i {
+  opacity: 0.55;
+}
+.speed .is-less i {
+  background: var(--other);
+}
+.speed .is-less b,
+.daily .is-less b {
+  color: var(--pair);
+}
+.ramp {
+  margin: 0 0 34px;
+}
+.ramp__plot {
+  position: relative;
+  height: 260px;
+  margin-right: 92px;
+  border-bottom: 2px solid var(--ink);
+}
+.ramp svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ramp polyline {
+  fill: none;
+  stroke: var(--other);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+.ramp polyline.is-one {
+  stroke: var(--key-deep);
+}
+.ramp__plot span {
+  position: absolute;
+  left: calc(100% + 12px);
+  transform: translateY(-50%);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ramp figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin: 6px 92px 0 0;
+  color: var(--grey);
+  font-size: 15px;
+}
+.daily {
+  margin-bottom: 72px;
+}
+.daily table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.daily tbody {
+  border-top: 1px solid var(--line);
+}
+.daily th,
+.daily td {
+  padding: 8px 16px 8px 0;
+  vertical-align: top;
+}
+.daily thead th {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--grey);
+}
+.daily tbody th {
+  font-weight: 650;
+  max-width: 260px;
+}
+.daily b {
+  font: 800 24px/1 var(--display);
+}
+.daily .gains__note {
+  margin-bottom: 0;
 }
 /* What one server does alone. */
 .speed__lane::after {
@@ -335,7 +428,8 @@
   .gains__head {
     grid-template-columns: minmax(0, 1fr);
   }
-  .costs ul {
+  .costs ul,
+  .asked__more {
     grid-template-columns: 1fr 1fr;
   }
   .speed__size {
@@ -351,11 +445,47 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .speed li {
-    grid-template-columns: 60px minmax(0, 1fr) 70px;
+    grid-template-columns: 92px minmax(0, 1fr) 62px;
     gap: 2px 12px;
   }
   .speed li small {
     grid-column: 2 / -1;
+  }
+  .ramp__plot,
+  .ramp figcaption {
+    margin-right: 78px;
+  }
+  .ramp__plot {
+    height: 200px;
+  }
+  .daily thead {
+    display: none;
+  }
+  .daily tbody,
+  .daily tr {
+    display: grid;
+  }
+  .daily tbody {
+    padding: 12px 0;
+  }
+  .daily tr {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0 14px;
+  }
+  .daily th {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+  .daily th,
+  .daily td {
+    padding: 4px 0;
+  }
+  .daily td:nth-last-child(3)::after {
+    content: ' to';
+  }
+  .daily td:last-child {
+    grid-column: 2 / -1;
+    text-align: right;
   }
   .bars li {
     grid-template-columns: minmax(0, 1fr) auto auto;

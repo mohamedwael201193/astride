@@ -23,34 +23,35 @@ describe.each([1, 2, 3, 7])('with %i other servers', (far) => {
     const world = new World(await rules(), far);
     for (let round = 0; round < 200; round++) {
       world.storm(200);
+      world.sides.forEach((_, side) => side && world.joins(side));
       settles(world);
       expect(world.sides.every((one) => one.waits === null)).toBe(true);
     }
     expect(world.wrong).toBeNull();
   });
 
-  test('a server lost at any moment takes the page with it only if it had it alone, and nothing old is read after', async () => {
+  test('a server lost at any moment costs nothing: no writing is missing, and nothing printed is undone', async () => {
     const world = new World(await rules(), far);
-    const came = { goes: 0, gone: 0 };
+    let again = 0;
     for (let round = 0; round < 3000; round++) {
       world.storm(1 + Math.floor(Math.random() * 60));
       const victim = 1 + Math.floor(Math.random() * far);
+      world.joins(victim);
+      const [before, printed] = [world.latest, world.printed ?? 0];
+      const mayWrite = [0, victim].some((side) => world.sides[side]!.waits === WRITE);
       world.loses(victim);
+      if (world.loss!.includes('once more')) again++;
       expect(world.wrong).toBeNull();
-      if (world.gone) {
-        came.gone++;
-        world.begin();
-        continue;
-      }
-      came.goes++;
-      world.storm(40);
+      expect([before, before + (mayWrite ? 1 : 0)]).toContain(world.latest);
+      expect(world.printed ?? 0).toBeGreaterThanOrEqual(printed);
       world.joins(victim);
     }
-    expect(Math.min(came.goes, came.gone)).toBeGreaterThan(200);
+    expect(world.losses).toBeGreaterThan(2999);
+    expect(again).toBeGreaterThan(100);
   });
 });
 
-test.each<Mistake>(['deaf', 'empty', 'overtakes', 'forgets'])('the mistake "%s" is found', async (mistake) => {
+test.each<Mistake>(['deaf', 'empty', 'overtakes', 'forgets', 'early'])('the mistake "%s" is found', async (mistake) => {
   const world = new World(await rules());
   world.begin(mistake);
   world.storm(200_000);
@@ -68,15 +69,41 @@ test('three read at once; one of them writes, and has the page alone', async () 
   expect([world.uses, world.latest]).toEqual([4, 1]);
 });
 
-test('what only the lost server had is gone: the machine goes on without its programs, or ends if the page was the kernel’s', async () => {
-  for (const owner of ['programs', 'kernel'] as const) {
+describe('a page that only the lost server had', () => {
+  const written = async (mistake: Mistake) => {
     const world = new World(await rules());
-    world.begin('none', owner);
+    world.begin(mistake);
     world.program(3, WRITE);
     settles(world);
+    return world;
+  };
+  test('what nobody had seen of it is done again at home', async () => {
+    const world = await written('none');
+    world.prints(3);
     world.loses(3);
-    expect(world.gone).toEqual({ side: 3, ends: owner === 'kernel' });
-  }
+    expect([world.wrong, world.has(0), world.sides[0]!.written, world.printed]).toEqual([null, 2, 1, 1]);
+    expect(world.loss).toContain('does it once more');
+  });
+  test('what was printed came with what home needs', async () => {
+    const world = await written('none');
+    world.prints(3);
+    world.through(3, 'from');
+    expect([world.printed, world.has(0), world.sides[0]!.written]).toEqual([1, 0, 1]);
+    world.loses(3);
+    expect(world.loss).toContain('has all it needs');
+  });
+  test('printed first and told later: a loss in between is found, and one after both is none', async () => {
+    const world = await written('early');
+    world.prints(3);
+    world.through(3, 'from');
+    world.loses(3);
+    expect(world.wrong).toContain('The world has seen what is undone');
+    const other = await written('early');
+    other.prints(3);
+    settles(other);
+    other.loses(3);
+    expect(other.wrong).toBeNull();
+  });
 });
 
 test('a server that only read the page takes nothing with it', async () => {
@@ -84,5 +111,5 @@ test('a server that only read the page takes nothing with it', async () => {
   world.program(1, READ);
   settles(world);
   world.loses(1);
-  expect([world.gone, world.has(0)]).toEqual([null, 2]);
+  expect([world.wrong, world.has(0)]).toEqual([null, 2]);
 });

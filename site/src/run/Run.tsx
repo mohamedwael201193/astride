@@ -148,7 +148,7 @@ function Replay({ record }: { record: Record }) {
       </div>
       <div className="wrap" ref={box}>
         <div className="run__now">
-          <p>{now.ended ? `Its record says: “${record.after!.why ?? 'it ended'}”.` : lost ? (record.after ? `${lost} is gone. The machine is ending.` : `${lost} is gone, and the programs that ran there. The others go on.`) : about}</p>
+          <p>{now.ended ? `Its record says: “${record.after!.why ?? 'it ended'}”.` : lost ? (record.after ? `${lost} is gone. The machine is ending.` : `${lost} is gone. What ran there goes on at home.`) : about}</p>
           <dl className="num">
             {record.alone ? (
               <div>
@@ -229,6 +229,19 @@ function Chart({ record, t, onScrub }: { record: Record; t: number; onScrub: (t:
         ))}
         <input type="range" min={0} max={record.seconds} step={0.05} value={t} aria-label="Moment of the run, in seconds" aria-valuetext={`${t.toFixed(1)} seconds`} onChange={(e) => onScrub(+e.target.value)} />
       </div>
+      {record.programs && (
+        <div className="lanes">
+          <p>Each program, tenth by tenth</p>
+          <svg viewBox={`0 0 ${W} ${record.programs.length * 22}`} preserveAspectRatio="none" role="img" aria-label={`What each of ${record.programs.length} programs got done, tenth by tenth`}>
+            {record.programs.map((one, row) => {
+              const top = Math.max(...one, 1e-9);
+              const d = one.map((rate, i) => `M${x(i / 10)} ${(row + 1) * 22 - 3}v${(-17 * rate) / top}`).join('');
+              return <path key={row} d={d} strokeWidth={W / record.seconds / 10 + 0.4} />;
+            })}
+            <line x1={x(t)} x2={x(t)} y1="0" y2={record.programs.length * 22} className="chart__now" vectorEffect="non-scaling-stroke" />
+          </svg>
+        </div>
+      )}
       <p className="chart__key">
         <span data-is="home">all processors at home</span>
         <span data-is="away">some on other servers</span>

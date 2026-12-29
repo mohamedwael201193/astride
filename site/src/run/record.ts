@@ -14,6 +14,8 @@ export type Record = {
   /** Thousand passes a second. */
   tenths: number[];
   events: Event[];
+  /** The same for each program alone, if that was recorded. */
+  programs?: number[][];
   /** When, a bit for each processor that is away, pages asked for and given in all, other servers that have a part. */
   looks: number[][];
   after?: { phase: string; why: string | null; at: number };
@@ -91,8 +93,8 @@ export function told(record: Record) {
     const there = moment(record, dead.at - 0.05).away.filter((id) => record.servers[dead.server ?? 1]!.runs.includes(id)).length;
     const how = dead.what === 'reset' ? `${name} is reset` : `The vmm on ${name} is killed`;
     return record.after
-      ? { name: 'A server is lost, and the machine ends', about: `${how} while ${there} processors are there. ${record.build.earlier ? 'This earlier build could not go on without it' : 'What was lost was not programs’ alone'}: the machine ends and says why.` }
-      : { name: 'A server is lost, and the machine goes on', about: `${how} while ${there} processors are there. The programs that ran on them are ended, and the others go on.` };
+      ? { name: 'A server is lost, and the machine ends', about: `${how} while ${there} processors are there. ${record.build.earlier ? 'What this page describes came after this build, which could not go on without it' : 'What was lost was not programs’ alone'}: the machine ends and says why.` }
+      : { name: 'A server is lost, and the machine goes on', about: `${how} while ${there} processors are there. What ran on them goes on at home, and the machine is lent others.` };
   }
   const moves = record.events.some((one) => one.what === 'fetch');
   return moves

@@ -69,13 +69,13 @@ export function Hero() {
           <source media="(max-width: 1000px)" srcSet="/hero-phone.webp" />
           <img src="/hero-wide.webp" alt="" width="1448" height="1350" />
         </picture>
-        <canvas ref={canvas} className={live ? 'is-live' : ''} role="img" aria-label="An engine with eight pistons on one shaft. Three more blocks are bolted on while it runs, and two pistons cross to each. When a block is lost, the shaft turns on" />
+        <canvas ref={canvas} className={live ? 'is-live' : ''} role="img" aria-label="An engine with eight pistons on one shaft. Three more blocks are bolted on while it runs, and two pistons cross to each. When a block is lost, its pistons go on in the first block, and the shaft turns on" />
       </div>
       <div className="wrap hero__copy">
         <div id="hero-title">
           <Rise as="h1" now text={'One machine.\nMany servers.\nAt once.'} />
         </div>
-        <p>A running Linux machine takes its processors, and its memory, from several servers. Lose one of them, and the machine can go on.</p>
+        <p>A running Linux machine takes its processors, and its memory, from several servers. If one of those dies, what ran there goes on at home.</p>
         <div className="hero__doors">
           <a className="btn" href="#run">
             Watch a real run
@@ -91,7 +91,7 @@ export function Hero() {
             {lost !== null
               ? now.coming
                 ? 'Another server takes its place.'
-                : `worker-${lost} is gone, and what ran there. The machine goes on.`
+                : `worker-${lost} is gone. What ran there goes on at home.`
               : `Now on ${COUNT[now.on]}.`}
           </p>
           {still && lost !== null ? (

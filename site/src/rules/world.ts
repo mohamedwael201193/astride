@@ -1,6 +1,10 @@
 // One page of a machine's memory, home and several other servers, and the words on their way between them. Every
 // decision is made by the vmm's own pages.rs and star.rs, compiled to WebAssembly (rules/). What is here is what the
 // rules know nothing of: who waits, what the network holds, and which writing each copy of the page is of.
+//
+// Any server but home may be lost at any moment. What it had shown nobody is done again at home, from what home was last
+// told (kept.rs of the vmm, followed here and not compiled): so whatever a far half shows goes in one message with what
+// home needs to go on without it.
 
 type Rules = {
   begin(far: number): void;
@@ -19,15 +23,18 @@ export const WRITE = 1;
 const BROKEN = 255;
 const CAME = 256;
 const OLD = 12;
+/** Said by a far half beside the rules: print this; what home needs without me; and both, as it is done. */
+const PRINT = 20;
+const KEPT = 21;
+const LOT = 22;
 
-export type Word = { id: number; word: number; written: number };
-export type Mistake = 'none' | 'deaf' | 'empty' | 'overtakes' | 'forgets';
-/** Whose the page is: what is left when it is lost depends on that. */
-export type Owner = 'programs' | 'kernel';
+/** `alone`: it was said by one that had the page alone, so home may be told what is in it. */
+export type Word = { id: number; word: number; written: number; alone: boolean };
+export type Mistake = 'none' | 'deaf' | 'empty' | 'overtakes' | 'forgets' | 'early';
 export type Side = { lives: boolean; written: number; waits: number | null; to: Word[]; from: Word[] };
 
 /** What is said, as a person would. */
-export const meaning: Record<number, string> = {
+const meaning: Record<number, string> = {
   1: 'May I read it?',
   2: 'May I write it?',
   3: 'You may read what you have',
@@ -39,6 +46,8 @@ export const meaning: Record<number, string> = {
   9: 'Have it back',
   12: 'Your copy is old now',
 };
+export const says = ({ word, written }: Word) =>
+  word === LOT ? `Print ${written}, with all you need without me` : word === PRINT ? `Print ${written}` : word === KEPT ? 'All you need without me' : meaning[word];
 const carries = (word: number) => word === 5 || word === 6 || word === 9;
 export const place = (side: number) => `worker-${side}`;
 
@@ -56,26 +65,26 @@ export class World {
   steps: string[] = [];
   /** A rule was broken: what must never be. */
   wrong: string | null = null;
-  /** The page went with a server: what the vmm does then, and whether the machine goes on. */
-  gone: { side: number; ends: boolean } | null = null;
   /** What came of the last server that was lost. */
   loss: string | null = null;
+  losses = 0;
+  /** The last writing that was printed: the world outside has seen it. */
+  printed: number | null = null;
   mistake: Mistake = 'none';
-  owner: Owner = 'programs';
   private next = 1;
 
   constructor(readonly rules: Rules, readonly far = 3) {
     this.begin();
   }
 
-  begin(mistake: Mistake = this.mistake, owner: Owner = this.owner) {
+  begin(mistake: Mistake = this.mistake) {
     this.rules.begin(this.far);
     const sides = Array.from({ length: this.far + 1 }, (): Side => ({ lives: true, written: 0, waits: null, to: [], from: [] }));
-    Object.assign(this, { sides, latest: 0, uses: 0, heard: 0, steps: [], wrong: null, gone: null, loss: null, mistake, owner });
+    Object.assign(this, { sides, latest: 0, uses: 0, heard: 0, steps: [], wrong: null, loss: null, losses: 0, printed: null, mistake });
   }
 
   get over() {
-    return !!this.wrong || !!this.gone;
+    return !!this.wrong;
   }
   has(side: number) {
     return this.sides[side]!.lives ? this.rules.has(side) : 0;
@@ -109,7 +118,7 @@ export class World {
   private sends() {
     for (let one = this.rules.said(); one; one = this.rules.said()) {
       const [from, to] = [one >> 16, (one >> 8) & 255];
-      const word = { id: this.next++, word: one & 255, written: this.sides[from]!.written };
+      const word = { id: this.next++, word: one & 255, written: this.sides[from]!.written, alone: false };
       if (from) this.sides[from]!.from.push(word);
       else this.sides[to]!.to.push(word);
     }
@@ -147,10 +156,11 @@ export class World {
     if (!one) return;
     const [from, to] = way === 'to' ? [0, far] : [far, 0];
     this.heard++;
-    this.note(`${place(to)} hears from ${place(from)}: “${meaning[one.word]}”`);
+    this.note(`${place(to)} hears from ${place(from)}: “${says(one)}”`);
+    if (one.word >= PRINT) return this.lot(one);
     if (this.mistake === 'deaf' && one.word === OLD && to === 2) return this.look();
     const does = this.rules.hears(from, to, one.word);
-    if (does === BROKEN) return void (this.wrong = `${place(to)} hears what cannot be true: “${meaning[one.word]}”`);
+    if (does === BROKEN) return void (this.wrong = `${place(to)} hears what cannot be true: “${says(one)}”`);
     const side = this.sides[to]!;
     if (carries(one.word) && this.mistake !== 'empty') side.written = one.written;
     this.sends();
@@ -180,20 +190,58 @@ export class World {
     this.look();
   }
 
-  /** The server is lost, with all that was on its way to it and from it. */
+  /** A program on this server writes what it reads there to the machine's console, which is at home. */
+  prints(side: number) {
+    const one = this.sides[side]!;
+    const has = this.has(side);
+    if (this.over || !has || one.waits !== null) return;
+    this.note(`${place(side)} prints ${one.written}`);
+    if (!side) return this.sees(one.written);
+    const word = (word: number) => one.from.push({ id: this.next++, word, written: one.written, alone: has === 2 });
+    if (this.mistake !== 'early') return void word(LOT);
+    word(PRINT);
+    word(KEPT);
+  }
+
+  private sees(written: number) {
+    this.printed = Math.max(this.printed ?? 0, written);
+  }
+
+  /** Home hears what a far half shows, or what home needs to go on without it. The page is not home's to read yet. */
+  private lot(one: Word) {
+    if (one.word !== PRINT && one.alone) this.sides[0]!.written = one.written;
+    if (one.word !== KEPT) this.sees(one.written);
+  }
+
+  /** The server is lost, with all that was on its way to it and from it. What ran there goes on at home. */
   loses(far: number) {
     const one = this.sides[far]!;
     if (this.over || !one.lives) return;
-    const had = this.has(far);
+    const waited = one.waits;
+    const unheard = one.from.filter((word) => word.word === LOT || word.word === PRINT).map((word) => word.written);
     Object.assign(one, { lives: false, waits: null, to: [], from: [] });
-    const alone = this.rules.is_lost(far) === 1;
+    this.losses++;
     this.note(`${place(far)} is lost`);
-    if (alone) {
-      this.gone = { side: far, ends: this.owner === 'kernel' };
-      this.loss = null;
-      return;
+    const alone = this.rules.is_lost(far) === 1;
+    const home = this.sides[0]!;
+    this.loss = `${place(far)} is gone, and the machine has all it needs: what ran there goes on at home.`;
+    if (alone && home.written < this.latest) {
+      const from = home.written;
+      if ((this.printed ?? 0) > from) {
+        this.wrong = `Writing ${this.printed} was printed, and home knows of none after ${from}. The world has seen what is undone.`;
+        return;
+      }
+      // Its processors go on from what home was told, and nobody can tell.
+      home.written = this.latest;
+      this.loss = `${place(far)} is gone. Nobody had seen what it did after writing ${from}, so home goes on from there and does it once more.`;
+      this.note(`${place(0)} goes on from ${from} and writes ${this.latest}`);
     }
-    this.loss = `${place(far)} is gone. ${had ? 'It had a copy, and others have the page still' : 'It did not have the page'}: no writing is lost.`;
+    unheard.forEach((written) => this.sees(written));
+    // A program that waited there waits here.
+    if (waited !== null) {
+      home.waits = Math.max(home.waits ?? READ, waited);
+      if (this.has(0) <= home.waits) this.needs(0, home.waits);
+    }
     this.goesOn(0);
     this.answer();
     this.look();
@@ -216,9 +264,14 @@ export class World {
       if (dice < 0.4) this.program(side, Math.random() < 0.6 ? READ : WRITE);
       else if (side) {
         const way = Math.random() < 0.5 ? 'to' : 'from';
-        if (dice < 0.97) this.through(side, way, some(this.sides[side]![way].length));
-        else if (this.sides[side]!.from.length < 3) this.back(side);
-      }
+        if (!this.sides[side]!.lives) {
+          if (dice > 0.9) this.joins(side);
+        } else if (dice < 0.93) this.through(side, way, some(this.sides[side]![way].length));
+        else if (dice < 0.932) this.loses(side);
+        else if (this.sides[side]!.from.length > 2) continue;
+        else if (dice < 0.96) this.prints(side);
+        else this.back(side);
+      } else if (dice > 0.95) this.prints(0);
     }
   }
 }

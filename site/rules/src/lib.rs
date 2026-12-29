@@ -198,7 +198,8 @@ pub extern "C" fn puts_back(far: usize) {
 
 /// This far half is lost. The page is home's from now on, as far as that one
 /// goes, as the vmm has it (lost.rs). Whether that one had it alone, by what
-/// home knows: then what it had written is gone.
+/// home knows: then home goes on from what the page held when it was last told
+/// (kept.rs), which the page here keeps.
 #[unsafe(no_mangle)]
 pub extern "C" fn is_lost(far: usize) -> u32 {
     with(|sides| {
