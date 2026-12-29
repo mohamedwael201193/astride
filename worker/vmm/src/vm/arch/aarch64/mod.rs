@@ -475,6 +475,7 @@ mod machine {
         vcpu: &VcpuFd,
         id: u8,
         _count: u8,
+        _nodes: &[crate::fitting::Node],
         entry: Entry,
     ) -> anyhow::Result<()> {
         match entry {

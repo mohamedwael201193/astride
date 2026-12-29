@@ -399,11 +399,19 @@ pub fn boot(
 const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always relax_domain_level=2 \
     sysctl.vm.compaction_proactiveness=0 sysctl.vm.stat_interval=120 ";
 
-pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {
+pub fn processor(
+    kvm: &Kvm,
+    vcpu: &VcpuFd,
+    id: u8,
+    count: u8,
+    nodes: &[crate::fitting::Node],
+    entry: Entry,
+) -> anyhow::Result<()> {
     let mut shown = cpu::cpuid(kvm, u32::from(id), u32::from(count))?;
     if usize::from(count) > std::thread::available_parallelism()?.get() {
         cpu::apart(shown.as_mut_slice());
     }
+    cpu::caches_in_nodes(shown.as_mut_slice(), nodes.iter().map(|node| node.cpus));
     vcpu.set_cpuid2(&shown)?;
     cpu::msrs(vcpu)?;
     match entry {

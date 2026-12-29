@@ -119,6 +119,32 @@ pub fn apart(entries: &mut [kvm_cpuid_entry2]) {
     }
 }
 
+/// For a machine that is told of nodes, of so many processors each: they are on
+/// different workers and have no cache together, and a kernel that is shown one
+/// warns of it as it starts. Where the nodes are so uneven that no size fits all,
+/// it is left as it was: the kernel goes by the nodes then.
+pub fn caches_in_nodes(entries: &mut [kvm_cpuid_entry2], nodes: impl Iterator<Item = u32>) {
+    let mut end = 0;
+    // Processors share by the upper bits of their number: the largest power of
+    // two that each node begins at a multiple of.
+    let together = nodes
+        .map(|cpus| {
+            end += cpus;
+            end
+        })
+        .map(u32::trailing_zeros)
+        .min();
+    let Some(together) = together.filter(|bits| *bits > 0) else {
+        return;
+    };
+    for entry in entries {
+        // Its level: the third is what all processors would share.
+        if matches!(entry.function, 4 | 0x8000_001d) && (entry.eax >> 5) & 0x7 >= 3 {
+            entry.eax = (entry.eax & !(0xfff << 14)) | (((1 << together) - 1) << 14);
+        }
+    }
+}
+
 /// What processor `id` of `count` is shown of a host whose KVM supports
 /// `supported`, as [`cpuid`] gives it.
 pub(super) fn shown(supported: &[kvm_cpuid_entry2], id: u32, count: u32) -> Vec<kvm_cpuid_entry2> {
@@ -433,6 +459,26 @@ mod tests {
         for count in [65, 66, 128, 255] {
             assert_eq!(cores(count), (63, count - 1), "{count} processors");
         }
+    }
+
+    #[test]
+    fn processors_of_two_nodes_share_no_cache() {
+        let shared = |nodes: &[u32]| {
+            let cache = |function, level: u32| kvm_cpuid_entry2 {
+                eax: (level << 5) | (7 << 14),
+                ..leaf(function, level, 1)
+            };
+            let mut entries = vec![cache(4, 3), cache(0x8000_001d, 3), cache(4, 2)];
+            caches_in_nodes(&mut entries, nodes.iter().copied());
+            assert_eq!((entries[2].eax >> 14) & 0xfff, 7, "its own two are as they were");
+            assert_eq!(entries[0].eax >> 14, entries[1].eax >> 14);
+            1 + ((entries[0].eax >> 14) & 0xfff)
+        };
+        assert_eq!(shared(&[2, 2, 2, 2]), 2);
+        assert_eq!(shared(&[4, 4]), 4);
+        assert_eq!(shared(&[4, 2, 2]), 2);
+        assert_eq!(shared(&[3, 2, 3]), 8, "none fits");
+        assert_eq!(shared(&[]), 8, "it is told of none");
     }
 
     fn leaf(function: u32, index: u32, flags: u32) -> kvm_cpuid_entry2 {

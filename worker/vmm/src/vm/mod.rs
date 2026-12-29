@@ -1402,6 +1402,7 @@ impl Built {
                         vcpu,
                         u8::try_from(id)?,
                         self.room.cpus,
+                        &self.fittings.nodes,
                         arch::Entry::Later,
                     )?,
                 },
@@ -1671,7 +1672,14 @@ impl Vm {
                     &built.irqchip,
                 )?;
                 for (id, vcpu) in built.vcpus.iter().enumerate() {
-                    arch::processor(&built.kvm, vcpu, u8::try_from(id)?, built.room.cpus, entry)?;
+                    arch::processor(
+                        &built.kvm,
+                        vcpu,
+                        u8::try_from(id)?,
+                        built.room.cpus,
+                        &built.fittings.nodes,
+                        entry,
+                    )?;
                 }
                 built.steps.mark("set");
                 built.finish(wanted, How::Booted)
