@@ -5,6 +5,7 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/percpu.h>
+#include <linux/sched/mm.h>
 #include <linux/sched/signal.h>
 #include <linux/sched/task.h>
 #include <linux/spinlock.h>
@@ -65,38 +66,38 @@ struct virtax_lost {
 	/* How many programs were killed, and how many pages given up, for all questions so far. */
 	u32 killed;
 	u32 given_up;
-	/* It cannot be done: init ran there. */
+	/* Why it cannot be done: one of these. */
 	u32 refused;
+};
+
+enum {
+	VIRTAX_LOST_INIT = 1,
+	/* The processor has no protection keys. */
+	VIRTAX_LOST_NO_KEYS = 2,
+	VIRTAX_LOST_TOO_MANY = 3,
+	/* A device is to read a page that is gone. */
+	VIRTAX_LOST_PINNED = 4,
 };
 
 static struct virtax_lost *lost;
 
 /*
- * Where the memory begins of each program that lost some of it: they are kept
- * until none of them is there any more, and no other can have begun there before.
+ * The memory of each program that lost some of it. Each is held until none of
+ * them has a thread any more, so what is compared here is no other's by then.
  */
-static u64 tops[VIRTAX_LOST_MOST];
-static u32 cut;
+static struct mm_struct *memories[VIRTAX_LOST_MOST];
+/* So many are cut off, and so many are held for the question that is seen to. */
+static u32 cut, held;
 
-/*
- * Whether the thread's memory begins at one of these. It has it for as long as
- * it says so, and this looks again after it has read where.
- */
-static bool ran_there(struct task_struct *thread)
+static bool ran_there(const struct task_struct *thread)
 {
-	u32 many = smp_load_acquire(&cut);
-	struct mm_struct *memory = READ_ONCE(thread->mm);
-	u64 top;
-	u32 at;
+	u32 at, many = smp_load_acquire(&cut);
+	const struct mm_struct *memory = READ_ONCE(thread->mm);
 
-	if (!memory || thread->flags & PF_KTHREAD)
-		return false;
-	top = __pa(READ_ONCE(memory->pgd));
-	smp_rmb();
-	if (READ_ONCE(thread->mm) != memory)
+	if (!many || !memory || thread->flags & PF_KTHREAD)
 		return false;
 	for (at = 0; at < many; at++)
-		if (tops[at] == top)
+		if (memories[at] == memory)
 			return true;
 	return false;
 }
@@ -136,19 +137,74 @@ static void cut_off_here(void)
 }
 #endif
 
-static void kill_programs(u32 many)
+/* Those that are held and not cut off, or not any more. */
+static void let_go(struct work_struct *work)
+{
+	while (held > READ_ONCE(cut)) {
+		struct mm_struct *memory = memories[held - 1];
+
+		smp_store_release(&held, held - 1);
+		mmdrop(memory);
+	}
+}
+
+static DECLARE_WORK(letting_go, let_go);
+
+/*
+ * Holds the memory of the programs whose tables begin at these tops. Who has the
+ * lock that a thread lets go of its memory under may be what this interrupts: then
+ * it is not known now, and asked again.
+ */
+static bool hold_memories(u32 many)
 {
 	struct task_struct *program, *thread;
-	u32 at, known = cut;
+	bool known = false;
 
-	if (!can_cut() || known + many > VIRTAX_LOST_MOST) {
-		lost->refused = 1;
-		return;
+	rcu_read_lock();
+	for_each_process_thread(program, thread) {
+		struct mm_struct *memory;
+		u32 at;
+
+		if (thread->flags & PF_KTHREAD || !READ_ONCE(thread->mm))
+			continue;
+		if (!spin_trylock(&thread->alloc_lock))
+			goto out;
+		memory = thread->mm;
+		for (at = 0; memory && at < many; at++)
+			if (__pa(memory->pgd) == (lost->words[at] & PHYSICAL_PAGE_MASK))
+				break;
+		if (memory && at < many) {
+			for (at = 0; at < held && memories[at] != memory; at++)
+				;
+			if (at == held) {
+				mmgrab(memory);
+				memories[held++] = memory;
+			}
+		}
+		spin_unlock(&thread->alloc_lock);
 	}
-	for (at = 0; at < many; at++)
-		tops[known + at] = lost->words[at] & PHYSICAL_PAGE_MASK;
-	/* From here on each processor that takes an NMI sees to its own thread. */
-	smp_store_release(&cut, known + many);
+	known = true;
+out:
+	rcu_read_unlock();
+	if (!known)
+		queue_work(system_highpri_wq, &letting_go);
+	return known;
+}
+
+/* Whether it was done, or never can be. */
+static bool kill_programs(u32 many)
+{
+	struct task_struct *program, *thread;
+	u32 before = cut;
+
+	if (!can_cut() || before + many > VIRTAX_LOST_MOST) {
+		lost->refused = can_cut() ? VIRTAX_LOST_TOO_MANY : VIRTAX_LOST_NO_KEYS;
+		return true;
+	}
+	if (!hold_memories(many))
+		return false;
+	/* From here on each processor that takes an NMI or goes to another thread sees to that. */
+	smp_store_release(&cut, held);
 	rcu_read_lock();
 	for_each_process(program) {
 		bool there = false;
@@ -159,7 +215,7 @@ static void kill_programs(u32 many)
 		if (!there)
 			continue;
 		if (is_global_init(program)) {
-			lost->refused = 1;
+			lost->refused = VIRTAX_LOST_INIT;
 			continue;
 		}
 		for_each_thread(program, thread)
@@ -170,9 +226,17 @@ static void kill_programs(u32 many)
 		lost->killed++;
 	}
 	rcu_read_unlock();
+	return true;
 }
 
-/* How many threads there still are whose memory begins there: none may begin before that is 0. */
+/* A thread is about to run: whatever it had of its memory as it last stopped. */
+void virtax_lost_runs(struct task_struct *thread)
+{
+	if (READ_ONCE(cut) && ran_there(thread))
+		cut_off(thread);
+}
+
+/* How many threads there still are that have this memory. */
 static u64 still_there(void)
 {
 	struct task_struct *program, *thread;
@@ -182,8 +246,10 @@ static u64 still_there(void)
 	for_each_process_thread(program, thread)
 		many += ran_there(thread);
 	rcu_read_unlock();
-	if (!many)
+	if (!many && cut) {
 		smp_store_release(&cut, 0);
+		queue_work(system_highpri_wq, &letting_go);
+	}
 	return many;
 }
 
@@ -200,6 +266,12 @@ static bool others_have(u64 frame)
 	if (!page)
 		return false;
 	folio = page_folio(page);
+	/*
+	 * What it held is gone, and whoever reads it by its place in the memory, as
+	 * a device does, cannot be told.
+	 */
+	if (folio_maybe_dma_pinned(folio))
+		lost->refused = VIRTAX_LOST_PINNED;
 	return folio_ref_count(folio) && !folio_test_anon(folio);
 }
 
@@ -254,8 +326,9 @@ static void answer(struct irq_work *work)
 			queue_work(system_highpri_wq, &giving_up);
 			break;
 		case VIRTAX_LOST_PROGRAMS:
-			kill_programs(many);
-			smp_store_release(&lost->answered, asked);
+			/* Those of the time before are let go of first. */
+			if (smp_load_acquire(&held) == cut && kill_programs(many))
+				smp_store_release(&lost->answered, asked);
 			break;
 		case VIRTAX_LOST_LOOK:
 			look(many);
@@ -289,13 +362,17 @@ void virtax_lost_init(struct virtax_page *page)
 	virtax_guest_know_lost(page);
 }
 
-void virtax_lost_exit(void)
+void virtax_lost_exit(struct virtax_page *page)
 {
 	int cpu;
 
 	for_each_possible_cpu(cpu)
 		irq_work_sync(per_cpu_ptr(&queueing, cpu));
 	cancel_work_sync(&giving_up);
+	virtax_guest_forget_lost(page);
+	flush_work(&letting_go);
+	cut = 0;
+	let_go(NULL);
 	lost = NULL;
 }
 
@@ -310,7 +387,11 @@ void virtax_lost_init(struct virtax_page *page)
 {
 }
 
-void virtax_lost_exit(void)
+void virtax_lost_exit(struct virtax_page *page)
+{
+}
+
+void virtax_lost_runs(struct task_struct *thread)
 {
 }
 

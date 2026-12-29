@@ -26,14 +26,19 @@ pub struct Shape {
     order: u64,
     /// The type of a free one.
     free: u8,
+    /// How many have the page, whatever for; and, in what the kernel has of the
+    /// second page of some that go together, how often these are mapped.
+    refs: u64,
+    large: u64,
 }
 
 impl Shape {
     /// As the guest module says it (its split.c): none when it does not.
     pub fn of(first: u64, how: u64) -> Option<Self> {
-        let [size, mapping, head, kind, order, free, ..] = how.to_le_bytes();
-        let last = mapping.max(head).max(kind).max(order);
-        (first != 0 && size.is_power_of_two() && last < size && free != 0).then(|| Self {
+        let [size, mapping, head, kind, order, free, refs, large] = how.to_le_bytes();
+        let last = mapping.max(head).max(kind).max(order).max(refs);
+        let is_so = size.is_power_of_two() && last < size && free != 0 && refs != 0;
+        (first != 0 && is_so && large > size).then(|| Self {
             first,
             size: size.into(),
             mapping: mapping.into(),
@@ -41,6 +46,8 @@ impl Shape {
             kind: kind.into(),
             order: order.into(),
             free,
+            refs: refs.into(),
+            large: large.into(),
         })
     }
 }
@@ -114,6 +121,37 @@ impl<'a> Frames<'a> {
         mapping.is_some_and(|mapping| mapping & KIND == ANONYMOUS)
     }
 
+    fn int(&mut self, at: u64) -> Option<u32> {
+        Some((self.word(at)? >> (8 * (at & 7))) as u32)
+    }
+
+    /// Whether anybody has the page beside the tables of programs: a device that
+    /// is to read it or write it, a pipe, another program that looks into this
+    /// one's memory. A new page may be on one of the kernel's own lists for a
+    /// moment, and is taken for one that somebody has. So is one of which that is
+    /// not known here.
+    pub fn is_held(&mut self, page: u64) -> bool {
+        let mut look = || {
+            let (shape, head) = self.of(page)?;
+            let refs = self.int(head + shape.refs)?;
+            // The second of some that go together names the first.
+            let goes_together = self.word(head + shape.size + shape.head)? == head | 1;
+            let mapped = match goes_together {
+                true => self.int(head + shape.large)?,
+                false => self.int(head + shape.kind)?,
+            };
+            Some(refs > mapped.wrapping_add(1))
+        };
+        look().unwrap_or(true)
+    }
+
+    /// The page of the kernel's in which stands how many have this one.
+    pub fn words_of(&mut self, page: u64) -> Option<u64> {
+        let (shape, head) = self.of(page)?;
+        self.word(head + shape.refs)?;
+        self.last.map(|(_, page)| page)
+    }
+
     /// Whether nobody has the page, by the kernel's lists of free ones: what it
     /// holds is of no use to anybody. Of a few that are free it does not say so.
     pub fn is_free(&mut self, page: u64) -> bool {
@@ -142,7 +180,7 @@ mod tests {
 
     #[test]
     fn a_module_that_says_nothing_of_its_pages_is_not_believed_anything() {
-        let said = 0xf028_3008_1840;
+        let said = 0x5834_f028_3008_1840;
         assert_eq!(Shape::of(0, said), None);
         assert_eq!(Shape::of(1 << 63, 0), None);
         let shape = Shape::of(1 << 63, said).expect("a shape");
@@ -151,6 +189,7 @@ mod tests {
             (64, 24, 8, 48)
         );
         assert_eq!((shape.order, shape.free), (40, 0xf0));
+        assert_eq!((shape.refs, shape.large), (52, 88));
         assert_eq!(Shape::of(1 << 63, said | 0x4000), None, "past its end");
     }
 }

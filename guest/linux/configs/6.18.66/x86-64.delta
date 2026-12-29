@@ -316,3 +316,8 @@ CONFIG_TRANSPARENT_HUGEPAGE_NEVER=y
 # Memory that is lost is taken from the programs that had it, and the kernel goes on: what a machine on several workers
 # does when one of them is lost.
 CONFIG_MEMORY_FAILURE=y
+
+# Processors that the kernel may leave alone while a program runs on them, off unless the command line names some, as it
+# does for a machine on several workers: what one there does in its program holds nothing, so nobody waits for it to say
+# so, and the kernel's own threads, timers and callbacks stay with the others.
+CONFIG_NO_HZ_FULL=y

@@ -62,6 +62,10 @@ export fn virtax_guest_know_lost(page: *volatile Page) callconv(.c) void {
     page.knows |= knows_lost;
 }
 
+export fn virtax_guest_forget_lost(page: *volatile Page) callconv(.c) void {
+    page.knows &= ~knows_lost;
+}
+
 export fn virtax_guest_take(page: *volatile Page, taken: *Taken) callconv(.c) void {
     taken.sequence = page.sequence;
     taken.time = page.time;
@@ -136,7 +140,8 @@ export fn virtax_guest_timers_at(page: *volatile Page, frame: u64) callconv(.c) 
 // Where the vmm finds what the kernel keeps of each page of its memory: the
 // kernel's address of that of page 0, how large each is, where in it stand its
 // mapping, its head, its type and, for free ones that lie together, how many
-// they are, and the type of these: a byte each.
+// they are, the type of these, how many have it, and how often some that go
+// together are mapped: a byte each.
 const pages_at = 520;
 
 export fn virtax_guest_pages_at(page: *volatile Page, first: u64, how: u64) callconv(.c) void {
@@ -160,11 +165,12 @@ export fn virtax_guest_places(page: *volatile Page, does: bool) callconv(.c) voi
 // second: a bit for each.
 const free_at = 584;
 
-// One of them, which is not free any more: -1 for none.
-export fn virtax_guest_takes_free(page: *Page) callconv(.c) i32 {
+// One of them that is among those that a thread `may` run on, `words` of 64 bits,
+// and that is not free any more: -1 for none.
+export fn virtax_guest_takes_free(page: *Page, may: [*]const u64, words: u32) callconv(.c) i32 {
     const free: *[ticks_most / 64]u64 = @ptrFromInt(@intFromPtr(page) + free_at);
-    for (free, 0..) |*word, at| {
-        var bits = @atomicLoad(u64, word, .monotonic);
+    for (free[0..@min(words, free.len)], may[0..@min(words, free.len)], 0..) |*word, allowed, at| {
+        var bits = @atomicLoad(u64, word, .monotonic) & allowed;
         while (bits != 0) : (bits &= bits - 1) {
             const bit = bits & (~bits + 1);
             if (@atomicRmw(u64, word, .And, ~bit, .acquire) & bit != 0)
@@ -369,8 +375,14 @@ test "ticks are counted past the page's fields and within the page" {
     const free: *[4]u64 = @ptrCast(@alignCast(bytes[584..616]));
     free[0] = 0b1100;
     free[3] = 1 << 63;
-    for ([_]i32{ 2, 3, 255, -1, -1 }) |cpu|
-        try std.testing.expectEqual(cpu, virtax_guest_takes_free(@ptrCast(&bytes)));
+    const all: [4]u64 = @splat(std.math.maxInt(u64));
+    const some = [_]u64{ 0b1010, 0 };
+    try std.testing.expectEqual(3, virtax_guest_takes_free(@ptrCast(&bytes), &some, 2));
+    try std.testing.expectEqual(-1, virtax_guest_takes_free(@ptrCast(&bytes), &some, 2));
+    try std.testing.expectEqual(2, virtax_guest_takes_free(@ptrCast(&bytes), &all, 1));
+    try std.testing.expectEqual(-1, virtax_guest_takes_free(@ptrCast(&bytes), &all, 1));
+    try std.testing.expectEqual(255, virtax_guest_takes_free(@ptrCast(&bytes), &all, 4));
+    try std.testing.expectEqual(-1, virtax_guest_takes_free(@ptrCast(&bytes), &all, 4));
     const home: *[5]u64 = @ptrCast(@alignCast(bytes[544..584]));
     var seen: u64 = 0;
     try std.testing.expect(!virtax_guest_asks_home(@ptrCast(&bytes), &seen));

@@ -64,6 +64,11 @@ const UNUSED: u32 = 8;
 const REMEMBERED: usize = 2 * LOOKED_AT;
 /// The largest lot.
 const MOST_LOT: u32 = 1 << 30;
+/// How many pages home is told the bytes of in one lot, 16 MiB, and how many of
+/// those that it was not told of are looked at for that. A fork of a large program
+/// that was left out has all of its memory be another's as well at once.
+const TOLD: usize = 4096;
+const LOOKED_FOR: usize = 4 * TOLD;
 
 /// What a far half has for its lots.
 pub(super) struct Keeper {
@@ -292,14 +297,21 @@ impl Half {
             return None;
         }
         let mut lot = Vec::new();
-        if good
-            && let Err(error) = self.keeps(keeper, talk, left.as_deref().unwrap_or(&[]), &mut lot)
-        {
-            // Some may be marked as told of that were not.
-            keeper.broken.store(true, Ordering::Release);
-            tracing::error!("home has not all that the machine needs without this half: {error:#}");
+        let mut is_all = true;
+        if good {
+            match self.keeps(keeper, talk, left.as_deref().unwrap_or(&[]), &mut lot) {
+                Ok(all) => is_all = all,
+                Err(error) => {
+                    // Some may be marked as told of that were not.
+                    keeper.broken.store(true, Ordering::Release);
+                    tracing::error!(
+                        "home has not all that the machine needs without this half: {error:#}"
+                    );
+                }
+            }
         }
-        let good = good && !keeper.broken.load(Ordering::Acquire);
+        // Until the last of them went home could not go on from this.
+        let good = good && is_all && !keeper.broken.load(Ordering::Acquire);
         let account = proto::HalvesAccount {
             left: match good {
                 true => self.not_told(keeper, left.unwrap_or_default()),
@@ -442,20 +454,27 @@ impl Half {
     }
 
     /// Puts into the lot what the pages hold that were written since the last
-    /// one and that this half has alone.
+    /// one and that this half has alone. Whether that was all: the rest goes with
+    /// the next ones.
     fn keeps(
         &self,
         keeper: &Keeper,
         talk: &mut Talk,
         left: &[proto::HalvesLeft],
         lot: &mut Vec<u8>,
-    ) -> anyhow::Result<()> {
-        let gone = self.takes_up(talk)?;
+    ) -> anyhow::Result<bool> {
         let began = Instant::now();
         let mut written = keeper.written()?;
         let (many, asked) = (written.len(), began.elapsed());
+        let ran = lost::tops_of(left)?;
+        self.takes_up(talk, &written, ran.first().copied())?;
         // What a page holds that was a table until now was never told of.
-        written.extend(talk.untold.drain());
+        let mut taken: Vec<u64> = talk.untold.iter().take(LOOKED_FOR).copied().collect();
+        taken.sort_unstable();
+        for page in &taken {
+            talk.untold.remove(page);
+        }
+        written.extend(&taken);
         written.sort_unstable();
         written.dedup();
         let is_alone = |talk: &Talk, page: u64| -> anyhow::Result<bool> {
@@ -485,7 +504,10 @@ impl Half {
         let out = self.judges_unkept(talk, &alone, lot)?;
         alone.retain(|page| out.binary_search(page).is_err());
         if differ > unkept::FEW {
-            alone = self.leaves_out(talk, alone, &lost::tops_of(left)?, &gone, lot)?;
+            alone = self.leaves_out(talk, alone, &ran, &taken, lot)?;
+        }
+        if alone.len() > TOLD {
+            talk.untold.extend(alone.drain(TOLD..));
         }
         for page in &alone {
             let holds = self.map.table(*page).context("a page of no memory")?;
@@ -515,7 +537,7 @@ impl Half {
         self.counts
             .kept
             .fetch_add(alone.len() as u64, Ordering::Relaxed);
-        Ok(())
+        Ok(talk.untold.is_empty())
     }
 
     /// Processor `id` is home's to tell of from now on.
