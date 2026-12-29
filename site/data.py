@@ -143,7 +143,8 @@ def marathons():
         if not (run / "end.json").exists():
             continue
         seconds = [json.loads(line) for line in (run / "customers.jsonl").read_text(encoding="utf-8").splitlines()]
-        lost = [json.loads(line)["unix"] for line in (run / "losses.jsonl").read_text(encoding="utf-8").splitlines()]
+        losses = [json.loads(line) for line in (run / "losses.jsonl").read_text(encoding="utf-8").splitlines()]
+        lost = [one["unix"] for one in losses if "loss" in one]
         end, last = json.loads((run / "end.json").read_text(encoding="utf-8")), seconds[-1]
         journals = end.get("journals")
         whole = bool(last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"] and end["nothing_lost"])
