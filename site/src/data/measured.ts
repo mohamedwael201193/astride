@@ -49,6 +49,8 @@ export type Marathon = {
   broken: number;
   wrong: number;
   hours: number;
+  /** For how many seconds nobody at all was answered after a loss, where the runs wrote that down. */
+  waited: { middle: number; longest: number } | null;
   /** Five minutes of the longest run: orders confirmed in each second, and when a server was lost. */
   line: number[];
   lost_at: number[];

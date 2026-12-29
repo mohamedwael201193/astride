@@ -56,6 +56,7 @@ function Run({ of }: { of: Marathon }) {
         <p>
           On {of.where}. {thousands(of.orders)} orders over {thousands(of.connections)} connections in {of.hours} hours.{' '}
           {wrong.length ? wrong.map(([many, what]) => `${thousands(Number(many))} ${what}`).join(', ') + '.' : 'No connection broke, and every order is on the disk once and in its place.'}
+          {of.waited && ` After a loss nobody was answered for ${of.waited.middle.toFixed(2)} seconds at the middle and ${of.waited.longest.toFixed(2)} at the most.`}
         </p>
       </figcaption>
       {of.line.length > 0 && (

@@ -10,6 +10,7 @@ say on which servers and with which build and whose last line says all in
 numbers, and the older ones of a machine on two servers. What has no result is
 null here, and the page says nothing of it."""
 
+import bisect
 import gzip
 import json
 import re
@@ -171,6 +172,12 @@ def marathons():
         all_["broken"] += last["broken"]
         all_["wrong"] += last["wrong"]
         all_["hours"] += last.get("seconds", last.get("s", 0)) / 3600
+        # How long nobody at all was answered in the three seconds after each loss.
+        said_so = [(one["unix"], one["nobody_answered_s"]) for one in seconds if "nobody_answered_s" in one]
+        for at in lost:
+            first = bisect.bisect_left(said_so, (at, 0))
+            after = [long for unix, long in said_so[first : first + 4] if unix <= at + 3]
+            all_.setdefault("waits", []).extend([max(after)] if after else [])
         each = [one for one in seconds if "in_it" in one]
         if len(each) > 60 and len(each) > all_.get("drawn", 0):
             # Five minutes from the middle, as they were: each second, and each loss.
@@ -181,6 +188,8 @@ def marathons():
             all_["lost_at"] = [round(at - some[0]["unix"], 1) for at in lost if 0 <= at - some[0]["unix"] <= len(some)]
     for all_ in kinds.values():
         all_.pop("drawn", None)
+        waits = sorted(all_.pop("waits", []))
+        all_["waited"] = {"middle": waits[len(waits) // 2], "longest": waits[-1]} if waits else None
         all_["hours"] = round(all_["hours"], 1)
     return sorted(kinds.values(), key=lambda one: (not one["real"], "Intel" in one["where"], one["how"] != "reset")) or None
 
