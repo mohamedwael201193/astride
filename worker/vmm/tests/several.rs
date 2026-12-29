@@ -846,7 +846,10 @@ async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
     let shared = looks.iter().filter(|share| **share).count();
     did(
         "two programs share a lent processor while another has nothing to do and home is busy",
-        &format!("they part: of ten seconds they shared it for {} ms", shared * 100),
+        &format!(
+            "they part: of ten seconds they shared it for {} ms",
+            shared * 100
+        ),
     );
     assert!(shared <= 20, "they shared it for {shared} looks of 100");
 }
