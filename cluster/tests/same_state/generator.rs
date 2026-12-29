@@ -4213,6 +4213,22 @@ impl Log {
                 cpus,
             }));
         }
+        // One that lends says nothing of it, one that is to and does not is replaced.
+        self.push(C::LendProcessors(proto::LendProcessors {
+            machine: m(),
+            by: vec![String::from(third)],
+            cpus: 3,
+        }));
+        for by in [other, third, other, third] {
+            self.stamped(
+                on,
+                Reported::NotLent(proto::reported::NotLent {
+                    machine: m(),
+                    by: String::from(by),
+                }),
+                None,
+            );
+        }
         let node = || String::from(third);
         self.push(C::Drain(proto::DrainNode { node: node() }));
         self.push(C::Undrain(proto::UndrainNode { node: node() }));

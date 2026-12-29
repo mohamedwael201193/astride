@@ -296,11 +296,12 @@ fn at_the_fifteenth_several_workers_lend_and_a_state_read_back_gives_them_the_sa
                 assert_eq!(lent_by(&again), lent_by(&state), "seed {seed}: {worker}");
             }
         }
-        // Of what each of the log's three rounds asks, three times it is lent
-        // and three times refused, and each time two lend.
+        // Of what each of the log's three rounds asks, four times it is lent
+        // and three times refused, and each time but one that it is not lent
+        // any two lend.
         assert_eq!(
             (done, refused, several),
-            (9, 9, 18),
+            (12, 9, 21),
             "seed {seed}: what the log asks of lenders"
         );
     }

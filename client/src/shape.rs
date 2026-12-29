@@ -1201,6 +1201,9 @@ mod tests {
             moving: None,
             lent: Vec::new(),
             kept: None,
+            lend: None,
+            lacks: false,
+            not_lent_by: Vec::new(),
             gently: None,
             shape: Some(machine::Shape {
                 cpus: 2,

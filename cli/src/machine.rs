@@ -997,7 +997,7 @@ impl Lend {
         let machine = lend.await?;
         let view = View::Text(match lent(&machine) {
             Some(lent) => format!(
-                "Processors of machine {} now run elsewhere: {lent}.",
+                "Other workers run processors of machine {} while it runs: {lent}.",
                 machine.id
             ),
             None => format!(

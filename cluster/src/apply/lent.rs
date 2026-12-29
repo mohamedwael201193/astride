@@ -30,8 +30,8 @@ use super::{
     Answer, Applied, Refusal, change_machine, machine_at, malformed, model, proto, worker_at,
 };
 use crate::state::{
-    MachineLentBy, Machines, MemberLendingNoMore, MemberTakingMachines, Members, State, is_worker,
-    member_name,
+    MachineLacksLenders, MachineLentBy, Machines, MemberLendingNoMore, MemberTakingMachines,
+    Members, State, is_worker, member_name,
 };
 
 mod parts;
@@ -57,6 +57,13 @@ fn covers(member: &proto::Member, need: &Need) -> bool {
     })
 }
 
+/// Whether a machine of `need` can be on several workers at all: the vmm has halves
+/// for x86-64 only.
+fn can_be_lent(need: &Need) -> bool {
+    need.needs
+        .is_none_or(|needs| needs.architecture() == model::Architecture::X8664)
+}
+
 /// The most processors `member` may lend a machine of `need`: as many as it
 /// has. None when it may lend it nothing: it takes no machines, has not said yet
 /// how many processors it has, as one that has just joined, does not cover what
@@ -76,7 +83,7 @@ fn may_lend(
     member
         .cpus
         .or(now.map(|lent| lent.cpus))
-        .filter(|_| takes_machines(member) && covers(member, need) && room)
+        .filter(|_| takes_machines(member) && can_be_lent(need) && covers(member, need) && room)
 }
 
 /// The workers that take machines, those with the most processors first, and
@@ -121,11 +128,38 @@ fn shared(shares: &[Share]) -> u32 {
 /// Those that lend it some `now` keep their places while they may. One that may
 /// not is replaced in its place by another that has as many. What is still
 /// missing the others lend, the last one first; and only what they cannot,
-/// further workers.
-fn lenders(state: &State, home: &str, need: &Need, cpus: u32, now: &[proto::Lent]) -> Vec<Share> {
+/// further workers. Those of `not_by` are left out if the others can lend it all.
+fn lenders(
+    state: &State,
+    home: &str,
+    need: &Need,
+    cpus: u32,
+    now: &[proto::Lent],
+    not_by: &[String],
+) -> Vec<Share> {
+    if !not_by.is_empty() {
+        let without = lenders_but(state, home, need, cpus, now, not_by);
+        if shared(&without) == cpus {
+            return without;
+        }
+    }
+    lenders_but(state, home, need, cpus, now, &[])
+}
+
+/// As [`lenders`], with none of `but` among them.
+fn lenders_but(
+    state: &State,
+    home: &str,
+    need: &Need,
+    cpus: u32,
+    now: &[proto::Lent],
+    but: &[String],
+) -> Vec<Share> {
+    let is_out = |name: &str| but.iter().any(|out| out == name);
     let mut others = by_processors(state)
         .into_iter()
         .filter_map(|member| Some((member_name(member)?, member)))
+        .filter(|(name, _)| !is_out(name))
         .filter(|(name, _)| *name != home && now.iter().all(|lent| lent.by != *name))
         .filter_map(|(name, member)| Some((name, may_lend(state, member, need, None)?)))
         .peekable();
@@ -138,7 +172,7 @@ fn lenders(state: &State, home: &str, need: &Need, cpus: u32, now: &[proto::Lent
         }
         let stays = worker_at(state, &lent.by)
             .ok()
-            .filter(|_| lent.by != home)
+            .filter(|_| lent.by != home && !is_out(&lent.by))
             .and_then(|member| may_lend(state, member, need, Some(lent)));
         let share = match stays {
             Some(most) => Share::of(&lent.by, cpus.min(most), most),
@@ -202,7 +236,7 @@ pub fn across(
     grows: bool,
     refusal: Refusal,
 ) -> Result<Across, Refusal> {
-    if !crate::rules::fifteenth(state) {
+    if !crate::rules::fifteenth(state) || !can_be_lent(need) {
         return Err(refusal);
     }
     let workers = by_processors(state);
@@ -248,7 +282,7 @@ fn lent_the_rest(
                 },
             )
             .ok()?;
-            let shares = lenders(state, home, need, rest, &[]);
+            let shares = lenders(state, home, need, rest, &[], &[]);
             (shared(&shares) == rest).then(|| Across {
                 on: String::from(home),
                 kept: None,
@@ -386,52 +420,70 @@ fn need_of_all(state: &State, machine: &proto::Placed) -> Need {
     }
 }
 
-/// What `machine` is lent on `home`, and how many processors it has more than
-/// that one: what was asked for, no less than it has more, and always less than
-/// all it has; or of all this what the others can still lend.
-fn lendable(
-    state: &State,
-    machine: &proto::Placed,
-    home: &str,
-) -> Result<(Vec<proto::Lent>, u32), Refusal> {
+/// What the others can lend a machine.
+struct Lendable {
+    lent: Vec<proto::Lent>,
+    /// How many processors it has more than its worker.
+    over: u32,
+    /// That is fewer than it is to be lent.
+    lacks: bool,
+}
+
+/// What `machine` is lent on `home`: what was asked for, no less than it has more
+/// than that one, and always less than all it has; or of all this what the others
+/// can lend.
+fn lendable(state: &State, machine: &proto::Placed, home: &str) -> Result<Lendable, Refusal> {
     let need = need_of_all(state, machine);
     let over = worker_at(state, home)?
         .cpus
         .map_or(0, |has| need.cpus.saturating_sub(has));
-    let asked = machine.lent.iter().any(|lent| lent.asked);
-    let cpus = match asked {
-        true => cpus_of(&machine.lent).min(need.cpus.saturating_sub(1)),
-        false => 0,
-    }
-    .max(over);
-    if cpus == 0 {
-        return Ok((Vec::new(), over));
-    }
-    let shares = lenders(state, home, &need, cpus, &machine.lent);
-    Ok((recorded(shares, &need, asked), over))
+    let asked = machine.lend.unwrap_or(0);
+    let cpus = asked.min(need.cpus.saturating_sub(1)).max(over);
+    let shares = match cpus {
+        0 => Vec::new(),
+        cpus => lenders(
+            state,
+            home,
+            &need,
+            cpus,
+            &machine.lent,
+            &machine.not_lent_by,
+        ),
+    };
+    Ok(Lendable {
+        lacks: shared(&shares) < cpus,
+        lent: recorded(shares, &need, asked > 0),
+        over,
+    })
 }
 
 /// What `machine` is to be lent where it is now: what was asked for as far as
 /// the others can lend it, and what it cannot do without, all or the answer is
 /// why. One whose worker holds only a part of it keeps the lenders it has.
-fn wished(state: &State, machine: &proto::Placed) -> Result<Vec<proto::Lent>, Refusal> {
+fn wished(state: &State, machine: &proto::Placed) -> Result<Lendable, Refusal> {
+    let as_it_is = || Lendable {
+        lent: machine.lent.clone(),
+        over: 0,
+        lacks: false,
+    };
     let Some(home) = machine.on.as_deref() else {
-        return Ok(machine.lent.clone());
+        return Ok(as_it_is());
     };
     if machine.kept.is_some() {
         let stay = |lent: &proto::Lent| worker_at(state, &lent.by).is_ok_and(takes_machines);
         return match machine.lent.iter().all(stay) {
-            true => Ok(machine.lent.clone()),
+            true => Ok(as_it_is()),
             false => Err(no_room(in_parts(machine, home))),
         };
     }
-    let (lent, over) = lendable(state, machine, home)?;
-    if cpus_of(&lent) < over {
+    let can = lendable(state, machine, home)?;
+    if cpus_of(&can.lent) < can.over {
         return Err(no_room(format!(
-            "the machine has {over} processors more than {home}, and the other workers cannot lend it as many"
+            "the machine has {} processors more than {home}, and the other workers cannot lend it as many",
+            can.over
         )));
     }
-    Ok(lent)
+    Ok(can)
 }
 
 /// Why nothing can be done to `machine` on `home` for which it has to be whole.
@@ -508,15 +560,22 @@ pub fn settle_start(state: &mut State, id: &str, across: Option<Across>) {
         return;
     };
     let across = across.unwrap_or_default();
-    let asked = machine.lent.iter().any(|lent| lent.asked) && across.kept.is_none();
-    let lent = match asked {
+    let asked = machine.lend.is_some() && across.kept.is_none();
+    let mut lent = match asked {
         true => machine.lent.clone(),
         false => across.lent.clone(),
     };
-    if machine.kept != across.kept || machine.lent != lent {
+    if asked {
+        // Those that lent to it are asked first, and hold nothing of it now.
+        lent.iter_mut().for_each(|lent| lent.room = 0);
+    }
+    let was = machine.lacks || !machine.not_lent_by.is_empty();
+    if machine.kept != across.kept || machine.lent != lent || was {
         let _ = change_machine(state, id, |machine| {
             machine.kept = across.kept;
             machine.lent = lent;
+            machine.lacks = false;
+            machine.not_lent_by.clear();
         });
     }
     if asked && settle(state, id).is_err() {
@@ -532,14 +591,15 @@ pub fn settle(state: &mut State, id: &str) -> Result<(), Refusal> {
         return Ok(());
     }
     let machine = machine_at(state, id)?;
-    let lent = wished(state, machine)?;
+    let Lendable { lent, lacks, .. } = wished(state, machine)?;
     let stays = machine
         .waiting
         .as_ref()
         .is_some_and(|why| why.starts_with(LENDER_STAYS));
-    if machine.lent != lent || stays {
+    if machine.lent != lent || machine.lacks != lacks || stays {
         change_machine(state, id, |machine| {
             machine.lent = lent;
+            machine.lacks = lacks;
             if stays {
                 machine.waiting = None;
             }
@@ -559,8 +619,11 @@ pub fn settle_moved(state: &mut State, id: &str) {
         return;
     };
     let home = machine.on.as_deref().unwrap_or_default();
-    if let Ok((lent, _)) = lendable(state, machine, home) {
-        let _ = change_machine(state, id, |machine| machine.lent = lent);
+    if let Ok(can) = lendable(state, machine, home) {
+        let _ = change_machine(state, id, |machine| {
+            machine.lent = can.lent;
+            machine.lacks = can.lacks;
+        });
     }
 }
 
@@ -602,13 +665,68 @@ fn died(state: &mut State, node: &str) {
         let Ok(machine) = machine_at(state, &id) else {
             continue;
         };
-        if let Ok(lent) = wished(state, machine)
-            && lent != machine.lent
-            && cpus_of(&lent) >= cpus_of(&machine.lent)
+        if let Ok(can) = wished(state, machine)
+            && can.lent != machine.lent
+            && cpus_of(&can.lent) >= cpus_of(&machine.lent)
         {
-            let _ = change_machine(state, &id, |machine| machine.lent = lent);
+            let _ = change_machine(state, &id, |machine| {
+                machine.lent = can.lent;
+                machine.lacks = can.lacks;
+            });
         }
     }
+}
+
+/// Each machine that is lent fewer processors than it is to be is lent more once
+/// others can: a worker came back, takes machines again, or has room now.
+fn some_lack(state: &mut State) {
+    let machines = state.table::<Machines>();
+    if machines.count::<MachineLacksLenders>(&true) == 0 {
+        return;
+    }
+    let ids: Vec<String> = machines
+        .on::<MachineLacksLenders>(&true)
+        .map(|machine| machine.id.clone())
+        .collect();
+    for id in ids {
+        let Ok(machine) = machine_at(state, &id) else {
+            continue;
+        };
+        let home = machine.on.as_deref().unwrap_or_default();
+        if let Ok(can) = lendable(state, machine, home)
+            && (cpus_of(&can.lent) > cpus_of(&machine.lent) || !can.lacks)
+        {
+            let _ = change_machine(state, &id, |machine| {
+                machine.lent = can.lent;
+                machine.lacks = can.lacks;
+            });
+        }
+    }
+}
+
+/// The worker that `machine` is on says that `by`, which is to lend it processors,
+/// does not: it refused, or its vmm is not reached from there. Another is asked, if
+/// one can. If none can that one stays; but if others were left out before it,
+/// they are asked once more in its place.
+pub fn not_lent(state: &mut State, id: &str, by: &str) -> Result<(), Refusal> {
+    let machine = machine_at(state, id)?;
+    let is_its = machine.lent.iter().any(|lent| lent.by == by);
+    if !crate::rules::fifteenth(state) || !is_its || machine.kept.is_some() {
+        return Ok(());
+    }
+    let mut not_by = machine.not_lent_by.clone();
+    not_by.retain(|not| not != by);
+    not_by.push(String::from(by));
+    change_machine(state, id, |machine| machine.not_lent_by = not_by)?;
+    settle_moved(state, id);
+    let machine = machine_at(state, id)?;
+    if machine.not_lent_by.len() > 1 && machine.lent.iter().any(|lent| lent.by == by) {
+        change_machine(state, id, |machine| {
+            machine.not_lent_by = vec![String::from(by)];
+        })?;
+        settle_moved(state, id);
+    }
+    Ok(())
 }
 
 /// After every change, as it may have made room somewhere: for what workers
@@ -617,6 +735,7 @@ pub fn looked_again(state: &mut State) {
     if !crate::rules::fifteenth(state) {
         return;
     }
+    some_lack(state);
     let members = state.table::<Members>();
     if members.count::<MemberLendingNoMore>(&true) == 0 {
         return;
@@ -677,7 +796,12 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
     is_whole(state, &change.machine)?;
     let machine = machine_at(state, &change.machine)?;
     let need = need_of_all(state, machine);
-    let before = machine.lent.clone();
+    if change.cpus > 0 && !can_be_lent(&need) {
+        return Err(no_room(String::from(
+            "only an x86-64 machine can have its processors on several workers",
+        )));
+    }
+    let before = machine.clone();
     let shares = match (change.cpus, change.by.is_empty()) {
         (0, _) => Vec::new(),
         (cpus, _) if cpus >= need.cpus => {
@@ -687,7 +811,7 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
         }
         (cpus, true) => {
             let home = machine.on.as_deref().unwrap_or_default();
-            lenders(state, home, &need, cpus, &before)
+            lenders(state, home, &need, cpus, &before.lent, &[])
         }
         (cpus, false) => of_those_named(state, machine, &need, cpus, &change.by)?,
     };
@@ -703,9 +827,14 @@ pub fn lend(state: &mut State, change: proto::LendProcessors) -> Applied {
         )));
     }
     let lent = recorded(shares, &need, true);
-    change_machine(state, &change.machine, |machine| machine.lent = lent)?;
+    change_machine(state, &change.machine, |machine| {
+        machine.lent = lent;
+        machine.lend = (change.cpus > 0).then_some(change.cpus);
+        // Whoever asks may know better.
+        machine.not_lent_by.clear();
+    })?;
     if let Err(refusal) = settle(state, &change.machine) {
-        change_machine(state, &change.machine, |machine| machine.lent = before)?;
+        change_machine(state, &change.machine, |machine| *machine = before)?;
         return Err(refusal);
     }
     Ok(Answer::of(machine_at(state, &change.machine)?))

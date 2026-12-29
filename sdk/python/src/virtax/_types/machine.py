@@ -392,6 +392,12 @@ class Placed:
     kept: int | None
     """The most of its memory that the worker it is on holds at a time, in bytes, when that is not all of it: some of it
     has its place at a lender then."""
+    lend: int | None
+    """How many of its processors someone asked other workers to run. It stays what it is while they can run fewer."""
+    lacks: bool
+    """It is lent fewer than it was asked to be or than it has more than its worker: others are looked for."""
+    not_lent_by: tuple[NodeName, ...]
+    """The workers that were to lend it processors and did not: they are asked again only where no other can."""
     called_off: LastCalledOff | None
     """The last move, hibernation or start of the machine that was called off, why, and when. It goes as soon as a
     later move, hibernation or start of the machine is asked for."""
@@ -652,6 +658,9 @@ def placed_of(message: cluster_pb2.Placed) -> Placed:
         arriving=decode(Arriving, message.arriving) if message.HasField("arriving") else None,
         lent=tuple(decode(Lent, lent) for lent in message.lent),
         kept=message.kept if message.HasField("kept") else None,
+        lend=message.lend if message.HasField("lend") else None,
+        lacks=message.lacks,
+        not_lent_by=tuple(NodeName(by) for by in message.not_lent_by),
         called_off=decode(LastCalledOff, message.called_off) if message.HasField("called_off") else None,
         from_=PointId(getattr(message, "from")) if message.HasField("from") else None,
         phase=word(_enum(message, "phase"), message.phase),

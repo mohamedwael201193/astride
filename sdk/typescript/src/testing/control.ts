@@ -1374,7 +1374,10 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
     },
     "Machine.Lend": ({ request }) => {
       const m = machine(request["machine"]);
-      const cpus = request["cpus"] ?? 0;
+      const at = state.members.find((member: W) => member["node"]?.["worker"]?.["name"] === m["on"]);
+      // What it has more than its worker it is lent all the same, whoever asks for fewer.
+      const over = Math.max(0, m["shape"]["cpus"] - (at?.["cpus"] ?? m["shape"]["cpus"]));
+      const cpus = Math.max(request["cpus"] ?? 0, over);
       if (cpus === 0) {
         delete m["lent"];
         return m;
@@ -1389,7 +1392,7 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
         const has = state.members.find((member: W) => member["node"]?.["worker"]?.["name"] === by)?.["cpus"] ?? 8;
         const gives = Math.min(left, has);
         left -= gives;
-        return { by, cpus: gives, asked: true, room: m["shape"]["memory"] };
+        return { by, cpus: gives, asked: (request["cpus"] ?? 0) > 0, room: m["shape"]["memory"] };
       });
       if (left > 0) throw new Failed("exhausted", "no room for the machine", { why: `they lend ${cpus - left} processors at most` });
       m["lent"] = lent.filter((one) => one.cpus > 0);

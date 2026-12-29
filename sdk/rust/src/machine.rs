@@ -1196,6 +1196,12 @@ pub struct Machine {
     /// The most of its memory that the worker it is on holds at a time, when that is not all of it: some of it has its
     /// place at a lender then.
     pub kept: Option<Bytes>,
+    /// How many of its processors someone asked other workers to run. It stays what it is while they can run fewer.
+    pub lend: Option<u32>,
+    /// It is lent fewer than it was asked to be or than it has more than its worker: others are looked for.
+    pub lacks: bool,
+    /// The workers that were to lend it processors and did not: they are asked again only where no other can.
+    pub not_lent_by: Vec<NodeName>,
 }
 
 /// Processors that one worker lends a machine of another ([`MachineHandle::lend`](crate::MachineHandle::lend)).
@@ -1257,6 +1263,9 @@ impl Machine {
                 })
                 .collect(),
             kept: placed.kept.map(Bytes::new),
+            lend: placed.lend,
+            lacks: placed.lacks,
+            not_lent_by: placed.not_lent_by.into_iter().map(NodeName::from).collect(),
         })
     }
 }

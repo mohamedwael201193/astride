@@ -289,6 +289,9 @@ impl Serialize for Machine {
         out.field("needs", &self.needs)?;
         out.field("lent", &self.lent)?;
         out.maybe("kept", self.kept.as_ref())?;
+        out.maybe("lend", self.lend.as_ref())?;
+        out.field("lacks", &self.lacks)?;
+        out.field("notLentBy", &self.not_lent_by)?;
         out.end()
     }
 }

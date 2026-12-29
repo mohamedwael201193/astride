@@ -296,6 +296,16 @@ message Placed {
   // holds, in bytes, which is what it is given there. There only while that is
   // not all of it, as some of it has its place at a lender.
   optional uint64 kept = 23;
+  // From rules 15: how many of its processors someone asked other workers to
+  // run. It stays what it is while they can run fewer, or none.
+  optional uint32 lend = 24;
+  // From rules 15: it is lent fewer than it was asked to be or has more than its
+  // worker. Others are looked for after each change.
+  bool lacks = 25;
+  // From rules 15: the workers that the one it is on said do not lend it any,
+  // though the record had them do so. They are asked again only where no other
+  // can. All are as any other again once someone asks anew or it starts anew.
+  repeated string not_lent_by = 26;
 }
 
 // A machine on one worker has some of its processors run by another, which
@@ -666,6 +676,12 @@ message Reported {
     string machine = 1;
     optional string why = 2;
   }
+  // From rules 15, by the worker the machine is on: `by`, which is to lend it
+  // processors, does not.
+  message NotLent {
+    string machine = 1;
+    string by = 2;
+  }
   // From rules 11: the memory a running machine has after a resize its guest
   // could not give up all of, by the worker it runs on. `asked` is the memory
   // the record had when the worker resized it: a report of a resize the
@@ -720,6 +736,7 @@ message Reported {
     Reached reached = 26;
     Lost lost = 27;
     Found found = 28;
+    NotLent not_lent = 29;
   }
   string by = 100;
   uint64 incarnation = 101;

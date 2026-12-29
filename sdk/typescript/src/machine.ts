@@ -151,6 +151,12 @@ interface MachineCommon extends Described {
   readonly lent: readonly Lent[];
   /** The most of its memory that the worker it is on holds at a time, in bytes: there only while some of its memory has its place at a lender. */
   readonly kept?: number;
+  /** How many of its processors someone asked other workers to run (`lend`). It stays what it is while they can run fewer. */
+  readonly lend?: number;
+  /** It is lent fewer than it was asked to be or than it has more than its worker: others are looked for. */
+  readonly lacks: boolean;
+  /** The workers that were to lend it processors and did not: they are asked again only where no other can. */
+  readonly notLentBy: readonly NodeName[];
   /** While it is moving, when the move asked for a span of its own: the longest it may be held still for the switch, in milliseconds. */
   readonly heldStillAtMost?: number;
 }
@@ -394,7 +400,8 @@ export interface Machines {
    * Has other workers run up to this many of a machine's processors between them, while the rest of it stays where it
    * is: the workers the cluster picks, unless `from` names one or several, of which the first runs as many as it has,
    * then the next. They go there when the machine has more to compute than its own worker has room for, and come back
-   * by themselves. A machine that has something at a worker ends when that worker is lost. 0 brings them back for good.
+   * by themselves. What was asked for stays asked for while the others can run fewer. When such a worker is lost, what
+   * ran there goes on at home; only a machine with more memory than any worker has ends. 0 brings them back for good.
    */
   lend(machine: Ref<Machine>, cpus: number, options?: { from?: NodeName | readonly NodeName[] }): Promise<Machine>;
   addCpu(machine: Ref<Machine>, count?: number): Promise<Machine>;

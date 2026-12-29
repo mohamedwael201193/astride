@@ -98,6 +98,13 @@ crate::index!(
     }
 );
 crate::index!(
+    /// The machines that are on a worker and lent fewer processors than they are
+    /// to be, under `true`: others are looked for (`apply::lent::looked_again`).
+    pub MachineLacksLenders on Machines: bool = |machine: &proto::Placed| {
+        (machine.lacks && machine.on.is_some()).then_some(true)
+    }
+);
+crate::index!(
     /// The machines by the point they carry on from.
     pub MachineFrom on Machines: String = |machine: &proto::Placed| machine.from.clone()
 );
@@ -195,6 +202,7 @@ crate::indexes!(pub MachineIndexes for Machines {
     MachineOn,
     MachineMoving,
     MachineLentBy,
+    MachineLacksLenders,
     MachineFrom,
     MachineDisk,
     MachineAddress,

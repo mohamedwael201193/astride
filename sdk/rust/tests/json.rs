@@ -169,6 +169,9 @@ fn machines() -> Vec<cluster::Placed> {
             },
         ],
         kept: Some(3 << 28),
+        lend: Some(3),
+        lacks: true,
+        not_lent_by: vec!["worker-5".into()],
     };
     let mut efi = everything.clone();
     efi.id = "mch_2".into();

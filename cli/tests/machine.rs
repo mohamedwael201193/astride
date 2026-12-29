@@ -42,6 +42,9 @@ fn placed() -> Placed {
         called_off: None,
         lent: Vec::new(),
         kept: None,
+        lend: None,
+        lacks: false,
+        not_lent_by: Vec::new(),
         from: None,
         moving: None,
         gently: None,
@@ -1805,7 +1808,7 @@ async fn lend_names_several_workers_and_says_what_each_runs() {
     assert_eq!(lent.status.code(), Some(0), "{}", text(&lent.stderr));
     assert_eq!(
         text(&lent.stdout).trim_end(),
-        "Processors of machine m-1 now run elsewhere: 1 on worker-2, 2 with 1 GiB on worker-3."
+        "Other workers run processors of machine m-1 while it runs: 1 on worker-2, 2 with 1 GiB on worker-3."
     );
     let whole = vx(api, &["machine", "lend", "m-1", "0"], b"").await;
     assert_eq!(

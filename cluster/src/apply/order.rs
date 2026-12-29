@@ -69,6 +69,7 @@ pub(super) fn its_worker(state: &State, reported: &proto::Reported) -> Result<()
         Some(Reported::Moved(moved)) => &moved.machine,
         Some(Reported::Stayed(stayed)) => &stayed.machine,
         Some(Reported::Waiting(waiting)) => &waiting.machine,
+        Some(Reported::NotLent(not)) => &not.machine,
         _ => return Ok(()),
     };
     let Some(placed) = machine_of(state, machine) else {

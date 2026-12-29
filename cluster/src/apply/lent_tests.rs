@@ -1252,6 +1252,19 @@ fn a_machine_that_is_nowhere_whole_says_so_while_its_own_worker_drains() {
     assert!(waits.starts_with(super::DRAIN_STAYS), "{waits}");
     assert!(waits.contains("has its place on w2"), "{waits}");
     stopped(&mut state, "wide");
+    // Its disk is held there still.
+    done::<proto::Noted>(apply_to(
+        &mut state,
+        change(Change::Reported(proto::Reported {
+            reported: Some(proto::reported::Reported::Dropped(
+                proto::reported::Dropped {
+                    node: String::from("w1"),
+                    volumes: vec![String::from("d-wide")],
+                },
+            )),
+            ..Default::default()
+        })),
+    ));
     let w1 = worker_at(&state, "w1").unwrap();
     assert_eq!(w1.membership(), proto::Membership::Drained);
 }
@@ -1272,4 +1285,288 @@ fn a_worker_that_takes_no_machines_just_now_is_as_large_as_it_is() {
     found(&mut state, "w3", proto::Found::Alive);
     done::<proto::Placed>(large_on_its_disk(&mut state, "wide", 16, 96 * GIB, ""));
     assert_eq!(laid(&state, "wide"), "w3 16/96/96");
+}
+
+fn undrain(state: &mut State, node: &str) {
+    done::<proto::Member>(apply_to(
+        state,
+        change(Change::Undrain(proto::UndrainNode {
+            node: String::from(node),
+        })),
+    ));
+}
+
+#[test]
+fn what_was_asked_outlives_a_drain_and_undrain_of_the_only_lender() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "m", 4, GIB, "w1"));
+    runs(&mut state, "m", "w1");
+    done::<proto::Placed>(lend(&mut state, "m", "w2", 2));
+    assert_eq!(drain(&mut state, "w2"), proto::Membership::Drained);
+    undrain(&mut state, "w2");
+    assert_eq!(lent(&state, "m"), by("w2", 2, true));
+}
+
+#[test]
+fn what_was_asked_outlives_a_resize_while_its_lender_is_dead_for_a_moment() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "m", 4, GIB, "w1"));
+    runs(&mut state, "m", "w1");
+    done::<proto::Placed>(lend(&mut state, "m", "w2", 2));
+    found(&mut state, "w2", proto::Found::Dead);
+    assert_eq!(lent(&state, "m"), by("w2", 2, true), "kept while dead");
+    done::<proto::Placed>(resize(&mut state, "m", 5));
+    found(&mut state, "w2", proto::Found::Alive);
+    assert_eq!(lent(&state, "m"), by("w2", 2, true));
+}
+
+#[test]
+fn what_was_asked_outlives_a_shrink_and_grow() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "m", 6, GIB, "w1"));
+    runs(&mut state, "m", "w1");
+    done::<proto::Placed>(lend(&mut state, "m", "w2", 4));
+    done::<proto::Placed>(resize(&mut state, "m", 2));
+    done::<proto::Placed>(resize(&mut state, "m", 6));
+    assert_eq!(lent(&state, "m"), by("w2", 4, true));
+}
+
+#[test]
+fn asking_for_fewer_than_needed_does_not_make_the_rest_asked_for_ever() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "big", 12, GIB, "w1"));
+    runs(&mut state, "big", "w1");
+    assert_eq!(lent(&state, "big"), by("w2", 4, false));
+    done::<proto::Placed>(lend(&mut state, "big", "w2", 1));
+    // Its own worker grows: now it needs nothing of anyone, and 1 was asked for.
+    done::<proto::Member>(apply_to(
+        &mut state,
+        change(Change::Capacity(proto::Capacity {
+            node: String::from("w1"),
+            cpus: 32,
+            memory_total: 64 * GIB,
+            memory_in_use: Some(0),
+            ..Default::default()
+        })),
+    ));
+    done::<proto::Placed>(resize(&mut state, "big", 13));
+    assert_eq!(lent(&state, "big"), by("w2", 1, true));
+}
+
+#[test]
+fn one_that_starts_again_is_not_lent_by_a_worker_with_no_free_memory() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "m", 4, 4 * GIB, "w1"));
+    runs(&mut state, "m", "w1");
+    done::<proto::Placed>(lend(&mut state, "m", "w2", 2));
+    stopped(&mut state, "m");
+    done::<proto::Member>(apply_to(
+        &mut state,
+        change(Change::Capacity(proto::Capacity {
+            node: String::from("w2"),
+            cpus: 8,
+            memory_total: 64 * GIB,
+            memory_in_use: Some(64 * GIB),
+            ..Default::default()
+        })),
+    ));
+    // A new request is refused for it ...
+    done::<proto::Placed>(create(&mut state, "other", 4, 4 * GIB, "w1"));
+    refused(lend(&mut state, "other", "w2", 2));
+    // ... and the one that starts again is given it all the same.
+    done::<proto::Wanted>(starts(&mut state, "m", "w1"));
+    assert_eq!(lent(&state, "m"), None);
+}
+
+#[test]
+fn an_arm64_machine_is_not_lent_what_no_vmm_can_run() {
+    let mut state = State::default();
+    state.set_rules(crate::rules::FIFTEENTH);
+    for at in 1..=2 {
+        let name = format!("w{at}");
+        done::<proto::Member>(apply_to(
+            &mut state,
+            change(Change::Join(proto::JoinNode {
+                name: name.clone(),
+                at: format!("10.0.0.{at}"),
+                kind: proto::NodeKind::Worker as i32,
+                applies: Some(crate::APPLIES),
+                has: Some(model::Has {
+                    architecture: model::Architecture::Arm64 as i32,
+                    interrupt_controllers: Vec::new(),
+                }),
+            })),
+        ));
+        done::<proto::Member>(apply_to(
+            &mut state,
+            change(Change::Capacity(proto::Capacity {
+                node: name,
+                cpus: 8,
+                memory_total: 64 * GIB,
+                memory_in_use: Some(0),
+                ..Default::default()
+            })),
+        ));
+    }
+    done::<model::Disk>(apply_to(
+        &mut state,
+        change(Change::DiskFromImage(proto::DiskFromImage {
+            id: String::from("d-arm"),
+            image: String::from("docker.io/library/nginx:1.29"),
+            live: String::from("d-arm-live"),
+            architecture: Some(model::Architecture::Arm64 as i32),
+            ..Default::default()
+        })),
+    ));
+    let _ = apply_to(
+        &mut state,
+        change(Change::Reported(proto::Reported {
+            reported: Some(proto::reported::Reported::Ready(proto::ReadyDisk {
+                layer: String::new(),
+                disk: String::from("d-arm"),
+                size: GIB,
+                says: Some(model::ImageSays {
+                    image: String::from("docker.io/library/nginx:1.29"),
+                    command: vec![String::from("nginx")],
+                    ..Default::default()
+                }),
+            })),
+            ..Default::default()
+        })),
+    );
+    // 12 processors, where each worker has 8 and no arm64 vmm has halves.
+    let outcome = apply_to(
+        &mut state,
+        change(Change::CreateMachine(proto::CreateMachine {
+            id: String::from("arm"),
+            start: Some(model::Start {
+                from: Some(model::start::From::Oci(Box::new(model::FromOci {
+                    interrupt_controller: None,
+                    disk: String::from("d-arm"),
+                    size: Some(model::Size {
+                        cpus: 12,
+                        memory: GIB,
+                        most: None,
+                    }),
+                    inside: Some(model::Inside {
+                        run: Some(model::Run {
+                            command: vec![String::from("true")],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                }))),
+            }),
+            ..Default::default()
+        })),
+    );
+    match outcome {
+        Outcome::Refused(refusal) => println!("arm64 refused: {refusal:?}"),
+        Outcome::Done(answer) => {
+            let machine: proto::Placed = answer.decode().unwrap();
+            panic!("accepted on {:?}, lent {:?}", machine.on, machine.lent);
+        }
+    }
+}
+
+/// Maintenance of the home worker: drained, the machine moves, undrained.
+#[test]
+fn a_machine_larger_than_its_worker_is_lent_again_once_a_lender_can() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "big", 12, GIB, "w1"));
+    runs(&mut state, "big", "w1");
+    assert_eq!(lent(&state, "big"), by("w2", 4, false));
+    assert_eq!(drain(&mut state, "w1"), proto::Membership::Draining);
+    done::<proto::Placed>(apply_to(
+        &mut state,
+        change(Change::MoveMachine(proto::MoveMachine {
+            machine: String::from("big"),
+            to: String::from("w2"),
+            draining: String::from("w1"),
+            ..Default::default()
+        })),
+    ));
+    done::<proto::Noted>(apply_to(
+        &mut state,
+        change(Change::Reported(proto::Reported {
+            reported: Some(proto::reported::Reported::Taken(proto::TakenHere {
+                point: String::from("big.move.1"),
+                of: Some(proto::Taken::default()),
+                machine: String::from("big"),
+            })),
+            ..Default::default()
+        })),
+    ));
+    done::<proto::Placed>(apply_to(
+        &mut state,
+        change(Change::Reported(proto::Reported {
+            reported: Some(proto::reported::Reported::Moved(proto::reported::Moved {
+                machine: String::from("big"),
+                to: String::from("w2"),
+                from: String::from("big.move.1"),
+            })),
+            ..Default::default()
+        })),
+    ));
+    runs(&mut state, "big", "w2");
+    assert_eq!(lent(&state, "big"), None, "w1 drains: nobody can lend");
+    done::<proto::Member>(apply_to(
+        &mut state,
+        change(Change::Undrain(proto::UndrainNode {
+            node: String::from("w1"),
+        })),
+    ));
+    assert_eq!(lent(&state, "big"), by("w1", 4, false));
+}
+
+/// The worker the machine is on says that this one does not lend it any, as the
+/// next of its reports.
+fn does_not_lend(state: &mut State, id: &str, by: &str, nth: u64) {
+    let on = machine_at(state, id).unwrap().on.clone().unwrap();
+    done::<proto::Noted>(apply_to(
+        state,
+        change(Change::Reported(proto::Reported {
+            reported: Some(proto::reported::Reported::NotLent(
+                proto::reported::NotLent {
+                    machine: String::from(id),
+                    by: String::from(by),
+                },
+            )),
+            by: on,
+            sequence: nth,
+            ..Default::default()
+        })),
+    ));
+}
+
+#[test]
+fn one_that_does_not_lend_what_it_is_to_is_replaced_by_one_that_can() {
+    let mut state = cluster(&[8, 9, 8]);
+    done::<proto::Placed>(create(&mut state, "big", 12, GIB, "w1"));
+    runs(&mut state, "big", "w1");
+    assert_eq!(lent(&state, "big"), by("w2", 4, false));
+    does_not_lend(&mut state, "big", "w2", 1);
+    assert_eq!(lent(&state, "big"), by("w3", 4, false));
+    // Of one that is not to lend it any this says nothing.
+    does_not_lend(&mut state, "big", "w2", 2);
+    assert_eq!(lent(&state, "big"), by("w3", 4, false));
+    // Neither does: they are asked in turn.
+    does_not_lend(&mut state, "big", "w3", 3);
+    assert_eq!(lent(&state, "big"), by("w2", 4, false));
+    does_not_lend(&mut state, "big", "w2", 4);
+    assert_eq!(lent(&state, "big"), by("w3", 4, false));
+    // Whoever asks anew has the cluster forget it.
+    done::<proto::Placed>(lend(&mut state, "big", "w2", 5));
+    assert_eq!(lent(&state, "big"), by("w2", 5, true));
+    assert!(machine_at(&state, "big").unwrap().not_lent_by.is_empty());
+}
+
+#[test]
+fn the_only_one_that_can_lend_is_asked_again_though_it_did_not() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "big", 12, GIB, "w1"));
+    runs(&mut state, "big", "w1");
+    does_not_lend(&mut state, "big", "w2", 5);
+    does_not_lend(&mut state, "big", "w2", 6);
+    assert_eq!(lent(&state, "big"), by("w2", 4, false));
 }

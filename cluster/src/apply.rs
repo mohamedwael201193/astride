@@ -5666,6 +5666,10 @@ fn reported(state: &mut State, reported: proto::Reported) -> Applied {
         Some(Reported::Stayed(report)) => stayed(state, report, &by),
         Some(Reported::Empty(layer)) => empty(state, &layer),
         Some(Reported::Waiting(report)) => waiting(state, report, &by),
+        Some(Reported::NotLent(report)) => {
+            lent::not_lent(state, &report.machine, &report.by)?;
+            noted()
+        }
         Some(Reported::Taken(taken)) => {
             if let Some(refusal) = taken_of_failed(state, &taken.point) {
                 return Err(refusal);

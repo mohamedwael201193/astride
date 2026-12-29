@@ -515,8 +515,9 @@ impl MachineHandle {
 
     /// Has other workers run this many of the machine's processors between them, while it runs: those the cluster
     /// picks, unless [`Lend::from`] names them. The machine sees nothing of it. Its memory comes and goes between the
-    /// workers as its processors use it, so what gains by it computes on data of its own; and the machine ends if a
-    /// worker does that has something of it. 0 brings them back.
+    /// workers as its processors use it, so what gains by it computes on data of its own. What was asked for stays
+    /// asked for while the others can run fewer. When such a worker is lost, what ran there goes on at home; only a
+    /// machine with more memory than any worker has ends. 0 brings them back.
     pub fn lend(&self, cpus: u32) -> Lend {
         Lend {
             client: self.client.clone(),

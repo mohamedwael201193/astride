@@ -764,8 +764,9 @@ class AsyncMachines:
         """Has other workers run up to this many of the machine's processors between them, while the rest of it stays
         where it is: the workers the cluster picks, unless from_ names one or several, of which the first runs as many
         as it has, then the next. They go there when the machine has more to compute than its own worker has room for,
-        and come back by themselves. A machine that has something at a worker ends when that worker is lost. 0 brings
-        them back for good."""
+        and come back by themselves. What was asked for stays asked for while the others can run fewer. When such a
+        worker is lost, what ran there goes on at home; only a machine with more memory than any worker has ends. 0
+        brings them back for good."""
         request = machine_pb2.LendRequest(machine=ref(machine, "machine"), cpus=_given.uint32("cpus", cpus))
         if from_ is not None:
             workers = [from_] if isinstance(from_, str) else from_

@@ -937,6 +937,7 @@ fn report_kind(change: &Change) -> Option<&'static str> {
         Some(Reported::Reached(_)) => "Reached",
         Some(Reported::Lost(_)) => "Lost",
         Some(Reported::Found(_)) => "Found",
+        Some(Reported::NotLent(_)) => "NotLent",
     })
 }
 
