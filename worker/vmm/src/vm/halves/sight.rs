@@ -12,6 +12,12 @@
 //! ([`crate::vm::refill`]): a fraction of a microsecond for each. It is a favour. Where
 //! this host's KVM cannot do it, or a page has gone again, the first touch finds it as
 //! before.
+//!
+//! No such call may be under way while the machine's memory is laid out anew in KVM. A
+//! call that meets a stretch which is being taken away is tried again inside KVM for as long as that
+//! lasts (Linux 6.18, 7.0), and taking it away waits for all calls to be over: neither
+//! ever ends. So this thread has let go of its processor before the stand-ins' memory goes
+//! ([`Sight::ends`]).
 
 use kvm_ioctls::VcpuFd;
 
@@ -28,19 +34,28 @@ const MOST: usize = 1 << 17;
 #[derive(Default)]
 pub(super) struct Sight {
     /// A processor of the machine that it is never told of, and that never runs.
-    helper: std::sync::OnceLock<VcpuFd>,
+    /// None before it is there, and once the halves end.
+    helper: Mutex<Option<VcpuFd>>,
+    maps: AtomicBool,
     came: Mutex<Vec<u64>>,
     more: Condvar,
 }
 
 impl Sight {
     pub fn has(&self, helper: VcpuFd) {
-        let _ = self.helper.set(helper);
+        *lock(&self.helper) = Some(helper);
+        self.maps.store(true, Ordering::Release);
+    }
+
+    /// Nothing is mapped any more once this returns: what KVM has of the memory may change.
+    pub fn ends(&self) {
+        self.maps.store(false, Ordering::Release);
+        *lock(&self.helper) = None;
     }
 
     /// This page has come, and nothing waits for it.
     pub fn came(&self, page: u64) {
-        if self.helper.get().is_none() {
+        if !self.maps.load(Ordering::Acquire) {
             return;
         }
         let mut came = lock(&self.came);
@@ -94,9 +109,9 @@ impl Half {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 std::mem::take(&mut *came)
             };
-            let Some(helper) = self.sight.helper.get().filter(|_| !came.is_empty()) else {
+            if came.is_empty() {
                 continue;
-            };
+            }
             came.sort_unstable();
             came.dedup();
             for some in came.chunks(STEP) {
@@ -114,6 +129,10 @@ impl Half {
                         Has::Write => here.push((*page, true)),
                     }
                 }
+                let helper = lock(&self.sight.helper);
+                let Some(helper) = helper.as_ref() else {
+                    break;
+                };
                 for (guest, from, bytes, writes) in runs(&here, |page| self.map.both(page)) {
                     if !crate::vm::refill::puts_in_sight(helper, guest, from, bytes, writes) {
                         break;

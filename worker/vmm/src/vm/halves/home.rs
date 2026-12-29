@@ -515,6 +515,7 @@ impl Half {
         self.memory.join()?;
         self.over.store(true, Ordering::Release);
         self.serves_no_more();
+        self.sight.ends();
         // No stand-in runs any more: their slot goes.
         let slot = lock(&self.slot).take();
         slot.map_or(Ok(()), |slot| slot.close(&self.vm))
