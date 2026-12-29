@@ -673,7 +673,10 @@ fn parted_with(home_held: Held, pages: usize) -> Vec<Whose> {
             Side::Home,
             vec![home],
             pages,
-            Some(rooms(0..part, vec![part..pages as u64])),
+            Some(rooms(
+                0..part,
+                std::iter::once(part..pages as u64).collect(),
+            )),
         ),
         half_in(
             far_held,

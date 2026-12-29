@@ -222,7 +222,9 @@ pub struct Guest {
 }
 
 /// The connection for `what` of the one that has the key: whoever comes and has
-/// another is sent away, and the machine's own is waited for still.
+/// another is sent away, and the machine's own is waited for still. Each is greeted
+/// on a thread of its own, for as long as one may take for that: whoever begins to
+/// speak and says no more keeps nobody waiting either.
 fn comes(
     listener: &TcpListener,
     guest: &Guest,
@@ -231,7 +233,20 @@ fn comes(
 ) -> anyhow::Result<Sealed> {
     // Whoever came and has said nothing yet keeps none of the others waiting.
     let mut silent = std::collections::VecDeque::new();
+    let (is_met, met) = std::sync::mpsc::channel::<(_, anyhow::Result<Sealed>)>();
+    let mut greeted = 0;
     loop {
+        while let Ok((from, line)) = met.try_recv() {
+            greeted -= 1;
+            match line {
+                Ok(line) => {
+                    line.stream().set_read_timeout(Some(PATIENCE))?;
+                    tracing::info!(%from, what, "a machine's home is here");
+                    return Ok(line);
+                }
+                Err(error) => tracing::warn!(%from, "sent away: {error:#}"),
+            }
+        }
         anyhow::ensure!(
             Instant::now() < until,
             "the machine's home did not come within {COMES_WITHIN:?}"
@@ -253,7 +268,10 @@ fn comes(
                 .peek(&mut [0; sealed::GREETS])
                 .is_ok_and(|said| said == sealed::GREETS)
         };
-        let speaks = silent.iter().position(|(stream, ..)| has_said(stream));
+        let speaks = silent
+            .iter()
+            .position(|(stream, ..)| has_said(stream))
+            .filter(|_| greeted < MOST_SILENT);
         let Some((stream, from, _)) = speaks.and_then(|at| silent.remove(at)) else {
             std::thread::sleep(Duration::from_millis(2));
             continue;
@@ -261,14 +279,14 @@ fn comes(
         stream.set_nonblocking(false)?;
         super::watch(&stream)?;
         let says_until = Instant::now() + SAYS_WITHIN;
-        match Sealed::greeted(stream, guest.key.as_bytes(), what, says_until) {
-            Ok(line) => {
-                line.stream().set_read_timeout(Some(PATIENCE))?;
-                tracing::info!(%from, what, "a machine's home is here");
-                return Ok(line);
-            }
-            Err(error) => tracing::warn!(%from, "sent away: {error:#}"),
-        }
+        let (key, what, is_met) = (guest.key.clone(), what.to_owned(), is_met.clone());
+        std::thread::Builder::new()
+            .name("virtax-greets".into())
+            .spawn(move || {
+                let line = Sealed::greeted(stream, key.as_bytes(), &what, says_until);
+                let _ = is_met.send((from, line));
+            })?;
+        greeted += 1;
     }
 }
 
@@ -575,6 +593,18 @@ impl Made {
         if !half.is_housed() {
             let _ = half.keeper.set(held.keeper(again)?);
             half.line.lock().is_kept = true;
+            match Kvm::new()
+                .context("KVM")
+                .and_then(|kvm| super::faults::cost(&kvm))
+            {
+                Ok(cost) => {
+                    let ns = u64::try_from(cost.as_nanos()).unwrap_or(u64::MAX);
+                    half.fault_ns
+                        .store(ns, std::sync::atomic::Ordering::Release);
+                    tracing::info!(?cost, "what a write to a protected page costs here");
+                }
+                Err(error) => tracing::warn!("what a fault costs is not known: {error:#}"),
+            }
         }
         let per_us = match vcpus.first() {
             Some((_, vcpu)) => u64::from(vcpu.get_tsc_khz()?) / 1000,
@@ -823,5 +853,42 @@ mod tests {
         let mut under = setup();
         under.tables[0].above = Some(MEMORY / 4096);
         assert!(fits(&under, MEMORY).is_err(), "a table under no page");
+    }
+
+    /// Whoever can reach the port, without the key, says the first 48 bytes on a
+    /// few connections and nothing more: the machine's own home still gets in.
+    #[test]
+    fn strangers_that_greet_and_then_say_nothing_do_not_keep_home_out() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let at = listener.local_addr().expect("an address");
+        let guest = Guest {
+            key: "k".repeat(64),
+            memory: MEMORY,
+            room: 0,
+        };
+        let _waits = std::thread::spawn(move || lend(&listener, &guest));
+        let strangers: Vec<TcpStream> = (0..15)
+            .map(|_| {
+                let mut one = TcpStream::connect(at).expect("a connection");
+                let mut greets = b"virtax halves 1\n".to_vec();
+                greets.extend([9; 32]);
+                one.write_all(&greets).expect("said");
+                one
+            })
+            .collect();
+        let line = TcpStream::connect(at).expect("a connection");
+        // As home waits for the lender's word (home.rs, `reaches`).
+        line.set_read_timeout(Some(super::super::PATIENCE))
+            .expect("a timeout");
+        let since = Instant::now();
+        let met = Sealed::greets(line, "k".repeat(64).as_bytes(), PAGES);
+        let took = since.elapsed();
+        drop(strangers);
+        assert!(
+            met.is_ok(),
+            "home is not let in after {took:?}: {:#}",
+            met.err().unwrap()
+        );
     }
 }

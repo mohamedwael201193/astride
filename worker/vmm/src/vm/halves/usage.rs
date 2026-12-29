@@ -13,7 +13,7 @@ use super::*;
 pub(super) struct Usage {
     /// By processor: how long its thread ran, waited for a processor of the
     /// worker, and waited for pages, in nanoseconds; and what its ticks found.
-    before: HashMap<usize, ([u64; 3], Counted, u64)>,
+    before: HashMap<usize, ([u64; 3], Counted, u64, u64)>,
     looked: Option<Instant>,
     /// The faults that waited for a page, and those whose page had been here.
     faults: [u64; 2],
@@ -143,21 +143,32 @@ impl Half {
                     kernel: kernel.load(Ordering::Relaxed),
                     switches: 0,
                 };
+                let faults = std::fs::read_to_string(format!("/proc/self/task/{thread}/stat"))
+                    .ok()
+                    .as_deref()
+                    .and_then(faults::of)
+                    .unwrap_or(0);
                 let slowed = seat.slowed_ns.load(Ordering::Relaxed);
                 let paged = paged.get(&thread).copied().unwrap_or(0) + slowed;
-                after.insert(id, ([ran, waited, paged], found, slowed));
+                after.insert(id, ([ran, waited, paged], found, slowed, faults));
             }
         }
         let mut all: Vec<(usize, Did)> = Vec::new();
         if let Some(time) = time {
             let time = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
-            for (id, (spent, found, slowed)) in &after {
-                if let Some((before, was, slowed_then)) = usage.before.get(id) {
-                    let spent = std::array::from_fn(|at| spent[at].wrapping_sub(before[at]));
+            let cost = self.fault_ns.load(Ordering::Relaxed);
+            for (id, (spent, found, slowed, faults)) in &after {
+                if let Some((before, was, slowed_then, faults_then)) = usage.before.get(id) {
+                    let mut spent: [u64; 3] =
+                        std::array::from_fn(|at| spent[at].wrapping_sub(before[at]));
+                    // The host counts it as time in which the machine ran.
+                    let lost = faults.saturating_sub(*faults_then).saturating_mul(cost);
+                    let lost = lost.min(spent[0]);
+                    (spent[0], spent[2]) = (spent[0] - lost, spent[2].saturating_add(lost));
+                    let slowed = slowed.wrapping_sub(*slowed_then).saturating_add(lost);
                     let did = Did {
                         kernel: found.kernel(*was),
-                        slowed: (slowed.wrapping_sub(*slowed_then) as f64 / time.max(1) as f64)
-                            .min(1.0),
+                        slowed: (slowed as f64 / time.max(1) as f64).min(1.0),
                         ..did(spent, time)
                     };
                     all.push((*id, did));

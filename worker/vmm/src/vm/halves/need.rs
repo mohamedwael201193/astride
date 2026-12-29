@@ -45,7 +45,7 @@ pub struct Did {
     /// that another half had taken back.
     pub again: f64,
     /// And the share of that in which it was slowed, as it wrote more than the line
-    /// takes: known on its own side alone.
+    /// takes, or met one protected page after another: known on its own side alone.
     pub slowed: f64,
     /// Of the time it ran, the share in the machine's kernel and not in a
     /// program: 0 where nobody counts it.
@@ -122,6 +122,9 @@ const EACH_LOOK: f64 = 0.25;
 /// much of their time: what is away already has them wait, and one more would
 /// gain less than it costs all of them.
 const HOME_WAITS: f64 = 0.2;
+/// One that waits this much of its time for what it had before, or is slowed, does
+/// not get it over with: where the worker has a processor for it, it is home sooner.
+const NOT_ONCE: f64 = 0.2;
 /// One that gets less done than this is better off waiting at home.
 const NEXT_TO_NOTHING: f64 = 0.1;
 /// How long the machine is left whole once a program lost by being away, at
@@ -419,6 +422,8 @@ impl Judge {
             .retain(|kept| away.iter().any(|(cpu, _)| *cpu == kept.cpu));
         let mut back = Vec::new();
         let (mut warm, mut lose) = (0, 0);
+        // As many as the worker has processors for: more would only take turns there.
+        let mut has_room = room.round().max(1.0) as usize;
         for (cpu, did) in away {
             let at = match self.away.iter().position(|kept| kept.cpu == *cpu) {
                 Some(at) => at,
@@ -439,14 +444,16 @@ impl Judge {
                 kept.since = now;
                 kept.gained = Duration::ZERO;
             }
-            let loses = did.paged > 0.4 && did.ran < room.max(NEXT_TO_NOTHING);
+            let waits = did.paged > 0.4 || did.again > NOT_ONCE;
+            let loses = waits && did.ran < room.max(NEXT_TO_NOTHING);
             let lost = kept.loses.for_how_long(now, here >= LARGER_WARMS && loses);
             if did.ran > 0.7 {
                 kept.gained += now.saturating_sub(kept.looked.max(kept.since));
             }
             kept.looked = now;
             warm += usize::from(here >= LARGER_WARMS);
-            if lost >= LARGER_LOST_FOR {
+            if lost >= LARGER_LOST_FOR && (has_room > 0 || did.ran < NEXT_TO_NOTHING) {
+                has_room = has_room.saturating_sub(1);
                 back.push(*cpu);
                 if kept.gained < WORTH {
                     lose += 1;
@@ -1074,6 +1081,32 @@ mod tests {
         let waits = paged(0.5, 0.0, 0.5);
         assert_eq!(found(waits, writes), Some(4), "they lose more");
         assert_eq!(found(waits, COMPUTES), None, "not on its account");
+    }
+
+    #[test]
+    fn one_that_is_slowed_all_along_comes_home_once_there_is_a_processor_for_it() {
+        // It runs half of the time, and meets protected pages for a third of it.
+        let slowed = Did {
+            ran: 0.5,
+            paged: 0.37,
+            again: 0.37,
+            ..COMPUTES
+        };
+        let away: Vec<_> = (2..8).map(|cpu| (cpu, slowed)).collect();
+        let mut judge = Judge::default();
+        let mut now = Duration::ZERO;
+        let mut looks = |room: f64, seconds: u32| {
+            for _ in 0..seconds * 10 {
+                now += Duration::from_millis(100);
+                let moves = judge.look_at_larger(now, &[], &[(0, SLEEPS)], &away, room);
+                if !moves.is_empty() {
+                    return moves.len();
+                }
+            }
+            0
+        };
+        assert_eq!(looks(0.1, 20), 0, "those at home have it busy");
+        assert_eq!(looks(1.7, 5), 2, "as many as there is room for");
     }
 
     #[test]

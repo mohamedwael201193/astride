@@ -130,6 +130,8 @@ message HalvesAnswer {
   uint32 lenders = 10;
   // What would come of it if one of them were lost now, for each.
   repeated HalvesIfLost if_lost = 11;
+  // Which of the workers it was given are lost since: by their places among them.
+  repeated uint32 lost = 12;
 }
 
 message HalvesIfLost {

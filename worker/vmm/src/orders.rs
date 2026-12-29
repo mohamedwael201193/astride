@@ -1578,6 +1578,7 @@ impl vmm_server::Vmm for Orders {
                             })
                             .collect(),
                         lenders: half.as_ref().map_or(0, |half| half.lenders() as u32),
+                        lost: half.as_ref().map_or_else(Vec::new, |half| half.lost()),
                         parted: half.is_some(),
                         took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
                         away: half.as_ref().map_or_else(Vec::new, |half| half.away()),

@@ -40,6 +40,7 @@ mod chains;
 mod clock;
 mod devices;
 pub mod far;
+mod faults;
 mod follows;
 mod hears;
 mod home;
@@ -412,6 +413,9 @@ pub struct Half {
     /// The vmm judges which processors go, and when. Else they are moved by
     /// order alone.
     by_itself: AtomicBool,
+    /// What a fault of a processor costs here, in nanoseconds: 0 where that is of no
+    /// account, as at home.
+    fault_ns: AtomicU64,
     /// The machine's init is up: its kernel has started, and what it does as it
     /// starts, on all processors at once, was done at home.
     up: AtomicBool,
@@ -505,6 +509,7 @@ impl Half {
             asks: Mutex::default(),
             asked: Condvar::new(),
             by_itself: AtomicBool::new(true),
+            fault_ns: AtomicU64::new(0),
             up: AtomicBool::new(false),
             most: std::iter::repeat_with(Default::default)
                 .take(many)
@@ -685,6 +690,16 @@ impl Half {
     pub fn lenders(&self) -> usize {
         let talk = self.line.lock();
         talk.ways.iter().filter(|way| way.is_there()).count()
+    }
+
+    /// Which of them are not any more, by their places.
+    pub fn lost(&self) -> Vec<u32> {
+        let talk = self.line.lock();
+        (0..)
+            .zip(&talk.ways)
+            .filter(|(_, way)| !way.is_there())
+            .map(|(at, _)| at)
+            .collect()
     }
 
     /// How many processors may be away: [`need`] judges which are.

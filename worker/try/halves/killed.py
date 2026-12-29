@@ -447,7 +447,9 @@ class Try:
         boot = machine.boot()
         machine.marks(mark)
         # By order: whether they would go by themselves is for `speed` to say, and a server with nothing of the machine is no loss.
-        machine.sent(away)
+        # But what loses by being away has to be brought home, and by order nothing is.
+        if self.kind != "flood":
+            machine.sent(away)
         self.victims = self.draw.sample(self.others, self.at_once)
         self.lost = " and ".join(one.name for one in self.victims)
         pid, ports = vmm_of(machine)
@@ -645,7 +647,8 @@ def tries(given, say, every, resets):
     say(f"One machine of {given.processors} processors on {len(every)} servers, a program on each processor. Beside them run a program {where_} that sends back what a connection from")
     say("outside says, ten times a second; one that writes files and says the number of each that is confirmed to be on the disk; and one that writes a running count to the")
     say(f"serial port, a device. {'One other server is' if given.at_once == 1 else f'{given.at_once} OTHER SERVERS AT ONCE are'} lost in each try: which is drawn by lot, and when: in every other try in the first second of the programs. The lots are")
-    say(f"those of seed {seed}. All processors that may be away are sent there by order before.")
+    but = ", but for floods, which are left to the vmm" if "flood" in given.kinds else ""
+    say(f"those of seed {seed}. All processors that may be away are sent there by order before{but}.")
     if given.beside == "home":
         say("What runs beside the programs, runs on the processors at home, where the machine leaves programs that do not compute: it sends away by itself only threads that do.")
     else:
