@@ -21,6 +21,7 @@ The other halves are named with how each is lost and begun again:
 `marathon told DIRECTORY...` reads such directories and says their sums."""
 
 import argparse
+import bisect
 import gzip
 import json
 import random
@@ -246,10 +247,23 @@ def lines_of(directory, name):
     return [json.loads(line) for line in text.splitlines()]
 
 
+def waited(seconds, losses):
+    """For each loss how long nobody at all was answered in the three seconds after
+    it, if the run wrote that down."""
+    said = [(one["unix"], one["nobody_answered_s"]) for one in seconds if "nobody_answered_s" in one]
+    found = []
+    for at in (loss["unix"] for loss in losses if "loss" in loss):
+        first = bisect.bisect_left(said, (at, 0))
+        after = [long for unix, long in said[first : first + 4] if unix <= at + 3]
+        found += [max(after)] if after else []
+    return found
+
+
 def told(directories):
     """The sums of runs, counted anew from what was written as it happened: what
     end.json says of itself is not believed."""
     all_ = {"runs": 0, "failed runs": 0, "losses": 0, "orders": 0, "connections": 0, "broken": 0, "wrong": 0, "unanswered": 0, "hours": 0.0, "longest silence s": 0.0}
+    waits = []
     for directory in map(Path, directories):
         lines = lines_of(directory, "customers.jsonl")
         last, end = lines[-1], json.loads((directory / "end.json").read_text())
@@ -257,13 +271,18 @@ def told(directories):
         is_whole = last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"]
         all_["runs"] += 1
         all_["failed runs"] += not (is_whole and end["nothing_lost"])
-        all_["losses"] += sum("loss" in line for line in lines_of(directory, "losses.jsonl"))
+        losses = lines_of(directory, "losses.jsonl")
+        all_["losses"] += sum("loss" in line for line in losses)
+        waits += waited(lines, losses)
         all_["orders"] += last["confirmed"]
         all_["connections"] += last.get("connections", last.get("open", 0) + last["broken"])
         for what in ("broken", "wrong", "unanswered"):
             all_[what] += last.get(what, 0)
         all_["hours"] += last.get("seconds", last.get("s", 0)) / 3600
         all_["longest silence s"] = max(all_["longest silence s"], last.get("longest_silence_s", 0))
+    if waits:
+        waits.sort()
+        all_ |= {"nobody answered s, the middle": waits[len(waits) // 2], "99 of 100": waits[len(waits) * 99 // 100], "longest": waits[-1]}
     return all_
 
 

@@ -125,6 +125,8 @@ def marathon(where, how):
     all_ = SourceFileLoader("marathon", str(HERE / "marathon")).load_module().told(runs)
     said = f"{many(all_['losses'])} losses under {many(all_['connections'])} open connections{f' in {len(runs)} runs' if len(runs) > 1 else ''}, {many(all_['orders'])} orders confirmed"
     said += ", each once and in its place, no connection broken" if not (all_["broken"] or all_["wrong"] or all_["unanswered"] or all_["failed runs"]) else ""
+    if "longest" in all_:
+        said += f". After a loss nobody was answered for {all_['nobody answered s, the middle']:.2f} s at the middle, {all_['99 of 100']:.2f} s or less 99 times in 100 and {all_['longest']:.2f} s at the most"
     said += "".join(f", {many(all_[what])} {what.upper()}" for what in ("broken", "wrong", "unanswered", "failed runs") if all_[what])
     return said
 
