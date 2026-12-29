@@ -99,16 +99,21 @@ static struct cpumask lent;
 static struct virtax_page *page;
 
 /*
- * When each processor's next timer is due, by its count of time: 0 for none.
- * Each has a page of its own, that workers which have different ones wait for
- * nothing of each other's.
+ * When each processor's next timer is due, and when the turn of what it runs
+ * ends, by its count of time: 0 for none. Each has a page of its own, that
+ * workers which have different ones wait for nothing of each other's.
  */
-static u64 *dues;
+struct virtax_due {
+	u64 timer;
+	u64 turn;
+};
+
+static void *dues;
 #define VIRTAX_DUES_SIZE ((size_t)nr_cpu_ids * PAGE_SIZE)
 
-static u64 *due_of(unsigned int cpu)
+static struct virtax_due *due_of(unsigned int cpu)
 {
-	return dues + cpu * (PAGE_SIZE / sizeof(u64));
+	return dues + cpu * PAGE_SIZE;
 }
 
 static DEFINE_PER_CPU(struct virtax_wheel, wheels);
@@ -181,12 +186,12 @@ static void keep_time(unsigned int cpu, bool any_lent)
 /*
  * How long a thread has a lent processor while others wait for it. What ends
  * its turn is a tick, so one is said to be due for as long as somebody waits:
- * soon, when one that slept may be among them, and later among those that all
- * compute, as each tick there costs several of the kernel's pages. One that
- * computes alone is left alone.
+ * soon, when one was woken that did not take over at once, and else late, as
+ * each tick there costs dozens of the kernel's pages, and those that wait there
+ * compute. One that computes alone is left alone.
  */
 #define VIRTAX_SHORT_TURN (3 * (s64)NSEC_PER_MSEC)
-#define VIRTAX_TURN (15 * (s64)NSEC_PER_MSEC)
+#define VIRTAX_TURN (100 * (s64)NSEC_PER_MSEC)
 
 /* The count of time `ns` from now: a minute from now for any later. */
 static u64 count_in(s64 ns)
@@ -195,16 +200,23 @@ static u64 count_in(s64 ns)
 	return rdtsc() + mul_u64_u32_div(ns, tsc_khz, NSEC_PER_MSEC);
 }
 
-/* A timer was set: one that was said and is past says nothing of those after it. */
-static void is_due(unsigned int cpu, u64 at)
+/* One more is due: one that was said and is past says nothing of those after it. */
+static void is_due(u64 *due, u64 at)
 {
-	u64 known;
+	u64 known = READ_ONCE(*due);
 
-	if (cpu >= nr_cpu_ids)
-		return;
-	known = READ_ONCE(*due_of(cpu));
 	if (!known || at < known || known < rdtsc())
-		WRITE_ONCE(*due_of(cpu), at);
+		WRITE_ONCE(*due, at);
+}
+
+/*
+ * Something takes over this processor, or goes on with it after a tick: its turn
+ * is a whole one, whatever was said before. It has no end if nobody waits.
+ */
+static void begin_turn(unsigned int cpu, const struct task_struct *thread)
+{
+	WRITE_ONCE(due_of(cpu)->turn, is_idle_task(thread) || single_task_running() ?
+					      0 : count_in(VIRTAX_TURN));
 }
 
 /*
@@ -233,9 +245,9 @@ static void say_next(struct hrtimer_cpu_base *base)
 	raw_spin_unlock_irqrestore(per_cpu_ptr(&wheel_locks, cpu), flags);
 	if (wheel)
 		next = min(next, now + (s64)(wheel - jiffies) * TICK_NSEC);
-	if (cpu == smp_processor_id() && !is_idle_task(current) && !single_task_running())
-		next = min(next, now + VIRTAX_TURN);
-	WRITE_ONCE(*due_of(cpu), next == S64_MAX ? 0 : count_in(next - now));
+	WRITE_ONCE(due_of(cpu)->timer, next == S64_MAX ? 0 : count_in(next - now));
+	if (cpu == smp_processor_id())
+		begin_turn(cpu, current);
 }
 
 /*
@@ -298,6 +310,13 @@ static DEFINE_PER_CPU(struct virtax_way, ways);
 static unsigned long sent[256];
 
 /*
+ * And when the last one went anywhere: what it needs goes after it, a page at a
+ * time, and several at once would have everybody wait. By then it has the most.
+ */
+#define VIRTAX_SENT_EVERY (HZ / 8)
+static unsigned long sent_last;
+
+/*
  * A tick tells of a thread's load with the lock of its processor's queue held,
  * which waking a worker and moving a thread take as well: that is done right
  * after the tick, by the first of these, and by a worker.
@@ -311,7 +330,7 @@ static void go_away(struct task_struct *thread)
 	struct virtax_way *way = this_cpu_ptr(&ways);
 	int to;
 
-	if (READ_ONCE(way->thread))
+	if (READ_ONCE(way->thread) || time_before(jiffies, READ_ONCE(sent_last) + VIRTAX_SENT_EVERY))
 		return;
 	to = virtax_guest_takes_free(page);
 	if (to < 0 || to >= ARRAY_SIZE(sent) || !cpumask_test_cpu(to, &lent) ||
@@ -319,6 +338,7 @@ static void go_away(struct task_struct *thread)
 	    time_before(jiffies, sent[to] + VIRTAX_SENT_WITHIN))
 		return;
 	sent[to] = jiffies;
+	WRITE_ONCE(sent_last, jiffies);
 	way->to = to;
 	/* Whoever moves it lets go of it. */
 	smp_store_release(&way->thread, get_task_struct(thread));
@@ -494,7 +514,7 @@ static void on_hrtimer(void *data, struct hrtimer *timer, enum hrtimer_mode mode
 	if (is_tick(timer))
 		say_next(base);
 	else if (!may_wait(timer))
-		is_due(base->cpu,
+		is_due(&due_of(base->cpu)->timer,
 		       count_in(ktime_to_ns(ktime_sub(hrtimer_get_expires(timer), timer->base->offset)) -
 				ktime_get_ns()));
 }
@@ -512,7 +532,7 @@ static void on_timer(void *data, struct timer_list *timer, unsigned long expiry)
 	raw_spin_lock_irqsave(per_cpu_ptr(&wheel_locks, cpu), flags);
 	virtax_guest_wheel_adds(per_cpu_ptr(&wheels, cpu), expiry);
 	raw_spin_unlock_irqrestore(per_cpu_ptr(&wheel_locks, cpu), flags);
-	is_due(cpu, count_in((s64)(expiry - jiffies) * TICK_NSEC));
+	is_due(&due_of(cpu)->timer, count_in((s64)(expiry - jiffies) * TICK_NSEC));
 }
 
 static void on_wakeup(void *data, struct task_struct *woken)
@@ -520,7 +540,14 @@ static void on_wakeup(void *data, struct task_struct *woken)
 	unsigned int cpu = task_cpu(woken);
 
 	if (cpumask_test_cpu(cpu, &lent))
-		is_due(cpu, count_in(VIRTAX_SHORT_TURN));
+		is_due(&due_of(cpu)->turn, count_in(VIRTAX_SHORT_TURN));
+}
+
+/* One that comes to a processor from another one waits for its turn there, and nothing woke it. */
+static void on_move(void *data, struct task_struct *moved, unsigned int to)
+{
+	if (cpumask_test_cpu(to, &lent))
+		is_due(&due_of(to)->turn, count_in(VIRTAX_TURN));
 }
 
 static void on_switch(void *data, bool preempt, struct task_struct *before,
@@ -535,8 +562,7 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 	}
 	if (!preempt && state && !is_idle_task(before) && !computes(before))
 		wakes_at_home(before);
-	if (!is_idle_task(after) && !single_task_running())
-		is_due(cpu, count_in(preempt ? VIRTAX_TURN : VIRTAX_SHORT_TURN));
+	begin_turn(cpu, after);
 }
 
 /* The kernel has these and gives modules no name for them. */
@@ -550,6 +576,7 @@ static struct {
 	{ "timer_start", on_timer },
 	{ "sched_wakeup", on_wakeup },
 	{ "sched_wakeup_new", on_wakeup },
+	{ "sched_migrate_task", on_move },
 	{ "sched_switch", on_switch },
 };
 

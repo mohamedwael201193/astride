@@ -270,35 +270,28 @@ impl Half {
         (counts, says)
     }
 
-    /// Tells the machine's module which of those that are away have nothing to
-    /// do, and that it is to bring home what `back` run.
-    fn tells_module(&self, away: &[(usize, Did)], back: &[usize]) {
+    /// Tells the machine's module which of those that are away it may send
+    /// something to run, and that it is to bring home what `back` run.
+    fn tells_module(&self, free: &[usize], back: &[usize]) {
         let page = self.map.page(arch::COMEBACK);
         let Some(words) = page.and_then(|page| self.map.table(page)) else {
             return;
         };
-        let bits = |of: &mut dyn Iterator<Item = usize>| {
+        let bits = |of: &[usize]| {
             let mut bits = [0u64; BITS / 64];
-            of.filter(|cpu| *cpu < BITS)
-                .for_each(|cpu| bits[cpu / 64] |= 1 << (cpu % 64));
+            for cpu in of.iter().filter(|cpu| **cpu < BITS) {
+                bits[cpu / 64] |= 1 << (cpu % 64);
+            }
             bits
         };
-        let sleeps = |did: &Did| did.ran + did.waited + did.paged < 0.1;
-        let mut free = away
-            .iter()
-            .filter(|(_, did)| sleeps(did))
-            .map(|(cpu, _)| *cpu);
-        for (word, bits) in words[FREE_AT / 8..].iter().zip(bits(&mut free)) {
+        for (word, bits) in words[FREE_AT / 8..].iter().zip(bits(free)) {
             word.store(bits, Ordering::Release);
         }
         if back.is_empty() {
             return;
         }
         tracing::debug!(?back, "what these run is to come home");
-        for (word, bits) in words[HOME_AT / 8 + 1..]
-            .iter()
-            .zip(bits(&mut back.iter().copied()))
-        {
+        for (word, bits) in words[HOME_AT / 8 + 1..].iter().zip(bits(back)) {
             word.fetch_or(bits, Ordering::AcqRel);
         }
         words[HOME_AT / 8].fetch_add(1, Ordering::AcqRel);
@@ -379,10 +372,11 @@ impl Half {
         }
         if places {
             let back = match self.is_larger {
-                true => judge.changes_what_others_do(since.elapsed(), &home, &away),
+                true => judge.gain_nothing(since.elapsed(), &home, &away),
                 false => Vec::new(),
             };
-            self.tells_module(&away, &back);
+            let free = judge.have_room_for_more(&home, &away);
+            self.tells_module(&free, &back);
         }
         // What each did, in hundredths: ran, waited for a processor, waited for
         // pages, and for those that had been there, was in the kernel; and how
