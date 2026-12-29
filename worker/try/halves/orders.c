@@ -2,11 +2,12 @@
  * orders: a shop inside a machine and its customers outside, for as long as
  * servers are lost under the machine.
  *
- * orders serve PORT DIRECTORY PROCESSOR...
- *     inside: one thread on each of these processors, at PORT, PORT + 1 and so on.
- *     Each has a journal of its own. It takes the orders that have come over its
- *     connections, writes them into the journal, has the disk confirm that
- *     (fdatasync), and answers each only then.
+ * orders serve PORT DIRECTORY COUNTERS PROCESSORS
+ *     inside: a thread at a counter on each of the first COUNTERS processors, at
+ *     PORT, PORT + 1 and so on, each with a journal of its own, and a clerk on each
+ *     of the others. A counter takes the orders that have come over its connections,
+ *     writes them into the journal, has the disk confirm that (fdatasync), and
+ *     answers each only then, with what the clerk of that customer worked out.
  * orders buy ADDRESS PORT THREADS CONNECTIONS SECONDS WINDOW
  *     outside: opens so many connections, spread over the threads there, and has
  *     WINDOW orders under way on each. Says a line of JSON each second, with the
@@ -24,20 +25,24 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
-#define MOST 1024
+#define MOST 4096
 #define BATCH 4096
 
 struct order {
@@ -70,41 +75,130 @@ static void fail(const char *what)
 	exit(1);
 }
 
-struct shop {
+/*
+ * The shop is as such programs are: threads that speak with the network and the
+ * disk, and threads that work. The first ones stay where they are put, at the
+ * machine's home; each of the others has a processor of its own, most of them on
+ * servers that are lost, and keeps the books of its customers in its memory: how
+ * many orders each has had, and their sum, which takes it WORK steps to work out.
+ */
+#define CLERKS 64
+#define WORK 4000
+
+struct batch {
+	/* Goes up when there is something in it, and again when it is worked out. */
+	_Atomic uint32_t state;
+	uint32_t many;
+	struct order orders[BATCH];
+	struct answer answers[BATCH];
+	int from[BATCH];
+} __attribute__((aligned(4096)));
+
+struct counter {
 	pthread_t thread;
-	int port, processor, id;
+	int port, processor, id, clerks, clerks_of;
 	const char *directory;
+	struct batch *batches;
 };
 
-static void *serve(void *own)
+struct clerk {
+	pthread_t thread;
+	int processor, id, counters;
+	struct counter *all;
+};
+
+static void waits_while(_Atomic uint32_t *state, uint32_t is)
 {
-	struct shop *shop = own;
-	static __thread uint64_t sums[MOST], numbers[MOST];
-	static __thread struct order orders[BATCH];
-	static __thread struct answer answers[BATCH];
-	static __thread int from[BATCH];
-	struct epoll_event ready[64], wants = { .events = EPOLLIN };
-	struct sockaddr_in at = { .sin_family = AF_INET, .sin_port = htons(shop->port) };
-	int door = socket(AF_INET, SOCK_STREAM, 0), all = epoll_create1(0), yes = 1, journal;
-	char name[256];
+	/* A short look first: what it waits for is most often there in a moment. */
+	for (int looks = 0; looks < 2000; looks++)
+		if (atomic_load_explicit(state, memory_order_acquire) != is)
+			return;
+	while (atomic_load_explicit(state, memory_order_acquire) == is)
+		syscall(SYS_futex, state, FUTEX_WAIT, is, NULL, NULL, 0);
+}
+
+static void says_so(_Atomic uint32_t *state)
+{
+	atomic_fetch_add_explicit(state, 1, memory_order_release);
+	syscall(SYS_futex, state, FUTEX_WAKE, 1, NULL, NULL, 0);
+}
+
+static void stays_on(int processor)
+{
 	cpu_set_t only;
 
 	CPU_ZERO(&only);
-	CPU_SET(shop->processor, &only);
+	CPU_SET(processor, &only);
 	if (sched_setaffinity(0, sizeof(only), &only))
 		fail("a processor");
-	snprintf(name, sizeof(name), "%s/journal.%d", shop->directory, shop->id);
+}
+
+static uint64_t worked_out(uint64_t sum, const struct order *order)
+{
+	for (int step = 0; step < WORK; step++)
+		sum = after(sum, order);
+	return sum;
+}
+
+static void *work(void *own)
+{
+	struct clerk *clerk = own;
+	uint64_t *sums = calloc(MOST, 8), *numbers = calloc(MOST, 8);
+
+	stays_on(clerk->processor);
+	/* One counter for each clerk: its batches are in a row, one for each clerk of it. */
+	struct batch *batch = &clerk->all[clerk->id % clerk->counters].batches[clerk->id / clerk->counters];
+
+	for (;;) {
+		uint32_t state = atomic_load_explicit(&batch->state, memory_order_acquire);
+
+		if (state % 2 == 0) {
+			waits_while(&batch->state, state);
+			continue;
+		}
+		for (uint32_t one = 0; one < batch->many; one++) {
+			const struct order *order = &batch->orders[one];
+			uint32_t who = order->who % MOST;
+
+			/* What it is asked is what comes next, or it says what it has. */
+			if (order->number == numbers[who] + 1) {
+				numbers[who]++;
+				sums[who] = worked_out(sums[who], order);
+			}
+			batch->answers[one] = (struct answer){ order->who, 0, numbers[who], sums[who] };
+		}
+		says_so(&batch->state);
+	}
+	return NULL;
+}
+
+static void *serve(void *own)
+{
+	struct counter *counter = own;
+	struct epoll_event ready[256], wants = { .events = EPOLLIN };
+	struct sockaddr_in at = { .sin_family = AF_INET, .sin_port = htons(counter->port) };
+	int door = socket(AF_INET, SOCK_STREAM, 0), all = epoll_create1(0), yes = 1, journal;
+	struct order *orders = malloc(CLERKS * BATCH * sizeof(*orders));
+	char name[256];
+
+	stays_on(counter->processor);
+	snprintf(name, sizeof(name), "%s/journal.%d", counter->directory, counter->id);
 	journal = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
 	setsockopt(door, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-	if (journal < 0 || bind(door, (void *)&at, sizeof(at)) || listen(door, 512))
+	if (journal < 0 || bind(door, (void *)&at, sizeof(at)) || listen(door, 4096))
 		fail(name);
 	wants.data.fd = door;
 	epoll_ctl(all, EPOLL_CTL_ADD, door, &wants);
 	for (;;) {
-		int many = epoll_wait(all, ready, 64, -1), taken = 0;
+		int many = epoll_wait(all, ready, 256, -1);
+		size_t taken = 0;
 
+		for (int clerk = 0; clerk < counter->clerks; clerk++)
+			counter->batches[clerk].many = 0;
 		for (int one = 0; one < many; one++) {
 			int line = ready[one].data.fd;
+			struct order some[64];
+			struct batch *batch;
 			ssize_t got;
 
 			if (line == door) {
@@ -116,40 +210,47 @@ static void *serve(void *own)
 				epoll_ctl(all, EPOLL_CTL_ADD, line, &wants);
 				continue;
 			}
-			if (taken + 64 > BATCH)
-				continue;
-			got = recv(line, &orders[taken], 64 * sizeof(*orders), MSG_PEEK | MSG_DONTWAIT);
+			got = recv(line, some, sizeof(some), MSG_PEEK | MSG_DONTWAIT);
 			if (got <= 0) {
 				if (got == 0 || errno != EAGAIN)
 					close(line);
 				continue;
 			}
-			got -= got % sizeof(*orders);
-			if (!got)
+			got -= got % sizeof(*some);
+			/* All that come over one connection are of one customer. */
+			batch = &counter->batches[some[0].who / counter->clerks_of % counter->clerks];
+			if (!got || batch->many + 64 > BATCH)
 				continue;
-			got = recv(line, &orders[taken], got, 0);
-			for (ssize_t next = 0; next < got / (ssize_t)sizeof(*orders); next++)
-				from[taken++] = line;
+			got = recv(line, &batch->orders[batch->many], got, 0);
+			for (ssize_t next = 0; next < got / (ssize_t)sizeof(*some); next++) {
+				orders[taken++] = batch->orders[batch->many];
+				batch->from[batch->many++] = line;
+			}
 		}
 		if (!taken)
 			continue;
-		for (int one = 0; one < taken; one++) {
-			uint32_t who = orders[one].who % MOST;
-
-			/* What it is asked is what comes next, or it says what it has. */
-			if (orders[one].number == numbers[who] + 1) {
-				numbers[who]++;
-				sums[who] = after(sums[who], &orders[one]);
-			}
-			answers[one] = (struct answer){ orders[one].who, 0, numbers[who], sums[who] };
-		}
+		for (int clerk = 0; clerk < counter->clerks; clerk++)
+			if (counter->batches[clerk].many)
+				says_so(&counter->batches[clerk].state);
+		/* On the disk before anybody is answered. */
 		if (write(journal, orders, taken * sizeof(*orders)) != (ssize_t)(taken * sizeof(*orders)) || fdatasync(journal))
 			fail("the journal");
-		for (int one = 0, next; one < taken; one = next) {
-			for (next = one + 1; next < taken && from[next] == from[one]; next++)
-				;
-			if (send(from[one], &answers[one], (next - one) * sizeof(*answers), MSG_NOSIGNAL) < 0)
-				close(from[one]);
+		for (int clerk = 0; clerk < counter->clerks; clerk++) {
+			struct batch *batch = &counter->batches[clerk];
+			uint32_t state = atomic_load(&batch->state);
+
+			if (!batch->many)
+				continue;
+			while (state % 2 == 1) {
+				waits_while(&batch->state, state);
+				state = atomic_load(&batch->state);
+			}
+			for (uint32_t one = 0, next; one < batch->many; one = next) {
+				for (next = one + 1; next < batch->many && batch->from[next] == batch->from[one]; next++)
+					;
+				if (send(batch->from[one], &batch->answers[one], (next - one) * sizeof(struct answer), MSG_NOSIGNAL) < 0)
+					close(batch->from[one]);
+			}
 		}
 	}
 	return NULL;
@@ -246,7 +347,7 @@ static int buy(char **words)
 				struct order order = { line->who, 0, line->heard + 1 };
 
 				memcpy(&answer, line->bytes + next * sizeof(answer), sizeof(answer));
-				line->sum = after(line->sum, &order);
+				line->sum = worked_out(line->sum, &order);
 				line->heard++;
 				if (answer.who != line->who || answer.number != line->heard || answer.sum != line->sum) {
 					wrong++;
@@ -348,22 +449,35 @@ static int check(const char *directory, int threads)
 
 int main(int count, char **words)
 {
-	static struct shop shops[256];
+	static struct counter counters[256];
+	static struct clerk clerks[256];
 
 	signal(SIGPIPE, SIG_IGN);
-	if (count > 4 && !strcmp(words[1], "serve")) {
-		for (int id = 0; id < count - 4; id++) {
-			shops[id] = (struct shop){ .port = atoi(words[2]) + id, .processor = atoi(words[4 + id]), .id = id, .directory = words[3] };
-			pthread_create(&shops[id].thread, NULL, serve, &shops[id]);
+	if (count == 6 && !strcmp(words[1], "serve")) {
+		int many = atoi(words[4]), clerks_ = atoi(words[5]) - many;
+
+		if (many < 1 || clerks_ < many || clerks_ % many || clerks_ > 250)
+			return 2;
+		for (int id = 0; id < many; id++) {
+			counters[id] = (struct counter){ .port = atoi(words[2]) + id, .processor = id, .id = id, .directory = words[3], .clerks = clerks_ / many, .clerks_of = many };
+			counters[id].batches = mmap(NULL, clerks_ / many * sizeof(struct batch), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+			if (counters[id].batches == MAP_FAILED)
+				fail("memory");
 		}
+		for (int id = 0; id < clerks_; id++) {
+			clerks[id] = (struct clerk){ .processor = many + id, .id = id, .counters = many, .all = counters };
+			pthread_create(&clerks[id].thread, NULL, work, &clerks[id]);
+		}
+		for (int id = 0; id < many; id++)
+			pthread_create(&counters[id].thread, NULL, serve, &counters[id]);
 		printf("open\n");
 		fflush(stdout);
-		pthread_join(shops[0].thread, NULL);
+		pthread_join(counters[0].thread, NULL);
 	}
 	if (count == 8 && !strcmp(words[1], "buy"))
 		return buy(words + 2);
 	if (count == 4 && !strcmp(words[1], "check"))
 		return check(words[2], atoi(words[3]));
-	fprintf(stderr, "usage: orders serve PORT DIRECTORY PROCESSOR... | buy ADDRESS PORT THREADS CONNECTIONS SECONDS WINDOW | check DIRECTORY THREADS\n");
+	fprintf(stderr, "usage: orders serve PORT DIRECTORY COUNTERS PROCESSORS | buy ADDRESS PORT THREADS CONNECTIONS SECONDS WINDOW | check DIRECTORY THREADS\n");
 	return 2;
 }

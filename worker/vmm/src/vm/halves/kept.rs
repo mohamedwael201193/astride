@@ -101,6 +101,9 @@ pub(super) struct Keeper {
     /// The processors that wrote the most of the last lot, if that was much.
     writers: Mutex<Vec<usize>>,
     looked: Mutex<Instant>,
+    /// How many pages stayed marked as written after the last lot, though home has
+    /// been told of them.
+    marked: std::sync::atomic::AtomicU64,
     /// What was written is not known any more, as the host module failed.
     broken: AtomicBool,
 }
@@ -134,6 +137,7 @@ impl Keeper {
             in_vain: Mutex::default(),
             writers: Mutex::default(),
             looked: Mutex::new(Instant::now()),
+            marked: std::sync::atomic::AtomicU64::new(0),
             broken: AtomicBool::new(false),
         }
     }
@@ -150,7 +154,8 @@ impl Keeper {
         written.is_ok_and(|written| {
             written.is_ok_and(|written| {
                 let bytes: u64 = written.runs.iter().map(|run| run.size.0).sum();
-                bytes >= MOST_AT_ONCE || written.next.is_some()
+                let before = self.marked.load(Ordering::Relaxed) * wire::PAGE as u64;
+                bytes.saturating_sub(before) >= MOST_AT_ONCE || written.next.is_some()
             })
         })
     }
@@ -174,8 +179,12 @@ impl Keeper {
         let many: u64 = few.runs.iter().map(|run| run.size.0 / PAGE).sum();
         let is_worth_it = *lock(&self.in_vain) < FAULT.mul_f64(many as f64);
         let runs = match is_worth_it && few.next.is_none() && many <= LOOKED_AT as u64 {
-            true => few.runs,
+            true => {
+                self.marked.store(many, Ordering::Relaxed);
+                few.runs
+            }
             false => {
+                self.marked.store(0, Ordering::Relaxed);
                 *lock(&self.in_vain) = Duration::ZERO;
                 self.control
                     .written(&self.region, self.size)?
