@@ -856,6 +856,19 @@ async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn locks_that_are_alone_on_their_pages_keep_all_others_out() {
+    let mut machine = Machine::new(SMALL).await;
+    machine.sends(&[2, 3]).await;
+    let ran = machine.ran(&["/locks", "10", "4"]).await;
+    did(
+        "programs on three halves take locks that are alone on their pages, all zeros while they are free",
+        ran.output.trim(),
+    );
+    assert_eq!(ran.ended, "0", "{}", ran.output);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn control_the_same_program_without_its_locks_is_found_wrong() {
     let mut machine = Machine::new(SMALL).await;
     machine.sends(&[2, 3]).await;
