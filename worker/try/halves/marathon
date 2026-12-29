@@ -24,6 +24,7 @@ import argparse
 import json
 import random
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -273,6 +274,8 @@ def main():
     asks.add_argument("--adds", action="store_true", help="a program on all processors adds to the same words")
     asked = asks.parse_args()
     run = Marathon(asked)
+    # Told to stop, it answers what is under way, checks everything and says it.
+    signal.signal(signal.SIGTERM, lambda *_: setattr(asked, "losses", 0))
     run.begins()
     try:
         why = run.runs()
