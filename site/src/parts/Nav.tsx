@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { brand } from '../brand';
 import { Logo } from '../ui/Logo';
+import { Code } from '../ui/Code';
 
 const LINKS = [
   ['#run', 'The run'],
@@ -34,9 +35,9 @@ export function Nav() {
             </a>
           ))}
         </nav>
-        <a className="btn btn--small" href={brand.source}>
+        <Code className="btn btn--small">
           Read the code
-        </a>
+        </Code>
       </div>
     </header>
   );

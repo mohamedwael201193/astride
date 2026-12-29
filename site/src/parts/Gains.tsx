@@ -1,7 +1,7 @@
 import { motion, useReducedMotion } from 'framer-motion';
 import type { ReactNode } from 'react';
+import { Code } from '../ui/Code';
 
-import { brand } from '../brand';
 import { type EarlierSpeed, type Gain, measured, type Row, type Speed as SpeedOf } from '../data/measured';
 import { day, many, on, which } from '../lib/build';
 import { Reveal } from '../ui/Reveal';
@@ -213,7 +213,7 @@ function Programs({ programs }: { programs: NonNullable<typeof measured.programs
       <h3>Real programs</h3>
       <p className="gains__what">
         Each ran on a machine of one server&rsquo;s size and on one with the processors of {programs.build.servers === 2 ? 'both' : `all ${many(programs.build.servers)}`}. {loses} of the {rows.length} ran slower for it. They were{' '}
-        <a href={`${brand.source}/commits/main/worker/try/halves/programs`}>named in the repository first</a>, and none was left out after.
+        <Code at="/commits/main/worker/try/halves/programs">named in the repository first</Code>, and none was left out after.
       </p>
       <ul className="bars" style={{ '--one': `${scale.one}%` } as never}>
         {rows.map((row, i) => (

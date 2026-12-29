@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { Code } from '../ui/Code';
 
-import { brand } from '../brand';
 import { thousands, useFrames, useSeen } from '../lib/use';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
@@ -64,8 +64,8 @@ export function Rules() {
           <Reveal>
             <p>
               Four servers use one page of the machine&rsquo;s memory, and you are the network between them. Hold a word back, or pull a plug. Who may have the page is decided by{' '}
-              <a href={`${brand.source}/blob/main/worker/vmm/src/vm/halves/star.rs`}>the files the vmm runs</a>, compiled for your browser. What is done after a loss follows{' '}
-              <a href={`${brand.source}/blob/main/worker/vmm/src/vm/halves/kept.rs`}>its other rule</a>: nobody sees what could still be undone.
+              <Code at="/blob/main/worker/vmm/src/vm/halves/star.rs">the files the vmm runs</Code>, compiled for your browser. What is done after a loss follows{' '}
+              <Code at="/blob/main/worker/vmm/src/vm/halves/kept.rs">its other rule</Code>: nobody sees what could still be undone.
             </p>
           </Reveal>
         </div>

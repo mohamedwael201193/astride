@@ -2,6 +2,7 @@ import { brand } from '../brand';
 import { measured, number } from '../data/measured';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
+import { Code, codeIsPublic } from '../ui/Code';
 
 const crossing = measured.order && number(measured.order, 'word there and back us');
 
@@ -42,15 +43,16 @@ export function Close() {
       <div className="wrap">
         <Rise text={'Read how\nit is done.'} />
         <div className="close__doors">
-          <a className="btn" href={brand.source}>
+          <Code className="btn">
             The code
-          </a>
-          <a className="btn btn--line" href={`${brand.source}/blob/main/HALVES.md`}>
+          </Code>
+          <Code at="/blob/main/HALVES.md" className="btn btn--line">
             The design, on one page
-          </a>
+          </Code>
+          {!codeIsPublic && <p>The code opens here when the work is handed in.</p>}
         </div>
         <p>
-          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea of one machine over several servers is older than this, and <a href={`${brand.source}/blob/main/HALVES.md`}>the design</a> names the work it stands on.
+          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
         </p>
         <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
       </div>
