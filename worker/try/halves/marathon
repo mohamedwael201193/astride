@@ -107,12 +107,12 @@ class Marathon:
         self.parted()
         quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         exec_ = ["vx", "machine", "exec", self.machine, "--"]
-        self.shop = subprocess.Popen([*exec_, "/orders", "serve", "7000", "/shop", *map(str, range(cpus))], **quiet)
+        self.shop = subprocess.Popen([*exec_, "/orders", "serve", "7000", "/shop", str(self.asked.home), str(cpus)], **quiet)
         self.adds = subprocess.Popen([*exec_, "/check", str(int(self.asked.hours * 3600) + 600), str(cpus)], stdout=open(self.into / "check.txt", "w"), stderr=subprocess.STDOUT) if self.asked.adds else None
         time.sleep(1.5)
         address = self.asked.address or sh(f"vx machine get {self.machine} --json | jq -r '[.. | strings | select(test(\"^10[.][0-9]+[.][0-9]+[.][0-9]+$\"))][0]'").strip()
         self.buys = subprocess.Popen(
-            ["/tmp/marathon-orders", "buy", address, "7000", str(cpus), str(self.asked.connections), str(self.asked.hours * 3600), str(self.asked.window)],
+            ["/tmp/marathon-orders", "buy", address, "7000", str(self.asked.home), str(self.asked.connections), str(self.asked.hours * 3600), str(self.asked.window)],
             stdout=subprocess.PIPE, text=True,
         )
         threading.Thread(target=self.hears, daemon=True).start()
@@ -216,7 +216,7 @@ class Marathon:
                 time.sleep(0.5)
             said["customers"] = self.over
             try:
-                said["journals"] = json.loads(self.inside("/orders", "check", "/shop", self.asked.home + sum(int(far[2]) for far in self.asked.far), within=120))
+                said["journals"] = json.loads(self.inside("/orders", "check", "/shop", self.asked.home, within=300))
                 said["journals_have_all"] = self.over is not None and said["journals"]["numbers"] == self.over["heard"] and not said["journals"]["twice"] and not said["journals"]["missing"]
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 said["journals"] = str(error)
