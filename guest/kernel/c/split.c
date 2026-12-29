@@ -65,7 +65,7 @@
  *   waits for another one, whatever that is. So those that are away do not look
  *   for anything (the vmm lets them sleep, and has the kernel not look at once
  *   when one falls idle), and this sends them what is worth it: a thread that
- *   computes and takes turns with another such on a processor at home. One that
+ *   computes and takes turns with another, at home or on a lent processor. One that
  *   does not compute and sleeps on a lent processor wakes at home. And one that
  *   computes, but uses what others change all along, is brought home when the
  *   vmm sees that it waits for pages, and stays there for a while.
@@ -316,6 +316,8 @@ static DEFINE_PER_CPU(struct virtax_turns, turns);
 struct virtax_step {
 	struct callback_head work;
 	unsigned int to;
+	/* From one lent processor to another. */
+	bool is_among;
 	bool taken;
 };
 
@@ -360,7 +362,9 @@ static void take_step(struct callback_head *work)
 	struct virtax_step *step = container_of(work, struct virtax_step, work);
 	unsigned int to = step->to;
 	/* By now it may be elsewhere, or none is lent any more. */
-	bool is_right = cpumask_test_cpu(to, &lent) != cpumask_test_cpu(raw_smp_processor_id(), &lent);
+	unsigned int from = raw_smp_processor_id();
+	bool is_lent = cpumask_test_cpu(from, &lent), goes_to_lent = cpumask_test_cpu(to, &lent);
+	bool is_right = step->is_among ? is_lent && goes_to_lent && to != from : is_lent != goes_to_lent;
 
 	if (is_right && !(current->flags & PF_EXITING) && cpumask_test_cpu(to, current->cpus_ptr))
 		wake_up_at(to);
@@ -372,7 +376,7 @@ static void take_step(struct callback_head *work)
  * own, so it does not end meanwhile, and only others add to what it is to do. The
  * tick found it in its program, so it goes back there from here.
  */
-static bool has_to_step(unsigned int to)
+static bool has_to_step(unsigned int to, bool is_among)
 {
 	struct virtax_step *step = this_cpu_ptr(&steps);
 	struct callback_head *others = READ_ONCE(current->task_works);
@@ -382,6 +386,7 @@ static bool has_to_step(unsigned int to)
 		return false;
 	step->taken = true;
 	step->to = to;
+	step->is_among = is_among;
 	init_task_work(&step->work, take_step);
 	do {
 		step->work.next = others;
@@ -405,7 +410,7 @@ static unsigned long sent[256];
 static unsigned long sent_last;
 
 /* The thread runs here, in a tick. */
-static void go_away(const struct task_struct *thread)
+static void go_away(const struct task_struct *thread, bool is_lent)
 {
 	int to;
 
@@ -414,7 +419,7 @@ static void go_away(const struct task_struct *thread)
 		return;
 	to = virtax_guest_takes_free(page, cpumask_bits(thread->cpus_ptr), BITS_TO_LONGS(nr_cpu_ids));
 	if (to < 0 || to >= ARRAY_SIZE(sent) || !cpumask_test_cpu(to, &lent) ||
-	    time_before(jiffies, sent[to] + VIRTAX_SENT_WITHIN) || !has_to_step(to))
+	    time_before(jiffies, sent[to] + VIRTAX_SENT_WITHIN) || !has_to_step(to, is_lent))
 		return;
 	/* What was to be sent home from there was something else. */
 	WRITE_ONCE(due_of(to)->sends_home, 0);
@@ -434,7 +439,7 @@ static void take_turns(struct task_struct *thread)
 	here->last = thread;
 	here->seen = jiffies;
 	if (time_before(jiffies, here->until))
-		go_away(thread);
+		go_away(thread, false);
 }
 
 /* A processor at home that the thread may run on, not the same for all: -1 for none. */
@@ -488,7 +493,7 @@ static void send_home(int home)
 	bool again = READ_ONCE(stay->thread) == current;
 	unsigned long until = READ_ONCE(stay->until);
 
-	if (home < 0 || !has_to_step(home))
+	if (home < 0 || !has_to_step(home, false))
 		return;
 	WRITE_ONCE(stay->length, virtax_guest_stays_for(again ? READ_ONCE(stay->length) : 0,
 							again && time_after(jiffies, until) ?
@@ -543,7 +548,13 @@ static void on_load(void *data, struct sched_entity *entity)
 		else if (READ_ONCE(due_of(cpu)->sends_home) && regs && user_mode(regs)) {
 			WRITE_ONCE(due_of(cpu)->sends_home, 0);
 			send_home(home_of(current));
-		}
+		} else if (regs && user_mode(regs) && !single_task_running() && computes(current))
+			/*
+			 * A turn has ended here and another waits for its own, which can be
+			 * long. The kernel has only processors at home see to that for those
+			 * that have nothing to do, and none that is busy itself does.
+			 */
+			go_away(current, true);
 		return;
 	}
 	keep_time(cpu, !cpumask_empty(&lent));
