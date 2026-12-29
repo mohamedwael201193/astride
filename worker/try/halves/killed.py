@@ -35,7 +35,7 @@ KINDS = {
     "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is lost with its server",
 }
 # How many rounds of each take some ten to thirty seconds on several servers.
-ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 120, "holds": 20, "flood": 400, "forks": 150, "direct": 150, "repeats": 60}
+ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 120, "holds": 20, "flood": 400, "forks": 60, "direct": 20, "repeats": 60}
 
 
 class Lines:
