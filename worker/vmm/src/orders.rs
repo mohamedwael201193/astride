@@ -107,6 +107,9 @@ struct Shared {
     storage: Storage,
     assets: PathBuf,
     holding: Mutex<Holding>,
+    /// Held while the machine's init is told on how many workers it is: what it hears
+    /// last is what is so.
+    telling: tokio::sync::Mutex<()>,
     /// Told whenever a machine that ended itself is stopped, for what waits
     /// for that without holding `holding`.
     ended: std::sync::Condvar,
@@ -676,6 +679,7 @@ impl Orders {
                 storage,
                 assets,
                 holding: Mutex::new(holding),
+                telling: tokio::sync::Mutex::default(),
                 ended: std::sync::Condvar::new(),
                 changes,
                 out,

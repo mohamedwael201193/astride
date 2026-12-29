@@ -144,6 +144,10 @@ async fn tell(
     processors: Vec<u32>,
     may_go: Option<Vec<u32>>,
 ) -> bool {
+    let _telling = shared.telling.lock().await;
+    // It may have been brought together while this waited: what it hears of that
+    // goes for all that was to be said before.
+    let is_split = may_go.is_some();
     // What holds it may wait for this very runtime: a machine that starts
     // again does, for its disks.
     let (asked, runtime) = (Arc::clone(shared), tokio::runtime::Handle::current());
@@ -154,6 +158,9 @@ async fn tell(
             return None;
         };
         let vm = held.vm.as_ref().filter(|_| held.run == run)?;
+        if is_split && vm.half().is_none() {
+            return None;
+        }
         let (connector, paused, patience) = (vm.connector(), vm.paused(), vm.patience());
         let open = || crate::call::channel(connector, paused, patience);
         Some(held.connections.of(false, run, open))
