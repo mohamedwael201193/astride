@@ -76,8 +76,18 @@ fn half(
     pages: usize,
     rooms: Option<rooms::Rooms>,
 ) -> Whose {
+    let held = Held::make((pages * wire::PAGE) as u64).expect("a memory in the host module");
+    half_in(held, side, lines, pages, rooms)
+}
+
+fn half_in(
+    held: Held,
+    side: Side,
+    lines: Vec<sealed::Sealed>,
+    pages: usize,
+    rooms: Option<rooms::Rooms>,
+) -> Whose {
     let size = pages * wire::PAGE;
-    let held = Held::make(size as u64).expect("a memory in the host module");
     let memory = held.memory.clone().expect("a memory");
     if side == Side::Far {
         memory.part(false).expect("parted");
@@ -110,7 +120,7 @@ fn half(
             (Way::new(stream, seals), heard)
         })
         .unzip();
-    let others = rooms.is_some();
+    let others = rooms.as_ref().is_some_and(|rooms| !rooms.whole);
     let begun = Begun {
         side,
         vm: Arc::new(vm),
@@ -636,4 +646,120 @@ fn who_has_the_kernel_write_is_slowed_once_much_waits() {
     assert_eq!(slowed(&others, MUCH), [3]);
     assert_eq!(slowed(&[another], 0), [1], "nobody else is there");
     ends(&sides);
+}
+
+/// Home and one far half of a machine of two nodes whose memory all has room at
+/// home, over an older memory that had 7s where zeros were laid since.
+fn over_older(pages: usize, at: usize) -> Vec<Whose> {
+    let size = (pages * wire::PAGE) as u64;
+    let home_held = Held::make_over(size, at as u64, true).expect("a memory in layers");
+    parted_with(home_held, pages)
+}
+
+fn parted_with(home_held: Held, pages: usize) -> Vec<Whose> {
+    let size = (pages * wire::PAGE) as u64;
+    let part = pages as u64 / 2;
+    let (home, far) = sealed::pair();
+    let rooms = |own, theirs| rooms::Rooms {
+        own,
+        theirs,
+        others: pages,
+        whole: true,
+    };
+    let far_held = Held::make(size).expect("a memory in the host module");
+    vec![
+        half_in(
+            home_held,
+            Side::Home,
+            vec![home],
+            pages,
+            Some(rooms(0..part, vec![part..pages as u64])),
+        ),
+        half_in(
+            far_held,
+            Side::Far,
+            vec![far],
+            pages,
+            Some(rooms(part..pages as u64, Vec::new())),
+        ),
+    ]
+}
+
+fn is_at_its_house(sides: &[Whose], page: usize) {
+    let since = Instant::now();
+    while sides[1].half.line.lock().pages.has(page as u64).expect("a page") != pages::Has::Write {
+        assert!(since.elapsed() < PATIENCE, "it does not go to its house");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn zeros_are_zeros_still_after_a_house_and_back() {
+    const MANY: usize = 64;
+    let _in_time = InTime::new();
+    // In home's part, it never goes: what it reads there.
+    let sides = over_older(MANY, 8);
+    let stays = sides[0].words(8)[0].load(Ordering::SeqCst);
+    ends(&sides);
+    drop(sides);
+    let page = MANY / 2 + 8;
+    let sides = over_older(MANY, page);
+    is_at_its_house(&sides, page);
+    let far = sides[1].words(page)[0].load(Ordering::SeqCst);
+    sides[0].half.gather().expect("whole again");
+    let back = sides[0].words(page)[0].load(Ordering::SeqCst);
+    assert_eq!([stays, far, back], [0, 0, 0], "stayed, far, home again");
+}
+
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn zeros_are_zeros_still_when_their_house_is_lost() {
+    const MANY: usize = 64;
+    let _in_time = InTime::new();
+    let page = MANY / 2 + 8;
+    let sides = over_older(MANY, page);
+    is_at_its_house(&sides, page);
+    sides[0].half.serve(|_| Vec::new()).expect("devices");
+    sides[1].half.line.lock().ways[super::memory::HOME].leave();
+    let since = Instant::now();
+    while !sides[0].half.is_alone() {
+        assert!(since.elapsed() < PATIENCE, "home does not go on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let home = sides[0].words(page)[0].load(Ordering::SeqCst);
+    assert_eq!(home, 0, "home, its house lost");
+}
+
+/// No zeros were laid by anybody: the machine was parted before, and zeroed a page
+/// while that one was away.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn zeros_are_zeros_still_when_the_machine_is_parted_again() {
+    const MANY: usize = 64;
+    let _in_time = InTime::new();
+    let page = MANY / 2 + 8;
+    let size = (MANY * wire::PAGE) as u64;
+    let held = Held::make_over(size, page as u64, false).expect("a memory in layers");
+    let mut sides = parted_with(held, MANY);
+    is_at_its_house(&sides, page);
+    let older = sides[1].words(page)[0].load(Ordering::SeqCst);
+    for word in sides[1].words(page) {
+        word.store(0, Ordering::SeqCst);
+    }
+    ends(&sides);
+    let first = sides[0].words(page)[0].load(Ordering::SeqCst);
+    let Whose {
+        half,
+        _held: held,
+        region,
+    } = sides.remove(0);
+    drop((half, region, sides));
+    let sides = parted_with(held, MANY);
+    is_at_its_house(&sides, page);
+    let far = sides[1].words(page)[0].load(Ordering::SeqCst);
+    sides[0].half.gather().expect("whole again");
+    let back = sides[0].words(page)[0].load(Ordering::SeqCst);
+    assert_eq!(older, 0x0707_0707_0707_0707, "it came with what was there");
+    assert_eq!([first, far, back], [0, 0, 0], "whole, far again, home again");
 }

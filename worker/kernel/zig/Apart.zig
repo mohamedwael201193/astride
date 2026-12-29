@@ -296,7 +296,8 @@ export fn virtax_memory_untouched(memory: *Memory, page: u64, give: bool) callco
     put(apart.sole, page, false);
     put(apart.fresh, page, false);
     region.zap(index, 1);
-    if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);
+    // Zeros of its own stay: there may be an older layer with something else in it
+    // below them, and what comes back from there without a word is read here.
     return 1;
 }
 

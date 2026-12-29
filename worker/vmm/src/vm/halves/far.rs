@@ -111,6 +111,53 @@ impl Drop for Held {
     }
 }
 
+#[cfg(test)]
+impl Held {
+    /// A memory as one that was laid over an older one: page `at` has 7s below, and
+    /// zeros laid over them by the host module's own write.
+    pub(super) fn make_over(size: u64, at: u64, zeros: bool) -> anyhow::Result<Self> {
+        let control = Control::open().context("this worker has no host module")?;
+        let now = arch::time_here();
+        let below = MemoryLayerName::try_from(format!("older-{now:x}").as_str())?;
+        let name = format!("{NAMED}{}-{now:x}", std::process::id());
+        let own = MemoryLayerName::try_from(name.as_str())?;
+        let region = control
+            .create(Bytes(size), &[], &below)
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?
+            .name;
+        control
+            .write(&region, Bytes(at * PAGE), &[7; wire::PAGE])?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        control
+            .freeze(&region, &own)?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        if zeros {
+        control
+            .write_zeros(
+                &region,
+                virtax_host_module::Pages {
+                    from: Bytes(at * PAGE),
+                    size: Bytes(PAGE),
+                },
+            )?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        }
+        let mut made = Self {
+            control,
+            region,
+            memory: None,
+        };
+        let held = MemoryName::try_from(name.as_str())?;
+        made.control
+            .map(&made.region, &held, Bytes(0))?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let memory = Memory::take(&held)?.map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        made.memory = Some(Arc::new(memory));
+        Ok(made)
+    }
+}
+
 /// The vmm that made the half in a region of this name, when it is one's.
 fn made_by(name: &str) -> Option<u32> {
     name.strip_prefix(NAMED)?.split('-').next()?.parse().ok()
