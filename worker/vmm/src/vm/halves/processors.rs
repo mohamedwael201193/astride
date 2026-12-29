@@ -252,6 +252,11 @@ impl Half {
         if lock(&seat.reads_again).is_some() {
             return Ok(None);
         }
+        // Looked at with the lock that who sees to a loss takes of each first: either
+        // this one stays, or it is found among those that were on their way.
+        if self.side == Side::Home && !self.line.lock().ways[seat.way()].is_there() {
+            return Ok(None);
+        }
         let Some(mut state) = arch::leave_processor(vcpu, &self.host)? else {
             return Ok(None);
         };

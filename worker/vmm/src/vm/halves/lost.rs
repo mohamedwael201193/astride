@@ -45,6 +45,7 @@ impl Half {
             .filter(|id| {
                 self.seat(*id)
                     .is_ok_and(|seat| !seat.here.load(Ordering::Acquire) && seat.way() == way)
+                    && !talk.ways[way].known.has_come(*id)
             })
             .collect();
         match talk.ways[way].known.cannot(&there) {
@@ -80,6 +81,14 @@ impl Half {
                 return Ok(false);
             }
         };
+        // Their threads here have what they are, and are about to go on with that.
+        let come: Vec<usize> = (0..self.seats.len())
+            .filter(|id| {
+                self.seat(*id)
+                    .is_ok_and(|seat| !seat.here.load(Ordering::Acquire) && seat.way() == way)
+                    && talk.ways[way].known.has_come(*id)
+            })
+            .collect();
         let kept = talk.pages.not_here(way);
         drop(talk);
         for id in &there {
@@ -90,6 +99,9 @@ impl Half {
         self.are_home(way, &kept)?;
         self.all_made(HERE_WITHIN)?;
         self.go_on(way, &there)?;
+        self.are_here(&there)?;
+        // One of them may have needed a page that was there to be set.
+        self.are_here(&come)?;
         let missed = self.line.lock().ways[way].known.interrupts();
         for (cpu, vector) in missed {
             self.interrupt(cpu as usize, vector)?;
@@ -109,7 +121,7 @@ impl Half {
         Ok(true)
     }
 
-    /// Has these processors of the half go on here, and waits until they do.
+    /// Has these processors of the half go on here.
     fn go_on(self: &Arc<Self>, way: usize, processors: &[usize]) -> anyhow::Result<()> {
         let mut asked = false;
         for id in processors {
@@ -134,6 +146,11 @@ impl Half {
             self.all_made(HERE_WITHIN)?;
         }
         self.asked();
+        Ok(())
+    }
+
+    /// Waits until these processors are here.
+    fn are_here(&self, processors: &[usize]) -> anyhow::Result<()> {
         let since = Instant::now();
         let is_here = |id: &usize| {
             self.seat(*id)

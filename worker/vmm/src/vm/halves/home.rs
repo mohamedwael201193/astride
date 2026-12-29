@@ -12,6 +12,8 @@ const CODE_EVERY: Duration = Duration::from_millis(500);
 /// How long a move of processors that is under way may take when a half is
 /// lost, before the machine is given up.
 const MOVES_WITHIN: Duration = Duration::from_secs(3);
+/// And for a processor that is being read to leave.
+const LEAVES_WITHIN: Duration = Duration::from_millis(500);
 /// How many pages are asked for at once as the machine is gathered.
 const AT_ONCE: usize = 512;
 
@@ -332,6 +334,16 @@ impl Half {
                 Err(_) => return Ok(false),
             }
         };
+        // One that is leaving for it at this moment has left, or stays, after this. It
+        // may need a page of that half's for it, which would only come later.
+        for seat in self.seats.iter().flatten().filter(|seat| seat.way() == way) {
+            let until = Instant::now() + LEAVES_WITHIN;
+            while matches!(seat.own_state.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+                && Instant::now() < until
+            {
+                std::thread::sleep(NUDGE);
+            }
+        }
         let many = self.memory.size().0 >> 12;
         let there = |seat: &Seat| !seat.here.load(Ordering::Acquire) && seat.way() == way;
         let loses = |talk: &Talk| {
