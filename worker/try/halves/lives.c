@@ -31,6 +31,9 @@
  * echo PORT PROCESSOR SECONDS
  *                   sends back what a connection from outside says, until that
  *                   is closed, or after so many seconds
+ * clock PORT PROCESSOR SECONDS
+ *                   answers each byte with what time it is by the kernel's clock,
+ *                   in nanoseconds: eight bytes
  * device PROCESSOR SECONDS KEY
  *                   writes a running count to the serial port, ten times a
  *                   second: "KEY:NUMBER;". Each letter is an access to a device
@@ -296,7 +299,7 @@ static void is_over(int signal)
 	_exit(0);
 }
 
-static int echo(int port, int processor, int seconds)
+static int echo(int port, int processor, int seconds, int tells_time)
 {
 	struct sockaddr_in at = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = INADDR_ANY };
 	int one = 1, listens = socket(AF_INET, SOCK_STREAM, 0);
@@ -317,9 +320,15 @@ static int echo(int port, int processor, int seconds)
 		ssize_t bytes;
 
 		setsockopt(line, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-		while ((bytes = read(line, what, sizeof(what))) > 0)
+		while ((bytes = read(line, what, sizeof(what))) > 0) {
+			if (tells_time) {
+				uint64_t at = now() * 1e9;
+
+				memcpy(what, &at, bytes = sizeof(at));
+			}
 			if (write(line, what, bytes) != bytes)
 				break;
+		}
 		/* One connection is all it is there for. */
 		close(line);
 		return 0;
@@ -477,13 +486,15 @@ int main(int count, char **words)
 	if (count == 4 && !strcmp(what, "read"))
 		return reads(words[2], strtoull(words[3], NULL, 10));
 	if (count == 5 && !strcmp(what, "echo"))
-		return echo(atoi(words[2]), atoi(words[3]), atoi(words[4]));
+		return echo(atoi(words[2]), atoi(words[3]), atoi(words[4]), 0);
+	if (count == 5 && !strcmp(what, "clock"))
+		return echo(atoi(words[2]), atoi(words[3]), atoi(words[4]), 1);
 	if (count == 5 && !strcmp(what, "device"))
 		return device(atoi(words[2]), atof(words[3]), words[4]);
 	if (count == 3 && !strcmp(what, "steps"))
 		return counting(words[2]);
 	if (count == 5 && !strcmp(what, "secret"))
 		return secret(words[2], strtoull(words[3], NULL, 10), atof(words[4]));
-	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|holds|flood|files|read|echo|device|steps|secret ...\n");
+	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|holds|flood|files|read|echo|clock|device|steps|secret ...\n");
 	return 2;
 }

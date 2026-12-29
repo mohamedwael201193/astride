@@ -150,6 +150,34 @@ def answers(machine, port, processor, seconds):
     return Echo(machine, port)
 
 
+class Clock:
+    """The machine's clock, held against this server's: asked over a connection,
+    many times at once, and the quickest answer counts."""
+
+    def __init__(self, machine, seconds):
+        port = next(PORTS)
+        self.program = Lines(machine.start("/lives", "clock", port, 0, seconds))
+        until(10, lambda: self.program.lines, "nothing listens inside the machine")
+        self.line = socket.create_connection((machine.address(), port), 5)
+        self.line.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.line.settimeout(20)
+
+    def now(self):
+        """The time here, that in the machine, and how long the answer took."""
+        tries = []
+        for _ in range(100):
+            began = time.monotonic()
+            self.line.sendall(b"?")
+            there = int.from_bytes(self.line.recv(8, socket.MSG_WAITALL), "little") / 1e9
+            took = time.monotonic() - began
+            tries.append((took, began + took / 2, there))
+        return min(tries)
+
+    def ends(self):
+        self.line.close()
+        self.program.ends(5)
+
+
 def reads_back(machine, directory, many):
     """Files, how many are missing and how many differ, read from the disk."""
     machine.do("sh", "-c", "echo 3 > /proc/sys/vm/drop_caches")

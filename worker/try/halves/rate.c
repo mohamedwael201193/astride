@@ -42,6 +42,27 @@ static double clock_of(clockid_t which)
 	return at.tv_sec + at.tv_nsec / 1e9;
 }
 
+/* The kernel's clock and the processor's count at one moment: of some tries that
+ * with the least between the two counts around the clock. */
+static double both_at_once(uint64_t *ticks)
+{
+	uint64_t least = ~0ull;
+	double at = 0;
+
+	for (int more = 0; more < 200; more++) {
+		uint64_t before = __rdtsc();
+		double now = clock_of(CLOCK_MONOTONIC);
+		uint64_t after = __rdtsc();
+
+		if (after - before < least) {
+			least = after - before;
+			*ticks = before + least / 2;
+			at = now;
+		}
+	}
+	return at;
+}
+
 static uint32_t work(uint32_t *own)
 {
 	uint32_t hash = 0x9e3779b9;
@@ -64,7 +85,7 @@ int main(int count, char **words)
 	volatile uint32_t sink;
 	int live = count > 3;
 	double began, per_second, total = 0, wall;
-	uint64_t ticks;
+	uint64_t ticks, then;
 	float(*did)[TENTHS];
 
 	if (programs < 1 || tenths < 1 || tenths > TENTHS || !own) {
@@ -78,11 +99,10 @@ int main(int count, char **words)
 		return 2;
 	}
 
-	began = clock_of(CLOCK_MONOTONIC);
-	ticks = __rdtsc();
-	while (clock_of(CLOCK_MONOTONIC) - began < 0.05)
-		;
-	per_second = (__rdtsc() - ticks) / (clock_of(CLOCK_MONOTONIC) - began);
+	began = both_at_once(&ticks);
+	usleep(500000);
+	per_second = both_at_once(&then) - began;
+	per_second = (then - ticks) / per_second;
 
 	wall = clock_of(CLOCK_REALTIME);
 	began = clock_of(CLOCK_MONOTONIC);
