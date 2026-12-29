@@ -1011,6 +1011,23 @@ mod tests {
         (a, ta, b, tb)
     }
 
+    /// The program whose tables a processor went by ends as soon as the machine goes on, and
+    /// their page is given to something else before they are gone through.
+    #[test]
+    fn the_kernels_tables_are_those_from_before_the_machine_went_on() {
+        let (map, ..) = halves();
+        let kernel = kernel_half(&map, 12 << 12);
+        let (_, right) = kernel_tables(&map, kernel, 4);
+        assert_eq!(right.len(), 3);
+        // Data that reads like an entry: it names page 7, which is no table.
+        (HALF..ENTRIES).for_each(|at| set(&map, 12, at, 7 << 12 | 3));
+        let (tops, tables) = kernel_tables(&map, kernel, 4);
+        let pages =
+            |tables: &[(u64, Table)]| tables.iter().map(|(page, _)| *page).collect::<Vec<_>>();
+        assert_eq!(pages(&tables), pages(&right));
+        assert_eq!(tops.expect("tops").kernel[ENTRIES - HALF - 1], 2 << 12 | 3);
+    }
+
     fn twin(of: &mut Twins, with: &mut Twins, page: u64) {
         let hot = (0..HOT).filter(|_| of.is_hot(page, 0)).count();
         assert_eq!(hot, 1, "hot at the last ask, not before");

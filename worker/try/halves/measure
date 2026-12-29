@@ -16,6 +16,7 @@ of itself is from there (`told` puts them into the README).
     lost       the vmm on one server is killed, again and again, while programs
                compute there
     reset      the same with the whole server reset
+    replaced   every server under a running machine is replaced by another
     safe       in how much of the time such a loss would cost programs alone
     memory     a machine with more memory than any server is filled and read
     secret     a word in the machine's memory is looked for in every packet
@@ -58,6 +59,7 @@ from pathlib import Path
 
 import night
 import killed
+import replaced
 from servers import HERE, Looks, Machine, Result, Stops, asked, built, faults, is_on, left_behind, named, run, servers, tried, until, vmm_of, vx, where
 
 KIB, MIB, GIB = 1 << 10, 1 << 20, 1 << 30
@@ -983,7 +985,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "daily": daily, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 
 

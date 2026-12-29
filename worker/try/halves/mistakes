@@ -223,7 +223,7 @@ MISTAKES = [
     ("stub-jumps-short", "each handler jumps one byte past where it is to",
      HALVES + "standin.rs", "COMMON.wrapping_sub(at + 7)", "COMMON.wrapping_sub(at + 6)", STUBS),
     ("nmi-ended", "an NMI ends an interrupt that was not its own",
-     HALVES + "standin.rs", "        0x3c, NMI, 0x74, 0x0b,", "        0x3c, NMI + 1, 0x74, 0x0b,", STUBS),
+     HALVES + "standin.rs", "    put(OF_NMI, &of_nmi);", "    put(OF_NMI, &common);", "halves::standin::tests::an_nmi_has"),
     ("old-asks-joined", "asks long apart are taken for a chain",
      HALVES + "chains.rs", "        self.last.retain(|(_, since)| now - *since < WITHIN);\n", "", "halves::chains::"),
     ("vain-guess-stays", "a page asked for in vain goes on being asked for",
