@@ -115,7 +115,7 @@ class Tries(unittest.TestCase):
     def test_a_loss_after_which_all_is_there_cost_nothing(self):
         one, said = self.judged()
         self.assertEqual((one.bad, one.cost, one.confirmed, one.gone), ([], "nothing", 300, 0))
-        self.assertIn("NOTHING; 8 of 8 programs went on to their end, and each of their 1200 lines", said)
+        self.assertIn( s 8 of 8 programs went on to their end, and each of their 1200 lines", said)
 
     def test_programs_that_were_foretold_are_what_it_cost(self):
         one, said = self.judged(ended={6}, foretold=1)

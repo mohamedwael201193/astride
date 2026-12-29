@@ -29,7 +29,8 @@
  * read DIRECTORY MANY
  *                   reads the files 1 to MANY back
  * echo PORT PROCESSOR SECONDS
- *                   sends back what a connection from outside says
+ *                   sends back what a connection from outside says, until that
+ *                   is closed, or after so many seconds
  * device PROCESSOR SECONDS KEY
  *                   writes a running count to the serial port, ten times a
  *                   second: "KEY:NUMBER;". Each letter is an access to a device
@@ -319,7 +320,9 @@ static int echo(int port, int processor, int seconds)
 		while ((bytes = read(line, what, sizeof(what))) > 0)
 			if (write(line, what, bytes) != bytes)
 				break;
+		/* One connection is all it is there for. */
 		close(line);
+		return 0;
 	}
 }
 

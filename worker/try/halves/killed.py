@@ -33,7 +33,7 @@ KINDS = {
     "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is lost with its server",
 }
 # How many rounds of each take some ten to twenty seconds.
-ROUNDS = {"compute": 250, "counts": 250, "mixed": 250, "kernel": 300, "holds": 20, "flood": 400, "repeats": 60}
+ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 300, "holds": 20, "flood": 400, "repeats": 60}
 
 
 class Lines:
@@ -420,7 +420,7 @@ class Try:
         # The rest runs on a processor of each server, that of the lost one too.
         places = away if self.beside == "everywhere" else home
         self.on = {"echo at home": home[0], **{f"echo on {name}": cpus[0] for name, cpus in self.lent.items() if self.beside == "everywhere"}}
-        self.echoes = {name: answers(machine, next(PORTS), cpu, RUNS + 20) for name, cpu in self.on.items()}
+        self.echoes = {name: answers(machine, next(PORTS), cpu, 400) for name, cpu in self.on.items()}
         self.on |= {"files": self.draw.choice(places), "serial port": self.draw.choice(places)}
         self.serial = Serial(machine, f"try{self.number}")
         self.files = Lines(machine.start("/lives", "files", directory, self.on["files"], RUNS))
@@ -528,6 +528,7 @@ class Try:
         for one in (self.files, self.device):
             one.ends(RUNS + 8)
         time.sleep(0.5)
+        took = time.time() - self.began
         broke = self.load.broke()
         said = Said(self.load.kept() if broke else self.load.lines)
         to = self.load.lines[-1][0]
@@ -571,7 +572,7 @@ class Try:
         lines = sum(map(len, said.counts.values()))
         cost = f"{len(self.ended)} PROGRAMS: {', '.join(f'{name} (processor {cpu})' for name, cpu in self.ended.items())}" if self.ended else f"CONNECTIONS AND NO PROGRAM: {', '.join(self.broken)}" if self.broken else "NOTHING"
         still = ", ".join(f"{id}: {seconds:.2f}" for id, seconds in sorted(self.still.items()))
-        return (f"{cost}; {len(said.lived)} of {machine.processors} programs went on to their end, and {'each of' if not self.differs else 'NOT ALL OF'} their {lines} lines and last sums are as without a loss; {self.misread} words wrong, {self.out_of_turn} numbers out of their turn; the longest round of each, s: {still} ({max(self.right.rounds.values()):.2f} on this server alone); "
+        return (f"{cost}; within {took:.0f} s {len(said.lived)} of {machine.processors} programs went on to their end, and {'each of' if not self.differs else 'NOT ALL OF'} their {lines} lines and last sums are as without a loss; {self.misread} words wrong, {self.out_of_turn} numbers out of their turn; the longest round of each, s: {still} ({max(self.right.rounds.values()):.2f} on this server alone); "
                 f"longest silence of the connections that went on {self.silence:.2f} s ({calm:.2f} before the loss); {len(numbers)} numbers out of the serial port; {self.files_are(directory)}; "
                 f"{len(wrong)} faults of its kernel" + "".join(f"\n    its kernel: {line}" for line in wrong[:6]))
 
@@ -607,9 +608,10 @@ def tries(given, say, every, resets):
         for kind in given.kinds:
             say(f"\n{kind}: {KINDS[kind]}.")
             machine.spread(len(every) - 1, 90)
+            began = time.time()
             in_it = without_a_loss(kind, given.processors, ROUNDS[kind], ["vx", "machine", "exec", machine.id, "--", "/lives"])
             differs = in_it.differs(rights[kind])
-            say(f"  in the machine with no loss: {'the same, line by line' if not differs else f'OTHER THAN ON THE SERVER: {differs}'}; the longest round {max(in_it.rounds.values()):.2f} s")
+            say(f"  in the machine with no loss: {'the same, line by line' if not differs else f'OTHER THAN ON THE SERVER: {differs}'}; {time.time() - began:.0f} s in all, the longest round {max(in_it.rounds.values()):.2f} s")
             good &= not differs
             for number in range(1, given.times + 1):
                 one = Try(machine, kind, every, draw, number, resets, rights[kind], given.beside, given.at_once)
