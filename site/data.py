@@ -19,6 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RESULTS = Path(sys.argv[sys.argv.index("--results") + 1]) if "--results" in sys.argv else HERE.parent / "worker/try/halves/results"
+OUT = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else HERE / "src/data"
 WHAT = {
     "openssl": "sha256, a process on each processor", "primesieve": "primes, a thread on each", "john": "bcrypt, OpenMP", "povray": "a picture, a thread on each",
     "x265": "a video, a thread on each", "7zip": "packing, a thread on each", "xz": "packing, a thread on each", "zstd": "packing, a thread on each",
@@ -172,6 +173,53 @@ def marathons():
     return sorted(kinds.values(), key=lambda one: (not one["real"], one["how"] != "reset")) or None
 
 
+def receipts():
+    """A few losses of one finished run, each as it was written. The run: of real
+    servers if there is one, of servers reset before vmms killed, then the one with
+    the most losses. The losses: the first, the one the machine was longest in going
+    on from, and the one a seventh of the way through, two sevenths, and so on."""
+    runs = []
+    for about in sorted((RESULTS / "marathon").glob("*/about.json")):
+        run = about.parent
+        if not (run / "end.json").exists():
+            continue
+        said = json.loads(about.read_text(encoding="utf-8"))
+        written = (run / "losses.jsonl").read_text(encoding="utf-8").splitlines()
+        if written:
+            real = not said["where"].startswith("one server")
+            runs.append(((not real, said["how"] != "reset", -len(written), run.name), run, said, real, written))
+    if not runs:
+        return None
+    _, run, said, real, written = min(runs, key=lambda one: one[0])
+    losses, many = [json.loads(line) for line in written], len(written)
+    worst = max(range(many), key=lambda at: losses[at]["seen_after_s"])
+    drawn = [(0, "first"), (worst, "longest")]
+    for part in range(1, 7):
+        at = part * many // 7
+        if at not in (one for one, _ in drawn):
+            drawn.append((at, f"{part}/7"))
+
+    def receipt(at, why):
+        loss = losses[at]
+        # What home said of each half that lent then. One of them is the lost one:
+        # the receipt says it only where all were said the same.
+        foretold = {json.dumps(one, sort_keys=True) for one in loss["would_cost"]}
+        same = json.loads(foretold.pop()) if len(foretold) == 1 else None
+        # Its processors: all that were away if it alone lent, or else those that
+        # were home again when the next of the same round was lost.
+        there = None
+        if len(loss["would_cost"]) == 1:
+            there = loss["away"]
+        elif at + 1 < many and losses[at + 1]["round"] == loss["round"]:
+            there = [cpu for cpu in loss["away"] if cpu not in losses[at + 1]["away"]] or None
+        return {"why": why, "loss": loss["loss"], "ms": round(loss["unix"] * 1000), "server": loss["far"], "there": there, "away": loss["away"],
+                "cost": None if same is None else same.get("ends") or "", "after": loss["seen_after_s"], "confirmed": loss["confirmed_before"],
+                "line": at + 1, "raw": written[at]}
+
+    return {"file": f"worker/try/halves/results/marathon/{run.name}/losses.jsonl", "where": said["where"], "real": real, "how": said["how"], "losses": many,
+            "drawn": [receipt(at, why) for at, why in sorted(drawn, key=lambda one: (one[1] != "first", one[1] != "longest", one[0]))]}
+
+
 def programs():
     every, first = [], text("programs")
     if first and numbers("programs"):
@@ -234,10 +282,10 @@ def main():
     # What the machine did before it was as it is now is shown only while there is nothing newer.
     runs = [run for run in runs if not run["build"]["earlier"]] or runs
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
-    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "marathons": marathons(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
+    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "marathons": marathons(), "receipts": receipts(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
     stale = []
     for name, what in (("runs", runs), ("measured", measured)):
-        path = HERE / f"src/data/{name}.json"
+        path = OUT / f"{name}.json"
         said = json.dumps(what, separators=(",", ":")) + "\n"
         if "--check" not in sys.argv:
             path.write_text(said, encoding="utf-8", newline="\n")

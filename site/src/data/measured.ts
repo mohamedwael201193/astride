@@ -54,8 +54,27 @@ export type Marathon = {
   lost_at: number[];
 };
 
+/** One loss as the run wrote it. `cost`: '' if home said nothing would be lost,
+ *  why the machine would end if it said that, null if it did not say the same of
+ *  every half. `there`: the processors of the lost half, where the file shows them. */
+export type Receipt = {
+  why: string;
+  loss: number;
+  ms: number;
+  server: string;
+  there: number[] | null;
+  away: number[];
+  cost: string | null;
+  after: number;
+  confirmed: number;
+  line: number;
+  raw: string;
+};
+export type Receipts = { file: string; where: string; real: boolean; how: 'reset' | 'killed'; losses: number; drawn: Receipt[] };
+
 type Measured = {
   marathons: Marathon[] | null;
+  receipts: Receipts | null;
   speed: Speed | EarlierSpeed | null;
   daily: { build: Build; rounds: number; rows: { what: string; beside: number; one: number; all: number }[] } | null;
   losses: Loss[] | null;
