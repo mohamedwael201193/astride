@@ -1455,4 +1455,26 @@ mod tests {
         assert_eq!(twins.many(), 0);
         assert!(all.0 < Duration::from_secs(3));
     }
+
+    #[test]
+    fn what_was_to_be_said_to_a_half_that_is_lost_is_not_kept() {
+        let (a, mut ta, _, mut tb) = halves();
+        twin(&mut ta, &mut tb, 2);
+        twin(&mut ta, &mut tb, 3);
+        // The table under it is one no more, and that is to be said.
+        set(&a, 2, 0, 0);
+        ta.look();
+        ta.loses(0);
+        assert!(ta.news(0).is_empty());
+    }
+
+    #[test]
+    fn asks_long_apart_do_not_make_a_table_often_asked_for() {
+        let (_, mut ta, ..) = halves();
+        for _ in 1..HOT {
+            assert!(!ta.is_hot(2, 0));
+        }
+        std::thread::sleep(FADES + Duration::from_millis(50));
+        assert!(!ta.is_hot(2, 0), "the first asks are long ago");
+    }
 }

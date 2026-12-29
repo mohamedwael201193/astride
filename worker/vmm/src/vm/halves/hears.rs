@@ -345,4 +345,24 @@ mod tests {
             io::ErrorKind::UnexpectedEof
         );
     }
+
+    #[test]
+    fn every_page_given_up_by_what_came_together_is_counted() {
+        let put = |all: &mut Vec<u8>, kind, bytes: usize| {
+            wire::put(all, Head::new(kind), &vec![0; bytes]);
+        };
+        // The first head was read: its body is what comes next.
+        let first = Head {
+            bytes: 8,
+            ..Head::new(Kind::Want)
+        };
+        let mut rest = vec![0; 8];
+        put(&mut rest, Kind::Old, 3);
+        put(&mut rest, Kind::Give, wire::PAGE);
+        put(&mut rest, Kind::Want, 0);
+        // What is of no page ends the step.
+        put(&mut rest, Kind::Beat, 0);
+        put(&mut rest, Kind::Want, 0);
+        assert_eq!(gives_up(&first, &rest), 3);
+    }
 }

@@ -233,6 +233,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_vector_but_the_nmis_is_ended_as_an_interrupt_is() {
+        let mut memory = vec![0u8; SIZE as usize];
+        program(&mut memory);
+        let common = &memory[COMMON as usize..];
+        // The vector is compared with the NMI's, and then it jumps to the end.
+        assert_eq!((common[7], common[8], common[9]), (0x3c, NMI, 0x74));
+        assert_eq!(common[11 + usize::from(common[10])], 0xcf, "to the iret");
+    }
+
     /// Runs what the processor runs until it says something or a second went by.
     fn says(vcpu: &mut VcpuFd) -> Option<(u16, u8)> {
         crate::vm::vcpu::sit(vcpu);

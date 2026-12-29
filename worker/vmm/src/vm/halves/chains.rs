@@ -238,4 +238,19 @@ mod tests {
             assert!(chains.after(times % 5, Need::Write, now).1.is_empty());
         }
     }
+
+    #[test]
+    fn a_long_chain_comes_a_part_at_a_time() {
+        let mut chains = Chains::default();
+        let start = Instant::now();
+        for round in 0..6 {
+            let now = start + 3 * WITHIN * round;
+            for page in 0..200 {
+                chains.after(page, Need::Read, now);
+            }
+        }
+        let (_, ahead) = chains.after(0, Need::Read, start + 30 * WITHIN);
+        assert!(ahead.len() >= AT_ONCE, "{} came", ahead.len());
+        assert!(ahead.len() < AT_ONCE + EACH, "{} came at once", ahead.len());
+    }
 }

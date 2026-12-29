@@ -216,4 +216,24 @@ mod tests {
         }
         assert!(Kind::of(0).is_none() && Kind::of(31).is_none());
     }
+
+    #[test]
+    fn what_is_about_one_page_is_told_from_the_rest() {
+        for kind in [Kind::Want, Kind::Give, Kind::Old, Kind::Changed, Kind::Kept] {
+            assert!(kind.is_of_a_page(), "{kind:?}");
+        }
+        for kind in [Kind::Account, Kind::Lot, Kind::Io, Kind::Beat] {
+            assert!(!kind.is_of_a_page(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_body_larger_than_any_is_refused_before_it_is_read() {
+        let head = Head {
+            bytes: MOST + 1,
+            ..Head::new(Kind::Give)
+        };
+        let why = body(&mut [].as_slice(), &head).expect_err("too large");
+        assert_eq!(why.kind(), io::ErrorKind::InvalidData);
+    }
 }

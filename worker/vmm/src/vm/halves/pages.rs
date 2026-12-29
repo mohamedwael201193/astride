@@ -735,6 +735,19 @@ mod tests {
     }
 
     #[test]
+    fn what_is_needed_while_an_ask_is_out_is_asked_for_once_it_is_answered() {
+        let mut page = Page::far();
+        assert_eq!(page.need(Need::Read, false), Some(Says::Ask(Need::Read)));
+        assert_eq!(page.need(Need::Write, false), None);
+        let give = Says::Give {
+            need: Need::Read,
+            bytes: true,
+        };
+        let does = page.hears(give, false).expect("an answer");
+        assert_eq!(does.says, Some(Says::Ask(Need::Write)));
+    }
+
+    #[test]
     fn the_pages_that_a_half_has_alone_are_found_among_the_others() {
         let mut pages = Pages::new(100, 1, Page::far());
         let alone = [0, 7, 8, 31, 40, 41, 99];

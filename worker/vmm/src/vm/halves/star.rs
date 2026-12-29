@@ -497,6 +497,33 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_given_only_once_every_other_has_let_go_of_it() {
+        let mut each = [Page::home(); 3];
+        each[0].has = Has::Read;
+        each[0].owes = Some(Need::Write);
+        // The one in the middle still writes it, the last one has nothing.
+        each[1].has = Has::Nothing;
+        assert!(!super::may_answer(&mut each, 0, |_, _| {}));
+    }
+
+    #[test]
+    fn a_page_goes_along_only_while_no_other_waits_for_it() {
+        let mut each = [Page::home(); 2];
+        assert!(super::may_go_along(&each, 0, Need::Read));
+        each[1].asked = Some(Need::Write);
+        assert!(
+            !super::may_go_along(&each, 0, Need::Read),
+            "it was asked back"
+        );
+        each[1] = Page::home();
+        each[1].owes = Some(Need::Write);
+        assert!(
+            !super::may_go_along(&each, 0, Need::Read),
+            "it waits for it"
+        );
+    }
+
+    #[test]
     fn in_every_order_a_page_is_in_one_hand_among_several_and_whoever_waits_gets_it() {
         let one = all::<1>(Free {
             sends: 3,
