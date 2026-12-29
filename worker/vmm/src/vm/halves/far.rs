@@ -18,7 +18,7 @@ use vm_memory::FileOffset;
 use vm_memory::mmap::MmapRegion;
 
 use super::rooms::Rooms;
-use super::sealed::Sealed;
+use super::sealed::{self, Sealed};
 use super::wire::{self, Head, Kind};
 use super::{Begun, Half, PATIENCE, Side, Way, clock, kept, memory, standin, twins};
 use crate::proto;
@@ -163,6 +163,8 @@ const MOST_ASSETS: u64 = 1 << 30;
 const COMES_WITHIN: Duration = Duration::from_secs(30);
 /// How long one that came may take to show the key.
 const SAYS_WITHIN: Duration = Duration::from_secs(1);
+/// How many may be here that have said nothing yet: the first of more goes.
+const MOST_SILENT: usize = 256;
 
 /// Who may have the other half of its machine here, and with how much memory.
 pub struct Guest {
@@ -180,18 +182,34 @@ fn comes(
     what: &str,
     until: Instant,
 ) -> anyhow::Result<Sealed> {
+    // Whoever came and has said nothing yet keeps none of the others waiting.
+    let mut silent = std::collections::VecDeque::new();
     loop {
         anyhow::ensure!(
             Instant::now() < until,
             "the machine's home did not come within {COMES_WITHIN:?}"
         );
-        let (stream, from) = match listener.accept() {
-            Ok(came) => came,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(2));
-                continue;
+        match listener.accept() {
+            Ok((stream, from)) => {
+                stream.set_nonblocking(true)?;
+                silent.push_back((stream, from, Instant::now()));
+                if silent.len() > MOST_SILENT {
+                    silent.pop_front();
+                }
             }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(error) => return Err(error.into()),
+        }
+        silent.retain(|(_, _, since)| since.elapsed() < SAYS_WITHIN);
+        let has_said = |stream: &std::net::TcpStream| {
+            stream
+                .peek(&mut [0; sealed::GREETS])
+                .is_ok_and(|said| said == sealed::GREETS)
+        };
+        let speaks = silent.iter().position(|(stream, ..)| has_said(stream));
+        let Some((stream, from, _)) = speaks.and_then(|at| silent.remove(at)) else {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
         };
         stream.set_nonblocking(false)?;
         super::watch(&stream)?;

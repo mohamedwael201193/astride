@@ -156,12 +156,20 @@ impl Half {
             }
             std::hint::spin_loop();
         }
-        while !readable(quick, BEATS)? {
+        // By the looks that were made: a worker that stood still itself for a while
+        // heard nobody meanwhile.
+        let mut heard_nothing = Duration::ZERO;
+        loop {
+            let look = Instant::now();
+            if readable(quick, BEATS)? {
+                break;
+            }
             if self.is_done() {
                 return Ok(false);
             }
+            heard_nothing += look.elapsed().min(2 * BEATS);
             anyhow::ensure!(
-                silent.elapsed() < gone_after,
+                heard_nothing < gone_after,
                 "nothing was heard of it for {gone_after:?}"
             );
         }
