@@ -28,8 +28,10 @@ pub(super) struct Clock {
     pub(super) said: Mutex<Option<u64>>,
     /// What it ran as it ticked last: its address space and its thread.
     runs: AtomicU64,
-    /// How often a tick found it in a program, and in the kernel.
+    /// How often a look found it in a program, and in the kernel.
     pub(super) found: [AtomicU32; 2],
+    /// The next look is to see which of the two it is in.
+    pub(super) is_seen: AtomicBool,
     /// It was to tick, and the machine's kernel had not said yet when it is to
     /// next: it is still at the tick before.
     pub(super) early: AtomicBool,
@@ -161,6 +163,10 @@ impl Timer {
         clock.sleeps.store(asleep, Ordering::Release);
         let sleeps = asleep || halted != self.halted;
         self.halted = halted;
+        if clock.is_seen.swap(false, Ordering::AcqRel) && !asleep {
+            let in_kernel = vcpu.get_sregs()?.cs.dpl == 0;
+            clock.found[usize::from(in_kernel)].fetch_add(1, Ordering::Relaxed);
+        }
         let vector = arch::hush_timer(vcpu)?;
         let now = arch::time_here().wrapping_add(clock.offset.load(Ordering::Acquire));
         let at = goes_off(
@@ -184,7 +190,6 @@ impl Timer {
                 if round == TICK {
                     let sregs = vcpu.get_sregs()?;
                     seat.top.store(sregs.cr3, Ordering::Release);
-                    clock.found[usize::from(sregs.cs.dpl == 0)].fetch_add(1, Ordering::Relaxed);
                     // A thread of the kernel's own, which has no memory of
                     // its own to find by fs, does its little and is gone: no
                     // other program.

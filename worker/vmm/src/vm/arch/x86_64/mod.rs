@@ -348,7 +348,10 @@ pub fn boot(
             command_line,
             initramfs,
         } => {
-            let told = if nodes.is_empty() { "" } else { ON_SEVERAL };
+            let told = match (nodes.is_empty(), each.first()) {
+                (false, Some(home)) => on_several(home.cpus, u32::from(cpus)),
+                _ => String::new(),
+            };
             let command_line = format!("{told}{command_line}");
             let entry = boot::load(
                 memory,
@@ -399,11 +402,35 @@ pub fn boot(
 const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always relax_domain_level=2 \
     sysctl.vm.compaction_proactiveness=0 sysctl.vm.stat_interval=120 ";
 
-pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {
+/// The same for a machine of `cpus` processors, of which the first `home` are its
+/// home's.
+///
+/// `nohz_full` names the others. The kernel leaves them alone while they are in a
+/// program: whoever frees something that others may be reading waits until each
+/// processor has let go of all it had, and one in a program has let go. Without it
+/// each has to say so in a tick, and those that are away tick so seldom that such
+/// a wait took ten seconds. The kernel's own threads, timers and callbacks that
+/// belong to no processor stay with those of home as well.
+fn on_several(home: u32, cpus: u32) -> String {
+    match home < cpus {
+        true => format!("{ON_SEVERAL}nohz_full={home}-{} ", cpus - 1),
+        false => ON_SEVERAL.to_owned(),
+    }
+}
+
+pub fn processor(
+    kvm: &Kvm,
+    vcpu: &VcpuFd,
+    id: u8,
+    count: u8,
+    nodes: &[crate::fitting::Node],
+    entry: Entry,
+) -> anyhow::Result<()> {
     let mut shown = cpu::cpuid(kvm, u32::from(id), u32::from(count))?;
     if usize::from(count) > std::thread::available_parallelism()?.get() {
         cpu::apart(shown.as_mut_slice());
     }
+    cpu::caches_in_nodes(shown.as_mut_slice(), nodes.iter().map(|node| node.cpus));
     vcpu.set_cpuid2(&shown)?;
     cpu::msrs(vcpu)?;
     match entry {
