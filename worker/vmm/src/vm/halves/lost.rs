@@ -19,13 +19,15 @@
 //! well, of a file or of shared memory, the kernel gives it up as memory that
 //! broke.
 //!
-//! The machine ends, and says why, if one of those processors was in the kernel
-//! for a program that is lost so; if it could not be read as the half last said
-//! something; or if the half was the house of a part of the machine's memory.
+//! The machine ends, and says why, if one of those processors could not be read
+//! as the half last said something, or home had not been told all that was
+//! another's by then; if a device at home is reading a page that is gone; if the
+//! processors have no protection keys, and a program is lost; or if the half was
+//! the house of a part of the machine's memory.
 
 use std::sync::atomic::AtomicU32;
 
-use super::along::{Seen, programs};
+use super::along::{Seen, program};
 use super::pages::{Has, Page};
 use super::*;
 
@@ -69,9 +71,8 @@ enum Question {
     Look = 2,
     /// Give those up.
     Pages = 3,
-    /// How many threads of the programs that were killed are there still? Until
-    /// there is none, no other program can have its tables where one of theirs
-    /// began.
+    /// How many threads of the programs that were killed are there still? Their
+    /// memory is held until there is none.
     Over = 4,
 }
 
@@ -111,10 +112,8 @@ impl Asks<'_> {
                 }
                 std::thread::sleep(Duration::from_micros(20));
             }
-            anyhow::ensure!(
-                self.words[REFUSED_AT].load(Ordering::Acquire) == 0,
-                "the machine's init ran there"
-            );
+            let refused = self.words[REFUSED_AT].load(Ordering::Acquire);
+            anyhow::ensure!(refused == 0, "{}", why_refused(refused));
             answers.extend((0..some.len()).map(|word| {
                 let [low, high] = at(word).map(|at| self.words[at].load(Ordering::Relaxed));
                 u64::from(low) | u64::from(high) << 32
@@ -127,6 +126,16 @@ impl Asks<'_> {
     fn done(&self) -> (u32, u32) {
         let word = |at: usize| self.words[at].load(Ordering::Acquire);
         (word(KILLED_AT), word(KILLED_AT + 1))
+    }
+}
+
+/// Why the guest module does not do it (its lost.c).
+fn why_refused(refused: u32) -> &'static str {
+    match refused {
+        1 => "the machine's init ran there",
+        2 => "the processors have no protection keys to cut a program from its memory with",
+        3 => "more programs ran there than can be seen to",
+        _ => "a device is to read memory that is gone with the half",
     }
 }
 
@@ -168,10 +177,11 @@ struct Loss {
 }
 
 impl Half {
-    /// The pages that the programs whose tables begin at these tops may write.
-    pub(super) fn of_programs(&self, talk: &Talk, tops: &[u64]) -> Seen {
+    /// The pages that the program whose tables begin at `top` may write, and its
+    /// tables.
+    pub(super) fn of_program(&self, talk: &Talk, top: u64) -> (Seen, Seen) {
         let levels = talk.twins.levels().unwrap_or(4);
-        programs(&self.map, tops, levels, &|page| talk.is_here(page))
+        program(&self.map, top, levels, &|page| talk.is_here(page))
     }
 
     /// What the machine loses with the half at the other end of `way`, were it
@@ -275,7 +285,7 @@ impl Half {
             let talk = self.line.lock();
             let left_out = talk.ways[way].known.unkept();
             let misses = |top: &u64| {
-                let own = self.of_programs(&talk, &[*top]);
+                let (own, _) = self.of_program(&talk, *top);
                 let theirs = |page: &&u64| left_out.get(*page) == Some(top);
                 loss.pages.iter().filter(theirs).any(|page| own.has(*page))
             };

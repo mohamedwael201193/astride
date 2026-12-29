@@ -33,6 +33,7 @@ use crate::vm::bus::lock;
 /// The most that may wait for the other half to read it: every page it asked
 /// for at once, many times over. A half that asks and does not read is gone.
 const MOST: usize = 256 << 20;
+const TAKES_WITHIN: Duration = Duration::from_secs(5);
 
 /// What is said to one other half, and what it is known to have heard.
 pub struct Way {
@@ -65,6 +66,9 @@ pub struct Way {
     lot: Option<Vec<u8>>,
     /// The writer has what was before, and takes what is in the queue next.
     behind: bool,
+    /// When the other half last took all that was left to the writer, or that
+    /// began.
+    took: std::time::Instant,
     stream: Option<TcpStream>,
     /// Why nothing more reaches it, when that was found as it was spoken to.
     pub why: Option<String>,
@@ -131,6 +135,7 @@ impl Way {
             shows: false,
             lot: None,
             behind: false,
+            took: std::time::Instant::now(),
             stream: Some(stream),
             why: None,
             is_seen_to: false,
@@ -235,7 +240,7 @@ impl Way {
             return false;
         }
         if self.sealed.is_empty() || self.behind {
-            if self.sealed.len() > MOST {
+            if self.sealed.len() > MOST && self.took.elapsed() > TAKES_WITHIN {
                 self.is_lost("it asks and does not read");
             }
             return false;
@@ -258,6 +263,7 @@ impl Way {
         }
         self.sealed.drain(..sent);
         self.behind = true;
+        self.took = std::time::Instant::now();
         true
     }
 
@@ -460,6 +466,7 @@ impl Line {
             };
             bytes.clear();
             talk = self.lock();
+            talk.ways[way].took = std::time::Instant::now();
             if let Err(error) = sent {
                 return talk.ways[way].is_lost(&format!("it is not reached: {error}"));
             }

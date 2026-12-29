@@ -277,11 +277,19 @@ async fn watch(
             (true, Some(cut)) if !cut.is_cancelled() => cut,
             _ => continue,
         };
-        let within = patience();
+        let asked = tokio::time::Instant::now();
+        // The machine may be on one worker alone again while init is asked.
+        let silent = async {
+            while asked.elapsed() < patience() {
+                tokio::time::sleep(PING / 5).await;
+            }
+        };
         tokio::select! {
             () = retired.cancelled() => return,
-            answered = tokio::time::timeout(within, alive(channel.clone())) => {
-                if answered.is_err() && !*paused.borrow() {
+            _ = alive(channel.clone()) => {}
+            () = silent => {
+                if !*paused.borrow() {
+                    let within = asked.elapsed();
                     tracing::info!("init has not answered for {within:?} while its machine runs: its connection is cut, and the next call opens a new one");
                     cut.cancel();
                 }

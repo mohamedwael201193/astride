@@ -470,7 +470,11 @@ mod tests {
             };
             let mut entries = vec![cache(4, 3), cache(0x8000_001d, 3), cache(4, 2)];
             caches_in_nodes(&mut entries, nodes.iter().copied());
-            assert_eq!((entries[2].eax >> 14) & 0xfff, 7, "its own two are as they were");
+            assert_eq!(
+                (entries[2].eax >> 14) & 0xfff,
+                7,
+                "its own two are as they were"
+            );
             assert_eq!(entries[0].eax >> 14, entries[1].eax >> 14);
             1 + ((entries[0].eax >> 14) & 0xfff)
         };

@@ -36,7 +36,7 @@ const TOGETHER: Duration = Duration::from_millis(5);
 /// How often the processors away that compute tick: while one of them has more
 /// than one program to run, and at least.
 const OFTEN: Duration = Duration::from_millis(20);
-const SELDOM: Duration = Duration::from_secs(4);
+const SELDOM: Duration = Duration::from_secs(1);
 /// The same where the machine says when each program's turn ends: what it says
 /// may be too old, as of a processor that left before the module knew.
 const ANYWAY: Duration = Duration::from_millis(200);
@@ -471,7 +471,7 @@ mod tests {
         };
         assert_eq!(
             [false; 9].map(&mut ticks),
-            [40, 80, 160, 320, 640, 1280, 2560, 4000, 4000]
+            [40, 80, 160, 320, 640, 1000, 1000, 1000, 1000]
         );
         assert_eq!([true; 2].map(ticks), [20, 20]);
         pace.ticked(now, true, true);
@@ -494,13 +494,13 @@ mod tests {
         pace.ticked(after(310), false, false);
         assert_eq!(pace.next, after(315), "what was woken has its turn");
         pace.ticked(after(315), false, false);
-        assert_eq!(pace.next, after(315 + 2560));
+        assert_eq!(pace.next, after(315) + SELDOM);
         pace.said(after(400));
         assert_eq!(pace.next, after(400));
         pace.ticked(after(400), false, false);
         assert_eq!(
             pace.next,
-            after(4400),
+            after(400) + SELDOM,
             "the machine says when another is due"
         );
     }

@@ -124,6 +124,18 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
     let _ = teller.await;
 }
 
+/// The machine is on one worker alone: its kernel hears so before whoever asked for
+/// that goes on. It may be paused next, and put away: what it believes then is what
+/// it wakes with, on a worker that lends it nothing perhaps.
+pub(super) async fn is_whole(shared: &Arc<Shared>, run: u64) {
+    for _ in 0..3 {
+        if tell(shared, run, Vec::new(), None).await {
+            return;
+        }
+    }
+    tracing::warn!("init did not hear that its machine is on one worker alone");
+}
+
 /// Whether init heard it, or never will. `may_go`: the processors that may go
 /// over, while the machine is on two workers.
 async fn tell(

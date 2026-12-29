@@ -211,7 +211,7 @@ static void __exit virtax_guest_exit(void)
 	cancel_work_sync(&restoring);
 	kobject_put(directory);
 	virtax_split_exit();
-	virtax_lost_exit();
+	virtax_lost_exit(page);
 	memunmap(page);
 }
 
