@@ -726,6 +726,11 @@ pub enum Change {
         doing: Doing,
         point: Option<PointId>,
     },
+    /// The worker `by` is to lend the machine processors, and does not.
+    NotLent {
+        machine: MachineId,
+        by: NodeName,
+    },
     Waiting {
         machine: MachineId,
         why: Option<String>,
@@ -1846,7 +1851,7 @@ impl State {
                 }
                 Ok(())
             }
-            Change::Waiting { machine, .. } => self
+            Change::Waiting { machine, .. } | Change::NotLent { machine, .. } => self
                 .machines
                 .get(machine)
                 .map(|_| ())

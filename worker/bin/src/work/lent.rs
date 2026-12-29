@@ -46,7 +46,7 @@ use virtax_vmm::proto::{self as orders};
 use super::{Hand, Orders, Shared, refused};
 use crate::cluster::Cluster;
 use crate::names::{MachineId, NodeName};
-use crate::state::{Lent, Machine, Phase};
+use crate::state::{Change, Lent, Machine, Phase};
 use crate::vmm::Processes;
 use crate::waiting::{self, Source};
 
@@ -77,7 +77,7 @@ const TOGETHER_WITHIN: Duration = Duration::from_secs(3);
 
 /// How long after so many times in a row that it came to nothing something is
 /// tried again.
-fn less_and_less(times: u32) -> Duration {
+pub(super) fn less_and_less(times: u32) -> Duration {
     ASKED_AGAIN * 2_u32.pow(times.min(DOUBLED_AT_MOST))
 }
 
@@ -103,16 +103,23 @@ impl Lenders {
     }
 
     /// Whether one that is there still is none of the machine's lenders any
-    /// more, when `there` of them are left. Which are lost the vmm does not say:
-    /// they are taken for those that the record does not name any more, as it
-    /// names others in the place of the dead.
-    fn has_one_too_many(&self, lent: &[Lent], there: usize) -> bool {
+    /// more, as its vmm answers `now`. The vmm of an older build does not say which
+    /// are lost: they are taken for those that the record does not name any more,
+    /// as it names others in the place of the dead.
+    fn has_one_too_many(&self, lent: &[Lent], now: Option<&orders::HalvesAnswer>) -> bool {
         match self {
             Self::Nobody => false,
             Self::By(by) => {
+                let there = now.map_or(0, |now| now.lenders as usize);
                 let lost = by.len().saturating_sub(there);
-                let named = |name: &NodeName| lent.iter().any(|lent| lent.by == *name);
-                by.iter().filter(|(name, _)| !named(name)).count() > lost
+                let is_named = |name: &NodeName| lent.iter().any(|lent| lent.by == *name);
+                let said = now.map_or(&[][..], |now| now.lost.as_slice());
+                if said.len() == lost {
+                    let is_lost = |at: usize| said.iter().any(|lost| *lost as usize == at);
+                    let mut each = by.iter().enumerate();
+                    return each.any(|(at, (name, _))| !is_lost(at) && !is_named(name));
+                }
+                by.iter().filter(|(name, _)| !is_named(name)).count() > lost
             }
             Self::NotKnown => true,
         }
@@ -128,6 +135,8 @@ pub(super) struct NotLent {
     why: String,
     /// How many times in a row its vmm was not reached.
     unreached: u32,
+    /// How many times in a row it lent nothing, for whichever reason.
+    times: u32,
 }
 
 /// A machine that could not be brought together for its lenders.
@@ -348,7 +357,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         // each after a restart of this worker, which does not know who lends.
         if running
             .lenders
-            .has_one_too_many(&wanted.lent, there.unwrap_or(0))
+            .has_one_too_many(&wanted.lent, now.as_ref().filter(|now| now.parted))
         {
             running.together(id).await?;
         }
@@ -522,6 +531,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         });
         let lenders = all.entry(id.clone()).or_default();
         let before = lenders.get(by).map_or(0, |not| not.unreached);
+        let times = lenders.get(by).map_or(0, |not| not.times) + 1;
         let (error, after, unreached) = match came {
             Came::Reached => {
                 lenders.remove(by);
@@ -540,8 +550,17 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             until: now + after,
             why: format!("{error:#}"),
             unreached,
+            times,
         };
         lenders.insert(by.clone(), not);
+        // The cluster may have another lend. It hears of it less and less often, as
+        // there may be none.
+        if times.is_power_of_two() {
+            self.shared.parts.cluster.register(Change::NotLent {
+                machine: id.clone(),
+                by: by.clone(),
+            });
+        }
     }
 
     /// Has the machine's vmm reach these, which wait for it, and be on no other.

@@ -836,6 +836,7 @@ impl Local {
             | Change::Moved { machine, .. }
             | Change::Stayed { machine, .. }
             | Change::Waiting { machine, .. }
+            | Change::NotLent { machine, .. }
             | Change::Reached { machine, .. } => machine,
             _ => return None,
         };

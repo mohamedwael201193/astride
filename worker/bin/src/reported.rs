@@ -165,6 +165,10 @@ pub fn reporting(change: &Change) -> Reporting {
                 .map(|point| point.0.clone())
                 .unwrap_or_default(),
         }),
+        Change::NotLent { machine, by } => R::NotLent(cluster::reported::NotLent {
+            machine: machine.0.clone(),
+            by: by.0.clone(),
+        }),
         Change::Lost { volume, live, .. } => R::Lost(cluster::reported::Lost {
             volume: volume.0.clone(),
             live: live.0.clone(),

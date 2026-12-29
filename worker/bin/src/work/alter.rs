@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use virtax_init_proto::init;
@@ -11,7 +11,7 @@ use super::{Hand, STILL_AFTER, durable, lock, phase, refused};
 use crate::cluster::Cluster;
 use crate::link::Order;
 use crate::names::*;
-use crate::state::{Change, Disk, Machine, Net, Phase, Point, State};
+use crate::state::{Change, Disk, Machine, Net, Phase, Point, Shape, State};
 use crate::vmm::Processes;
 use crate::waiting::{self, Source};
 
@@ -33,6 +33,19 @@ pub struct Altered {
     /// The conversation with the storage server the sizes were given on: a
     /// storage server started again since may not have taken them.
     conversation: u64,
+    /// The last change for which the machine was brought together and that was not
+    /// made.
+    failed: Option<Failed>,
+}
+
+/// A change of a machine on several workers that came to nothing. All that is away
+/// comes home for each try, so it is not tried again before `until`, unless
+/// something else is wanted by then.
+#[derive(Debug)]
+struct Failed {
+    wanted: (Vec<Disk>, Shape),
+    until: Instant,
+    times: u32,
 }
 
 impl From<&machine::Machine> for Has {
@@ -162,15 +175,17 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             self.grow(state, id);
         }
         let alters = self.needs_alter(state, wanted);
-        let whole = match (alters, self.may_be_whole(id), self.running.as_mut()) {
-            (false, ..) | (_, Ok(()), None) => Ok(()),
-            (true, Err(not), _) => Err(not),
-            (true, Ok(()), Some(running)) => running.together(id).await,
-        };
-        if let Err(error) = whole {
-            tracing::warn!(%id, "the machine is not changed yet: {error:#}");
-            waiting::says(id, Source::Devices, format!("{error:#}"));
+        if alters && let Err(not) = self.may_be_whole(id) {
+            tracing::warn!(%id, "the machine is not changed yet: {not:#}");
+            waiting::says(id, Source::Devices, format!("{not:#}"));
             return;
+        }
+        let was_apart = self.is_apart();
+        if let Some(running) = self.running.as_mut()
+            && let Some(failed) = &running.altered.failed
+            && (failed.wanted.0 != wanted.disks || failed.wanted.1 != wanted.shape)
+        {
+            running.altered.failed = None;
         }
         let result = if alters {
             let span = super::raft_linked(
@@ -194,6 +209,18 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         } else {
             self.change(state, id, wanted).await
         };
+        let is_left = alters && self.needs_alter(state, wanted);
+        if was_apart
+            && !self.is_apart()
+            && let Some(running) = self.running.as_mut()
+        {
+            let times = running.altered.failed.as_ref().map_or(0, |last| last.times) + 1;
+            running.altered.failed = is_left.then(|| Failed {
+                wanted: (wanted.disks.clone(), wanted.shape.clone()),
+                until: Instant::now() + super::lent::less_and_less(times),
+                times,
+            });
+        }
         match result {
             Ok(()) => waiting::over(id, Source::Devices),
             Err(error) => {
@@ -201,6 +228,32 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 waiting::says(id, Source::Devices, format!("{error:#}"));
             }
         }
+    }
+
+    fn is_apart(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|running| running.lenders != super::lent::Lenders::Nobody)
+    }
+
+    /// Brings the machine together for a device or a size that its vmm is told of
+    /// next: right before that, and for nothing that is still waited for.
+    async fn whole(&mut self, id: &MachineId) -> anyhow::Result<()> {
+        if !self.is_apart() {
+            return Ok(());
+        }
+        let Some(running) = self.running.as_mut() else {
+            return Ok(());
+        };
+        if let Some(failed) = &running.altered.failed
+            && failed.until > Instant::now()
+        {
+            anyhow::bail!(
+                "it could not be done, and is tried again in {} s, as the machine has to be brought together on its own worker for it",
+                (failed.until - Instant::now()).as_secs() + 1
+            );
+        }
+        running.together(id).await
     }
 
     async fn change(
@@ -339,6 +392,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let request = vmm::ResizeRequest {
             cpus: (running.has.cpus != size.0).then_some(size.0),
             memory: (running.has.memory != size.1).then_some(size.1),
+        };
+        self.whole(id).await?;
+        let Some(running) = self.running.as_mut() else {
+            return Ok(None);
         };
         tracing::info!(%id, cpus = size.0, memory = size.1, "the machine is resized");
         let busy = running
@@ -662,6 +719,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     }
 
     async fn plug(&mut self, id: &MachineId, plug: Plug<'_>) -> anyhow::Result<()> {
+        self.whole(id).await?;
         let request = vmm::PlugRequest {
             plug: Some(match plug {
                 Plug::Block(disk) => vmm::plug_request::Plug::Block(vmm::PlugBlock {
@@ -696,6 +754,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     }
 
     async fn unplug(&mut self, id: &MachineId, device: &Device<'_>) -> anyhow::Result<()> {
+        self.whole(id).await?;
         let request = vmm::UnplugRequest {
             unplug: Some(match device {
                 Device::Block(disk) => vmm::unplug_request::Unplug::Block(disk.name.0.clone()),

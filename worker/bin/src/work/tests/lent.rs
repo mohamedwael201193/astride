@@ -22,8 +22,8 @@ pub(super) struct Halves {
     /// The vmm is of a build that has no halves.
     has_none: bool,
     parted: Vec<HalvesLender>,
-    /// How many of them are lost since.
-    lost: usize,
+    /// Which of them are lost since, by their places.
+    lost: Vec<u32>,
     /// This vmm refuses so many times to bring its machine together.
     stays_apart: u32,
     /// Where this vmm reaches nobody.
@@ -64,7 +64,7 @@ impl Halves {
                     .collect();
                 self.said.push(format!("part {}", each.join(", ")));
                 self.parted = part.lenders;
-                self.lost = 0;
+                self.lost.clear();
                 self.room = part.room;
                 self.begun = begun;
             }
@@ -89,7 +89,8 @@ impl Halves {
         }
         Ok(Response::new(vmm::HalvesAnswer {
             parted: !self.parted.is_empty(),
-            lenders: u32::try_from(self.parted.len().saturating_sub(self.lost)).unwrap(),
+            lenders: u32::try_from(self.parted.len().saturating_sub(self.lost.len())).unwrap(),
+            lost: self.lost.clone(),
             ..Default::default()
         }))
     }
@@ -258,7 +259,7 @@ async fn a_machine_is_on_all_the_workers_its_record_names_and_on_no_other() {
     said(&bench, &["most [1, 4]"]).await;
 
     // One is lost, and the machine goes on with the other: it is parted anew.
-    halves(&bench, |halves| halves.lost = 1);
+    halves(&bench, |halves| halves.lost = vec![1]);
     said(&bench, &["gather", "part w2:7/key2 1, w1:7/key2 4"]).await;
 
     // Whoever is to lend no more is let go though its successor does not
@@ -300,7 +301,7 @@ async fn a_machine_is_on_all_the_workers_its_record_names_and_on_no_other() {
 #[tokio::test]
 async fn a_machine_that_lost_a_lender_keeps_the_others_until_all_have_a_vmm_again() {
     let (bench, one, two) = running(LOSES).await;
-    let lost = || halves_of(&bench, LOSES, |halves| halves.lost = 1).unwrap();
+    let lost = || halves_of(&bench, LOSES, |halves| halves.lost = vec![1]).unwrap();
     let ready = |lender: &Lender| *lender.refuses.lock().unwrap() = None;
     lends_to(&bench, LOSES, &[("w1", 2), ("w2", 3)]);
     said_of(&bench, LOSES, &["part w1:7/key1 2, w2:7/key1 3"]).await;
@@ -505,7 +506,7 @@ async fn a_machine_that_is_here_only_in_part_runs_once_all_of_it_is_somewhere() 
         },
     )
     .await;
-    halves_of(&bench, IN_PART, |halves| halves.lost = 1);
+    halves_of(&bench, IN_PART, |halves| halves.lost = vec![1]);
     until_done("it says that one is lost", || {
         why(Source::Lent).starts_with("1 of the 2 workers that have a part of it are lost")
     })
@@ -550,4 +551,78 @@ fn a_machine_larger_than_this_worker_has_a_node_for_each_that_lends() {
     machine.shape.cpus = here + 7;
     machine.lent.clear();
     assert_eq!(nodes(&machine), []);
+}
+
+/// A disk that cannot be given to the running machine (an arm64 vmm, a volume
+/// that is not warm, a disk still in use) is tried at every pass: the machine
+/// is then brought together and parted again each time, for as long as it lasts.
+#[tokio::test]
+async fn a_change_that_cannot_be_made_does_not_part_and_gather_the_machine_for_ever() {
+    const STUCK: &str = "m-stuck-change";
+    let (bench, one, _two) = running(STUCK).await;
+    lends_to(&bench, STUCK, &[("w1", 2)]);
+    said_of(&bench, STUCK, &["part w1:7/key1 2"]).await;
+    {
+        let running = bench.processes.running.lock().unwrap();
+        for (_, vmm) in running.values() {
+            vmm.0.lock().unwrap().refuses_plugs = true;
+        }
+    }
+    let volume = format!("{STUCK}.data");
+    let made = Want::Volume {
+        volume: volume.as_str().into(),
+        size: 64 * MIB,
+        over: Vec::new(),
+    };
+    want(&bench.local, made).await;
+    bench
+        .local
+        .change(|state| {
+            let machine = state.machines.get_mut(&MachineId::from(STUCK)).unwrap();
+            machine.disks.push(Disk {
+                name: "data".into(),
+                volume: volume.as_str().into(),
+            });
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let said = halves_of(&bench, STUCK, |halves| halves.said.clone()).unwrap();
+    let asked = one.times_asked();
+    let devices = crate::waiting::reason(&MachineId::from(STUCK), Source::Devices);
+    assert!(
+        said.len() <= 5,
+        "in 20 s it was told {} times to gather or part, the lender was asked {asked} times, waiting: {devices:?}: {said:?}",
+        said.len()
+    );
+    bench.end().await;
+}
+
+/// One lender is lost and does not answer; the other is drained and replaced in
+/// the record. The drained one is to be let go all the same.
+#[tokio::test]
+async fn a_replaced_lender_is_let_go_though_another_is_lost() {
+    const BOTH: &str = "m-lost-and-drained";
+    let (bench, one, _two) = running(BOTH).await;
+    let _three = Lender::of(&bench, "w3");
+    lends_to(&bench, BOTH, &[("w1", 2), ("w2", 3)]);
+    said_of(&bench, BOTH, &["part w1:7/key1 2, w2:7/key1 3"]).await;
+    // w1's vmm is gone and w1 cannot be reached from here; the cluster still
+    // hears it.
+    *one.refuses.lock().unwrap() = Some("it is cut off");
+    halves_of(&bench, BOTH, |halves| halves.lost = vec![0]).unwrap();
+    until_why_of(BOTH, Some("w1 does not lend it processors: it is cut off")).await;
+    halves_of(&bench, BOTH, |halves| halves.said.clear());
+    // w2 drains: the record names w3 in its place.
+    lends_to(&bench, BOTH, &[("w1", 2), ("w3", 3)]);
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    let (said, on) = halves_of(&bench, BOTH, |halves| {
+        let on: Vec<String> = halves.parted.iter().map(|one| one.with.clone()).collect();
+        (halves.said.clone(), on)
+    })
+    .unwrap();
+    assert!(
+        !on.iter().any(|at| at == "w2:7"),
+        "still on the drained w2: it is on {on:?}, told {said:?}"
+    );
+    bench.end().await;
 }
