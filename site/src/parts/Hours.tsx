@@ -11,12 +11,13 @@ export function Hours() {
   if (!marathons) return null;
   const first = marathons[0]!;
   const lost = first.broken + first.wrong + first.failed;
+  const losses = `${thousands(first.orders)} orders,\n${thousands(first.losses)} ${first.how === 'reset' ? 'servers reset' : 'vmms killed'}`;
   return (
     <section className="hours" id="hours" aria-labelledby="hours-title">
       <div className="wrap">
         <div className="gains__head">
           <div id="hours-title">
-            <Rise text={lost ? `${thousands(first.orders)} orders,\n${thousands(first.losses)} servers lost.` : `${thousands(first.orders)} orders,\n${thousands(first.losses)} servers lost,\nno order lost.`} />
+            <Rise text={lost ? `${losses}.` : `${losses},\nno order lost.`} />
           </div>
           <Reveal>
             <p>
@@ -58,7 +59,7 @@ function Run({ of }: { of: Marathon }) {
         </p>
       </figcaption>
       {of.line.length > 0 && (
-        <svg viewBox={`0 0 ${WIDE} ${HIGH + 22}`} role="img" aria-label={`Orders in each second for five minutes, ${of.lost_at.length} servers lost in them`} preserveAspectRatio="none">
+        <svg viewBox={`0 0 ${WIDE} ${HIGH + 22}`} role="img" aria-label={`Orders in each second for five minutes, ${of.lost_at.length} losses in them`} preserveAspectRatio="none">
           <path className="hours__area" d={`${path}L${WIDE} ${HIGH}L0 ${HIGH}Z`} />
           <path className="hours__line" d={path} vectorEffect="non-scaling-stroke" />
           {of.lost_at.map((at) => (
@@ -67,7 +68,7 @@ function Run({ of }: { of: Marathon }) {
         </svg>
       )}
       <p className="hours__key">
-        <i data-is="orders" /> orders in each second, {thousands(most)} at the most <i data-is="loss" /> a server is lost <span>Five minutes from the middle. {day(of.day)}, vmm sources {of.tree}.</span>
+        <i data-is="orders" /> orders in each second, {thousands(most)} at the most <i data-is="loss" /> {of.how === 'reset' ? 'a server is reset' : 'a vmm is killed'} <span>Five minutes from the middle. {day(of.day)}, vmm sources {of.tree}.</span>
       </p>
     </figure>
   );

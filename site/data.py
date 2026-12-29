@@ -10,6 +10,7 @@ say on which servers and with which build and whose last line says all in
 numbers, and the older ones of a machine on two servers. What has no result is
 null here, and the page says nothing of it."""
 
+import gzip
 import json
 import re
 import statistics
@@ -134,6 +135,16 @@ def losses():
     return rows or None
 
 
+def text_of(file):
+    """Of a long run what was written line by line is kept packed."""
+    packed = file.with_name(file.name + ".gz")
+    return gzip.decompress(packed.read_bytes()).decode() if packed.exists() else file.read_text(encoding="utf-8")
+
+
+def lines_of(file):
+    return [json.loads(line) for line in text_of(file).splitlines()]
+
+
 def marathons():
     """The hours in which servers were lost while customers placed orders, by where
     and how: the sums of all runs, counted from what was written as it happened,
@@ -143,8 +154,8 @@ def marathons():
         run, said = about.parent, json.loads(about.read_text(encoding="utf-8"))
         if not (run / "end.json").exists():
             continue
-        seconds = [json.loads(line) for line in (run / "customers.jsonl").read_text(encoding="utf-8").splitlines()]
-        losses = [json.loads(line) for line in (run / "losses.jsonl").read_text(encoding="utf-8").splitlines()]
+        seconds = lines_of(run / "customers.jsonl")
+        losses = lines_of(run / "losses.jsonl")
         lost = [one["unix"] for one in losses if "loss" in one]
         end, last = json.loads((run / "end.json").read_text(encoding="utf-8")), seconds[-1]
         journals = end.get("journals")
@@ -185,14 +196,14 @@ def receipts():
         if not (run / "end.json").exists():
             continue
         said = json.loads(about.read_text(encoding="utf-8"))
-        written = (run / "losses.jsonl").read_text(encoding="utf-8").splitlines()
+        written = [(number, line) for number, line in enumerate(text_of(run / "losses.jsonl").splitlines(), 1) if '"loss"' in line]
         if written:
             real = not said["where"].startswith("one server")
             runs.append(((not real, said["how"] != "reset", -len(written), run.name), run, said, real, written))
     if not runs:
         return None
     _, run, said, real, written = min(runs, key=lambda one: one[0])
-    losses, many = [json.loads(line) for line in written], len(written)
+    losses, many = [json.loads(line) for _, line in written], len(written)
     worst = max(range(many), key=lambda at: losses[at]["seen_after_s"])
     drawn = [(0, "first"), (worst, "longest")]
     for part in range(1, 7):
@@ -215,7 +226,7 @@ def receipts():
             there = [cpu for cpu in loss["away"] if cpu not in losses[at + 1]["away"]] or None
         return {"why": why, "loss": loss["loss"], "ms": round(loss["unix"] * 1000), "server": loss["far"], "there": there, "away": loss["away"],
                 "cost": None if same is None else same.get("ends") or "", "after": loss["seen_after_s"], "confirmed": loss["confirmed_before"],
-                "line": at + 1, "raw": written[at]}
+                "line": written[at][0], "raw": written[at][1]}
 
     return {"file": f"worker/try/halves/results/marathon/{run.name}/losses.jsonl", "where": said["where"], "real": real, "how": said["how"], "losses": many,
             "drawn": [receipt(at, why) for at, why in sorted(drawn, key=lambda one: (one[1] != "first", one[1] != "longest", one[0]))]}
