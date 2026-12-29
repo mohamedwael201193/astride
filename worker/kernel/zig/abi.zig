@@ -124,8 +124,14 @@ pub const Written = extern struct {
     from: u64,
     next: u64,
     failure: Failure,
-    /// Not 0: the pages are only told, and stay marked and writable.
+    /// `looks`: the pages are only told, and stay marked and writable.
+    /// `protects`: none is told, and those marked from `from` up to `next` are
+    /// protected, whole words of 64; `next` is `protected` then.
     look: u32,
+
+    pub const looks = 1;
+    pub const protects = 2;
+    pub const protected = ~@as(u64, 0) - 1;
 };
 
 pub const Receive = extern struct {

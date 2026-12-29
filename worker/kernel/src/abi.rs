@@ -114,6 +114,12 @@ pub struct Written {
     pub look: u32,
 }
 
+/// What [`Written::look`] asks: that the pages are only told, or that those from
+/// `from` up to `next` are protected and none is told, which `next` says was done.
+pub const LOOKS: u32 = 1;
+pub const PROTECTS: u32 = 2;
+pub const PROTECTED: u64 = u64::MAX - 1;
+
 #[repr(C)]
 pub struct Read {
     pub region: Name,

@@ -168,3 +168,27 @@ pub fn list(region: *Region, from: u64, to: u64, capacity: u64, look: bool, coun
     count.* = runs.count;
     return if (failed != 0) -E.FAULT else 0;
 }
+
+/// Protects the marked pages of the words that begin from `from` up to `until`,
+/// and tells none: whoever asks knows them, from a look, and that nothing has
+/// written them since. With the same locks as `list`.
+pub fn protect(region: *Region, from: u64, until: u64) c_int {
+    const taken_words = kernel.heap.make([streak_words]u64) orelse return -E.NOMEM;
+    defer kernel.heap.free(taken_words);
+    var streak = Streak{ .taken = taken_words };
+    var word: u64 = @min(from / 64, region.words);
+    const end = @min(until / 64, region.words);
+    while (word < end) : (word += 1) {
+        if (marked(region, word) == 0) continue;
+        const bucket = Region.bucketOfWord(word);
+        kernel.lock.holdBucket(region.table, bucket);
+        const bits = marked(region, word);
+        _ = @atomicRmw(u64, &region.written[word], .And, ~bits, .monotonic);
+        kernel.lock.releaseBucket(region.table, bucket);
+        // Words that others are between are left as they are: a streak has none.
+        if (streak.open and word != streak.last / 64 + 1) streak.close(region);
+        if (bits != 0) streak.include(region, word, bits);
+    }
+    streak.close(region);
+    return 0;
+}

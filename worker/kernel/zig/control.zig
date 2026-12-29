@@ -255,6 +255,13 @@ fn writtenPages(argument: *abi.Written) c_int {
     defer region.unpin();
     region.beginListing();
     defer region.endListing();
+    if (argument.look == abi.Written.protects) {
+        const failure = written.protect(region, argument.from, argument.next);
+        if (failure != 0) return failure;
+        argument.count = 0;
+        argument.next = abi.Written.protected;
+        return done(argument);
+    }
     const answer = written.list(region, argument.from, argument.runs, argument.capacity, argument.look != 0, &argument.count, &argument.next);
     if (answer != 0) return answer;
     return done(argument);

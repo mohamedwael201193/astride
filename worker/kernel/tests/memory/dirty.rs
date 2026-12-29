@@ -44,6 +44,100 @@ fn a_page_written_after_written_told_it_is_told_again_even_when_mprotect_makes_i
     removed(&control, vec![(region, mapping)]);
 }
 
+fn looked_at(control: &Control, region: &virtax_host_module::Region, size: u64) -> Vec<(u64, u64)> {
+    let told = control
+        .looks_written(&region.name, usize::try_from(size).expect("few"))
+        .expect("the module tells the written pages")
+        .expect("the region is there");
+    assert!(told.next.is_none(), "there was room for all of them");
+    pages(&told.runs)
+}
+
+/// Of the pages that a look told, some words are protected alone: those are told
+/// again once they are written again and no sooner, and the others stay as they were.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn the_words_of_pages_protected_after_a_look_are_told_once_written_and_the_others_still() {
+    const MANY: u64 = 5 * 64;
+    let control = crate::common::open().expect("the host module is loaded");
+    let name = format!("dirty-some-{}", std::process::id());
+    let (region, mapping) = mapped(&control, MANY, &[], &name);
+    (0..MANY).for_each(|page| mapping.write(page, 0x11));
+    assert_eq!(looked_at(&control, &region, MANY), vec![(0, MANY)]);
+    let protects = |from, until| {
+        let done = control.protects(&region.name, from, until);
+        assert!(done.expect("protected").expect("the region is there"));
+    };
+    protects(64, 2 * 64);
+    protects(3 * 64, 4 * 64);
+    let left = vec![(0, 64), (2 * 64, 64), (4 * 64, 64)];
+    assert_eq!(looked_at(&control, &region, MANY), left);
+    mapping.write(70, 0x22);
+    mapping.write(130, 0x22);
+    mapping.write(4 * 64 - 1, 0x33);
+    let written_since = vec![
+        (0, 64),
+        (70, 1),
+        (2 * 64, 64),
+        (4 * 64 - 1, 1),
+        (4 * 64, 64),
+    ];
+    let all_of = |runs: &[(u64, u64)]| -> Vec<u64> {
+        runs.iter()
+            .flat_map(|(from, many)| *from..from + many)
+            .collect()
+    };
+    assert_eq!(
+        all_of(&looked_at(&control, &region, MANY)),
+        all_of(&written_since)
+    );
+    assert_eq!((mapping.page(70)[100], mapping.page(71)[100]), (0x22, 0x11));
+    // None marked, none there, and beyond the end: nothing to do.
+    protects(64, 64);
+    protects(0, u64::MAX / 64 * 64);
+    assert_eq!(looked_at(&control, &region, MANY), vec![]);
+    let none = virtax_host_module::RegionName::try_from(format!("{name}-none")).expect("a name");
+    assert!(control.protects(&none, 0, 64).expect("answered").is_err());
+    removed(&control, vec![(region, mapping)]);
+}
+
+/// While other threads write pages of the same words, no write is left untold: each
+/// page's last number is seen by a look that comes after it.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn no_write_beside_a_protect_of_some_words_is_left_untold() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const MANY: u64 = 4 * 64;
+    let control = crate::common::open().expect("the host module is loaded");
+    let name = format!("dirty-beside-{}", std::process::id());
+    let (region, mapping) = mapped(&control, MANY, &[], &name);
+    (0..MANY).for_each(|page| mapping.write(page, 1));
+    let (stop, rounds) = (AtomicBool::new(false), 300);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                for from in (0..MANY).step_by(64) {
+                    let done = control.protects(&region.name, from, from + 64);
+                    assert!(done.expect("protected").expect("the region is there"));
+                }
+            }
+        });
+        for round in 0..rounds {
+            for page in (round % 7..MANY).step_by(7) {
+                mapping.write(page, (round % 250) as u8 + 2);
+                assert_eq!(mapping.page(page)[100], (round % 250) as u8 + 2);
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    // Nobody protects any more: what is written now is told, whatever went on before.
+    for page in 0..MANY {
+        mapping.write(page, 7);
+    }
+    assert_eq!(looked_at(&control, &region, MANY), vec![(0, MANY)]);
+    removed(&control, vec![(region, mapping)]);
+}
+
 /// A page told by `written` keeps its PTE, read only; a freeze after that
 /// must still keep the frozen layer as it was when a write comes through
 /// that PTE made writable again by an mprotect to read only and back.

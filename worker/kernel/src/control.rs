@@ -213,6 +213,31 @@ impl Control {
         self.told_written(region, 0, most, true)
     }
 
+    /// Protects the pages marked as written from page `from` up to `until`, both at a
+    /// multiple of 64, and marks them unwritten: none is told, so whoever asks knows
+    /// them from a look since which nothing has written. False if the module is an
+    /// older one that cannot: they are as they were then.
+    pub fn protects(
+        &self,
+        region: &RegionName,
+        from: u64,
+        until: u64,
+    ) -> io::Result<Result<bool, NoSuchRegion>> {
+        let mut argument = abi::Written::zeroed();
+        argument.region = region.encode();
+        (argument.from, argument.next) = (from, until);
+        argument.look = abi::PROTECTS;
+        // SAFETY: the argument is the struct this ioctl takes and names no runs to be filled; it lives through the call.
+        unsafe { abi::written(self.0.as_raw_fd(), &mut *argument) }?;
+        match argument.failure {
+            abi::NONE => Ok(Ok(argument.next == abi::PROTECTED)),
+            abi::NO_SUCH_REGION => Ok(Err(NoSuchRegion {
+                region: region.clone(),
+            })),
+            other => Err(unknown(other)),
+        }
+    }
+
     /// Every page of the region written since this was last asked, as runs;
     /// asking marks them unwritten again. The pages are told in pieces of
     /// at most [`Control::written_at_most`]'s runs and gathered here.
@@ -275,7 +300,7 @@ impl Control {
         argument.runs = runs.as_mut_ptr().addr() as u64;
         argument.capacity = capacity as u64;
         argument.from = from;
-        argument.look = u32::from(look);
+        argument.look = if look { abi::LOOKS } else { 0 };
         // SAFETY: the argument is the struct this ioctl takes and points at runs, which has room for capacity runs; both live through the call.
         unsafe { abi::written(self.0.as_raw_fd(), &mut *argument) }?;
         match argument.failure {
