@@ -32,6 +32,15 @@ pub fn is_at(at: u64) -> bool {
     (AT..AT + SIZE).contains(&at)
 }
 
+/// Whether KVM answers a processor at home by itself that reads there, a port or
+/// memory: this chip, and the two older ones. Far it comes out to the vmm.
+pub fn is_kvms(port: bool, at: u64) -> bool {
+    match port {
+        true => matches!(at, 0x20 | 0x21 | 0xa0 | 0xa1 | 0x4d0 | 0x4d1),
+        false => is_at(at),
+    }
+}
+
 fn entry(state: &mut kvm_ioapic_state) -> Option<(&mut u64, bool)> {
     let number = state.ioregsel.checked_sub(ENTRIES)?;
     let entry = state.redirtbl.get_mut(number as usize / 2)?;
@@ -160,5 +169,12 @@ mod tests {
             assert!(!write(&mut state, AT + WINDOW, u32::MAX));
         }
         assert!(is_at(AT + WINDOW) && !is_at(AT - 1) && !is_at(AT + SIZE));
+    }
+
+    #[test]
+    fn what_kvm_answers_at_home_is_told_from_the_vmms_own_devices() {
+        assert!(is_kvms(false, AT) && is_kvms(false, AT + WINDOW) && is_kvms(true, 0x21));
+        assert!(!is_kvms(false, AT - 4) && !is_kvms(false, AT + SIZE) && !is_kvms(false, 0x21));
+        assert!(!is_kvms(true, 0x3f8));
     }
 }

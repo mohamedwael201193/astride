@@ -326,6 +326,51 @@ mod tests {
         assert!(takes(&vm, 0x31), "it came with its local APIC on");
     }
 
+    /// Home's machine has its I/O APIC in KVM, the far one's has not. A processor
+    /// that goes on at home in the middle of a read takes no interrupt until the read
+    /// comes out to this vmm (`reads_again`): one of the I/O APIC never does.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn a_read_that_kvm_answers_at_home_never_comes_out() {
+        for blocks in [false, true] {
+            let (vm, mut vcpu, _slot) = machine(true);
+            let memory = MmapRegion::<()>::new(0x10000).expect("memory");
+            // mov eax, [0xfec00010]; sti; hlt; jmp back to the hlt
+            let program = [0xa1, 0x10, 0x00, 0xc0, 0xfe, 0xfb, 0xf4, 0xeb, 0xfd];
+            // SAFETY: the region is this test's own, and nothing else has it yet.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    program.as_ptr(),
+                    memory.as_ptr().add(0x1000),
+                    program.len(),
+                )
+            };
+            let slot = kvm_userspace_memory_region {
+                slot: 0,
+                flags: 0,
+                guest_phys_addr: 0,
+                memory_size: 0x10000,
+                userspace_addr: memory.as_ptr().addr() as u64,
+            };
+            // SAFETY: the memory outlives the machine's last run.
+            unsafe { vm.set_user_memory_region(slot) }.expect("the machine's memory");
+            stand_in(&vcpu, 0).expect("the registers of a flat machine");
+            vcpu.set_regs(&kvm_regs {
+                rip: 0x1000,
+                rsp: u64::from(AT + STACKS + STACK - 16),
+                rflags: 2,
+                ..Default::default()
+            })
+            .expect("the program");
+            // As `go_on_processor` does when the account says it was reading.
+            arch::blocks_interrupts(&vcpu, blocks).expect("set");
+            assert!(takes(&vm, 0x31), "sent");
+            let first = says(&mut vcpu);
+            let want = if blocks { None } else { Some((VECTOR, 0x31)) };
+            assert_eq!(first, want);
+        }
+    }
+
     #[test]
     #[ignore = "needs /dev/kvm"]
     fn a_stand_in_says_what_was_sent_before_it_came_and_what_is_sent_after() {

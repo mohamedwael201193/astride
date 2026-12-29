@@ -64,7 +64,10 @@ impl Half {
         };
         *lock(&seat.answer) = None;
         let number = seat.accesses.fetch_add(1, Ordering::AcqRel) + 1;
-        if how >> 1 != 0 {
+        // Were this half lost now, home would have the processor wait for this read to
+        // come out once more, and take no interrupt before. One that KVM answers there
+        // never comes out: it is simply made again.
+        if how >> 1 != 0 && !crate::vm::arch::ioapic::is_kvms(how & 1 != 0, at) {
             seat.reads.store(number, Ordering::Release);
         }
         let head = Head {
