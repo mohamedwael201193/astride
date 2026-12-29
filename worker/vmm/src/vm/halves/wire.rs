@@ -32,8 +32,7 @@ pub enum Kind {
     Beat,
     Back,
     Old,
-    /// Where the machine says when its processors' next timers are due, and what
-    /// it knows of its pages.
+    /// Where the machine says when its processors' next timers are due.
     Timers,
     /// A page that goes along with a processor, unasked.
     Along,
@@ -47,8 +46,6 @@ pub enum Kind {
     Lot,
     /// What a page that stays the far half's holds by now.
     Kept,
-    /// Pages of the far half's whose bytes home has not.
-    Unkept,
     /// The machine is brought together: what nothing has written of the far
     /// half's part of the memory is to go home.
     MoveOut,
@@ -105,9 +102,8 @@ impl Kind {
             25 => Self::Account,
             26 => Self::Lot,
             27 => Self::Kept,
-            28 => Self::Unkept,
-            29 => Self::MoveOut,
-            30 => Self::MovedOut,
+            28 => Self::MoveOut,
+            29 => Self::MovedOut,
             _ => return None,
         })
     }
@@ -207,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=30 {
+        for code in 1..=29 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,

@@ -1056,22 +1056,6 @@ async fn shares(machine: &mut Machine, seconds: &str, rest: &str) -> Vec<Program
     write.into()
 }
 
-/// Waits until home says that a loss of the second half would take a program
-/// with it, as that writes more than the line carries. How many it would take:
-/// none if it is so with this one that all it writes gets home in time.
-async fn would_lose(machine: &mut Machine) -> u32 {
-    let since = Instant::now();
-    loop {
-        let look = machine.asks(Order::Look(HalvesLook {})).await;
-        let programs = look.if_lost[1].programs;
-        assert_eq!(look.if_lost[1].ends, "", "the machine would end");
-        if programs > 0 || since.elapsed() > Duration::from_secs(15) {
-            return programs;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 /// A program on the last processor that writes 16 MiB of its own again and
 /// again and reads it back, on the second half from here on.
 async fn pours(machine: &mut Machine) -> Program {
@@ -1083,71 +1067,32 @@ async fn pours(machine: &mut Machine) -> Program {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
-async fn a_program_that_writes_more_than_the_line_carries_ends_alone_and_home_said_so() {
+async fn a_program_that_writes_more_than_the_line_carries_goes_on_too() {
     let mut machine = Machine::new(SMALL).await;
     let beside = ["1", "2"].map(|cpu| machine.runs(&["/one", "computes", cpu, "22"]));
     let writes = pours(&mut machine).await;
-    let would = would_lose(&mut machine).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let look = machine.asks(Order::Look(HalvesLook {})).await;
+    assert_eq!(look.if_lost[1].ends, "", "the machine would end");
     kill(&mut machine, &[1]);
     assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+    let rounds = |output: &str| output.lines().filter(|line| line.contains("wrong")).count();
+    let before = rounds(&held(&writes.output));
     for program in beside {
         is_right(&program.ends().await);
     }
+    assert!(!writes.runs.is_finished(), "it ended with the half");
     let output = held(&writes.output).clone();
-    let checked = output.lines().filter(|line| line.contains("wrong"));
-    assert!(checked.clone().count() > 0 && checked.clone().all(|line| line.ends_with(" 0 wrong")));
-    // Home had said how many end with the half: that one, or none.
-    let killed = writes.runs.is_finished();
-    if killed {
-        assert_eq!(writes.ends().await.ended, "kill");
-    }
-    assert_eq!(
-        u32::from(killed),
-        would,
-        "what home said that it would lose"
-    );
+    assert!(rounds(&output) > before, "it stands still");
+    let mut checked = output.lines().filter(|line| line.contains("wrong"));
+    assert!(checked.all(|line| line.ends_with(" 0 wrong")), "{output}");
     did(
         "a half is killed where a program writes more than the line carries",
         &format!(
-            "home said before that it would lose {would} program; so many were killed, the others and the machine go on ({})",
+            "it goes on with all that it wrote, and so do the others and the machine ({})",
             told(&machine)
         ),
     );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
-async fn control_a_guest_that_knows_nothing_of_losses_ends_where_a_program_is_lost() {
-    for _ in 0..4 {
-        let mut machine = Machine::new(SMALL).await;
-        let _writes = pours(&mut machine).await;
-        if would_lose(&mut machine).await == 0 {
-            continue;
-        }
-        machine.forgets().await;
-        kill(&mut machine, &[1]);
-        let came = machine.comes_of_it(KNOWN_WITHIN).await;
-        // It may just have come back whole.
-        if came == Came::GoesOn && told(&machine).contains("killed 0") {
-            continue;
-        }
-        let Came::Ended(why) = came else {
-            panic!("{came:?}")
-        };
-        // Its vmm is there to be asked for as long as somebody wants to know.
-        for _ in 0..20 {
-            assert_eq!(machine.why_ended().await.as_ref(), Some(&why));
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        return did(
-            "control: the same with a guest that knows nothing of losses",
-            &format!(
-                "the machine ends, as it has to: {}",
-                machine.with_the_log(&why)
-            ),
-        );
-    }
-    panic!("no program was ever left out of what home is told");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1163,14 +1108,13 @@ async fn shared_pages_are_whole_whatever_becomes_of_the_program_that_wrote_them(
     kill(&mut machine, &[1]);
     assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
     is_right(&beside.ends().await);
-    let came = writes.ends().await.ended;
-    assert!(came == "kill" || came == "0", "{came}");
+    is_right(&writes.ends().await);
     let [whole, lost, wrong] = pages_by("/one-large", &machine, "/dev/shm/shared").await;
     assert_eq!([whole, lost, wrong], [4096, 0, 0]);
     did(
         "a half is killed where a program writes 16 MiB of shared memory all the time",
         &format!(
-            "all 4096 pages are whole; the program ended with {came}, the other and the machine go on ({})",
+            "all 4096 pages are whole; that program, the other and the machine go on ({})",
             told(&machine)
         ),
     );

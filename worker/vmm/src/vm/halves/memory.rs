@@ -444,11 +444,8 @@ impl Half {
             Lent::Bytes if bytes && !is_known => &room.0,
             _ => &[],
         };
-        if need == Need::Write {
-            talk.unkept.gives(page);
-            if lent == Lent::Bytes {
-                talk.twins.seen(page, &room.0);
-            }
+        if need == Need::Write && lent == Lent::Bytes {
+            talk.twins.seen(page, &room.0);
         }
         let head = Head {
             how: Holds::from(need).code(),
@@ -500,7 +497,6 @@ impl Half {
         talk.chains.was(page, used);
         let lent = self.memory.lend(page, Holds::Sole, false, room)?;
         let is_known = lent == Lent::Bytes && self.is_known(talk, page, room);
-        talk.unkept.gives(page);
         talk.kept.remove(&page);
         let (how, body): (_, &[u8]) = match (says, lent) {
             (Says::Back { bytes: false }, _) => (Holds::Shared, &[]),
@@ -631,9 +627,6 @@ impl Half {
             Kind::Give | Kind::Back | Kind::Along => {
                 let need = need_of(head.how)?;
                 let had = talk.pages.has(page)?;
-                if home {
-                    talk.ways[way].known.has_kept(page);
-                }
                 let says = match head.kind {
                     Kind::Give => Says::Give {
                         need,
@@ -724,7 +717,6 @@ impl Half {
                 talk.pages
                     .change(page, way, |page| page.hears(Says::Old, home))??;
                 if had != Has::Nothing {
-                    talk.unkept.gives(page);
                     self.memory.lend(page, Holds::Sole, false, &mut room.goes)?;
                 }
                 Ok(())
@@ -789,7 +781,6 @@ impl Half {
                     // A table that both let go of: it is home's.
                     return Ok(());
                 }
-                talk.ways[way].known.has_kept(page);
                 self.memory
                     .keep(page, &holds)
                     .with_context(|| format!("page {page:#x} cannot be kept"))?;
@@ -871,7 +862,6 @@ impl Half {
         room: &mut PageBuffer,
     ) -> anyhow::Result<()> {
         talk.told.leaves(page);
-        talk.unkept.gives(page);
         // What was asked for of a twin was asked for before it was one.
         talk.pages.change(page, way, |page| *page = Page::far())?;
         talk.since.remove(&page);

@@ -1518,9 +1518,8 @@ impl vmm_server::Vmm for Orders {
                         starting,
                         if_lost: if_lost
                             .into_iter()
-                            .map(|loses| proto::HalvesIfLost {
-                                programs: loses.as_ref().map_or(0, |programs| *programs as u32),
-                                ends: loses.err().unwrap_or_default(),
+                            .map(|ends| proto::HalvesIfLost {
+                                ends: ends.unwrap_or_default(),
                             })
                             .collect(),
                         lenders: half.as_ref().map_or(0, |half| half.lenders() as u32),

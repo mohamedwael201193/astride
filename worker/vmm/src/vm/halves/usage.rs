@@ -35,7 +35,6 @@ pub(super) struct Usage {
 const TICKS_AT: usize = 2048;
 const SWITCHES_AT: usize = 1024;
 const TIMERS_AT: usize = 512;
-const PAGES_AT: usize = 520;
 /// Whether the module sees to where the machine's threads run.
 const PLACES_AT: usize = 536;
 /// Where this vmm asks it to bring home what some lent processors run: how
@@ -47,13 +46,10 @@ const FREE_AT: usize = 584;
 const BITS: usize = 256;
 
 /// What the machine's guest module says, and the far halves are told once it
-/// changes: the page of the processors' next timers, where its kernel keeps what
-/// it knows of each page and how, and whether it sees to where threads run.
+/// changes: the page of the processors' next timers, and whether it sees to where threads run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Says {
     timers: u64,
-    pages: u64,
-    shape: u64,
     places: bool,
 }
 
@@ -262,12 +258,8 @@ impl Half {
             .take(self.seats.len())
             .collect();
         let frame = word(&page.0[TIMERS_AT..TIMERS_AT + 8]);
-        let pages = word(&page.0[PAGES_AT..PAGES_AT + 8]);
-        let shape = word(&page.0[PAGES_AT + 8..PAGES_AT + 16]);
         let says = Says {
             timers: kept_in(&self.map, frame),
-            pages,
-            shape,
             places: word(&page.0[PLACES_AT..PLACES_AT + 4]) != 0,
         };
         (counts, says)
@@ -313,11 +305,9 @@ impl Half {
                 // sleep look for themselves.
                 cpu: (says.places && !self.is_housed()).into(),
                 at: says.timers,
-                more: says.pages,
                 ..Head::new(Kind::Timers)
             };
-            let how = says.shape.to_le_bytes();
-            (0..self.ways).for_each(|way| self.say(way, head, &how));
+            (0..self.ways).for_each(|way| self.say(way, head, &[]));
         }
         for (cpu, did) in &mut home {
             if let (Some(now), Some(was)) = (counts.get(*cpu), usage.counts.get(*cpu)) {

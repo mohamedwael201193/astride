@@ -12,8 +12,11 @@
 //! - what every page that the half has alone holds at that instant, if it was
 //!   written since the last lot. Home lays it into its own memory, where nothing
 //!   can reach it for as long as the page is the other half's;
-//! - which of those pages are left out, as their program writes more than the line
-//!   has room for ([`super::unkept`]): it would be lost with the half, alone.
+//!
+//! A program that writes more than the line takes is slowed to what it does: the
+//! processors that wrote the most of a lot stay out of the machine until the line has
+//! taken it. The machine gains nothing by having such a program there, and it is
+//! brought home for that ([`super::need`]).
 //!
 //! Home does not throw away what a page holds as it gives the page. So of each
 //! page that is elsewhere it has what the page held at the last lot, or as home
@@ -72,14 +75,11 @@ const PAYS_FOR: Duration = Duration::from_micros(300);
 const REMEMBERED: usize = 2 * LOOKED_AT;
 /// The largest lot.
 const MOST_LOT: u32 = 1 << 30;
-/// How many pages home is told the bytes of in one lot, 16 MiB, and how many of
-/// those that it was not told of are looked at for that. A fork of a large program
-/// that was left out has all of its memory be another's as well at once.
-const TOLD: usize = 4096;
-const LOOKED_FOR: usize = 4 * TOLD;
-/// They go once no more than this is on its way still: what a processor asks for
-/// meanwhile would stand behind all that waits here.
-pub(super) const ROOM: usize = 4 << 20;
+/// Those that wrote much go on once no more than this is on its way still.
+const ROOM: usize = 4 << 20;
+/// From how much on that waits for the line those are slowed too that have the kernel
+/// write for them.
+const MOST_WAITS: usize = 16 << 20;
 
 /// What a far half has for its lots.
 pub(super) struct Keeper {
@@ -139,7 +139,7 @@ impl Keeper {
     /// Looked at now and then.
     fn is_much(&self) -> bool {
         let mut looked = lock(&self.looked);
-        if unkept::may_lose() || looked.elapsed() < LOOKS_EVERY {
+        if looked.elapsed() < LOOKS_EVERY {
             return false;
         }
         *looked = Instant::now();
@@ -331,10 +331,9 @@ impl Half {
             return None;
         }
         let mut lot = Vec::new();
-        let mut is_all = true;
         if good {
             match self.keeps(keeper, talk, left.as_deref().unwrap_or(&[]), &mut lot) {
-                Ok(all) => is_all = all,
+                Ok(()) => {}
                 Err(error) => {
                     // Some may be marked as told of that were not.
                     keeper.broken.store(true, Ordering::Release);
@@ -344,8 +343,7 @@ impl Half {
                 }
             }
         }
-        // Until the last of them went home could not go on from this.
-        let good = good && is_all && !keeper.broken.load(Ordering::Acquire);
+        let good = good && !keeper.broken.load(Ordering::Acquire);
         let account = proto::HalvesAccount {
             left: match good {
                 true => self.not_told(keeper, left.unwrap_or_default()),
@@ -372,7 +370,8 @@ impl Half {
 
     /// Which of these processors wrote these pages, more or less: those that are in a
     /// program which may write a good part of them. If it was none of these, all that
-    /// are in one: the kernel wrote them for some.
+    /// are in one. One that is in the kernel may hold what others wait for: it is one
+    /// of these only if a great deal waits for the line, and nobody else wrote it.
     fn writers(
         &self,
         talk: &Talk,
@@ -380,23 +379,29 @@ impl Half {
         left: &[proto::HalvesLeft],
     ) -> anyhow::Result<Vec<usize>> {
         let mut known: HashMap<u64, bool> = HashMap::new();
-        let (mut some, mut all) = (Vec::new(), Vec::new());
+        let (mut some, mut all, mut kernel) = (Vec::new(), Vec::new(), Vec::new());
         for left in left {
             let state = left.state.as_ref().context("no state")?;
-            // One that is in the kernel may hold what others wait for.
-            if left.leaves || arch::slept(state)? || arch::was_in_kernel(state)? {
+            if left.leaves || arch::slept(state)? {
+                continue;
+            }
+            if arch::was_in_kernel(state)? {
+                kernel.push(left.cpu as usize);
                 continue;
             }
             let (top, _) = arch::page_tables(state)?;
             let writes = *known.entry(top).or_insert_with(|| {
                 let own = self.of_program(talk, top);
-                let many = pages.iter().filter(|page| own.writes.has(**page)).count();
+                let many = pages.iter().filter(|page| own.has(**page)).count();
                 many >= pages.len() / 8
             });
             all.push(left.cpu as usize);
             if writes {
                 some.push(left.cpu as usize);
             }
+        }
+        if some.is_empty() && talk.ways[HOME].waits() > MOST_WAITS {
+            all.append(&mut kernel);
         }
         Ok(if some.is_empty() { all } else { some })
     }
@@ -465,14 +470,7 @@ impl Half {
         if last.at.elapsed() < every || last.good && last.slept == self.slept() && !last.runs() {
             return Ok(());
         }
-        let is_good = last.good;
         drop(last);
-        if !is_good {
-            let talk = self.line.lock();
-            if !talk.untold.is_empty() && !talk.ways[HOME].has_room(ROOM) {
-                return Ok(());
-            }
-        }
         self.step(|talk| {
             talk.ways[HOME].shows = true;
             Ok(())
@@ -564,32 +562,19 @@ impl Half {
     }
 
     /// Puts into the lot what the pages hold that were written since the last
-    /// one and that this half has alone. Whether that was all: the rest goes with
-    /// the next ones.
+    /// one and that this half has alone.
     fn keeps(
         &self,
         keeper: &Keeper,
         talk: &mut Talk,
         left: &[proto::HalvesLeft],
         lot: &mut Vec<u8>,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<()> {
         let began = Instant::now();
         let mut written = keeper.written()?;
         let (many, asked) = (written.len(), began.elapsed());
-        let ran = lost::tops_of(left)?;
-        self.takes_up(talk, &written, lost::any_top(left)?)?;
         // What a page holds that was a table until now was never told of.
-        let looked_for = match (unkept::may_lose(), talk.ways[HOME].has_room(ROOM)) {
-            (false, _) => usize::MAX,
-            (true, true) => LOOKED_FOR,
-            (true, false) => 0,
-        };
-        let mut taken: Vec<u64> = talk.untold.iter().take(looked_for).copied().collect();
-        taken.sort_unstable();
-        for page in &taken {
-            talk.untold.remove(page);
-        }
-        written.extend(&taken);
+        written.extend(std::mem::take(&mut talk.untold));
         written.sort_unstable();
         written.dedup();
         let is_alone = |talk: &Talk, page: u64| -> anyhow::Result<bool> {
@@ -607,7 +592,6 @@ impl Half {
                 }
                 talk.told.came.remove(&page);
             }
-            // Its bytes are home's already, but for one that was left out.
             let holds = self.map.table(page).context("a page of no memory")?;
             if !talk.told.is_so(page, holds) {
                 alone.push(page);
@@ -616,17 +600,8 @@ impl Half {
         let differ = alone.len();
         let in_vain = (many - differ) as f64 / many.max(1) as f64;
         *lock(&keeper.in_vain) += (began.elapsed() - asked).mul_f64(in_vain);
-        let out = self.judges_unkept(talk, &alone, lot)?;
-        alone.retain(|page| out.binary_search(page).is_err());
-        let may_lose = unkept::may_lose();
-        if !may_lose && differ > MUCH {
+        if differ > MUCH {
             *lock(&keeper.writers) = self.writers(talk, &alone, left)?;
-        }
-        if may_lose && (differ > unkept::FEW || !talk.ways[HOME].has_room(ROOM)) && differ > 0 {
-            alone = self.leaves_out(talk, alone, &ran, &taken, lot)?;
-        }
-        if may_lose && alone.len() > TOLD {
-            talk.untold.extend(alone.drain(TOLD..));
         }
         for page in &alone {
             let holds = self.map.table(*page).context("a page of no memory")?;
@@ -642,11 +617,10 @@ impl Half {
             };
             wire::put(lot, head, body);
         }
-        if differ > unkept::FEW {
+        if differ > MUCH {
             tracing::debug!(
                 written = many,
                 differ,
-                goes = alone.len(),
                 bytes = lot.len(),
                 ?asked,
                 took = ?began.elapsed(),
@@ -656,7 +630,7 @@ impl Half {
         self.counts
             .kept
             .fetch_add(alone.len() as u64, Ordering::Relaxed);
-        Ok(talk.untold.is_empty())
+        Ok(())
     }
 
     /// Processor `id` is home's to tell of from now on.
@@ -721,9 +695,6 @@ pub struct Known {
     /// that may be in nothing home has.
     interrupts: VecDeque<(u64, u32, u8)>,
     interrupts_said: u64,
-    /// The pages that are there alone and whose bytes home has not, with where
-    /// the tables begin of the program that has each.
-    unkept: HashMap<u64, u64>,
     /// The last read of a device that each processor there made.
     made: HashMap<u32, Made>,
 }
@@ -772,26 +743,6 @@ impl Known {
         self.made.insert(cpu, made);
     }
 
-    /// The page's bytes are here from now on, or it is none of that half's.
-    pub fn has_kept(&mut self, page: u64) {
-        self.unkept.remove(&page);
-    }
-
-    /// Home has not the bytes of these pages, which the program has whose tables
-    /// begin at `top`. Or nobody has them, with 0, and none are missed.
-    pub fn is_unkept(&mut self, top: u64, pages: impl IntoIterator<Item = u64>) {
-        for page in pages {
-            match top {
-                0 => self.unkept.remove(&page),
-                top => self.unkept.insert(page, top),
-            };
-        }
-    }
-
-    pub fn unkept(&self) -> &HashMap<u64, u64> {
-        &self.unkept
-    }
-
     pub fn hears(&mut self, account: proto::HalvesAccount) {
         self.unknown = account.unknown;
         self.came = Some(Instant::now());
@@ -835,10 +786,6 @@ impl Known {
             .iter()
             .find(|cpu| !is_known(**cpu))
             .map(|cpu| format!("nothing is known of processor {cpu}"))
-    }
-
-    pub fn left(&self) -> impl Iterator<Item = &proto::HalvesLeft> {
-        self.left.values()
     }
 
     /// What the processor goes on from.

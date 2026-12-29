@@ -85,7 +85,6 @@ bool virtax_guest_puts_off(u64 now, u64 *next, u64 second);
 void virtax_guest_ticked(struct virtax_page *page, u32 cpu, bool user);
 void virtax_guest_switched(struct virtax_page *page, u32 cpu);
 void virtax_guest_timers_at(struct virtax_page *page, u64 frame);
-void virtax_guest_pages_at(struct virtax_page *page, u64 first, u64 how);
 void virtax_guest_wheel_adds(struct virtax_wheel *wheel, u64 at);
 u64 virtax_guest_wheel_next(struct virtax_wheel *wheel, u64 now);
 void virtax_guest_places(struct virtax_page *page, bool does);
@@ -608,7 +607,6 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 {
 	unsigned int cpu = smp_processor_id();
 
-	virtax_lost_runs(after);
 	__this_cpu_write(idles, is_idle_task(after));
 	if (!cpumask_test_cpu(cpu, &lent)) {
 		virtax_guest_switched(page, cpu);
@@ -766,13 +764,6 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 		return error;
 	}
 	virtax_guest_timers_at(page, virt_to_phys(dues) >> PAGE_SHIFT);
-	virtax_guest_pages_at(page, (unsigned long)pfn_to_page(0),
-			      sizeof(struct page) | offsetof(struct page, mapping) << 8 |
-				      offsetof(struct page, compound_head) << 16 |
-				      offsetof(struct page, page_type) << 24 |
-				      (u64)offsetof(struct page, private) << 32 | (u64)PGTY_buddy << 40 |
-				      (u64)offsetof(struct page, _refcount) << 48 |
-				      (u64)offsetof(struct folio, _large_mapcount) << 56);
 	virtax_guest_places(page, true);
 	return 0;
 }

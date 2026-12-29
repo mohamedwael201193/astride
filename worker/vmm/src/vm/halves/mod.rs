@@ -25,8 +25,7 @@
 //! - [`rooms`]: where each part of the memory has its place, and a machine with
 //!   more of it than any of its workers.
 //! - [`kept`]: nobody sees anything of a far half that home could not go on from
-//!   without it, and [`unkept`], [`frames`]: whose memory is left out; [`lost`]:
-//!   how it goes on once a worker is lost.
+//!   without it; [`lost`]: how it goes on once a worker is lost.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
@@ -42,7 +41,6 @@ mod clock;
 mod devices;
 pub mod far;
 mod follows;
-mod frames;
 mod hears;
 mod home;
 mod kept;
@@ -65,7 +63,6 @@ mod talk;
 pub mod twins;
 #[cfg(test)]
 mod two;
-mod unkept;
 mod usage;
 mod wire;
 
@@ -387,8 +384,6 @@ pub struct Half {
     /// Whether the machine's module sends the processors here what they are to
     /// run: then none looks for it by itself.
     is_sent_threads: AtomicBool,
-    /// And where its kernel keeps what it knows of each page.
-    frames: Mutex<Option<frames::Shape>>,
     still: still::Still,
     accounts: kept::Accounts,
     /// On the far side of a machine whose memory all has room at home: what it
@@ -491,7 +486,6 @@ impl Half {
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
             is_sent_threads: AtomicBool::new(false),
-            frames: Mutex::default(),
             still: still::Still::default(),
             accounts: kept::Accounts::default(),
             keeper: std::sync::OnceLock::new(),

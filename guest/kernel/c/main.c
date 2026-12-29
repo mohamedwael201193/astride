@@ -138,11 +138,10 @@ static int nmi(unsigned int type, struct pt_regs *regs)
 {
 	bool carried = changed(&seen, virtax_guest_sequence(page));
 	bool resumed = changed(&seen_resumes, virtax_guest_resumes(page));
-	bool lost = virtax_lost_asked();
 
 	if (carried || resumed)
 		irq_work_queue(&queueing);
-	return carried || resumed || lost ? NMI_HANDLED : NMI_DONE;
+	return carried || resumed ? NMI_HANDLED : NMI_DONE;
 }
 
 #endif
@@ -192,7 +191,6 @@ static int __init virtax_guest_init(void)
 	if (error)
 		goto unsplit;
 	virtax_guest_know_resumes(page);
-	virtax_lost_init(page);
 	pr_info("ready at sequence %llu\n", last_sequence);
 	return 0;
 unsplit:
@@ -211,7 +209,6 @@ static void __exit virtax_guest_exit(void)
 	cancel_work_sync(&restoring);
 	kobject_put(directory);
 	virtax_split_exit();
-	virtax_lost_exit(page);
 	memunmap(page);
 }
 

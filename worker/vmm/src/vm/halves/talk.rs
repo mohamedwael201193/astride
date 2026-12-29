@@ -108,10 +108,7 @@ pub struct Talk {
     pub chains: super::chains::Chains,
     /// The pages here that have their house in another half.
     pub others: super::rooms::Others,
-    /// On the far side: the pages of programs that are here alone and whose
-    /// bytes home has not.
-    pub unkept: super::unkept::Unkept,
-    /// And those that were tables until a moment ago: what they hold goes with
+    /// On the far side: those that were tables until a moment ago. What they hold goes with
     /// the next lot, whether or not something writes them.
     pub untold: std::collections::HashSet<u64>,
     /// What home was told that some of the pages here hold.
@@ -282,6 +279,11 @@ impl Way {
             && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.sealed.len() <= most)
     }
 
+    /// How many bytes wait here for the connection to take them.
+    pub fn waits(&self) -> usize {
+        self.sealed.len()
+    }
+
     /// Whether what is said is said to somebody.
     pub fn is_there(&self) -> bool {
         self.stream.is_some()
@@ -331,7 +333,6 @@ impl Talk {
             habit: super::ahead::Habit::default(),
             chains: super::chains::Chains::default(),
             others: super::rooms::Others::default(),
-            unkept: super::unkept::Unkept::default(),
             untold: std::collections::HashSet::new(),
             told: super::kept::Told::default(),
             is_kept: false,
