@@ -443,6 +443,11 @@ class Try:
             time.sleep(0.1)
         self.vmm = [line for line in said_by_vmm(log, begins) if "WARN" in line or "ERROR" in line]
         word, in_full = foretold_as(self.foretold)
+        if not self.victims:
+            said = f"with all that runs beside them and NO LOSS, {self.kind}: it cost {self.did_go_on(boot, mark, directory)}"
+            self.looks.ends()
+            self.closes()
+            return said + (f"\n    NOT AS IT SHOULD BE: {'; '.join(self.bad)}" if self.bad else "")
         said = (f"{self.number}, {self.kind}: {self.lost} {'reset' if self.resets else 'loses its vmm' if self.at_once == 1 else 'lose their vmms'} {self.at - self.began:.2f} s after the programs began, with processors {self.there or 'NONE'} there. "
                 f"Foretold {1000 * (self.at - self.seen_at):.0f} ms before: {in_full}. It cost ")
         if ended:
@@ -528,10 +533,10 @@ class Try:
         for one in (self.files, self.device):
             one.ends(RUNS + 8)
         time.sleep(0.5)
-        took = time.time() - self.began
         broke = self.load.broke()
         said = Said(self.load.kept() if broke else self.load.lines)
         to = self.load.lines[-1][0]
+        self.lasted = to - self.began
         unheard = set(range(machine.processors)) - set(said.ended) - set(said.lived)
         if unheard:
             self.bad.append(f"nothing was heard of programs {sorted(unheard)}")
@@ -572,7 +577,7 @@ class Try:
         lines = sum(map(len, said.counts.values()))
         cost = f"{len(self.ended)} PROGRAMS: {', '.join(f'{name} (processor {cpu})' for name, cpu in self.ended.items())}" if self.ended else f"CONNECTIONS AND NO PROGRAM: {', '.join(self.broken)}" if self.broken else "NOTHING"
         still = ", ".join(f"{id}: {seconds:.2f}" for id, seconds in sorted(self.still.items()))
-        return (f"{cost}; within {took:.0f} s {len(said.lived)} of {machine.processors} programs went on to their end, and {'each of' if not self.differs else 'NOT ALL OF'} their {lines} lines and last sums are as without a loss; {self.misread} words wrong, {self.out_of_turn} numbers out of their turn; the longest round of each, s: {still} ({max(self.right.rounds.values()):.2f} on this server alone); "
+        return (f"{cost}; within {self.lasted:.0f} s {len(said.lived)} of {machine.processors} programs went on to their end, and {'each of' if not self.differs else 'NOT ALL OF'} their {lines} lines and last sums are as without a loss; {self.misread} words wrong, {self.out_of_turn} numbers out of their turn; the longest round of each, s: {still} ({max(self.right.rounds.values()):.2f} on this server alone); "
                 f"longest silence of the connections that went on {self.silence:.2f} s ({calm:.2f} before the loss); {len(numbers)} numbers out of the serial port; {self.files_are(directory)}; "
                 f"{len(wrong)} faults of its kernel" + "".join(f"\n    its kernel: {line}" for line in wrong[:6]))
 
@@ -613,6 +618,10 @@ def tries(given, say, every, resets):
             differs = in_it.differs(rights[kind])
             say(f"  in the machine with no loss: {'the same, line by line' if not differs else f'OTHER THAN ON THE SERVER: {differs}'}; {time.time() - began:.0f} s in all, the longest round {max(in_it.rounds.values()):.2f} s")
             good &= not differs
+            # What all of it takes when nothing is lost, to hold the others against.
+            calm = Try(machine, kind, every, draw, 0, resets, rights[kind], given.beside, 0)
+            say("  " + calm.run())
+            good &= not calm.bad
             for number in range(1, given.times + 1):
                 one = Try(machine, kind, every, draw, number, resets, rights[kind], given.beside, given.at_once)
                 try:
