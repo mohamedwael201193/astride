@@ -349,7 +349,17 @@ static bool takes_memory(u64 user, u64 took)
  * worth it for one that goes on for as long as it did by now.
  */
 #define VIRTAX_PAGE_MOVES (100 * NSEC_PER_USEC)
-#define VIRTAX_GUESS_MOVES (3 * VIRTAX_PAGE_MOVES)
+/*
+ * The first of a kind is a guess, and with much memory a dear one: those at home wait while
+ * it goes, and once more as it comes back. Each page over so many counts for ten then, so
+ * that 100 MB go as a guess after a quarter of a minute.
+ */
+#define VIRTAX_GUESSED 8192
+
+static u64 guessed_pages(u64 pages)
+{
+	return pages <= VIRTAX_GUESSED ? pages : VIRTAX_GUESSED + 10 * (pages - VIRTAX_GUESSED);
+}
 
 /*
  * How long programs compute, by the file that they are of. Who has eight files to pack
@@ -438,6 +448,8 @@ static bool may_scout(struct virtax_kind *kind, const struct task_struct *thread
 	return !scout || time_after(beats(), READ_ONCE(kind->since) + 3 * VIRTAX_SCOUTS);
 }
 
+static bool computes(const struct task_struct *thread);
+
 /* The thread runs on a lent processor, or the vmm has it come home from there. */
 static void has_scouted(const struct task_struct *thread, bool goes_home)
 {
@@ -445,6 +457,9 @@ static void has_scouted(const struct task_struct *thread, bool goes_home)
 	unsigned long length;
 
 	if (!kind)
+		return;
+	/* Whatever else runs there for a moment has shown nothing. */
+	if (goes_home && READ_ONCE(kind->scout) != thread && !computes(thread))
 		return;
 	if (goes_home && READ_ONCE(kind->does_well)) {
 		if (time_after(beats(), READ_ONCE(kind->homed) + VIRTAX_HOMES_WITHIN))
@@ -472,18 +487,15 @@ static void has_scouted(const struct task_struct *thread, bool goes_home)
 static bool is_worth_its_memory(const struct task_struct *thread, u64 user)
 {
 	const struct virtax_kind *kind;
+	u64 pages;
 
 	if (!thread->mm)
 		return true;
 	kind = kind_of(thread->mm);
-	/*
-	 * The first of its kind is a guess, and one with much memory a dear one: those at
-	 * home wait while it goes, and once more as it comes back.
-	 */
+	pages = get_mm_rss(thread->mm);
 	return virtax_guest_is_worth(user, kind ? READ_ONCE(kind->lasts) : 0,
-				     get_mm_rss(thread->mm),
-				     !kind || READ_ONCE(kind->does_well) ? VIRTAX_PAGE_MOVES :
-									   VIRTAX_GUESS_MOVES);
+				     kind && !READ_ONCE(kind->does_well) ? guessed_pages(pages) : pages,
+				     VIRTAX_PAGE_MOVES);
 }
 
 #define VIRTAX_OF_LATE (2 * HZ)
@@ -861,19 +873,17 @@ static void go_away(const struct task_struct *thread, bool is_lent)
 }
 
 /*
- * Those that compute take turns of a tenth of a second and not of three milliseconds. A
- * machine that has more processors than its server is given more at once, and while they are
- * all at home, eight programs share two processors: each found the caches full of what the
- * others use, and with a hundred megabytes each they took a quarter longer than one after
- * the other. Whoever sleeps and wakes has short turns, and goes first by that.
- */
-#define VIRTAX_LONG_TURN (100 * NSEC_PER_MSEC)
-/*
- * And longer for one with much memory, up to three seconds: so much for each of its pages.
- * Eight compressors of a hundred megabytes on two processors took 90 seconds with the
+ * Those that keep a processor busy take turns of a second and not of three milliseconds,
+ * and of up to three for one with much memory: so much for each of its pages. A machine
+ * that has more processors than its server is given more at once, and while they are all at
+ * home, eight programs share two processors: each found the caches full of what the others
+ * use. Eight compressors of a hundred megabytes on two processors took 90 seconds with the
  * kernel's own turns, 77 with those of a tenth of a second and 72 with those of a second,
- * where two after two take 67.
+ * where two after two take 67. Whoever sleeps and wakes has short turns, and goes first by
+ * that. No program can ask for more than a tenth of a second for itself, so these are told
+ * from those.
  */
+#define VIRTAX_LONG_TURN NSEC_PER_SEC
 #define VIRTAX_TURN_PAGE (100 * NSEC_PER_USEC)
 #define VIRTAX_LONGEST_TURN (3 * NSEC_PER_SEC)
 
@@ -1072,8 +1082,7 @@ static void on_load(void *data, struct sched_entity *entity)
 					      idle >= 0);
 		if (goes == 3) {
 			WRITE_ONCE(due_of(cpu)->sends_home, 0);
-			if (computes(current))
-				has_scouted(current, true);
+			has_scouted(current, true);
 		}
 		if (goes)
 			send_home(goes == 1 ? idle : home_of(current));

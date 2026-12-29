@@ -764,10 +764,17 @@ fn a_page_beside_those_that_nothing_wrote_is_still_at_hand() {
     };
     far.words(FIRST)[0].store(7, Ordering::SeqCst);
     tells().expect("it is told whole");
-    let gives = |page| far.half.step(|talk| far.half.gives_those_around(talk, page));
+    let gives = |page| {
+        far.half
+            .step(|talk| far.half.gives_those_around(talk, page))
+    };
     gives(FIRST as u64 + 1).expect("those around go");
     let has = far.half.line.lock().pages.has(FIRST as u64 + 1);
-    assert_eq!(has.expect("a page"), pages::Has::Nothing, "nothing was given");
+    assert_eq!(
+        has.expect("a page"),
+        pages::Has::Nothing,
+        "nothing was given"
+    );
     far.words(FIRST)[1].store(8, Ordering::SeqCst);
     tells().expect("its change is told");
     let home = sides[0].words(FIRST);

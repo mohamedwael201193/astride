@@ -124,6 +124,12 @@ const TO_AND_FRO: f64 = 0.05;
 const ALL_GAIN: f64 = 1.1;
 const ALL_GAIN_NOT_FOR: Duration = Duration::from_secs(3);
 const MOST_OF_IT: f64 = 0.7;
+/// With less than this to do away, in processors, what home gets done says nothing of it.
+const HARDLY_ANYTHING: f64 = 0.5;
+/// How much of their time those at home spend on programs with nothing away, where that was
+/// not seen at so many looks at least: what most programs that compute have.
+const ALONE_SHARE: f64 = 0.85;
+const ALONE_KNOWN: u32 = 3;
 const ALONE_AFTER: Duration = Duration::from_secs(1);
 /// How long it is left alone then: twice as long each time, and at the most.
 const ALONE_FOR: Duration = Duration::from_secs(8);
@@ -226,6 +232,8 @@ struct Away {
 struct Together {
     /// How much more all processors get done together than those at home would alone.
     more: Mean,
+    /// How much those away have to do.
+    there: Mean,
     /// How much of the time that those at home ran went to programs while nothing ran away.
     alone: Mean,
     loses: So,
@@ -268,7 +276,7 @@ impl Together {
             self.alone.with(done / ran);
         }
         if now < self.until || self.quiet.for_how_long(now, !runs) >= ALONE_AFTER {
-            self.more = Mean::default();
+            (self.more, self.there) = (Mean::default(), Mean::default());
             (self.loses, self.gains) = (So::default(), So::default());
             return now >= self.until;
         }
@@ -277,14 +285,20 @@ impl Together {
         // worker keeps the kernel at home busy as well. And none to waiting for pages. With
         // less to do than there are processors it is much if most of it is not done.
         let share = if ran < 0.1 * cpus { 1.0 } else { done / ran };
-        let share = match self.alone.looks {
-            LOOKS => share.max(self.alone.mean()),
-            _ => share,
-        };
+        let share = share.max(match self.alone.looks {
+            ..ALONE_KNOWN => ALONE_SHARE,
+            _ => self.alone.mean(),
+        });
         let could = (cpus * share * ALL_GAIN).min(wants * MOST_OF_IT);
+        let there = self.there.with(all(Did::wants, away));
         let Some(more) = self.more.with(done + all(Did::gets_done, away) - could) else {
             return true;
         };
+        if there.is_some_and(|there| there < HARDLY_ANYTHING) {
+            // Home alone never gets more done than home alone: no fault of what is away.
+            self.loses = So::default();
+            return true;
+        }
         if self.gains.for_how_long(now, more >= 0.0) >= GAINS_AFTER {
             self.rest = Duration::ZERO;
         }
@@ -1301,6 +1315,19 @@ mod tests {
         };
         assert!(!is_left(serves, some));
         assert!(is_left(COMPUTES, Did { ran: 0.05, ..some }));
+    }
+
+    #[test]
+    fn a_program_that_is_there_for_a_moment_is_not_why_home_gets_no_more_done() {
+        // One look in five something small runs away, as programs begin and end there.
+        let mut judge = Judge::default();
+        for at in 0..600u64 {
+            let away = if at % 5 == 0 { COMPUTES } else { SLEEPS };
+            let now = Duration::from_millis(at * 100);
+            let home = [(0, COMPUTES), (1, COMPUTES)];
+            let back = judge.is_better_alone(now, 2, &home, &[(2, away)]);
+            assert!(back.is_none(), "after {at} looks");
+        }
     }
 
     #[test]

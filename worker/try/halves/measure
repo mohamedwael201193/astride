@@ -904,7 +904,7 @@ def here(say):
 
 
 MODELS = {"pages": "a page between two halves", "star": "a page between home and several", "twins": "the page tables, one at a time", "star_tables": "a page table that several keep",
-          "kept_model": "a server lost at any moment", "kept": "what home goes on from", "unkept": "a program that writes more than the line carries"}
+          "kept_model": "a server lost at any moment", "kept": "what home goes on from"}
 
 
 def states_in(line):

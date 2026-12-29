@@ -97,6 +97,13 @@ only not begun to run. Both are in it now, and both are among the planted mistak
 while it is free, so a real Linux showed the first one at once when asked for that (`worker/try/halves/locks.c`): nine
 counts of 635,487 lost, and none since.
 
+A third was in none of the models and in none of the tests, and ended a machine from which no server had been lost. A lender
+gives home the pages that nothing has written a stretch at a time, and names the stretch by its first page. Home forgot what
+it had at hand of that page even if it was not one of them, and could not lay in the next change to it. That takes a page
+which is the first of 512, written, told, and written again after one beside it was asked for. After 732 lost servers and a
+hundred million orders it had never come up. A queue of real programs met it within the hour. So real programs run for
+hours now as well, and the test shows it in four seconds.
+
 A lot costs a write of what changed, and nobody can be told anything before it has gone. So a program that writes more than the
 line takes cannot run at its full speed there and be kept whole as well: how far it is ahead of what home has would grow for
 as long as it runs. It is slowed, and it alone. The next lot goes once 8 MiB were written, and the processors that wrote the
@@ -168,12 +175,13 @@ background, so that home is then as fast as a server by itself. What such a mach
 A program with much memory has more to move. It goes once it has computed for a tenth of a millisecond for each of its
 pages: a program of 100 MB after two and a half seconds.
 
-The module remembers programs by the file they are of. One of a kind goes first, alone. If it is still there after two and
+The module remembers programs by the file they are of. One of a kind goes first, alone, and one with much memory later than
+others: that is a guess, and with 100 MB a dear one. If it is still there after two and
 a half seconds, the others of its kind follow; if it was had home, none goes for a minute, then two, up to sixteen. And
 once a kind is known to compute for long and to do well, the next one that is started while home is busy begins on a lent
 processor, before it has any memory: then none has to follow it.
 
-While they are at home, threads that compute take longer turns, a tenth of a second and up to three for one with much
+While they are at home, threads that keep a processor busy take longer turns, a second and up to three for one with much
 memory. Eight compressors of 100 MB on two processors took 90 seconds with the kernel's own turns and 72 with these, where two
 after two take 67.
 

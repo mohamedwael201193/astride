@@ -10,11 +10,11 @@ import { Engine } from '../ui/Engine';
 const crossing = measured.order && number(measured.order, 'word there and back us');
 
 const COSTS = [
-  ['The one server that is its home must live.', 'The disks, the network and all that the machine has shown the world are there. If home dies, the machine ends, and starts again from its disks.'],
-  ['A program that writes more than the network takes is slowed.', 'It alone, and for the second or two until the machine has it home again. Nothing that it wrote is lost if its server dies meanwhile.'],
+  ['The one server that is its home must live.', 'The disks, the network and all that the machine has shown the world are there. If home loses its power, the machine and every program in it are gone, and it starts again from its disks once that server is back. To retire a home one moves it first, while the machine runs.'],
+  ['A program that writes more than the network takes is slowed.', 'It alone, until the machine has it home again.'],
   ['Home needs room for all of the memory.', 'Only then does the loss of another server cost nothing. A machine with more memory than any server has ends with each server it is on, and says why.'],
   ['What shares memory gains nothing.', `Nor does a build that starts a hundred short processes. What they share crosses the network${crossing ? `, ${crossing} µs there and back` : ''}. The machine sees it and keeps them at home.`],
-  ['Everyday work is slower.', 'Starting a process touches what all processors share. Eight programs that begin at once and write their output line by line hold everything up for a second or two.'],
+  ['Everyday work is slower.', 'Starting a process touches what all processors share.'],
   ['Small servers, so far.', 'Four virtual ones at the most, with AMD processors and for less long with Intel ones, never both under one machine. Larger ones and faster networks are not known.'],
 ] as const;
 
