@@ -3,6 +3,9 @@ pub mod bus;
 pub mod comeback;
 #[cfg(target_arch = "x86_64")]
 pub mod halves;
+#[cfg(not(target_arch = "x86_64"))]
+#[path = "none.rs"]
+pub mod halves;
 pub mod hotplug;
 pub mod interrupts;
 pub mod memory;
@@ -155,6 +158,7 @@ impl Drop for Ends {
     }
 }
 
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub struct Vm {
     #[cfg(target_arch = "x86_64")]
     _ends: Ends,

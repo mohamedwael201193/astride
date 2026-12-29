@@ -99,6 +99,7 @@ struct Held {
     leaving: Option<Arc<crate::vm::virtio::vhost_user::Leaving>>,
 }
 
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 enum Holding {
     Spare,
     Busy(Box<Held>),
@@ -106,6 +107,7 @@ enum Holding {
     Lending(String),
 }
 
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 struct Shared {
     storage: Storage,
     assets: PathBuf,
