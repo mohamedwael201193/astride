@@ -1,20 +1,25 @@
 import { brand } from '../brand';
+import { measured, number } from '../data/measured';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
 
+const crossing = measured.order && number(measured.order, 'word there and back us');
+
 const COSTS = [
-  ['Either server dies, the machine dies.', 'It ends within seconds and says why. What it had written to its disks is there when it starts again. This is no kind of high availability.'],
-  ['Threads that write the same memory lose.', 'Such a page has to cross the network for every turn. The vmm sees it and brings the processors home, which takes it some seconds.'],
-  ['The memory crosses unencrypted.', 'It goes over the network between your workers in clear.'],
-  ['AMD only, so far.', 'And two small servers. Larger ones, faster networks and longer days are not known.'],
+  ['The one server that is its home must live.', 'The disks, the network and all that the machine has shown the world are there. If home dies, the machine ends, and starts again from its disks.'],
+  ['A program that writes too much too fast is not carried.', 'More than 32 MiB in a second, away from home, would fill the line. If its server dies, that program is lost with it, alone.'],
+  ['Home needs room for all of the memory.', 'Only then does the loss of another server cost nothing. A machine with more memory than any server has ends with each server it is on, and says why.'],
+  ['What shares memory gains nothing.', `Nor does a build that starts a hundred short processes. What they share crosses the network${crossing ? `, ${crossing} µs there and back` : ''}. The machine sees it and keeps them at home.`],
+  ['Everyday work is slower.', 'Starting a process touches what all processors share. Eight programs that begin at once and write their output line by line hold everything up for a second or two.'],
+  ['AMD only, so far.', 'And four small virtual servers at the most. Larger ones, faster networks and longer days are not known.'],
 ] as const;
 
 export function Costs() {
   return (
-    <section className="costs" id="dies" data-dark aria-labelledby="costs-title">
+    <section className="costs" id="costs" data-dark aria-labelledby="costs-title">
       <div className="wrap">
         <div id="costs-title">
-          <Rise text={'Two servers\nbreak more often\nthan one.'} />
+          <Rise text={'What it\nstill costs.'} />
         </div>
         <ul>
           {COSTS.map(([title, words], i) => (
@@ -45,7 +50,7 @@ export function Close() {
           </a>
         </div>
         <p>
-          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea is older: vNUMA, GiantVM and FragVisor spread one machine over servers before. This one does it inside a platform, on the KVM that Linux ships.
+          A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea of one machine over several servers is older than this, and <a href={`${brand.source}/blob/main/HALVES.md`}>the design</a> names the work it stands on.
         </p>
         <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
       </div>

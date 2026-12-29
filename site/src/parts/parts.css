@@ -56,6 +56,245 @@
   margin-left: -8px;
   border-radius: 6px;
 }
+.asked__more {
+  list-style: none;
+  margin: 64px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 28px;
+}
+.asked__more li {
+  border-top: 3px solid var(--ink);
+  padding-top: 18px;
+}
+.asked__more h3 {
+  font-size: 27px;
+}
+.asked__more p {
+  margin-top: 10px;
+}
+.losses {
+  background: var(--mist);
+  padding: clamp(84px, 9vw, 140px) 0;
+}
+.losses__kinds {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 40px 56px;
+}
+.losses h3,
+.gains h3 {
+  font-size: 30px;
+}
+.losses__came {
+  display: flex;
+  gap: 3px;
+  height: 34px;
+  margin: 18px 0 16px;
+}
+.losses__came i {
+  flex-basis: 0;
+}
+.losses__came [data-is='nothing'] {
+  background: var(--key-deep);
+}
+.losses__came [data-is='connections'] {
+  background: #ffb58c;
+}
+.losses__came [data-is='programs'] {
+  background: var(--other);
+}
+.losses__came [data-is='machine'] {
+  background: var(--pair);
+}
+.losses__came [data-is='unknown'] {
+  background: var(--ink);
+}
+.losses__how {
+  margin-top: 4px;
+  color: var(--grey);
+}
+.losses__kinds dl {
+  display: flex;
+  gap: 44px;
+  margin: 0 0 14px;
+}
+.losses__kinds dl div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.losses__kinds dd {
+  margin: 0;
+  font: 800 64px/0.95 var(--display);
+}
+.checked {
+  list-style: none;
+  margin: 72px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 32px;
+}
+.checked li {
+  border-top: 3px solid var(--ink);
+  padding-top: 16px;
+}
+.checked p {
+  margin: 8px 0;
+}
+.checked small {
+  color: var(--grey);
+  font-size: 14px;
+}
+.speed {
+  margin-bottom: 72px;
+}
+.speed > p {
+  margin: 8px 0 26px;
+}
+.gains .speed > .gains__note {
+  margin: 22px 0 0;
+}
+.speed__size {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 18px;
+  padding: 14px 0;
+  border-top: 1px solid var(--mist-2);
+}
+.speed h4 {
+  margin: 0;
+  font: 650 17px/1.6 var(--body);
+}
+.speed ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.speed li {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 84px 240px;
+  gap: 18px;
+  align-items: center;
+  padding: 4px 0;
+}
+.speed li small {
+  color: var(--grey);
+  font-size: 15px;
+}
+.speed b {
+  font: 800 26px/1 var(--display);
+  text-align: right;
+}
+.speed__lane {
+  position: relative;
+  height: 24px;
+  background: var(--mist);
+}
+.speed__lane i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--key-deep);
+}
+.speed__lane[data-faint] {
+  height: 12px;
+}
+.speed__lane[data-faint] i {
+  opacity: 0.55;
+}
+.speed .is-less i {
+  background: var(--other);
+}
+.speed .is-less b,
+.daily .is-less b {
+  color: var(--pair);
+}
+.ramp {
+  margin: 0 0 34px;
+}
+.ramp__plot {
+  position: relative;
+  height: 260px;
+  margin-right: 92px;
+  border-bottom: 2px solid var(--ink);
+}
+.ramp svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ramp polyline {
+  fill: none;
+  stroke: var(--other);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+.ramp polyline.is-one {
+  stroke: var(--key-deep);
+}
+.ramp__plot span {
+  position: absolute;
+  left: calc(100% + 12px);
+  transform: translateY(-50%);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ramp figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin: 6px 92px 0 0;
+  color: var(--grey);
+  font-size: 15px;
+}
+.daily {
+  margin-bottom: 72px;
+}
+.daily table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.daily tbody {
+  border-top: 1px solid var(--line);
+}
+.daily th,
+.daily td {
+  padding: 8px 16px 8px 0;
+  vertical-align: top;
+}
+.daily thead th {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--grey);
+}
+.daily tbody th {
+  font-weight: 650;
+  max-width: 260px;
+}
+.daily b {
+  font: 800 24px/1 var(--display);
+}
+.daily .gains__note {
+  margin-bottom: 0;
+}
+/* What one server does alone. */
+.speed__lane::after {
+  content: '';
+  position: absolute;
+  inset: -3px auto -3px var(--one);
+  width: 2px;
+  background: var(--ink);
+}
+.gains__what {
+  max-width: 720px;
+  margin: 8px 0 26px;
+}
 .gains {
   background: var(--paper);
   padding: clamp(84px, 9vw, 140px) 0;
@@ -96,11 +335,11 @@
 .bars__lane {
   position: relative;
   height: 26px;
-  background: linear-gradient(var(--ink), var(--ink)) 40% 0 / 2px 100% no-repeat;
+  background: linear-gradient(var(--ink), var(--ink)) var(--one) 0 / 2px 100% no-repeat;
 }
 .bars__lane i {
   position: absolute;
-  inset: 3px auto 3px 40%;
+  inset: 3px auto 3px 0;
   background: var(--key-deep);
 }
 .is-less .bars__lane i {
@@ -136,8 +375,8 @@
   margin: 64px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 32px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 44px 32px;
 }
 .costs li {
   border-top: 3px solid #fff;
@@ -189,11 +428,65 @@
   .gains__head {
     grid-template-columns: minmax(0, 1fr);
   }
-  .costs ul {
+  .costs ul,
+  .asked__more {
     grid-template-columns: 1fr 1fr;
+  }
+  .speed__size {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .term pre {
+    min-height: 0;
   }
 }
 @media (max-width: 760px) {
+  .asked__more {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .speed li {
+    grid-template-columns: 98px minmax(0, 1fr) 62px;
+    gap: 2px 12px;
+  }
+  .speed li small {
+    grid-column: 2 / -1;
+  }
+  .ramp__plot,
+  .ramp figcaption {
+    margin-right: 78px;
+  }
+  .ramp__plot {
+    height: 200px;
+  }
+  .daily thead {
+    display: none;
+  }
+  .daily tbody,
+  .daily tr {
+    display: grid;
+  }
+  .daily tbody {
+    padding: 12px 0;
+  }
+  .daily tr {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0 14px;
+  }
+  .daily th {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+  .daily th,
+  .daily td {
+    padding: 4px 0;
+  }
+  .daily td:nth-last-child(3)::after {
+    content: ' to';
+  }
+  .daily td:last-child {
+    grid-column: 2 / -1;
+    text-align: right;
+  }
   .bars li {
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 2px 14px;
@@ -211,5 +504,6 @@
   .term pre {
     font-size: 12px;
     padding: 16px;
+    white-space: pre-wrap;
   }
 }

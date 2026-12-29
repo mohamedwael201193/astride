@@ -7,7 +7,7 @@ const LINKS = [
   ['#run', 'The run'],
   ['#rules', 'The rules'],
   ['#gains', 'What gains'],
-  ['#dies', 'What it costs'],
+  ['#costs', 'What it costs'],
 ] as const;
 
 export function Nav() {

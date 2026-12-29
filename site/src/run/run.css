@@ -25,9 +25,17 @@
   padding: 12px 18px;
   font-weight: 650;
   color: var(--ink);
+  text-align: left;
+  line-height: 1.25;
   transition: background-color 0.25s, box-shadow 0.25s;
 }
-.run__tabs button[aria-selected='true'] {
+.run__tabs small {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--grey);
+}
+.run__tabs button[aria-pressed='true'] {
   background: var(--paper);
   box-shadow: var(--lift);
 }
@@ -41,6 +49,9 @@
   inset: 0;
   width: 100%;
   height: 100%;
+}
+.run__stage[hidden] + .wrap {
+  margin-top: 44px;
 }
 .run__now {
   display: grid;
@@ -151,6 +162,42 @@
   outline: 3px solid var(--pair);
   outline-offset: 6px;
   border-radius: 6px;
+}
+.lanes {
+  margin-top: 20px;
+}
+.lanes p {
+  font-size: 15px;
+  color: var(--grey);
+}
+.lanes svg {
+  display: block;
+  width: 100%;
+  height: 176px;
+  margin-top: 6px;
+}
+.lanes path {
+  stroke: var(--ink-2);
+  fill: none;
+}
+.chart__key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  margin-top: 12px;
+  font-size: 15px;
+  color: var(--grey);
+}
+.chart__key span::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  background: var(--key-deep);
+}
+.chart__key [data-is='away']::before {
+  background: var(--other);
 }
 .run__foot {
   display: flex;

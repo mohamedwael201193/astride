@@ -1,35 +1,186 @@
 #!/usr/bin/env python3
-"""The page's data, from what was printed and recorded on the two servers
-(worker/try/halves/results): python3 site/data.py. Nothing is written by hand."""
+"""The page's data, from what was printed and recorded on the servers
+(worker/try/halves/results). No number on the page is written by hand:
+
+    python3 site/data.py            writes src/data
+    python3 site/data.py --check    says whether src/data is what the results say
+
+Results of two kinds are read: those of `measure` as it is, whose first lines
+say on which servers and with which build and whose last line says all in
+numbers, and the older ones of a machine on two servers. What has no result is
+null here, and the page says nothing of it."""
 
 import json
 import re
 import statistics
+import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RESULTS = HERE.parent / "worker/try/halves/results"
+RESULTS = Path(sys.argv[sys.argv.index("--results") + 1]) if "--results" in sys.argv else HERE.parent / "worker/try/halves/results"
 WHAT = {
-    "openssl": "sha256, 8 processes", "primesieve": "primes, 8 threads", "john": "bcrypt, OpenMP", "povray": "a picture, 8 threads", "x265": "video, 8 threads",
-    "7zip": "8 threads", "xz": "8 threads", "zstd": "8 threads", "openblas": "matrices, 8 threads", "stockfish": "chess, one shared table", "gcc": "make -j",
-    "sysbench-threads": "threads that take turns", "redis": "a server and its clients", "python": "",
+    "openssl": "sha256, a process on each processor", "primesieve": "primes, a thread on each", "john": "bcrypt, OpenMP", "povray": "a picture, a thread on each",
+    "x265": "a video, a thread on each", "7zip": "packing, a thread on each", "xz": "packing, a thread on each", "zstd": "packing, a thread on each",
+    "openblas": "matrices, a thread on each", "stockfish": "chess, one shared table", "gcc": "make -j", "sysbench-threads": "threads that take turns",
+    "redis": "a server and its clients",
 }
 
 
-def passes(text):
-    """The middle of what one server did in 20 s, in thousand passes a second."""
-    return statistics.median(float(found) for found in re.findall(r", home, .*?([\d.]+) thousand passes a second for 20\.0 s", text))
+def text(name):
+    path = RESULTS / f"{name}.txt"
+    return path.read_text(encoding="utf-8") if path.exists() else None
 
 
-def flight(name, alone):
-    was = json.loads((RESULTS / f"{name}.json").read_text())
-    began, looks = was["work"]["began"], was["looks"]
-    keep = [look for look in looks if look["at"] >= began - 0.2 and "asked" in look]
+def head(said):
+    """When, on how many servers, with how many processors each, and which build."""
+    day = re.search(r"^# (\d{4}-\d\d-\d\d) [\d:]+ UTC", said, re.M)
+    servers = re.search(r"^# .* UTC, on (\d+) servers", said)
+    if servers:
+        each = [int(one) for one in re.findall(r"^# \S+?(?:, the home)?: (\d+) processors of an", said, re.M)]
+        tree = re.search(r"worker/vmm is the git tree (\w+)", said)
+        return {"day": day[1], "servers": int(servers[1]), "each": max(each, default=None), "tree": tree and tree[1][:12], "earlier": False}
+    if not day:
+        return None
+    if re.search(r"^# .* UTC, on one ", said):
+        tree = re.search(r"worker/vmm is the git tree (\w+)", said)
+        return {"day": day[1], "servers": 1, "each": None, "tree": tree and tree[1][:12], "earlier": False}
+    each, tree = re.search(r"two servers, each (\d+) processors", said), re.search(r"worker/vmm is the tree (\w{8,})", said)
+    return {"day": day[1], "servers": 2, "each": each and int(each[1]), "tree": tree and tree[1], "earlier": True}
+
+
+def numbers(name):
+    """The last line of a result, if it has one."""
+    said = text(name)
+    last = said.strip().splitlines()[-1] if said else ""
+    if not last.startswith("In numbers: "):
+        return None
+    number = lambda one: float(one) if "." in one else int(one)
+    every = dict(one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; "))
+    if every.get("control") in ("NOT FOUND", "REFUSED") or every.get("controls found") == "NOT ALL":
+        print(f"data.py: {name}.txt is left out: its control was not found, so it proves nothing", file=sys.stderr)
+        return None
+    return {"build": head(said), **{key: number(one) if re.fullmatch(r"-?\d+(\.\d+)?", one) else one for key, one in every.items()}}
+
+
+def alone(servers, each):
+    """The best that one server of this size did, in thousand passes a second:
+    the middle of the rounds, once it was at full speed."""
+    for path in sorted(RESULTS.glob("speed*.txt")):
+        said = path.read_text(encoding="utf-8")
+        build = head(said)
+        if not build or (build["servers"], build["each"]) != (servers, each):
+            continue
+        if build["earlier"]:
+            return statistics.median(float(one) for one in re.findall(r", home, .*?([\d.]+) thousand passes a second for 20\.0 s", said))
+        middles = re.findall(r"^  \S+ +whole run +[\d.]+ \([^)]*\), after the ramp +([\d.]+) \([^)]*\)$", said, re.M)
+        return max(map(float, middles), default=None)
+    return None
+
+
+def speed():
+    """How much more several servers get done than the best one alone: over the
+    whole run and once the programs are spread, second by second, and with more
+    and fewer programs than the machine has processors."""
+    said = text("speed")
+    if not said:
+        return None
+    build = head(said)
+    if build["earlier"]:
+        rows = [{"seconds": int(seconds), "times": float(times), "share": int(share)}
+                for seconds, times, share in re.findall(r"^(\d+) s, thousand .*?: ([\d.]+) times home alone, (\d+)%", said, re.M)]
+        return {"build": build, "earlier": rows}
+    every = numbers("speed")
+    if not every:
+        return None
+    of = lambda key: {"times": every[f"{key} times"], "after": every[f"{key} times after the ramp"], "ramp": every.get(f"{key} ramp s"), "share": every.get(f"{key} percent")}
+    on = [{"servers": many, **of(f"on {many}")} for many in range(2, every["servers"] + 1)]
+    some = sorted(int(found[1]) for found in (re.fullmatch(r"(\d+) programs times", name) for name in every) if found)
+    # The middle of the rounds in each second, against the best server alone.
+    lines = {}
+    for place, seconds in re.findall(r"^round \d+, (.+?), \d+ processors, \d+ programs: .*second by second: ([\d. ]+)$", said, re.M):
+        lines.setdefault(place, []).append(list(map(float, seconds.split())))
+    middle = {place: [statistics.median(at) for at in zip(*rounds)] for place, rounds in lines.items()}
+    best = max((middle[place] for place in middle if re.fullmatch(r"\S+", place)), key=statistics.median)
+    one = statistics.median(best)
+    curves = [{"servers": many, "times": [round(at / one, 2) for at in line]} for many, line in [(1, best), *((row["servers"], middle[f"{row['servers']} servers"]) for row in on)]]
+    return {"build": build, "rounds": every["rounds"], "seconds": every["seconds"], "on": on, "programs": [{"programs": some_, **of(f"{some_} programs")} for some_ in some], "curves": curves}
+
+
+DAILY = {"exec": "Running `true` in it, from vx to its end", "processes": "200 processes, one after another", "file": "64 MiB written to a file, read and summed", "lines": "400 lines of output"}
+
+
+def daily():
+    every = numbers("daily")
+    if not every:
+        return None
+    rows = [{"what": DAILY[found[1]], "beside": int(found[2]), "one": every[name], "all": every[f"{found[1]} {found[2]} on all ms"]}
+            for name, found in ((name, re.fullmatch(r"(\w+) (\d+) on one ms", name)) for name in every) if found]
+    return {"build": every["build"], "rounds": every["rounds"], "rows": rows}
+
+
+def losses():
+    """Every result in which servers were lost on purpose, by the kind of
+    programs that ran."""
+    rows = []
+    for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "reset"):
+        every = numbers(name)
+        for kind in [one.removesuffix(" losses") for one in every or {} if one.endswith(" losses")]:
+            what = lambda which: every[f"{kind} {which}"]
+            rows.append({"build": every["build"], "result": name, "kind": kind, "reset": name == "reset", "at_once": every["servers at once"], "losses": what("losses"), "nothing": what("cost nothing"), "connections": what("cost connections"),
+                         "programs": what("cost programs"), "machine": what("cost the machine"), "unknown": what("not known"), "silence": what("longest silence s"),
+                         "other": every["programs that said other than without a loss"], "files": every["files confirmed"], "files_lost": every["files lost"], "bad": every["not as they should be"]})
+    return rows or None
+
+
+def programs():
+    every, first = [], text("programs")
+    if first and numbers("programs"):
+        for name, each, all_, times, expected in re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, .*?; expected: (\w+)", first, re.M):
+            every.append((name, min(float(one.split()[-1]) for one in each.split(", ")), float(all_), float(times), expected))
+        said, of = first, "the best server"
+        rounds, failed = numbers("programs")["rounds"], numbers("programs")["failed"]
+    else:
+        said = text("programs-one-round-home-only")
+        if not said:
+            return None
+        for name, one, two, times, expected in re.findall(r"^(\S+)\s+([\d.]+) s on one server,\s+([\d.]+) s on two: ([\d.]+) times as fast; expected: (\w+)", said, re.M):
+            every.append((name, float(one), float(two), float(times), expected))
+        rounds, failed, of = 1, 0, "home"
+    rows = []
+    for name, one, many, times, expected in every:
+        base = name.removesuffix("-jobs")
+        rows.append({"name": base, "what": "a queue of jobs, one thread each" if base != name else WHAT.get(base, ""), "queue": base != name, "alone": one, "many": many, "times": times, "expected": expected})
+    return {"build": head(said), "rounds": rounds, "failed": failed, "of": of, "rows": rows} if rows else None
+
+
+def flight(path):
+    was = json.loads(path.read_text(encoding="utf-8"))
+    began, each = was["work"]["began"], was["on_each_server"]
+    if not began:
+        return None
+    # The older ones say nothing of themselves but when they were.
+    earlier = "servers" not in was
+    lent = {was["after"]["lent"]["by"]: was["after"]["lent"]["cpus"]} if earlier else was["lent"]
+    if earlier:
+        lent = {by: list(range(was["processors"] - cpus, was["processors"])) for by, cpus in lent.items()}
+    names = ["worker-0", *lent] if earlier else was["servers"]
+    home = [cpu for cpu in range(was["processors"]) if cpu not in sum(lent.values(), [])]
+    servers = [{"name": name, "runs": lent.get(name, []) if at else home} for at, name in enumerate(names)]
+    build = next((head(said) for said in (one.read_text(encoding="utf-8") for one in sorted(RESULTS.glob("*.txt"))) if re.search(rf"^{re.escape(path.name)}: ", said, re.M)), None)
+    day = time.strftime("%Y-%m-%d", time.gmtime(began))
+    one_alone = alone(len(names), each)
+    keep = [look for look in was["looks"] if look["at"] >= began - 0.2 and "asked" in look]
     record = {
-        "processors": was["processors"], "each": was["on_each_server"], "alone": round(alone, 1), "tenths": was["work"]["each_tenth"],
-        "events": [{"at": round(one["at"] - began, 2), "took": round(one["done"] - one["at"], 3), "what": one["what"]} for one in was["events"]],
-        "looks": [[round(look["at"] - began, 2), sum(1 << cpu for cpu in look["away"]), look["asked"], look["lent"], look["interrupts"]] for look in keep],
+        "build": build or {"day": day, "servers": len(names), "each": each, "tree": None, "earlier": earlier},
+        "servers": servers, "alone": one_alone and round(one_alone, 1), "tenths": was["work"]["each_tenth"],
+        "events": [{"at": round(one["at"] - began, 2), "took": round(one["done"] - one["at"], 3), "what": one["what"].split()[0],
+                    **({"server": names.index(one.get("server", names[1]))} if one["what"].startswith("die") else {})} for one in was["events"]],
+        # When, who is away, pages asked for and given in all, and how many others have a part of it.
+        "looks": [[round(look["at"] - began, 2), sum(1 << cpu for cpu in look["away"]), look["asked"] + look["lent"], look.get("lenders", len(names) - 1)] for look in keep],
     }
+    if was["work"].get("each_program"):
+        record["programs"] = was["work"]["each_program"]
     ended = next((one for one in was["phases"] if one["phase"] != "running"), None)
     if ended:
         at = round(ended["at"] - began, 1)
@@ -39,21 +190,22 @@ def flight(name, alone):
     return record
 
 
-def programs(text):
-    rows = []
-    for name, home, other, both, expected in re.findall(r"^(\S+)\s+([\d.]+) s at home,\s+([\d.]+) s on the other server,\s+([\d.]+) s on both: .*expected: (\w+)", text, re.M):
-        base = name.removesuffix("-jobs")
-        rows.append({"name": base, "what": "a queue of jobs, one thread each" if name != base else WHAT[base], "queue": name != base, "home": float(home), "other": float(other), "both": float(both), "expected": expected})
-    return {"rounds": max(map(int, re.findall(r"^round (\d+)", text, re.M))), "rows": rows}
-
-
 def main():
-    out = HERE / "src/data"
-    write = lambda name, what: (out / name).write_text(json.dumps(what, separators=(",", ":")) + "\n")
-    alone = passes((RESULTS / "speed.txt").read_text())
-    write("run-moves.json", flight("flight-moves", alone))
-    write("run-dies.json", flight("flight-dies", alone))
-    write("programs.json", programs((RESULTS / "programs.txt").read_text()))
+    runs = [run for run in map(flight, sorted(RESULTS.glob("flight*.json"))) if run]
+    # What the machine did before it was as it is now is shown only while there is nothing newer.
+    runs = [run for run in runs if not run["build"]["earlier"]] or runs
+    runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
+    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
+    stale = []
+    for name, what in (("runs", runs), ("measured", measured)):
+        path = HERE / f"src/data/{name}.json"
+        said = json.dumps(what, separators=(",", ":")) + "\n"
+        if "--check" not in sys.argv:
+            path.write_text(said, encoding="utf-8", newline="\n")
+        elif not path.exists() or path.read_text(encoding="utf-8") != said:
+            stale.append(path.name)
+    if stale:
+        sys.exit(f"{', '.join(stale)}: not what {RESULTS} says; run python3 site/data.py")
 
 
 if __name__ == "__main__":
