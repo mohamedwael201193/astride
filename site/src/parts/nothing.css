@@ -136,13 +136,15 @@
   }
   .lot__figure {
     order: -1;
-    top: 76px;
+    top: 0;
     z-index: 1;
+    /* Under the navigation, so no words show between it and the drawing. */
+    padding-top: 76px;
     background: var(--key-soft);
     padding-bottom: 8px;
   }
   .lot__figure svg {
-    max-height: 40svh;
+    max-height: 36svh;
   }
   .lot__steps li {
     min-height: 46svh;

@@ -22,8 +22,9 @@ export function Nothing() {
   const items = useRef<(HTMLLIElement | null)[]>([]);
   const [ref, seen] = useSeen<HTMLDivElement>();
   useEffect(() => {
-    // The step that is across the reading line.
-    const watch = new IntersectionObserver((all) => all.forEach((one) => one.isIntersecting && setStep(Number((one.target as HTMLElement).dataset.step))), { rootMargin: '-55% 0px -44% 0px' });
+    // The step that is across the reading line. On a narrow screen the drawing holds the top, so the line is lower.
+    const line = matchMedia('(max-width: 860px)').matches ? '-74% 0px -25% 0px' : '-55% 0px -44% 0px';
+    const watch = new IntersectionObserver((all) => all.forEach((one) => one.isIntersecting && setStep(Number((one.target as HTMLElement).dataset.step))), { rootMargin: line });
     items.current.forEach((item) => item && watch.observe(item));
     return () => watch.disconnect();
   }, [still]);
