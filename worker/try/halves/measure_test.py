@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import killed  # noqa: E402
+import night  # noqa: E402
 import servers  # noqa: E402
 
 
@@ -220,6 +221,38 @@ class Told(unittest.TestCase):
         table = self.told.programs()
         self.assertIn("| openssl, sha256, a process on each processor | 9 s | 3 s | **3.00×** |", table)
         self.assertIn("| redis, a server and its clients | 5 s | 50 s | 0.10× |", table)
+
+
+class Night(unittest.TestCase):
+    def test_what_fails_is_tried_once_more_and_what_is_missing_is_said(self):
+        into, begun = Path(tempfile.mkdtemp()), []
+        ends = {"speed": [0], "daily": [1], "memory": [None, 0], "asked": [None, None]}
+
+        def tried(name, words, minutes, into, say):
+            begun.append((name, words))
+            code = ends[name].pop(0)
+            return code is not None, code
+
+        kept = night.tried, night.cleared, night.run, night.until
+        try:
+            night.tried, night.cleared, night.run, night.until = tried, lambda: None, lambda *_: ("", 1), lambda *_, **__: True
+            given = types.SimpleNamespace(into=into, hours=5, sources=False, only=["speed", "daily", "memory", "asked"], after=None)
+            with self.assertRaises(SystemExit) as says:
+                night.everything(given)
+        finally:
+            night.tried, night.cleared, night.run, night.until = kept
+        self.assertEqual([name for name, _ in begun], ["speed", "daily", "memory", "asked", "memory", "asked"])
+        self.assertEqual(says.exception.code, True)
+        last = (into / "all.txt").read_text().splitlines()[-1]
+        self.assertIn("3 of 4 are there", last)
+        self.assertIn("MISSING: asked; not all as it should be in: daily", last)
+
+    def test_the_words_of_the_night_are_words_of_measure(self):
+        text = (HERE / "measure").read_text(encoding="utf-8")
+        for _, words, _ in night.LIST + night.SOURCES:
+            self.assertIn(f'"{words.split()[0]}": ', text)
+            for option in [word for word in words.split() if word.startswith("--")]:
+                self.assertIn(f'"{option}"', text)
 
 
 class States(unittest.TestCase):

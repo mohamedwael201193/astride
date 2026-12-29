@@ -25,6 +25,7 @@ of itself is from there (`told` puts them into the README).
     rules      the tests that go through every order of what the servers say
     mistakes   mistakes planted in the code, each of which a test has to find
     disk       makes the disk that `programs` needs
+    all        all of these one after another, for a night (night.py)
 
 Each result begins with the servers it ran on and ends with one line of numbers.
 Each has a control beside what it checks: something wrong on purpose, which it
@@ -55,6 +56,7 @@ import threading
 import time
 from pathlib import Path
 
+import night
 import killed
 from servers import HERE, Looks, Machine, Result, Stops, asked, built, faults, is_on, left_behind, named, run, servers, tried, until, vmm_of, vx, where
 
@@ -611,7 +613,12 @@ def programs(given, say, every):
         control = code not in (0, None)
         say(f"control: {'found' if control else 'NOT FOUND'}: a program that fails is said to have failed\n")
         vx("machine", "stop", said.id, "--wait")
+        began, rounds = time.time(), 0
         for round_ in range(1, given.rounds + 1):
+            if rounds and given.hours and (time.time() - began) * (rounds + 1) / rounds > given.hours * 3600:
+                say(f"no further round: {given.hours:g} hours would not be enough for it")
+                break
+            rounds = round_
             for name, _ in listed:
                 if given.only and name not in given.only:
                     continue
@@ -629,7 +636,7 @@ def programs(given, say, every):
     finally:
         for machine in machines.values():
             machine.__exit__()
-    say(f"\nmiddle of {given.rounds}, seconds; times the best server alone; and what was expected before any was run:")
+    say(f"\nmiddle of {rounds}, seconds; times the best server alone; and what was expected before any was run:")
     rows, failed = [], []
     for name, expected in listed:
         if (name, "all") not in took:
@@ -645,7 +652,7 @@ def programs(given, say, every):
     for name in failed:
         say(f"{name:17} FAILED somewhere: see its rounds")
     say.ends(programs=len(rows) + len(failed), gain=sum(row[0] > 1.05 for row in rows), the_same=sum(0.95 <= row[0] <= 1.05 for row in rows), lose=sum(row[0] < 0.95 for row in rows),
-             failed=len(failed), best_times=f"{max((row[0] for row in rows), default=0):.2f}", servers_alone=len(singles), worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=given.rounds,
+             failed=len(failed), best_times=f"{max((row[0] for row in rows), default=0):.2f}", servers_alone=len(singles), worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=rounds,
              control="found" if control else "NOT FOUND", servers=len(every))
     return control and not failed
 
@@ -957,7 +964,7 @@ WORDS = {"refused": refused, "speed": speed, "daily": daily, "order": order, "mo
 
 def main():
     words = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    words.add_argument("what", choices=[*WORDS, *ALONE, "disk"])
+    words.add_argument("what", choices=[*WORDS, *ALONE, "disk", "all"])
     words.add_argument("--out", type=Path, help="the file (results/WHAT.txt)")
     words.add_argument("--servers", type=int, help="so many of the cluster's workers, this one among them (all)")
     words.add_argument("--stop-others", action="store_true", help="stop every machine of the cluster that runs, before: nothing may run beside what is measured")
@@ -973,6 +980,9 @@ def main():
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
     words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")
+    words.add_argument("--hours", type=float, help="programs: no further round is begun that would not end within so many; all: how long all of it may take (12)")
+    words.add_argument("--into", type=Path, help="all: the directory for the results (results/)")
+    words.add_argument("--sources", action="store_true", help="all: only what needs this repository and no server")
     words.add_argument("--alone", type=int, help="programs: on so many of the servers alone, home first (all)")
     words.add_argument("--only", nargs="+", help="programs, mistakes: these")
     words.add_argument("--all", action="store_true", help="rules: the models that need gigabytes too")
@@ -982,6 +992,9 @@ def main():
     defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "secret": ("1G", 10, None), "safe": ("1G", 20, None), "memory": (None, 20, 1), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
     memory_, each, times = defaults.get(given.what, ("1G", None, None))
     given.memory, given.each, given.times = given.memory or memory_, given.each or each, given.times or times
+    if given.what == "all":
+        given.hours = given.hours or 12
+        night.everything(given)
     if given.what == "disk":
         disk(given)
         return
