@@ -391,7 +391,12 @@ pub fn boot(
 /// packed together before anybody asks for it, and once a second on each
 /// processor bring its counts of pages up to date. A program there is put off
 /// for that, and as likely as not another processor takes it over.
-const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always \
+///
+/// `relax_domain_level`: a processor that falls idle takes over at once what
+/// waits for another one, but not from other nodes, which are other workers:
+/// there it would be a program that has just begun as well as one that computes.
+/// The machine's guest module sends those that are worth it.
+const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always relax_domain_level=2 \
     sysctl.vm.compaction_proactiveness=0 sysctl.vm.stat_interval=120 ";
 
 pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {

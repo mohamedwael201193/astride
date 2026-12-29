@@ -180,7 +180,12 @@ mod tests {
         let mut chains = Chains::default();
         let start = Instant::now();
         let pages: Vec<(u64, Need)> = (0..20)
-            .map(|at| (at * 37 % 1000, if at % 3 == 0 { Need::Write } else { Need::Read }))
+            .map(|at| {
+                (
+                    at * 37 % 1000,
+                    if at % 3 == 0 { Need::Write } else { Need::Read },
+                )
+            })
             .collect();
         let after = |times: u64| start + Duration::from_secs(times);
         assert_eq!(goes(&mut chains, &pages, after(0)), 20);

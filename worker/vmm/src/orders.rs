@@ -1888,10 +1888,10 @@ impl vmm_server::Vmm for Orders {
                     return Err(wrong_phase(held.phase));
                 };
                 let run = held.run;
-                let (connector, paused) = (vm.connector(), vm.paused());
-                let channel = held
-                    .connections
-                    .of(own, run, || crate::call::channel(connector, paused));
+                let (connector, paused, patience) = (vm.connector(), vm.paused(), vm.patience());
+                let channel = held.connections.of(own, run, || {
+                    crate::call::channel(connector, paused, patience)
+                });
                 Ok((run, channel))
             })
             .await?;

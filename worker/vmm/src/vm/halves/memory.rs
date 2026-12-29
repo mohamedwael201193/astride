@@ -165,6 +165,10 @@ impl Half {
                         },
                     );
                     let many = self.memory.size().0 >> 12;
+                    self.counts.waits.fetch_add(1, Ordering::Relaxed);
+                    if around.has_seen(page) {
+                        self.counts.again.fetch_add(1, Ordering::Relaxed);
+                    }
                     let mut next = runs.after(page, need, many);
                     if self.side == Side::Far {
                         next.extend(around.after(page, need, many));
@@ -518,12 +522,7 @@ impl Half {
 
     /// The page goes from here. If it came for a guess, that was right if
     /// anything used it.
-    fn was_guess(
-        &self,
-        talk: &mut Talk,
-        page: u64,
-        room: &mut PageBuffer,
-    ) -> anyhow::Result<()> {
+    fn was_guess(&self, talk: &mut Talk, page: u64, room: &mut PageBuffer) -> anyhow::Result<()> {
         if talk.chains.is_guess(page) {
             let used = self.memory.look(page, room)? & UNUSED == 0;
             self.counts

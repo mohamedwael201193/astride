@@ -66,6 +66,19 @@ impl Decoder for Raw {
 /// paused machine waits for as long as the pause lasts).
 const PING: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long init's answer may take at this moment: [`PING`], and longer while
+/// the machine runs on several workers, where all that its kernel has in
+/// common goes from one to another and init may wait behind that for a while.
+pub type Patience = std::sync::Arc<dyn Fn() -> std::time::Duration + Send + Sync>;
+
+/// Of a machine that is on several workers if `is_on_several` says so.
+pub fn patience(is_on_several: impl Fn() -> bool + Send + Sync + 'static) -> Patience {
+    std::sync::Arc::new(move || match is_on_several() {
+        true => 12 * PING,
+        false => PING,
+    })
+}
+
 /// What init is asked to tell that it is there: no init has the method, and
 /// its answer that it has none is the sign, from any build of init.
 const ALIVE: &str = "/virtax.init.Init/Alive";
@@ -157,17 +170,22 @@ pub fn running() -> tokio::sync::watch::Receiver<bool> {
 /// The connection to init in the machine `connector` reaches, `paused`
 /// saying when its processors are held paused. Every [`PING`] of the
 /// machine's running time init is asked whether it is there; one that does
-/// not answer within [`PING`] while the machine runs has its connection cut,
+/// not answer within `patience` while the machine runs has its connection cut,
 /// which ends every call on it, and the next call opens a new one. While the
 /// machine is paused nothing is asked or counted, and what is open on the
 /// connection waits.
-pub fn channel(connector: Connector, paused: tokio::sync::watch::Receiver<bool>) -> Watched {
+pub fn channel(
+    connector: Connector,
+    paused: tokio::sync::watch::Receiver<bool>,
+    patience: Patience,
+) -> Watched {
     watched(
         move || {
             let connector = connector.clone();
             Box::pin(async move { connector.connect_when_listening(PORT).await })
         },
         paused,
+        patience,
     )
 }
 
@@ -179,6 +197,7 @@ type Opened<T> = Pin<Box<dyn std::future::Future<Output = std::io::Result<T>> + 
 fn watched<T>(
     connect: impl Fn() -> Opened<T> + Clone + Send + 'static,
     paused: tokio::sync::watch::Receiver<bool>,
+    patience: Patience,
 ) -> Watched
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -200,7 +219,13 @@ where
             }
         }));
     let retired = tokio_util::sync::CancellationToken::new();
-    tokio::spawn(watch(channel.clone(), paused, current, retired.clone()));
+    tokio::spawn(watch(
+        channel.clone(),
+        paused,
+        patience,
+        current,
+        retired.clone(),
+    ));
     Watched {
         channel,
         _watch: retired.drop_guard(),
@@ -221,10 +246,11 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Asks init whether it is there every [`PING`] of the machine's running
 /// time, and cuts the connection it has when it does not answer within
-/// [`PING`] while the machine runs; until `retired`.
+/// `patience` while the machine runs; until `retired`.
 async fn watch(
     channel: Channel,
     mut paused: tokio::sync::watch::Receiver<bool>,
+    patience: Patience,
     current: std::sync::Arc<std::sync::Mutex<Current>>,
     retired: tokio_util::sync::CancellationToken,
 ) {
@@ -251,11 +277,12 @@ async fn watch(
             (true, Some(cut)) if !cut.is_cancelled() => cut,
             _ => continue,
         };
+        let within = patience();
         tokio::select! {
             () = retired.cancelled() => return,
-            answered = tokio::time::timeout(PING, alive(channel.clone())) => {
+            answered = tokio::time::timeout(within, alive(channel.clone())) => {
                 if answered.is_err() && !*paused.borrow() {
-                    tracing::info!("init has not answered for {PING:?} while its machine runs: its connection is cut, and the next call opens a new one");
+                    tracing::info!("init has not answered for {within:?} while its machine runs: its connection is cut, and the next call opens a new one");
                     cut.cancel();
                 }
             }
@@ -863,11 +890,13 @@ mod paused_tests {
     }
 
     /// A machine's connection to its init in memory: `freeze` stops init,
-    /// `pause` says the machine is held paused.
+    /// `pause` says the machine is held paused, and `on_several` that it runs on
+    /// several workers.
     struct Machine {
         watched: Watched,
         freeze: tokio::sync::watch::Sender<bool>,
         pause: tokio::sync::watch::Sender<bool>,
+        on_several: tokio::sync::watch::Sender<bool>,
     }
 
     fn machine() -> Machine {
@@ -887,6 +916,8 @@ mod paused_tests {
         );
         let ours = std::sync::Arc::new(std::sync::Mutex::new(Some(ours)));
         let pause = tokio::sync::watch::Sender::new(false);
+        let on_several = tokio::sync::watch::Sender::new(false);
+        let spans = on_several.subscribe();
         let watched = watched(
             move || {
                 let taken = lock(&ours).take();
@@ -895,11 +926,13 @@ mod paused_tests {
                 })
             },
             pause.subscribe(),
+            patience(move || *spans.borrow()),
         );
         Machine {
             watched,
             freeze,
             pause,
+            on_several,
         }
     }
 
@@ -959,6 +992,26 @@ mod paused_tests {
             open.is_finished(),
             "cut within twice the bound of running time"
         );
+        assert!(open.await.expect("the call ends").is_err());
+    }
+
+    /// One whose machine is on several workers may be slow to answer: the calls
+    /// open into it wait, and are cut only when it is silent for far longer.
+    #[tokio::test(start_paused = true)]
+    async fn an_init_slow_on_several_workers_keeps_its_calls_and_a_silent_one_does_not() {
+        let machine = machine();
+        let first = which(machine.watched.channel())
+            .await
+            .expect("init answers");
+        machine.on_several.send_replace(true);
+        machine.freeze.send_replace(true);
+        let open = tokio::spawn(which(machine.watched.channel()));
+        tokio::time::sleep(PING * 8).await;
+        machine.freeze.send_replace(false);
+        assert_eq!(open.await.expect("it ends").expect("answered late"), first);
+        machine.freeze.send_replace(true);
+        let open = tokio::spawn(which(machine.watched.channel()));
+        tokio::time::sleep(PING * 26).await;
         assert!(open.await.expect("the call ends").is_err());
     }
 }

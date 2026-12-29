@@ -142,8 +142,8 @@ async fn tell(
             return None;
         };
         let vm = held.vm.as_ref().filter(|_| held.run == run)?;
-        let (connector, paused) = (vm.connector(), vm.paused());
-        let open = || crate::call::channel(connector, paused);
+        let (connector, paused, patience) = (vm.connector(), vm.paused(), vm.patience());
+        let open = || crate::call::channel(connector, paused, patience);
         Some(held.connections.of(false, run, open))
     });
     // The machine is being changed this moment, or is gone.

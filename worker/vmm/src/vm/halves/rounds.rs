@@ -49,7 +49,8 @@ const LOOKED_AT: u64 = 16_384;
 const GIVEN: u32 = 64;
 /// How often a processor that sleeps here ticks: a kernel has one with nothing
 /// to do take over what waits for another, and it looks for that as it ticks.
-/// At first, and at the most while none of them falls asleep or wakes.
+/// At first, and at the most while none of them falls asleep or wakes. Not in a
+/// machine whose module sends them what they are to run.
 const LOOKS_ROUND: Duration = Duration::from_millis(100);
 const LOOKS_SELDOM: Duration = Duration::from_millis(800);
 /// How often it is looked whether a processor has slept since.
@@ -147,7 +148,8 @@ impl Half {
         let mut slept_then = Vec::new();
         while !self.is_done() {
             self.keeps_up()?;
-            let looks_round = looked_round.elapsed() > looks_every;
+            let looks_round = !self.is_sent_threads.load(Ordering::Acquire)
+                && looked_round.elapsed() > looks_every;
             if looks_round {
                 looked_round = Instant::now();
                 let sleep: Vec<bool> = (self.seats.iter().flatten())

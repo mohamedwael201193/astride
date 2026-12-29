@@ -130,6 +130,12 @@ impl Around {
         first
     }
 
+    /// Whether it was asked for before.
+    pub fn has_seen(&self, page: u64) -> bool {
+        let (word, bit) = ((page / 64) as usize, 1 << (page % 64));
+        self.seen.get(word).is_some_and(|seen| seen & bit != 0)
+    }
+
     /// A fault needs `page`: the pages to ask for with it, of the `many` there
     /// are.
     pub fn after(&mut self, page: u64, need: Need, many: u64) -> Vec<u64> {

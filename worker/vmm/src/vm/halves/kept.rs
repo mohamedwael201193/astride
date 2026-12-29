@@ -362,10 +362,7 @@ impl Half {
     fn are_at(&self, keeper: &Keeper) -> anyhow::Result<Option<Vec<proto::HalvesLeft>>> {
         let since = Instant::now();
         if !self.are_out(since) {
-            return {
-                tracing::info!("TRY none by 1");
-                Ok(None)
-            };
+            return Ok(None);
         }
         let mut all = Vec::new();
         for (id, seat) in self.seats.iter().enumerate() {
@@ -373,12 +370,7 @@ impl Half {
             let own = loop {
                 match seat.own_state.try_lock() {
                     Ok(own) => break own,
-                    Err(_) if since.elapsed() > OUT_WITHIN => {
-                        return {
-                            tracing::info!("TRY none by 2");
-                            Ok(None)
-                        };
-                    }
+                    Err(_) if since.elapsed() > OUT_WITHIN => return Ok(None),
                     Err(_) => std::thread::sleep(Duration::from_micros(2)),
                 }
             };
@@ -389,10 +381,7 @@ impl Half {
                     let vcpu = keeper.vcpus.get(id).and_then(Option::as_ref);
                     let vcpu = vcpu.context("a processor that cannot be read")?;
                     let Some(mut state) = arch::watch_processor(vcpu, &self.host)? else {
-                        return {
-                            tracing::info!("TRY none by 3");
-                            Ok(None)
-                        };
+                        return Ok(None);
                     };
                     self.gives_timer_back(seat, &mut state);
                     lock(&seat.written_for).given(&mut state);

@@ -160,6 +160,11 @@ impl Buses {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
+
+    /// Whether the machine runs on several workers now.
+    pub fn is_on_several(&self) -> bool {
+        self.halves().is_some()
+    }
 }
 
 /// Has this thread run `vcpu` from now on: what interrupts the thread
