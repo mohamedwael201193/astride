@@ -42,11 +42,14 @@ use super::pages::Has;
 use super::still::Held;
 use super::*;
 
-/// How long the processors are given to come out of the machine for a lot: longer
-/// than any other thread of a busy worker goes before theirs. Nothing is said
-/// meanwhile, so home can go on from the last lot. But one that is not out by
-/// then may wait for a page that comes only after this lot has gone.
-const OUT_WITHIN: Duration = Duration::from_millis(20);
+/// How long the processors are given to come out of the machine for a lot. Their
+/// waits for pages are cut short, so what is left is a worker that is busy with
+/// something else, and that passes. Nothing is said meanwhile, not even that this half
+/// is there: if it takes too long, home takes it for gone and goes on from the last
+/// lot, and nothing is lost by it. It is longer than that for this reason alone.
+const OUT_WITHIN: Duration = Duration::from_secs(1);
+/// From when on it is said in the log that one took long.
+const LONG_OUT: Duration = Duration::from_millis(20);
 /// How soon their waits for pages are cut short.
 const HURRIES_AFTER: Duration = Duration::from_micros(15);
 /// How often they are called again.
@@ -551,6 +554,9 @@ impl Half {
         }
         if hurries {
             let _ = self.memory.hurry(false);
+        }
+        if since.elapsed() > LONG_OUT {
+            tracing::info!(took = ?since.elapsed(), left = inside.len(), "the processors here took long to come out for a lot");
         }
         for seat in &inside {
             let task = seat.task.load(Ordering::Acquire);
