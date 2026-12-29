@@ -15,12 +15,15 @@ pub(super) struct Usage {
     /// worker, and waited for pages, in nanoseconds; and what its ticks found.
     before: HashMap<usize, ([u64; 3], Counted)>,
     looked: Option<Instant>,
+    /// The faults that waited for a page, and those whose page had been here.
+    faults: [u64; 2],
     /// The worker's idle time, in clock ticks.
     idle: u64,
     /// What the machine's guest module counted of each processor.
     counts: Vec<Counted>,
-    /// The page of the processors' next timers, as the far half was told.
-    timers: (u64, u64, u64),
+    /// The page of the processors' next timers and the like, as the far half was
+    /// told.
+    says: Says,
     /// What each other half said of the processors it runs, and when.
     away: HashMap<usize, (Instant, Vec<(usize, Did)>)>,
 }
@@ -33,6 +36,26 @@ const TICKS_AT: usize = 2048;
 const SWITCHES_AT: usize = 1024;
 const TIMERS_AT: usize = 512;
 const PAGES_AT: usize = 520;
+/// Whether the module sees to where the machine's threads run.
+const PLACES_AT: usize = 536;
+/// Where this vmm asks it to bring home what some lent processors run: how
+/// often it did, and a bit for each of them.
+const HOME_AT: usize = 544;
+/// And where it says which of them have nothing to do: a bit for each.
+const FREE_AT: usize = 584;
+/// How many processors these have a bit for.
+const BITS: usize = 256;
+
+/// What the machine's guest module says, and the far halves are told once it
+/// changes: the page of the processors' next timers, where its kernel keeps what
+/// it knows of each page and how, and whether it sees to where threads run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Says {
+    timers: u64,
+    pages: u64,
+    shape: u64,
+    places: bool,
+}
 
 /// How often a tick found a processor in a program, and how often in the
 /// kernel, and how often it went from one thread to another.
@@ -143,6 +166,12 @@ impl Half {
             }
         }
         usage.before = after;
+        let faults = [&self.counts.waits, &self.counts.again].map(|of| of.load(Ordering::Relaxed));
+        let was = std::mem::replace(&mut usage.faults, faults);
+        let again = (faults[1] - was[1]) as f64 / (faults[0] - was[0]).max(1) as f64;
+        for (_, did) in &mut all {
+            did.again = did.paged * again;
+        }
         all.sort_by_key(|(id, _)| *id);
         all
     }
@@ -160,6 +189,7 @@ impl Half {
                     thousandths(did.waited),
                     thousandths(did.paged),
                     thousandths(did.kernel),
+                    thousandths(did.again),
                 ]
             })
             .flatten()
@@ -177,7 +207,7 @@ impl Half {
 
     pub(super) fn hear_did(&self, way: usize, body: &[u8]) {
         let said = body
-            .as_chunks::<10>()
+            .as_chunks::<12>()
             .0
             .iter()
             .map(|bytes| {
@@ -190,6 +220,7 @@ impl Half {
                         waited: share(4),
                         paged: share(6),
                         kernel: share(8),
+                        again: share(10),
                         ..Did::default()
                     },
                 )
@@ -198,17 +229,16 @@ impl Half {
         lock(&self.usage).away.insert(way, (Instant::now(), said));
     }
 
-    /// What the machine's guest module counted, the page of the processors' next
-    /// timers, and where its kernel keeps what it knows of each page: none where
+    /// What the machine's guest module counted and what else it says: none where
     /// its module says none of it.
-    fn counted(&self) -> (Vec<Counted>, (u64, u64, u64)) {
+    fn counted(&self) -> (Vec<Counted>, Says) {
         let mut page = Box::new(PageBuffer([0; wire::PAGE]));
         let looked = self
             .map
             .page(arch::COMEBACK)
             .map(|at| self.memory.look(at, &mut page));
         if !matches!(looked, Some(Ok(_))) {
-            return (Vec::new(), (0, 0, 0));
+            return (Vec::new(), Says::default());
         }
         let word = |bytes: &[u8]| {
             bytes
@@ -231,7 +261,47 @@ impl Half {
         let frame = word(&page.0[TIMERS_AT..TIMERS_AT + 8]);
         let pages = word(&page.0[PAGES_AT..PAGES_AT + 8]);
         let shape = word(&page.0[PAGES_AT + 8..PAGES_AT + 16]);
-        (counts, (kept_in(&self.map, frame), pages, shape))
+        let says = Says {
+            timers: kept_in(&self.map, frame),
+            pages,
+            shape,
+            places: word(&page.0[PLACES_AT..PLACES_AT + 4]) != 0,
+        };
+        (counts, says)
+    }
+
+    /// Tells the machine's module which of those that are away have nothing to
+    /// do, and that it is to bring home what `back` run.
+    fn tells_module(&self, away: &[(usize, Did)], back: &[usize]) {
+        let page = self.map.page(arch::COMEBACK);
+        let Some(words) = page.and_then(|page| self.map.table(page)) else {
+            return;
+        };
+        let bits = |of: &mut dyn Iterator<Item = usize>| {
+            let mut bits = [0u64; BITS / 64];
+            of.filter(|cpu| *cpu < BITS)
+                .for_each(|cpu| bits[cpu / 64] |= 1 << (cpu % 64));
+            bits
+        };
+        let sleeps = |did: &Did| did.ran + did.waited + did.paged < 0.1;
+        let mut free = away
+            .iter()
+            .filter(|(_, did)| sleeps(did))
+            .map(|(cpu, _)| *cpu);
+        for (word, bits) in words[FREE_AT / 8..].iter().zip(bits(&mut free)) {
+            word.store(bits, Ordering::Release);
+        }
+        if back.is_empty() {
+            return;
+        }
+        tracing::debug!(?back, "what these run is to come home");
+        for (word, bits) in words[HOME_AT / 8 + 1..]
+            .iter()
+            .zip(bits(&mut back.iter().copied()))
+        {
+            word.fetch_or(bits, Ordering::AcqRel);
+        }
+        words[HOME_AT / 8].fetch_add(1, Ordering::AcqRel);
     }
 
     /// At home: what to move now, that at most `most` processors are away.
@@ -239,16 +309,18 @@ impl Half {
         let looked = lock(&self.usage).looked;
         let took = looked.map_or(1.0, |looked| looked.elapsed().as_secs_f64().max(0.01));
         let mut home = self.did();
-        let (counts, timers) = self.counted();
+        let (counts, says) = self.counted();
         let mut usage = lock(&self.usage);
-        if std::mem::replace(&mut usage.timers, timers) != timers {
-            let (at, more, how) = timers;
+        if std::mem::replace(&mut usage.says, says) != says {
             let head = Head {
-                at,
-                more,
+                // Where each has its memory in a place of its own, those that
+                // sleep look for themselves.
+                cpu: (says.places && !self.is_housed()).into(),
+                at: says.timers,
+                more: says.pages,
                 ..Head::new(Kind::Timers)
             };
-            let how = how.to_le_bytes();
+            let how = says.shape.to_le_bytes();
             (0..self.ways).for_each(|way| self.say(way, head, &how));
         }
         for (cpu, did) in &mut home {
@@ -264,6 +336,7 @@ impl Half {
                 did.kernel = 1.0;
             }
         }
+        let places = usage.says.places && !self.is_housed();
         usage.counts = counts;
         let now = std::fs::read_to_string("/proc/stat")
             .ok()
@@ -304,17 +377,26 @@ impl Half {
                 ));
             }
         }
+        if places {
+            let back = match self.is_larger {
+                true => judge.changes_what_others_do(since.elapsed(), &home, &away),
+                false => Vec::new(),
+            };
+            self.tells_module(&away, &back);
+        }
         // What each did, in hundredths: ran, waited for a processor, waited for
-        // pages, was in the kernel; and how often it changed threads.
+        // pages, and for those that had been there, was in the kernel; and how
+        // often it changed threads.
         let said = |all: &[(usize, Did)]| {
             all.iter()
                 .map(|(cpu, did)| {
                     let hundredths = |share: f64| (share * 100.0).round();
                     format!(
-                        "{cpu}:{}r{}w{}p{}k{:.0}s",
+                        "{cpu}:{}r{}w{}p{}a{}k{:.0}s",
                         hundredths(did.ran),
                         hundredths(did.waited),
                         hundredths(did.paged),
+                        hundredths(did.again),
                         hundredths(did.kernel),
                         did.switches
                     )

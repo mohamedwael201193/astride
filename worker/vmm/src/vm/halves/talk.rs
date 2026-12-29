@@ -98,6 +98,8 @@ pub struct Talk {
     pub held: Option<Instant>,
     /// The pages that ticks are known to use: on the far side.
     pub habit: super::ahead::Habit,
+    /// What followed each page that something here waited for.
+    pub chains: super::chains::Chains,
     /// The pages here that have their house in another half.
     pub others: super::rooms::Others,
     /// On the far side: the pages of programs that are here alone and whose
@@ -319,6 +321,7 @@ impl Talk {
             during: None,
             held: None,
             habit: super::ahead::Habit::default(),
+            chains: super::chains::Chains::default(),
             others: super::rooms::Others::default(),
             unkept: super::unkept::Unkept::default(),
             untold: std::collections::HashSet::new(),

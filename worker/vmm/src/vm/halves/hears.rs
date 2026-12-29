@@ -179,6 +179,7 @@ impl Half {
             }
             Kind::Timers => {
                 self.timers.store(head.at, Ordering::Release);
+                self.is_sent_threads.store(head.cpu != 0, Ordering::Release);
                 let how = wire::body(from, head)?;
                 let how = how.first_chunk().map_or(0, |how| u64::from_le_bytes(*how));
                 *lock(&self.frames) = frames::Shape::of(head.more, how);

@@ -684,6 +684,12 @@ pub fn cut_from_memory(saved: &mut saved::Processor) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Which instruction the processor was at in such a state: for a log.
+pub fn is_at(saved: &saved::Processor) -> String {
+    let regs = read::<kvm_bindings::kvm_regs>(&saved.regs, "registers");
+    regs.map_or_else(|_| String::new(), |regs| format!("{:#x}", regs.rip))
+}
+
 /// Whether the processor was in the machine's kernel in such a state, and not
 /// asleep.
 pub fn was_in_kernel(saved: &saved::Processor) -> anyhow::Result<bool> {

@@ -19,7 +19,8 @@
 //! - [`processors`]: how one goes over, and who gets its interrupts;
 //!   [`along`]: the pages it takes with it; [`follows`]: those that come after.
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
-//!   processors that are away, and what is fetched before it is needed.
+//!   processors that are away, and what is fetched before it is needed;
+//!   [`chains`]: what followed each page the last times.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
 //! - [`rooms`]: where each part of the memory has its place, and a machine with
 //!   more of it than any of its workers.
@@ -36,6 +37,7 @@
 
 mod ahead;
 mod along;
+mod chains;
 mod clock;
 mod devices;
 pub mod far;
@@ -331,6 +333,14 @@ pub struct Counts {
     pub bad_lots: AtomicU64,
     /// The pages it gave that home knew all of already.
     pub known: AtomicU64,
+    /// The pages asked for as they followed the last times, and those of them
+    /// that went again unused.
+    pub chained: AtomicU64,
+    /// The faults that waited for a page, and those of them whose page had been
+    /// here before: another half took it back.
+    pub waits: AtomicU64,
+    pub again: AtomicU64,
+    pub in_vain: AtomicU64,
 }
 
 pub struct Half {
@@ -364,6 +374,9 @@ pub struct Half {
     /// On the far side: the page in which the machine says when each of its
     /// processors' next timers is due, by its count of time. 0 for none.
     timers: AtomicU64,
+    /// Whether the machine's module sends the processors here what they are to
+    /// run: then none looks for it by itself.
+    is_sent_threads: AtomicBool,
     /// And where its kernel keeps what it knows of each page.
     frames: Mutex<Option<frames::Shape>>,
     still: still::Still,
@@ -467,6 +480,7 @@ impl Half {
             falling: AtomicBool::new(false),
             alone: AtomicBool::new(false),
             timers: AtomicU64::new(0),
+            is_sent_threads: AtomicBool::new(false),
             frames: Mutex::default(),
             still: still::Still::default(),
             accounts: kept::Accounts::default(),
