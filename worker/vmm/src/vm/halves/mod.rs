@@ -136,7 +136,12 @@ const GONE_AFTER: Duration = Duration::from_secs(5);
 /// The same at home for a half without which the machine goes on and loses
 /// nothing, as it is said ten times a second that each is there: a server without
 /// power says nothing, and whoever needs one of its pages stands still until then.
-const SILENT_AFTER: Duration = Duration::from_secs(2);
+/// One that was only held up for so long has done nothing that anybody saw since: to
+/// take it for gone costs the way home and back, and no more. One packet that is
+/// lost comes again within half of it.
+const SILENT_AFTER: Duration = Duration::from_millis(400);
+/// How often it is looked for that.
+const LOOKS_FOR_IT: Duration = Duration::from_millis(50);
 
 /// Has the kernel find out that the other side of a connection is gone.
 fn watch(stream: &TcpStream) -> std::io::Result<()> {

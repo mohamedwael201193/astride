@@ -161,13 +161,13 @@ impl Half {
         let mut heard_nothing = Duration::ZERO;
         loop {
             let look = Instant::now();
-            if readable(quick, BEATS)? {
+            if readable(quick, LOOKS_FOR_IT)? {
                 break;
             }
             if self.is_done() {
                 return Ok(false);
             }
-            heard_nothing += look.elapsed().min(2 * BEATS);
+            heard_nothing += look.elapsed().min(2 * LOOKS_FOR_IT);
             anyhow::ensure!(
                 heard_nothing < gone_after,
                 "nothing was heard of it for {gone_after:?}"

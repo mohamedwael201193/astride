@@ -97,8 +97,8 @@ most of a lot stay out of the machine until the line has taken it. The machine g
 the vmm brings it home like any other that does not, and there it has its full speed again (`worker/try/halves/floods.c`).
 
 How long the machine stands still depends on how the server goes. If its vmm is killed or its kernel ends the connection, home
-knows at once. A server that loses its power says nothing: after two seconds of silence, twenty words that did not come, it is
-taken for gone. Until then whoever at home needs one of its pages waits.
+knows at once. A server that loses its power says nothing: after 0.4 seconds of silence, four words that did not come, it is
+taken for gone. If it was only held up for that long, that costs the way home and back and nothing else. Until then whoever at home needs one of its pages waits.
 
 Then the cluster lends the machine processors again.
 
