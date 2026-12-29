@@ -581,8 +581,9 @@ def programs(given, say, every):
     listed = [line.split(":") for line in run([str(HERE / "programs"), "list"], check=True)[0].split()]
     each, most = every[0].cpus, every[0].cpus * len(every)
     disk, took = os.environ.get("PROGRAMS_DISK", "programs"), {}
-    places = [(one.name, one, each) for one in every] + [("all", None, most)]
-    say(f"Real programs, each on a machine of {each} processors on every server alone and on one machine of {most} on all {len(every)}. All have {given.memory} of memory. Only the machine")
+    singles = every[: given.alone]
+    places = [(one.name, one, each) for one in singles] + [("all", None, most)]
+    say(f"Real programs, each on a machine of {each} processors on {'every server' if len(singles) == len(every) else ', '.join(one.name for one in singles)} alone and on one machine of {most} on all {len(every)}. All have {given.memory} of memory. Only the machine")
     say("that is measured runs: it is started, does its work and is stopped, and the order of the places turns round with each round. Seconds, less is")
     say("better. The control is a program that fails, which must not get a time.\n")
     machines = {}
@@ -624,14 +625,14 @@ def programs(given, say, every):
             failed.append(name)
             continue
         middle = {place: statistics.median(took[name, place]) for place, *_ in places}
-        rows.append((min(middle[one.name] for one in every) / middle["all"], name, middle, expected))
+        rows.append((min(middle[one.name] for one in singles) / middle["all"], name, middle, expected))
     for times, name, middle, expected in sorted(rows, reverse=True):
-        alone = ", ".join(f"{one.name} {middle[one.name]:.1f}" for one in every)
+        alone = ", ".join(f"{one.name} {middle[one.name]:.1f}" for one in singles)
         say(f"{name:17} {alone}, all {middle['all']:.1f}: {times:.2f} times, {'gains' if times > 1.05 else 'LOSES' if times < 0.95 else 'the same'}; expected: {expected}")
     for name in failed:
         say(f"{name:17} FAILED somewhere: see its rounds")
     say.ends(programs=len(rows) + len(failed), gain=sum(row[0] > 1.05 for row in rows), the_same=sum(0.95 <= row[0] <= 1.05 for row in rows), lose=sum(row[0] < 0.95 for row in rows),
-             failed=len(failed), best_times=f"{max((row[0] for row in rows), default=0):.2f}", worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=given.rounds,
+             failed=len(failed), best_times=f"{max((row[0] for row in rows), default=0):.2f}", servers_alone=len(singles), worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=given.rounds,
              control="found" if control else "NOT FOUND", servers=len(every))
     return control and not failed
 
@@ -939,6 +940,7 @@ def main():
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
     words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")
+    words.add_argument("--alone", type=int, help="programs: on so many of the servers alone, home first (all)")
     words.add_argument("--only", nargs="+", help="programs, mistakes: these")
     words.add_argument("--all", action="store_true", help="rules: the models that need gigabytes too")
     words.add_argument("--steps", default="5 fetch, 15 send", help="flight")

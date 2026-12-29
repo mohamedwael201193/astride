@@ -32,8 +32,8 @@ KINDS = {
     "holds": "each program writes 24 MiB, sleeps half a second and finds it as it was",
     "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is lost with its server",
 }
-# How many rounds of each take some ten to twenty seconds.
-ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 300, "holds": 20, "flood": 400, "repeats": 60}
+# How many rounds of each take some ten to thirty seconds on several servers.
+ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 60, "holds": 20, "flood": 400, "repeats": 60}
 
 
 class Lines:
@@ -428,7 +428,7 @@ class Try:
         self.looks = Looks(machine, RUNS + 60, 50)
         until(5, lambda: self.looks.all and confirmed(self.files))
         self.load = Load(machine, self.kind, machine.processors, ROUNDS[self.kind])
-        until(15, lambda: self.load.lines, "the programs do not begin")
+        until(90, lambda: self.load.lines, "the programs do not begin")
         self.began = self.load.lines[0][0]
         time.sleep(self.draw.uniform(*MOMENTS[(self.number - 1) % len(MOMENTS)]))
         self.at = self.loses(far)
