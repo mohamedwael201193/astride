@@ -346,12 +346,11 @@ impl Machine {
 
     /// Brings the machine together at home, from the half that is left if one is,
     /// and puts it on new ones.
-    async fn is_on_others_again(&mut self) {
+    async fn is_on_others_again(&mut self, shape: Shape) {
         let gathered = self.asks(Order::Gather(HalvesGather {})).await;
         assert!(!gathered.parted);
         self.others.clear();
-        self.goes_on_others(SMALL).await;
-        self.sends(&[2, 3]).await;
+        self.goes_on_others(shape).await;
     }
 
     /// The halves that the host module has of vmms that are no more.
@@ -834,6 +833,46 @@ async fn control_the_same_program_without_its_locks_is_found_wrong() {
     );
 }
 
+/// Whose memory each half is the house of a third of: it goes there as the machine
+/// comes to them, for a second or so.
+const HOUSES: Shape = Shape {
+    memory: 768 * MIB,
+    others: &[1, 1],
+    room: None,
+    nodes: Some(256 * MIB),
+};
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn a_half_is_killed_while_the_memory_moves_in_and_the_machine_goes_on() {
+    let mut machine = Machine::new(HOUSES).await;
+    let mut losses = Vec::new();
+    for (time, after) in [0, 2, 5, 10, 20, 40].into_iter().enumerate() {
+        if time > 0 {
+            machine.is_on_others_again(HOUSES).await;
+        }
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        // The second is still to get its part while the first is given its own.
+        kill(&mut machine, &[1]);
+        assert_eq!(
+            machine.comes_of_it(KNOWN_WITHIN).await,
+            Came::GoesOn,
+            "killed after {after} ms"
+        );
+        // A page that went to nobody would be waited for: all of them are used.
+        let all = machine.ran(&["/large", "560", "2"]).await;
+        assert_eq!(all.ended, "0", "killed after {after} ms: {}", all.output);
+        losses.push(format!("{after} ms"));
+    }
+    did(
+        "a half is killed while its part of the memory is on its way to it",
+        &format!(
+            "the machine goes on each time, and 560 of its 768 MiB are written and read back: killed after {}",
+            losses.join(", ")
+        ),
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
@@ -845,7 +884,8 @@ async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
     for (time, other) in [1, 0, 1].into_iter().enumerate() {
         if time > 0 {
             assert_eq!(machine.left_behind().len(), 1, "the one that was killed");
-            machine.is_on_others_again().await;
+            machine.is_on_others_again(SMALL).await;
+            machine.sends(&[2, 3]).await;
             assert_eq!(machine.left_behind(), [""; 0], "a new one takes it out");
         }
         work.does(60).await;

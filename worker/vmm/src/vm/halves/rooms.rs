@@ -271,6 +271,11 @@ impl Half {
             while from < part.end && !self.is_done() {
                 let many = Untouched::MANY.min(part.end - from);
                 self.step(|talk| {
+                    if !talk.ways[way].is_there() {
+                        // It is lost already, and the machine goes on without it:
+                        // what would go there now would be missed by nobody.
+                        return Ok(());
+                    }
                     let mut some = Untouched::none();
                     for at in 0..many {
                         let page = from + at;
