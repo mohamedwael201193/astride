@@ -1,0 +1,48 @@
+/* Fine lines: one weight everywhere, whatever size the drawing is. */
+.iso {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  --line-iso: var(--ink);
+  --fill-iso: var(--paper);
+}
+.iso :is(path, ellipse, circle) {
+  fill: var(--fill-iso);
+  stroke: var(--line-iso);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.iso :is(.iso__fin, .iso__groove, .iso__thin) {
+  fill: none;
+}
+.iso text {
+  fill: var(--line-iso);
+  font: 500 12px var(--mono);
+  text-anchor: middle;
+}
+.iso .iso__piston {
+  animation: iso-stroke 0.9s ease-in-out infinite alternate;
+}
+.iso .iso__spin {
+  animation: iso-turn 3.6s linear infinite;
+}
+@keyframes iso-stroke {
+  from {
+    translate: 0 1px;
+  }
+  to {
+    translate: 0 -11px;
+  }
+}
+@keyframes iso-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+/* Rests when nobody sees it. */
+.is-unseen .iso * {
+  animation-play-state: paused !important;
+}
