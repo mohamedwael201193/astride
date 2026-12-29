@@ -44,7 +44,7 @@ function Run({ of }: { of: Marathon }) {
   const wrong = [
     [of.broken, 'connections broke'],
     [of.wrong, 'answers were wrong'],
-    [of.failed, 'runs did not end as they should'],
+    [of.failed, of.failed === 1 ? 'run did not end as it should' : 'runs did not end as they should'],
   ].filter(([many]) => many);
   return (
     <figure className="hours__run">

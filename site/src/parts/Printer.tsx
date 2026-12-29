@@ -168,7 +168,9 @@ function Paper({ one, of }: { one: Receipt; of: Receipts }) {
       <p className="paper__why">{why(one)}</p>
       <code>{one.raw}</code>
       <p className="paper__file">
-        {of.file}, line {thousands(one.line)}
+        {of.file}
+        <br />
+        line {thousands(one.line)}
       </p>
     </article>
   );

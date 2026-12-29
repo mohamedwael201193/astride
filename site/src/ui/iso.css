@@ -46,3 +46,19 @@
 .is-unseen .iso * {
   animation-play-state: paused !important;
 }
+.engine :is(.engine__far, .engine__home) {
+  transition:
+    opacity 0.5s var(--ease),
+    translate 0.7s var(--ease-io);
+}
+.engine .engine__home,
+.engine.is-lost .engine__far {
+  opacity: 0;
+}
+.engine.is-lost .engine__far {
+  translate: 0 -60px;
+}
+.engine.is-lost .engine__home {
+  opacity: 1;
+  transition-delay: 0.35s;
+}

@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'framer-motion';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Code } from '../ui/Code';
 
 import { type EarlierSpeed, type Gain, measured, type Row, type Speed as SpeedOf } from '../data/measured';
@@ -208,6 +208,10 @@ function Programs({ programs }: { programs: NonNullable<typeof measured.programs
   const [best, worst] = [Math.max(1.5, rows[0]!.times), Math.min(1 / 1.5, rows.at(-1)!.times)].map(Math.log) as [number, number];
   const scale = { one: (100 * -worst) / (best - worst), of: 100 / (best - worst) };
   const loses = rows.filter((row) => row.times < 1).length;
+  const [every, setEvery] = useState(false);
+  // The five that gain most and all that lose; the ones between on request.
+  const between = rows.filter((row, i) => i >= 5 && row.times >= 1);
+  const shown = every ? rows : rows.filter((row) => !between.includes(row));
   return (
     <>
       <h3>Real programs</h3>
@@ -216,10 +220,15 @@ function Programs({ programs }: { programs: NonNullable<typeof measured.programs
         <Code at="/commits/main/worker/try/halves/programs">named in the repository first</Code>, and none was left out after.
       </p>
       <ul className="bars" style={{ '--one': `${scale.one}%` } as never}>
-        {rows.map((row, i) => (
+        {shown.map((row, i) => (
           <Bar key={`${row.name} ${row.queue}`} row={row} scale={scale} at={i} />
         ))}
       </ul>
+      {between.length > 0 && (
+        <button className="bars__more" aria-expanded={every} onClick={() => setEvery(!every)}>
+          {every ? 'Show fewer' : `Show ${between.length} more, from ${times(between[0]!.times)} to ${times(between.at(-1)!.times)}`}
+        </button>
+      )}
       <p className="gains__note">
         Against {programs.of} alone. {programs.rounds > 1 ? `Seconds are the middle of ${many(programs.rounds)} rounds.` : 'One round each: a small difference may be chance.'}{' '}
         {programs.failed > 0 && `${programs.failed} more did not run to their end somewhere. `}

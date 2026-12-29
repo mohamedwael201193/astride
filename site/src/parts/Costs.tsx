@@ -1,8 +1,11 @@
+import { useState } from 'react';
+
 import { brand } from '../brand';
 import { measured, number } from '../data/measured';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
 import { Code, codeIsPublic } from '../ui/Code';
+import { Engine } from '../ui/Engine';
 
 const crossing = measured.order && number(measured.order, 'word there and back us');
 
@@ -38,23 +41,37 @@ export function Costs() {
 }
 
 export function Close() {
+  const [lost, setLost] = useState(false);
   return (
-    <footer className="close">
+    <footer className="close" data-dark>
       <div className="wrap">
-        <Rise text={'Read how\nit is done.'} />
-        <div className="close__doors">
-          <Code className="btn">
-            The code
-          </Code>
-          <Code at="/blob/main/HALVES.md" className="btn btn--line">
-            The design, on one page
-          </Code>
-          {!codeIsPublic && <p>The code opens here when the work is handed in.</p>}
+        <div className="close__two">
+          <div>
+            <Rise text={'Read how\nit is done.'} />
+            <div className="close__doors">
+              <Code className="btn">
+                The code
+              </Code>
+              <Code at="/blob/main/HALVES.md" className="btn btn--line">
+                The design, on one page
+              </Code>
+              {!codeIsPublic && <p>The code opens here when the work is handed in.</p>}
+            </div>
+          </div>
+          <div className="close__engine">
+            <Engine lost={lost} />
+            <button className="close__plug" onClick={() => setLost(!lost)}>
+              {lost ? 'Bolt on a new one' : 'Pull the plug'}
+            </button>
+          </div>
         </div>
-        <p>
+        <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
+        <p className="close__fork">
           A fork of <a href={brand.virtax}>virtax</a> 0.1.25 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
         </p>
-        <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
+        <a className="close__up" href="#top">
+          Back to the top
+        </a>
       </div>
     </footer>
   );

@@ -7,6 +7,7 @@ import { Code } from '../ui/Code';
 const LINKS = [
   ['#run', 'The run'],
   ['#rules', 'The rules'],
+  ['#lot', 'A loss'],
   ['#gains', 'What gains'],
   ['#costs', 'What it costs'],
 ] as const;

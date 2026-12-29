@@ -299,3 +299,53 @@
     align-items: center;
   }
 }
+
+.nowhere {
+  min-height: 100svh;
+  display: grid;
+  align-content: center;
+  padding-block: 32px;
+  background: var(--key);
+}
+.nowhere .wrap {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.nowhere .engine {
+  width: min(560px, 100%);
+}
+.nowhere .iso {
+  --fill-iso: var(--key-soft);
+}
+.nowhere h1 {
+  font-size: clamp(44px, 7vw, 84px);
+}
+.nowhere__brand {
+  text-decoration: none;
+  padding: 10px;
+}
+
+/* The first two seconds: the words come up after the headline, the engine is there already. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero__copy > p,
+  .hero__doors {
+    animation: arrive 0.8s var(--ease) both;
+  }
+  .hero__copy > p {
+    animation-delay: 0.45s;
+  }
+  .hero__doors {
+    animation-delay: 0.6s;
+  }
+  .hero__plug {
+    animation: arrive 0.6s var(--ease) both;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+}

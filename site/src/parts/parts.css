@@ -6,7 +6,7 @@
 }
 .asked {
   background: var(--paper);
-  padding: clamp(84px, 10vw, 150px) 0;
+  padding: clamp(84px, 9vw, 140px) 0;
 }
 .asked__two {
   display: grid;
@@ -356,6 +356,19 @@
   color: var(--grey);
   font-size: 15px;
 }
+.bars__more {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-block: 1px solid var(--line);
+  background: var(--mist);
+  color: var(--ink);
+  font-weight: 650;
+  transition: background-color 0.2s;
+}
+.bars__more:hover {
+  background: var(--mist-2);
+}
 .gains__note {
   margin-top: 26px;
   color: var(--grey);
@@ -364,7 +377,7 @@
 .costs {
   background: var(--pair);
   color: #fff;
-  padding: clamp(84px, 10vw, 150px) 0;
+  padding: clamp(84px, 9vw, 140px) 0;
 }
 .costs h2 {
   font-size: clamp(52px, 8vw, 118px);
@@ -399,11 +412,17 @@
   line-height: 0.88;
   color: var(--key);
 }
+.close__two {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+  gap: 40px 56px;
+  align-items: center;
+}
 .close__doors {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin: 36px 0 72px;
+  margin-top: 36px;
 }
 .close .btn {
   border-color: var(--paper);
@@ -418,13 +437,60 @@
   max-width: 620px;
   color: var(--night-grey);
 }
+.close .iso {
+  --line-iso: var(--night-text);
+  --fill-iso: var(--ink);
+}
+.close__plug {
+  display: block;
+  min-height: 48px;
+  margin: 16px 0 0 auto;
+  padding: 0 22px;
+  border: 1.5px solid var(--other);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--paper);
+  font-weight: 650;
+  transition:
+    background-color 0.25s,
+    color 0.25s,
+    transform 0.15s var(--ease);
+}
+.close__plug:hover {
+  background: var(--other);
+  color: var(--ink);
+}
+.close__plug:active {
+  transform: scale(0.97);
+}
 .close__last {
-  margin-top: 22px;
+  margin-top: 72px !important;
+  padding-top: 28px;
+  border-top: 1px solid var(--night-line);
+  max-width: none !important;
   color: var(--paper) !important;
-  font: 700 24px/1.25 var(--display);
+  font: 800 clamp(28px, 3.6vw, 48px) / 1.08 var(--display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.close__fork {
+  margin-top: 28px !important;
+}
+.close__up {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 20px;
+  color: var(--night-grey);
+  font-weight: 600;
+  text-underline-offset: 4px;
+}
+.close__up:hover {
+  color: var(--paper);
 }
 @media (max-width: 1000px) {
   .asked__two,
+  .close__two,
   .gains__head {
     grid-template-columns: minmax(0, 1fr);
   }

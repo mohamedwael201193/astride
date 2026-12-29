@@ -8,11 +8,15 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import Landing from './landing/Landing';
+import NotFound from './landing/NotFound';
+
+// The page is one; any other address has none.
+const here = ['/', '/index.html'].includes(location.pathname);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">
-      <Landing />
+      {here ? <Landing /> : <NotFound />}
     </MotionConfig>
   </StrictMode>,
 );
