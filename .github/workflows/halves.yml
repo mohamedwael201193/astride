@@ -40,6 +40,51 @@ jobs:
           sudo "$built" --ignored --test-threads 1 halves::two
           built=$(cargo test -p virtax-host-module --test memory --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
           sudo "$built" --ignored --test-threads 1 parted
+  guest:
+    name: The guest's kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      # Every builder makes the same bytes of it (guest/linux/sums): it is built once for each state of guest/linux.
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: guest-kernel.tar.zst
+          key: guest-kernel-${{ hashFiles('guest/linux/**') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          guest/linux/build "$RUNNER_TEMP/guest"
+          # The image, and of its tree what a module is built against.
+          tar -C "$RUNNER_TEMP/guest" --exclude='*.tar.xz' --exclude='*.o' --exclude='*.a' --exclude='*.cmd' --exclude='vmlinux*' \
+            --exclude='linux-*/drivers' --exclude='linux-*/sound' --exclude='linux-*/fs' --exclude='linux-*/net' \
+            --exclude='linux-*/Documentation' -cf - . | zstd -q -T0 -o guest-kernel.tar.zst
+          ls -l guest-kernel.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: guest-kernel, path: guest-kernel.tar.zst, compression-level: 0, retention-days: 3 }
+  several:
+    name: A real machine on several halves, some of them killed
+    needs: guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./setup --release --without-go-modules
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-kernel
+          path: ${{ runner.temp }}
+      - name: The guest's init and its module
+        run: |
+          mkdir "$RUNNER_TEMP/guest" && tar -C "$RUNNER_TEMP/guest" -xf "$RUNNER_TEMP/guest-kernel.tar.zst"
+          guest/init/try/assets "$RUNNER_TEMP/assets" "$RUNNER_TEMP"/guest/linux-*/
+      - name: The host module, for the kernel of this runner
+        run: |
+          uname -r
+          sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null
+          VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load
+      - name: A machine on three halves, its programs and its losses
+        run: worker/try/halves/several "$RUNNER_TEMP/guest" "$RUNNER_TEMP/assets"
   platform:
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04

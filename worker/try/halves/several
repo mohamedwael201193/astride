@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# several KERNEL ASSETS [TEST ...]: boots a real machine on several halves in
+# this one server and kills some of them (worker/vmm/tests/several.rs): all of
+# the tests, or those whose names have TEST in them. Ends with 1 if one failed.
+#
+# KERNEL is the directory guest/linux/build made, ASSETS the one
+# guest/init/try/assets made for it. It needs sudo with no password, KVM, and
+# this tree's host module loaded (worker/try/halves/module load). With
+# GITHUB_STEP_SUMMARY set, what each test did is written there as a table.
+set -euo pipefail
+
+[ $# -ge 2 ] || { echo "usage: several KERNEL ASSETS [TEST ...]" >&2; exit 2; }
+kernel=$(cd "$1" && pwd)/bzImage
+assets=$(cd "$2" && pwd)
+shift 2
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../../.."
+library=$(cd "$assets/init" && ls | grep -xE '[0-9a-f]{64}')
+[ "$(wc -l <<<"$library")" = 1 ] || { echo "several: $assets has more than one library of init" >&2; exit 1; }
+
+work=$(mktemp -d /var/tmp/several.XXXXXX)
+trap 'sudo rm -rf "$work"' EXIT
+
+# The machine's disk: a shell, and the programs that check what they write.
+root=$work/tree
+mkdir -p "$root"/{bin,dev,etc,proc,run,sys,tmp,data}
+cp "$(command -v busybox)" "$root/bin/busybox"
+for name in sh sleep dd cat taskset; do ln -s busybox "$root/bin/$name"; done
+echo 'root:x:0:0:root:/:/bin/sh' >"$root/etc/passwd"
+echo 'root:x:0:' >"$root/etc/group"
+built() { gcc -O2 -static -pthread -Wall -Werror "$@"; }
+for program in check large one whole holds; do built -o "$root/$program" "$here/$program.c"; done
+built -DOWN=14 -o "$root/check-small" "$here/check.c"
+built -DPAGES=4096 -o "$root/one-large" "$here/one.c"
+built -include "$here/unlocked.h" -o "$root/check-unlocked" "$here/check.c"
+mkdir "$work/disks"
+mkfs.ext4 -q -F -d "$root" "$work/disks/root.ext4" 32M
+mkfs.ext4 -q -F "$work/disks/data.ext4" 64M
+
+# Built as a vmm that runs machines is, as far as speed goes: what passes pages
+# has to keep up with the machine's processors.
+export CARGO_PROFILE_DEV_OPT_LEVEL=2 CARGO_PROFILE_TEST_OPT_LEVEL=2
+cargo build --package virtax-vmm --bin virtax-vmm
+test=$(cargo test --package virtax-vmm --test several --no-run --message-format=json |
+    sed -n 's/.*"executable":"\([^"]*\/several-[^"]*\)".*/\1/p')
+[ -n "$test" ]
+
+# One after another: each has the server's processors to itself.
+failed=0
+sudo env VIRTAX_LOG="${VIRTAX_LOG:-info}" \
+    VIRTAX_TRY_KERNEL="$kernel" VIRTAX_TRY_ASSETS="$assets" VIRTAX_TRY_LIBRARY="$library" \
+    VIRTAX_TRY_DISKS="$work/disks" VIRTAX_TRY_WORK="$work" VIRTAX_TRY_TABLE="$work/table" \
+    timeout 900 "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said" || failed=$?
+
+{
+    echo "### One machine on several halves, some of them killed"
+    echo
+    echo "| What | What came of it |"
+    echo "|---|---|"
+    cat "$work/table" 2>/dev/null || true
+    # A test that failed has no line of its own.
+    sed -n 's/^    \([a-z_]*\)$/| \1 | **FAILED** |/p' "$work/said" | sort -u | tr _ ' '
+    echo
+    grep -E '^test result' "$work/said" || echo "The tests did not come to their end."
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+exit "$failed"
