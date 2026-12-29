@@ -271,7 +271,11 @@ impl Half {
             let runs = |seat: &Seat| seat.here.load(Ordering::Acquire) && !seat.clock.is_asleep();
             match self.seats.iter().flatten().any(runs) {
                 true => (empty, next, all) = (None, 0, false),
-                false if empty.get_or_insert(now).elapsed() > EMPTY_FOR => {
+                // Whoever wakes meanwhile asks behind what is on its way.
+                false
+                    if empty.get_or_insert(now).elapsed() > EMPTY_FOR
+                        && self.line.lock().ways[memory::HOME].has_room(follows::ON_ITS_WAY) =>
+                {
                     let long = empty.is_some_and(|since| since.elapsed() > EMPTY_FOR_LONG);
                     if long && !std::mem::replace(&mut all, true) {
                         next = 0;

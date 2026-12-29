@@ -207,6 +207,7 @@ impl Half {
         self.step(|talk| {
             let head = Head {
                 more: talk.ways[HOME].heard_olds,
+                at: talk.ways[HOME].heard_made,
                 ..Head::new(Kind::Beat)
             };
             talk.ways[HOME].say(head, &body);

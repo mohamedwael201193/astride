@@ -131,8 +131,9 @@ line is as safe as that one.
 
 An ask for a page shows nothing of what a processor did, so it need not wait for the lot that is being sent. It has a
 connection of its own (`Asks` in `halves/talk.rs`), and says how much was said of that page before it on the other one: home acts on
-it once it has heard all of that. A small model of two pages goes through every order in which the two connections can deliver, and
-finds the fault when home does not wait.
+it once it has heard all of that. And an ask that comes after its half has made the page a
+table of both, or let go of it, is nobody's any more. The models of two pages and of a page table go through every order in which the two
+connections can deliver, and find both faults when home does not wait or does not forget.
 
 ## What a thread takes with it
 

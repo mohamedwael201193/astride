@@ -242,6 +242,7 @@ impl Half {
                 let said = wire::body(from, head)?;
                 let mut talk = self.line.lock();
                 talk.ways[way].olds.heard(head.more);
+                talk.ways[way].alone.heard(head.at);
                 drop(talk);
                 self.hear_did(way, &said);
             }

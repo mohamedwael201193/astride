@@ -428,7 +428,11 @@ impl Half {
             more: table.above.map_or(0, |above| above + 1),
             ..Head::new(Kind::Twin)
         };
-        talk.ways[way].made.says(page);
+        let to = &mut talk.ways[way];
+        to.made.says(page);
+        to.alone.says(page);
+        to.heeds.drops(page);
+        to.at_hand.leaves(page);
         talk.ways[way].shows(head, &body);
         // What changed since its entries were taken down is said after it: with
         // a look here it would be found, go ahead, and be lost.
@@ -623,6 +627,25 @@ impl Half {
         left: &mut Left,
         room: &mut Room,
     ) -> anyhow::Result<()> {
+        // It is somebody else who says so: nothing is kept for a page that is none.
+        anyhow::ensure!(
+            head.at < self.memory.size().0 / wire::PAGE as u64,
+            "{:?} of page {:#x}, which the machine does not have",
+            head.kind,
+            head.at
+        );
+        if head.kind == Kind::Want {
+            let from = &mut talk.ways[way];
+            from.made.heard(head.more);
+            if from.made.crossed(head.at) || from.heeds.is_void(head) {
+                // Asked for before the other half had its own.
+                return Ok(());
+            }
+            if self.side == Side::Home && !from.heeds.is_in_turn(head) {
+                anyhow::ensure!(!from.heeds.is_wrong, "it asks for one page again and again");
+                return Ok(());
+            }
+        }
         self.hear_one(talk, way, head, from, left, room)?;
         if self.side == Side::Far {
             return Ok(());
@@ -645,17 +668,17 @@ impl Half {
     ) -> anyhow::Result<()> {
         let page = head.at;
         let home = self.side == Side::Home;
-        if head.kind == Kind::Want && home && !talk.ways[way].heeds.is_in_turn(head) {
-            return Ok(());
-        }
-        if home && matches!(head.kind, Kind::Give | Kind::Back) {
+        if home
+            && !matches!(
+                head.kind,
+                Kind::Want | Kind::Kept | Kind::Part | Kind::Changed
+            )
+        {
             talk.ways[way].at_hand.leaves(page);
         }
         match head.kind {
             Kind::Want => {
-                let made = &mut talk.ways[way].made;
-                made.heard(head.more);
-                if made.crossed(page) || talk.twins.is_with(page, way) {
+                if talk.twins.is_with(page, way) {
                     // Asked for before the other half had its own.
                     return Ok(());
                 }
@@ -813,7 +836,7 @@ impl Half {
                 // said before, by the table above, and it may be a table again
                 // that others keep. And it answers the last word that made it
                 // one, or an older.
-                let made = &mut talk.ways[way].made;
+                let made = &mut talk.ways[way].alone;
                 made.heard(head.more);
                 if !made.crossed(page) {
                     talk.twins.parts(page, way);

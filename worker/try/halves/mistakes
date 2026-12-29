@@ -109,6 +109,8 @@ MISTAKES = [
      HALVES + "talk.rs", "        if ask.cpu <= self.heard.of(ask.at) {", "        if ask.cpu <= self.heard.of(ask.at) || ask.cpu > 0 {", UNITS),
     ("ask-forgotten", "one that came too early is never acted on",
      HALVES + "talk.rs", "            all.extend(now);\n", "            drop(now);\n", UNITS),
+    ("ask-after-all", "an ask is acted on though its half has let go of the page since",
+     HALVES + "talk.rs", ".is_some_and(|since| ask.cpu < *since)", ".is_some_and(|since| ask.cpu < *since && false)", UNITS),
     ("around-not-counted", "pages that went together are not counted as said",
      HALVES + "talk.rs", "Kind::Untouched => (&mut self.around, head.at / Untouched::MANY),", "Kind::Untouched => return,", UNITS),
     ("part-of-nothing", "home is told a part of a page after all that it had at hand was forgotten",

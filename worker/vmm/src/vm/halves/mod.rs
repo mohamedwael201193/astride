@@ -532,8 +532,7 @@ impl Half {
         })
     }
 
-    /// `heard`: what comes by each way.
-    /// `asks`: at home, what each asks for.
+    /// `heard`: what comes by each way; `asks`: at home, what each asks for.
     fn start(
         self: &Arc<Self>,
         heard: Vec<sealed::Heard>,
@@ -542,7 +541,9 @@ impl Half {
         for (way, asks) in asks.into_iter().enumerate() {
             self.runs("virtax-is-asked", move |half| {
                 if let Err(error) = half.hear_asks(way, asks) {
-                    half.loses(way, &error);
+                    // Whoever hears the rest is in the middle of a lot perhaps, and goes on
+                    // without that half once it is through with it.
+                    half.line.lock().ways[way].is_lost(&format!("{error:#}"));
                 }
                 Ok(())
             })?;

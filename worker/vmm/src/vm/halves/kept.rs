@@ -420,7 +420,7 @@ impl Half {
     /// it may be written.
     pub(super) fn is_as_told(&self, talk: &Talk, page: u64) -> anyhow::Result<bool> {
         let holds = self.map.table(page).context("a page of no memory")?;
-        Ok(talk.told.is_so(page, holds))
+        Ok(!talk.told.came.contains(&page) && talk.told.is_so(page, holds))
     }
 
     /// One step: whatever `step` gives up and says, together, and with what

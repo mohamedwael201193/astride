@@ -59,7 +59,12 @@ pub(super) struct Follows {
 }
 
 /// A program that has not run for this long on a far half is through there, or sleeps.
-const THROUGH_AFTER: Duration = Duration::from_millis(200);
+/// It is seen with each lot, and those may be half a second apart ([`super::kept`]).
+const THROUGH_AFTER: Duration = Duration::from_millis(1500);
+/// How often it is looked for those.
+const LOOKS_FOR_THEM: Duration = Duration::from_millis(50);
+/// Of how many programs it is remembered.
+const MOST_SEEN: usize = 4096;
 
 /// Which programs were seen at which half, by where their tables begin, and when.
 #[derive(Default)]
@@ -68,8 +73,14 @@ struct Seen(HashMap<(usize, u64), Instant>);
 impl Seen {
     /// The program is at the half at the end of `way`: whether it has just come there.
     fn comes(&mut self, way: usize, top: u64, now: Instant) -> bool {
-        self.0.retain(|_, seen| now - *seen < AWAY_FOR);
-        self.0.insert((way, top), now).is_none()
+        if self.0.len() >= MOST_SEEN {
+            self.0.retain(|_, seen| now - *seen < AWAY_FOR);
+            if self.0.len() >= MOST_SEEN {
+                self.0.clear();
+            }
+        }
+        let was_there = |seen: Instant| now - seen < AWAY_FOR;
+        !self.0.insert((way, top), now).is_some_and(was_there)
     }
 }
 
@@ -90,8 +101,13 @@ impl Half {
         Ok(())
     }
 
-    fn is_to_follow(&self, left: Left) {
-        lock(&self.follows.left).push_back(left);
+    fn is_to_follow(&self, next: Left) {
+        let mut left = lock(&self.follows.left);
+        // The machine says so as often as it likes: what went to a processor before this
+        // one is no more to follow it.
+        left.retain(|before| before.id != next.id);
+        left.push_back(next);
+        drop(left);
         self.follows.more.notify_one();
     }
 
@@ -213,7 +229,7 @@ impl Half {
             let (mut left, _) = self
                 .follows
                 .more
-                .wait_timeout_while(left, THROUGH_AFTER / 4, |left| left.is_empty())
+                .wait_timeout_while(left, LOOKS_FOR_THEM, |left| left.is_empty())
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let next = left.pop_front();
             drop(left);
@@ -300,6 +316,9 @@ mod tests {
             assert!(!seen.comes(0, 7, at), "it was there all along");
         }
         assert!(seen.comes(1, 7, at), "it was away from there");
-        assert_eq!(seen.0.len(), 2, "the others are forgotten");
+        for top in 0..3 * MOST_SEEN as u64 {
+            seen.comes(0, top << 12, at);
+        }
+        assert!(seen.0.len() <= MOST_SEEN, "a machine may have any number");
     }
 }

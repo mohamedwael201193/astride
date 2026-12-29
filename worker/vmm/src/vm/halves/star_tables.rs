@@ -304,6 +304,12 @@ impl Wire {
         (first != 0).then_some(first)
     }
 
+    fn takes(&mut self, at: usize) -> Option<u8> {
+        let word = std::mem::take(&mut self.0[at]);
+        self.0[at..].rotate_left(1);
+        (word != 0).then_some(word)
+    }
+
     /// The page is written: its bytes that are on their way are old.
     fn ages(&mut self) {
         for word in &mut self.0 {
@@ -399,6 +405,11 @@ struct World<const FAR: usize> {
 /// What may be wrong with what a half does, one thing at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mistake {
+    /// An ask is acted on before what its half had said of who has the page.
+    ActsOnAnAskTooSoon,
+    /// One is acted on that was made before its half kept the page as a table, or let go
+    /// of it, and that comes after the word of that.
+    ActsOnAnAskTooLate,
     /// An ask that crossed a `Twin` is answered.
     AnswersAVoidAsk,
     /// What a far half asks for is taken for a table without a look.
@@ -1225,9 +1236,55 @@ impl<const FAR: usize> Step<'_, FAR> {
         Ok(())
     }
 
+    /// The next word of a way that comes. A far half asks on a line of its own
+    /// ([`super::talk::Asks`]), so an ask may come before what was said ahead of it, and
+    /// after what was said behind it. But it waits for what says who has the page
+    /// ([`super::talk::Heeds`]).
+    fn comes(&mut self, way: usize) -> Option<u8> {
+        let is_ask = |word: &u8| {
+            matches!(
+                Word::of(*word >> 1),
+                Word::Says(Says::Ask(_)) | Word::Void(_)
+            )
+        };
+        let says_who_has_it = |word: &u8| {
+            !is_ask(word)
+                && !matches!(
+                    Word::of(*word >> 1),
+                    Word::Inside | Word::Above(_) | Word::Heard | Word::Lock
+                )
+        };
+        let waits = !self.is(Mistake::ActsOnAnAskTooSoon);
+        let is_home = self.is_home();
+        let from = *self.wires(way).1;
+        let other = match from.all() {
+            _ if !is_home => None,
+            [] => None,
+            all @ [first, ..] if is_ask(first) => all.iter().position(|word| !is_ask(word)),
+            all => (all.iter().position(is_ask))
+                .filter(|at| !waits || !all[..*at].iter().any(says_who_has_it)),
+        };
+        let at = match other {
+            Some(other) if self.luck.pick(2) == 1 => other,
+            _ => 0,
+        };
+        let ends_asks = matches!(
+            from.all().get(at).map(|word| Word::of(*word >> 1)),
+            Some(Word::Twin | Word::Untwin | Word::Alone(_))
+        );
+        let word = self.wires(way).1.takes(at);
+        if ends_asks && !self.is(Mistake::ActsOnAnAskTooLate) {
+            // All that is ahead of it are asks.
+            for _ in 0..at {
+                self.wires(way).1.takes(0);
+            }
+        }
+        word
+    }
+
     /// The next word of a way: `hear_of_page`, for the most part.
     fn hears(&mut self, way: usize) -> Result<(), Broken> {
-        let Some(word) = self.wires(way).1.pop() else {
+        let Some(word) = self.comes(way) else {
             return Ok(());
         };
         let (word, old) = (Word::of(word >> 1), word & 1 == 1);
@@ -2017,7 +2074,15 @@ fn whatever_is_left_out_goes_wrong_in_some_order() {
         lost: 2,
         ..QUIET
     };
+    let crossing = Free {
+        waits: WRITE,
+        ahead: WRITE,
+        unasked: &[Unasked::Along],
+        ..QUIET
+    };
     let mistakes = [
+        (Mistake::ActsOnAnAskTooSoon, waits, EVER),
+        (Mistake::ActsOnAnAskTooLate, crossing, ANSWERS),
         (Mistake::AnswersAVoidAsk, ahead, ANSWERS),
         (Mistake::AnswersWithoutALook, waits, EVER),
         (Mistake::MakesATwinWithoutALook, ahead, MADE),
@@ -2040,7 +2105,7 @@ fn whatever_is_left_out_goes_wrong_in_some_order() {
             free,
             wrong: Some(mistake),
         };
-        let fails = walk::<2>(how, 20).expect_err("something goes wrong");
+        let fails = walk::<2>(how, 22).expect_err("something goes wrong");
         println!("{mistake:?}: {fails:?}\n");
         assert_eq!(fails.why, leads_to, "{mistake:?}");
     }
@@ -2260,36 +2325,45 @@ fn what_is_kept_here_of_a_table_is_what_the_twins_keep() {
 
 /// Whether an ask is void, an `Alone` old, or an `Old` not heard yet, is said by
 /// counts in [`super::pages::Olds`]. Here it is seen of the words on their way:
-/// that comes to the same, whatever is said and heard in whichever order.
+/// that comes to the same, whatever is said and heard in whichever order. Asks and
+/// the rest come on two lines: each is held against what was heard on its own.
 #[test]
 fn what_is_seen_of_the_words_on_their_way_is_what_the_counts_say() {
-    const STEPS: u32 = 8;
+    const STEPS: u32 = 7;
     let ask = Word::Says(Says::Ask(Need::Read));
-    for number in 0..4u32.pow(STEPS) {
-        let [mut to, mut from] = [Wire::default(); 2];
-        let mut made = super::pages::Olds::default();
-        let (mut heard, mut counts) = (0, std::collections::VecDeque::new());
+    for number in 0..6u32.pow(STEPS) {
+        // What asks, and the rest.
+        let (mut to, mut from) = (Wire::default(), [Wire::default(); 2]);
+        let mut made: [super::pages::Olds; 2] = Default::default();
+        let (mut heard, mut counts) = (0, [const { std::collections::VecDeque::new() }; 2]);
         for step in 0..STEPS {
-            match number >> (2 * step) & 3 {
+            let does = number / 6u32.pow(step) % 6;
+            match does {
                 0 => {
-                    made.says(PAGE);
-                    from.is_before_a_twin();
+                    made.iter_mut().for_each(|made| made.says(PAGE));
+                    from.iter_mut().for_each(Wire::is_before_a_twin);
                     to.push(Word::Twin.code() << 1).expect("room");
                 }
                 1 => heard += u64::from(to.pop().is_some()),
-                2 => {
-                    let crosses = to.has(Word::Twin);
-                    let word = if crosses { Word::Void(Need::Read) } else { ask };
-                    from.push(word.code() << 1).expect("room");
-                    counts.push_back(heard);
+                2 | 3 => {
+                    let (crosses, line) = (to.has(Word::Twin), does as usize - 2);
+                    let word = match (line, crosses) {
+                        (0, true) => Word::Void(Need::Read),
+                        (0, false) => ask,
+                        _ => Word::Alone(!crosses),
+                    };
+                    from[line].push(word.code() << 1).expect("room");
+                    counts[line].push_back(heard);
                 }
                 _ => {
-                    let Some((word, count)) = from.pop().zip(counts.pop_front()) else {
+                    let line = does as usize - 4;
+                    let Some((word, count)) = from[line].pop().zip(counts[line].pop_front()) else {
                         continue;
                     };
-                    made.heard(count);
-                    let is_void = Word::of(word >> 1) != ask;
-                    assert_eq!(made.crossed(PAGE), is_void, "{number:#x}, {step}");
+                    made[line].heard(count);
+                    let word = Word::of(word >> 1);
+                    let is_void = matches!(word, Word::Void(_) | Word::Alone(false));
+                    assert_eq!(made[line].crossed(PAGE), is_void, "{number}, {step}");
                 }
             }
         }
