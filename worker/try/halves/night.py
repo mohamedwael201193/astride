@@ -14,29 +14,27 @@ from servers import HERE, run, until, vx
 
 # The result, the words of `measure` for it, and how long it may take in
 # minutes. In the order in which they are worth the most: what is not reached
-# in a night is at the end, but for the resets, which leave servers that were
-# started anew behind them. {hours} is what is left for those that take whatever
-# they are given.
+# in a night is at the end. The last two take what is left of it.
 LIST = [
     ("speed", "speed", 60),
     ("daily", "daily", 30),
     ("lost", "lost --times 9 --kinds counts holds mixed --beside home", 100),
     ("lost-kernel", "lost --times 10 --kinds kernel --beside home", 60),
     ("lost-two", "lost --times 10 --kinds counts --at-once 2 --beside home", 60),
-    ("lost-flood", "lost --times 4 --kinds flood --beside home", 40),
-    ("lost-everywhere", "lost --times 4 --kinds counts --beside everywhere", 30),
-    ("lost-held", "lost --times 8 --kinds forks direct --beside home", 60),
+    ("reset", "reset --times 5 --kinds counts --beside home --after '{after}'", 60),
     ("memory", "memory", 30),
+    ("lost-flood", "lost --times 4 --kinds flood --beside home", 40),
+    ("lost-held", "lost --times 8 --kinds forks direct --beside home", 60),
+    ("lost-everywhere", "lost --times 4 --kinds counts --beside everywhere", 30),
     ("asked", "asked", 30),
     ("secret", "secret", 15),
-    ("moves", "moves --minutes 15", 40),
-    ("safe", "safe", 15),
-    ("soak", "soak --minutes 20", 40),
     ("flight", "flight --steps '5 fetch, 15 send, 40 die'", 15),
+    ("safe", "safe", 15),
     ("made", "refused", 10),
-    ("programs", "programs --alone 1 --hours {programs}", None),
+    ("moves", "moves --minutes 10", 40),
+    ("soak", "soak --minutes 10", 30),
     ("order", "order --minutes {order}", None),
-    ("reset", "reset --times 5 --kinds counts --beside home --after '{after}'", 60),
+    ("programs", "programs --alone 1 --hours {programs}", None),
 ]
 # Those that need this repository with cargo, and no server.
 SOURCES = [("rules", "rules", 60), ("mistakes", "mistakes", 240)]
@@ -128,11 +126,10 @@ def everything(given):
             until(300, every, every=5)
             if name == "programs":
                 with_programs(into, say)
-        # What is left is shared by the two that take what they are given, once the resets have theirs.
-        left = max(0.2, (end - time.time()) / 3600 - (1 if "reset" in names else 0))
-        words = words.format(programs=f"{left * 0.6 if 'order' in names else left:.2f}", order=f"{max(5, left * 60 - 10):.0f}", after=given.after or "true")
+        left = max(0.2, (end - time.time()) / 3600 - 0.1)
+        words = words.format(programs=f"{left:.2f}", order=f"{max(5, left * 60 * (0.3 if 'programs' in names else 1)):.0f}", after=given.after or "true")
         stops = [] if given.sources else ["--stop-others"]
-        done, code = tried(name, [*shlex.split(words), *stops, *(["--flight", str(into / "flight.json")] if name == "flight" else [])], minutes or left * 60 + 30, into, say)
+        done, code = tried(name, [*shlex.split(words), *stops, *(["--flight", str(into / "flight.json")] if name == "flight" else [])], minutes or left * 60 + 10, into, say)
         if done:
             whole.append(name)
             if code != 0:

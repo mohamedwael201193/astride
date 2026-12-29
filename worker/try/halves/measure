@@ -613,14 +613,18 @@ def programs(given, say, every):
         control = code not in (0, None)
         say(f"control: {'found' if control else 'NOT FOUND'}: a program that fails is said to have failed\n")
         vx("machine", "stop", said.id, "--wait")
-        began, rounds = time.time(), 0
+        began, rounds, unreached = time.time(), 0, []
         for round_ in range(1, given.rounds + 1):
             if rounds and given.hours and (time.time() - began) * (rounds + 1) / rounds > given.hours * 3600:
                 say(f"no further round: {given.hours:g} hours would not be enough for it")
                 break
-            rounds = round_
             for name, _ in listed:
                 if given.only and name not in given.only:
+                    continue
+                if given.hours and time.time() - began > given.hours * 3600 - 420:
+                    # Seven minutes are what the longest of them takes.
+                    if not rounds:
+                        unreached.append(name)
                     continue
                 for place, _, processors in places if round_ % 2 else places[::-1]:
                     machine = machines[place]
@@ -633,6 +637,7 @@ def programs(given, say, every):
                     took.setdefault((name, place), []).append(seconds)
                     say(f"round {round_}, {name}, {place}: {f'{seconds} s' if seconds else 'FAILED'}")
                     vx("machine", "stop", machine.id, "--wait")
+            rounds = round_
     finally:
         for machine in machines.values():
             machine.__exit__()
@@ -651,8 +656,10 @@ def programs(given, say, every):
         say(f"{name:17} {alone}, all {middle['all']:.1f}: {times:.2f} times, {'gains' if times > 1.05 else 'LOSES' if times < 0.95 else 'the same'}; expected: {expected}")
     for name in failed:
         say(f"{name:17} FAILED somewhere: see its rounds")
+    if unreached:
+        say(f"NOT REACHED in the {given.hours:g} hours: {', '.join(unreached)}")
     say.ends(programs=len(rows) + len(failed), gain=sum(row[0] > 1.05 for row in rows), the_same=sum(0.95 <= row[0] <= 1.05 for row in rows), lose=sum(row[0] < 0.95 for row in rows),
-             failed=len(failed), best_times=f"{max((row[0] for row in rows), default=0):.2f}", servers_alone=len(singles), worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=rounds,
+             failed=len(failed), not_reached=len(unreached), best_times=f"{max((row[0] for row in rows), default=0):.2f}", servers_alone=len(singles), worst_times=f"{min((row[0] for row in rows), default=0):.2f}", rounds=rounds,
              control="found" if control else "NOT FOUND", servers=len(every))
     return control and not failed
 
