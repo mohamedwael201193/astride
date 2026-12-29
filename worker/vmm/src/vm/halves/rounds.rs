@@ -37,6 +37,9 @@ const TOGETHER: Duration = Duration::from_millis(5);
 /// than one program to run, and at least.
 const OFTEN: Duration = Duration::from_millis(20);
 const SELDOM: Duration = Duration::from_secs(4);
+/// The same where the machine says when each program's turn ends: what it says
+/// may be too old, as of a processor that left before the module knew.
+const ANYWAY: Duration = Duration::from_millis(200);
 /// How soon after another processor woke something on one that is away it
 /// ticks, whatever else it does: the scheduler looks at it then.
 const WOKEN: Duration = Duration::from_millis(10);
@@ -112,7 +115,9 @@ impl Pace {
     /// `is_said`: the machine says itself when each program's turn ends.
     fn ticked(&mut self, now: Instant, changed: bool, is_said: bool) {
         self.every = match (changed, is_said) {
-            (_, true) => SELDOM,
+            // As the machine says, and if it should not know.
+            (true, true) => ANYWAY,
+            (false, true) => (self.every * 2).clamp(ANYWAY, SELDOM),
             (true, false) => OFTEN,
             (false, false) => (self.every * 2).min(SELDOM),
         };
@@ -470,7 +475,7 @@ mod tests {
         );
         assert_eq!([true; 2].map(ticks), [20, 20]);
         pace.ticked(now, true, true);
-        assert_eq!(pace.next, now + SELDOM, "it says when");
+        assert_eq!(pace.next, now + ANYWAY, "it says when");
         pace.said(now + 3 * TOGETHER);
         assert!(!pace.is_due(now) && pace.is_due(now + 2 * TOGETHER));
     }
