@@ -250,6 +250,10 @@ MISTAKES = [
      MODULE + "zig/Apart.zig", "    } else {\n        region.zap(index, 1);\n    }\n    return 0;", "    }\n    return 0;", TWO),
     ("module-lets-write", "a fault may write what both read",
      MODULE + "zig/Apart.zig", "if (!has(if (write) apart.sole else apart.here, page)) return false;", "_ = write;\n    if (!has(apart.here, page)) return false;", TWO),
+    ("module-lays-bare", "a page of zeros that goes to its house takes the zeros here with it, and an older layer shows",
+     MODULE + "zig/Apart.zig", "    // Zeros of its own stay: there", "    if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);\n    // Zeros of its own stay: there", TWO),
+    ("kvm-reads-waited-for", "the I/O APIC at home is thought to come out to the vmm",
+     X86 + "ioapic.rs", "        false => is_at(at),", "        false => false,", "ioapic::tests"),
     ("module-wakes-nobody", "whoever waits for a page is not told that it came",
      MODULE + "zig/Apart.zig", "    kernel.lock.releaseBucket(region.table, bucket);\n    kernel.apart.came(apart.waits, page);", "    kernel.lock.releaseBucket(region.table, bucket);", "parted"),
 ]
