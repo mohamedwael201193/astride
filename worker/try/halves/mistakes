@@ -11,7 +11,9 @@ It works in a copy of the tree, and needs root by sudo, /dev/kvm and this
 tree's host module loaded for the tests that run all halves on real pages. The
 mistakes in the module itself (those named module-...) are planted in a module
 that is built and loaded for the while: they are run only when named, or with
-`modules`, on a machine where no worker runs."""
+`modules`, on a machine where no worker runs. And those that only a real Linux on
+several halves can find (named real-...) are run only when named, or with `real`:
+REAL_KERNEL and REAL_ASSETS are what `several` is given."""
 
 import os
 import re
@@ -254,6 +256,17 @@ MISTAKES = [
      MODULE + "zig/Apart.zig", "    // Zeros of its own stay: there", "    if (kernel.store.take(chain.top().store, index)) |own| kernel.page.put(own);\n    // Zeros of its own stay: there", TWO),
     ("kvm-reads-waited-for", "the I/O APIC at home is thought to come out to the vmm",
      X86 + "ioapic.rs", "        false => is_at(at),", "        false => false,", "ioapic::tests"),
+    ("real-half-the-pages", "of the pages that a lost half had, home takes only the first half back",
+     HALVES + "lost.rs", "        self.are_home(way, &kept)?;", "        self.are_home(way, &kept[..kept.len() / 2])?;", "several halves_are_killed_at_any_moment"),
+    ("real-interrupts-gone", "what was sent to a processor of a lost half and what others look for is not sent again",
+     HALVES + "lost.rs", "        let missed = self.line.lock().ways[way].known.interrupts();", "        let missed = self.line.lock().ways[way].known.interrupts();\n        if true {\n            return Ok(true);\n        }", "several killed"),
+    ("real-write-not-made", "what a processor of a lost half had written to a device, and home had not made, is dropped",
+     HALVES + "lost.rs", "                self.makes(way, access);\n", "                let _ = access;\n", "several killed"),
+    ("real-write-twice", "a processor of a lost half writes to a device once more what home had made",
+     HALVES + "devices.rs", "        if how >> 1 == 0 {\n            lock(&seat.writes).pop_front();\n        }\n        self.ends(talk);",
+     "        self.ends(talk);\n        if how >> 1 == 0 {\n            lock(&seat.writes).pop_front();\n        }", "several killed"),
+    ("real-read-not-kept", "home does not remember what a processor of a lost half read of a device",
+     HALVES + "devices.rs", "                        way.known.made(access.cpu, made);", "                        let _ = made;", "several killed"),
     ("module-wakes-nobody", "whoever waits for a page is not told that it came",
      MODULE + "zig/Apart.zig", "    kernel.lock.releaseBucket(region.table, bucket);\n    kernel.apart.came(apart.waits, page);", "    kernel.lock.releaseBucket(region.table, bucket);", "parted"),
 ]
@@ -262,13 +275,14 @@ MISTAKES = [
 def main():
     root = Path(__file__).resolve().parent.parent.parent.parent
     named = sys.argv[1:]
-    unknown = set(named) - {mistake[0] for mistake in MISTAKES} - {"modules"}
+    unknown = set(named) - {mistake[0] for mistake in MISTAKES} - {"modules", "real"}
     if unknown:
         sys.exit(f"mistakes: no such mistake: {', '.join(sorted(unknown))}")
     tree = Path(os.environ.get("MISTAKES_TREE") or tempfile.mkdtemp(prefix="mistakes-"))
     environment = dict(os.environ, CARGO_TARGET_DIR=str(tree / "target"), CARGO_PROFILE_DEV_DEBUG="0")
-    chosen = [one for one in MISTAKES if (one[0] in named or not named or "modules" in named) and (named or not one[0].startswith("module-"))
-              and (one[0] in named or "modules" not in named or one[0].startswith("module-"))]
+    apart = lambda name: "modules" if name.startswith("module-") else "real" if name.startswith("real-") else None
+    kinds = {"modules", "real"} & set(named)
+    chosen = [one for one in MISTAKES if one[0] in named or (apart(one[0]) in kinds if named else apart(one[0]) is None)]
     # A file that is put back has the time of now: with its old one cargo would
     # take what it built with the mistake for what is there.
     fresh = lambda: subprocess.run(["rsync", "-rlp", "--checksum", "--delete", "--exclude=/target", "--exclude=.git", f"{root}/", f"{tree}/"], check=True)
@@ -304,6 +318,8 @@ def tried(tree, environment, tests, module):
     """The tests that fail with what is in the tree now."""
     if tests == ZIG:
         return zig(tree)
+    if tests.startswith("several "):
+        return real_linux(tree, environment, tests.split()[1:])
     if module:
         subprocess.run([str(tree / "worker/try/halves/module"), "load"], cwd=tree, env=environment, check=True)
     package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", "virtax-vmm", "--lib"]
@@ -329,6 +345,16 @@ def tried(tree, environment, tests, module):
     if "running 0 tests" in ran.stdout:
         sys.exit(f"mistakes: there is no test in {tests}")
     return failed
+
+
+def real_linux(tree, environment, tests):
+    """The same, of a real Linux on several halves."""
+    ran = subprocess.run([str(tree / "worker/try/halves/several"), os.environ["REAL_KERNEL"], os.environ["REAL_ASSETS"], *tests],
+                         cwd=tree, env=environment, capture_output=True, text=True)
+    if "test result" not in ran.stdout:
+        sys.exit("mistakes: it does not run: " + (ran.stdout + ran.stderr)[-400:])
+    failed = set(re.findall(r"^    ([a-z_]+)$", ran.stdout.rpartition("failures:")[2], re.M))
+    return failed or ({f"it ends with {ran.returncode}"} if ran.returncode else set())
 
 
 def zig(tree):
