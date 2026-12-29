@@ -869,7 +869,9 @@ def rules(given, say):
         for line in ran.stdout.splitlines():
             line = re.sub(r"^test \S+ \.\.\. ", "", line)
             if re.search(r"\d+ (states|worlds|orders|pairs|times)", line):
-                say(f"    {line}")
+                # What the model says of a mistake that was planted in it: how that went wrong.
+                found = re.fullmatch(r"(\w+): (.*), (\d+ states), (\d+ events)", line)
+                say(f"    a mistake planted, {found[1]}: found, for {found[2]!r}, in {found[3]} and after {found[4]}" if found else f"    {line}")
                 states += states_in(line)
         for line in re.findall(r"^test (\S+) .*?FAILED", ran.stdout, re.M):
             say(f"    FAILED: {line}")
