@@ -104,7 +104,7 @@ class Tries(unittest.TestCase):
         one.right = killed.Said(self.lines())
         process = lambda lines: types.SimpleNamespace(lines=lines, ends=lambda _: None, process=types.SimpleNamespace(poll=lambda: sessions))
         line = killed.Echo.__new__(killed.Echo)
-        line.back, line.broke = [1 + at / 10 for at in range(80)], None
+        line.sent, line.back, line.broke = 79, [1 + at / 10 for at in range(80)], None
         line.got = b"".join(b"%08d" % echo(number) for number in range(1, 80))
         one.on, one.echoes = {"echo at home": 0, "files": 3, "serial port": 6}, {"echo at home": line}
         lines = [one for one in self.lines(**said) if one[1] not in lose]

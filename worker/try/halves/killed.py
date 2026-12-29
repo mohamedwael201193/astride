@@ -577,7 +577,7 @@ class Try:
             self.bad.append(f"ended and ran elsewhere: {', '.join(elsewhere)}")
         if len(self.ended) > self.foretold.get("programs", 0) and "ends" not in self.foretold:
             self.bad.append(f"{len(self.ended)} programs ended and {self.foretold['programs']} were foretold")
-        self.broken = [f"the connection to {name}" for name, echo in self.echoes.items() if echo.broke and echo.broke[0] < to]
+        self.broken = [f"the connection to {name} ({echo.broke[1]}, {echo.broke[0] - self.at:.1f} s after the loss; {len(echo.got) // 8} of {echo.sent} answers, the last at {(echo.back or [0])[-1] - self.at:.1f} s)" for name, echo in self.echoes.items() if echo.broke and echo.broke[0] < to]
         self.broken += [f"the vx session of {name}" for name, one in (("the files", self.files), ("the serial port", self.device)) if one.process.poll() == SESSION] + (["the vx session of the programs"] if broke else [])
         self.cost = "programs" if self.ended else "connections" if self.broken else "nothing"
         # Each number once and in its turn, whatever became of who said it.
