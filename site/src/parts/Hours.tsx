@@ -3,10 +3,11 @@ import { day } from '../lib/build';
 import { thousands } from '../lib/use';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
+import { Printer } from './Printer';
 
 /** Orders placed in the machine for hours while the servers under it were lost. */
 export function Hours() {
-  const { marathons } = measured;
+  const { marathons, receipts } = measured;
   if (!marathons) return null;
   const first = marathons[0]!;
   const lost = first.broken + first.wrong + first.failed;
@@ -23,6 +24,7 @@ export function Hours() {
             </p>
           </Reveal>
         </div>
+        {receipts && <Printer of={receipts} />}
         {marathons.map((one) => (
           <Run key={one.how + one.where} of={one} />
         ))}
