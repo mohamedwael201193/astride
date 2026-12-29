@@ -222,7 +222,12 @@ export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, wri
                     .in_place => if (Away.room(need) != 0) return @intCast(kernel.fault.nopage()),
                 }
             }
+            kernel.hooks.holdRoomed();
             kernel.lock.holdBucket(region.table, bucket);
+            // The other half may have asked for the page while the bucket was let go for the
+            // room: it has it now, and what is here is what was there before.
+            if (@atomicLoad(?*Apart, &memory.apart, .acquire)) |halves| if (!halves.allows(offset, write) and !halves.isGiven(offset, fault))
+                return elsewhere(halves, region, bucket, index, offset, fault, write, current);
         }
     }
     defer kernel.lock.releaseBucket(region.table, bucket);

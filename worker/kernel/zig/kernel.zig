@@ -288,6 +288,10 @@ pub const hooks = struct {
     /// before. A module built without the hooks has an empty inline function
     /// here (c/hooks.h).
     pub const holdFreezeFaults = virtax_hold_freeze_faults;
+    extern fn virtax_hold_roomed() void;
+    /// For the module's tests only (hold_roomed): holds a fault that let its bucket go
+    /// to make room, before it takes the bucket again.
+    pub const holdRoomed = virtax_hold_roomed;
     extern fn virtax_hold_merge_gathering() void;
     /// For the module's tests only (hold_merge_gathering): holds a merge once
     /// it has brought its layers' pages back, before it gathers them.

@@ -332,6 +332,87 @@ fn a_lost_half_ends_every_wait() {
     removed(&control, vec![(region, mapping)]);
 }
 
+/// The worker stood still for longer than a vmm is ever silent, and all of it goes on: a wait that ends before the vmm
+/// has asked again does not take it for gone.
+#[test]
+#[ignore = "needs the host module"]
+fn a_worker_that_stood_still_loses_no_page() {
+    crate::away::test_hooks();
+    let control = open().expect("the test machine can do this");
+    let (region, mapping) = mapped(&control, PAGES, &[], "parted-stood-still");
+    let memory = &mapping.memory;
+    let before = virtax_host_module::losses(memory.file());
+    memory.part(false).expect("a memory may be parted");
+    std::fs::write(crate::away::hook("jump_unasked"), "1\n").expect("the module takes it");
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // Longer than one wait: the first ends without the page.
+        let brings = scope.spawn(|| answers(memory, Duration::from_millis(1500), &over));
+        let wrote = written_by_the_kernel(&mapping.address(), 5);
+        over.store(true, Ordering::Relaxed);
+        assert!(brings.join().expect("it brings pages") >= 1);
+        wrote.expect("the page comes, late");
+    });
+    let jumped = std::fs::read_to_string(crate::away::hook("jump_unasked")).expect("it reads");
+    assert_eq!(jumped.trim(), "0", "the wait found nobody asking");
+    assert_eq!(virtax_host_module::losses(memory.file()), before);
+    memory.join().expect("a parted memory may be joined");
+    removed(&control, vec![(region, mapping)]);
+}
+
+/// A fault may have the page, and lets go of its bucket to have room made for it: the page goes to the other half
+/// meanwhile. It is not mapped here then, but waited for.
+#[test]
+#[ignore = "needs the host module"]
+fn a_page_that_is_lent_while_room_is_made_for_it_is_waited_for() {
+    crate::away::test_hooks();
+    let control = open().expect("the test machine can do this");
+    let file = crate::away::File::made("parted-roomed", 64 << 20);
+    let limited = crate::away::put_away(&control, &file, 32 << 20);
+    let (region, mapping) = mapped(&control, PAGES, &[], "parted-roomed");
+    let memory = &mapping.memory;
+    memory.part(true).expect("a memory may be parted");
+    std::fs::write(crate::away::hook("hold_roomed"), "1\n").expect("the module takes the hold");
+    let since = Instant::now();
+    let asks = std::thread::scope(|scope| {
+        let address = mapping.address();
+        let writes = scope.spawn(move || written_by_the_kernel(&address, 3));
+        let state = || {
+            let at = std::fs::read_to_string(crate::away::hook("hold_roomed")).expect("it reads");
+            at.trim().to_owned()
+        };
+        while state() != "2" {
+            assert!(since.elapsed() < AN_AGE, "no fault makes room");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        fetched(memory, 3);
+        std::fs::write(crate::away::hook("hold_roomed"), "0\n").expect("it goes on");
+        let mut asked = [0u64; 2];
+        let mut asks = 0;
+        let until = Instant::now() + Duration::from_secs(3);
+        while asks == 0 && Instant::now() < until && !writes.is_finished() {
+            asks = memory
+                .wants(&mut asked, Duration::from_millis(50), Duration::ZERO)
+                .expect("the test machine can do this");
+        }
+        if asks > 0 {
+            sent(memory, 3, Holds::Sole);
+        }
+        writes
+            .join()
+            .expect("the write ends")
+            .expect("it has the page");
+        asks
+    });
+    assert_eq!(
+        asks, 1,
+        "the page was mapped here though the other half has it"
+    );
+    memory.join().expect("a parted memory may be joined");
+    removed(&control, vec![(region, mapping)]);
+    drop(limited);
+}
+
 /// The vmm is gone and one of KVM's own threads waits for a page still, which no signal ends: nobody would ever bring
 /// it, and the vmm's last thread waits for that one.
 #[test]

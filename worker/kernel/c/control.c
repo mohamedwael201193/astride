@@ -72,6 +72,28 @@ static uint hold_copied;
 module_param(hold_copied, uint, 0600);
 MODULE_PARM_DESC(hold_copied, "for tests: 1 holds the next fault that copied a page up, before it looks at what maps the page below, reading 2 while held, until set to 0");
 
+/*
+ * For the module's tests: set to 1, the next fault that let its bucket go to make room
+ * waits there, before it takes the bucket again. jump_unasked: set to 1, the next wait
+ * that ends without its page finds that nobody asked for eleven seconds, once.
+ */
+static uint hold_roomed;
+module_param(hold_roomed, uint, 0600);
+MODULE_PARM_DESC(hold_roomed, "for tests: 1 holds the next fault that made room, before it takes its bucket again, reading 2 while held, until set to 0");
+static uint jump_unasked;
+module_param(jump_unasked, uint, 0600);
+MODULE_PARM_DESC(jump_unasked, "for tests: 1 has the next wait without a page find that nobody asked for long, once");
+
+void virtax_hold_roomed(void)
+{
+	virtax_hold(&hold_roomed);
+}
+
+bool virtax_jump_unasked(void)
+{
+	return cmpxchg(&jump_unasked, 1, 0) == 1;
+}
+
 static uint hold_freeze_faults;
 module_param(hold_freeze_faults, uint, 0600);
 MODULE_PARM_DESC(hold_freeze_faults, "for tests: 1 holds the next freeze once its new chain is in place, before it waits for faults on the chain before, reading 2 while held, until set to 0");

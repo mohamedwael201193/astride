@@ -42,6 +42,9 @@ struct virtax_apart {
 	bool hurry;
 	/* When the vmm last asked what is wanted, in jiffies. */
 	unsigned long asked;
+	/* What that was when it seemed long ago, and when it did so first. */
+	unsigned long doubted;
+	unsigned long doubts;
 	/* How often it was, since the memory was made: never less again. */
 	atomic_t losses;
 	wait_queue_head_t wants;
@@ -169,11 +172,26 @@ u32 virtax_apart_seen(struct virtax_apart *apart, u64 page)
  * a page. What it left behind may wait for one still: KVM's own threads do,
  * which no signal ends and the last of the vmm's threads waits for, so that
  * neither would ever go. The other side counts as lost then.
+ *
+ * A worker that stood still for so long finds the same as it goes on, and its vmm is as
+ * alive as this thread: so it is one that has not asked for half a second more either.
  */
 static void virtax_apart_unasked(struct virtax_apart *apart)
 {
-	if (time_after(jiffies, READ_ONCE(apart->asked) + VIRTAX_UNASKED) && !virtax_apart_ended(apart) &&
-	    !virtax_apart_lost(apart))
+	unsigned long asked = READ_ONCE(apart->asked);
+
+#ifdef VIRTAX_TEST_HOOKS
+	if (virtax_jump_unasked())
+		asked = jiffies - VIRTAX_UNASKED - HZ;
+#endif
+	if (!time_after(jiffies, asked + VIRTAX_UNASKED) || virtax_apart_ended(apart) || virtax_apart_lost(apart))
+		return;
+	if (READ_ONCE(apart->doubted) != asked || !READ_ONCE(apart->doubts)) {
+		WRITE_ONCE(apart->doubted, asked);
+		WRITE_ONCE(apart->doubts, jiffies | 1);
+		return;
+	}
+	if (time_after(jiffies, READ_ONCE(apart->doubts) + HZ / 2))
 		virtax_apart_lose(apart);
 }
 
