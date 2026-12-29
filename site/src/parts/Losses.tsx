@@ -58,7 +58,7 @@ export function Losses() {
 
 function Kind({ of }: { of: Loss }) {
   const came = CAME.filter(([name]) => of[name] > 0);
-  const how = `${of.at_once > 1 ? `${many(of.at_once)} servers at the same moment` : 'one server at a time'}, ${of.reset ? 'reset as if the power had failed' : 'its vmm killed'}`;
+  const how = `${of.at_once > 1 ? `${many(of.at_once)} servers at the same moment` : 'one server at a time'}, ${of.reset ? 'reset as if the power had failed' : of.at_once > 1 ? 'their vmms killed' : 'its vmm killed'}`;
   return (
     <li>
       <h3>{KINDS[of.kind] ?? of.kind}</h3>

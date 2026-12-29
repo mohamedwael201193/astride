@@ -267,7 +267,7 @@ export class World {
         if (!this.sides[side]!.lives) {
           if (dice > 0.9) this.joins(side);
         } else if (dice < 0.93) this.through(side, way, some(this.sides[side]![way].length));
-        else if (dice < 0.932) this.loses(side);
+        else if (dice < 0.936) this.loses(side);
         else if (this.sides[side]!.from.length > 2) continue;
         else if (dice < 0.96) this.prints(side);
         else this.back(side);

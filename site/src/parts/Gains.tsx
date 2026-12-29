@@ -169,7 +169,7 @@ function Daily({ daily }: { daily: NonNullable<typeof measured.daily> }) {
             <th scope="col">What</th>
             <th scope="col">Beside it</th>
             <th scope="col">One server</th>
-            <th scope="col">{many(daily.build.servers)} servers</th>
+            <th scope="col">All {many(daily.build.servers)}</th>
             <th scope="col">Takes</th>
           </tr>
         </thead>

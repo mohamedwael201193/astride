@@ -445,7 +445,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .speed li {
-    grid-template-columns: 92px minmax(0, 1fr) 62px;
+    grid-template-columns: 98px minmax(0, 1fr) 62px;
     gap: 2px 12px;
   }
   .speed li small {

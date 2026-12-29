@@ -444,8 +444,13 @@
     font-size: 15px;
   }
   .rules__count {
-    justify-content: space-between;
-    gap: 12px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: end;
+    gap: 10px;
+  }
+  .rules__count dd {
+    font-size: 28px;
   }
   .rules__count dt {
     font-size: 14px;
