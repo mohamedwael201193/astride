@@ -291,6 +291,38 @@ MISTAKES = [
      HALVES + "devices.rs", "                        way.known.made(access.cpu, made);", "                        let _ = made;", "several halves_are_killed_with"),
     ("module-wakes-nobody", "whoever waits for a page is not told that it came",
      MODULE + "zig/Apart.zig", "    kernel.lock.releaseBucket(region.table, bucket);\n    kernel.apart.came(apart.waits, page);", "    kernel.lock.releaseBucket(region.table, bucket);", "parted"),
+    ("module-maps-what-went", "a page that was lent while room was made for it is mapped here all the same",
+     MODULE + "zig/fault.zig", "            if (@atomicLoad(?*Apart, &memory.apart, .acquire)) |halves| if (!halves.allows(offset, write) and !halves.isGiven(offset, fault))\n                return elsewhere(halves, region, bucket, index, offset, fault, write, current);\n", "", "parted"),
+    ("module-gives-up-at-once", "a worker that stood still for ten seconds loses the memory as it goes on",
+     MODULE + "c/apart.c", "		WRITE_ONCE(apart->doubts, jiffies | 1);\n		return;\n", "		virtax_apart_lose(apart);\n		return;\n", "parted"),
+    ("rep-read-refused", "an instruction that reads a port many times over ends the machine",
+     HALVES + "devices.rs", "    let most = if port { wire::PAGE as u32 } else { 8 };", "    let most = if port { 8 } else { 8 };", "halves::devices"),
+    ("time-jumps", "an answer that was held up one way is taken for the time",
+     HALVES + "clock.rs", "    let held_up = way.saturating_sub(shortest) / 2;", "    let held_up = way.saturating_sub(shortest) / u64::MAX;", "halves::clock"),
+    ("timers-past-the-end", "only the first of the timers' pages is looked for in the memory",
+     HALVES + "usage.rs", "        Some(first) if page(last) == Some(first + last) => first,", "        Some(first) if page(last) != Some(0) => first,", "halves::usage"),
+    ("any-rate", "a worker whose processors count time at another rate is taken",
+     X86 + "state.rs", "    u64::from(one.abs_diff(other)) * 1_000_000 <= u64::from(one.min(other)) * SAME_RATE", "    u64::from(one.abs_diff(other)) * 1_000_000 <= u64::from(one.min(other)) * SAME_RATE * 1000", "arch::x86_64::state"),
+    ("lost-for-the-next", "a machine is taken for lost as the one before it in the vmm was",
+     HALVES + "mod.rs", "    LOST.load(Ordering::Acquire) == MACHINES.load(Ordering::Acquire)", "    LOST.load(Ordering::Acquire) != 0", "halves::machines"),
+    ("strangers-greeted", "whoever says as many bytes as home is given a thread and a second",
+     HALVES + "sealed.rs", "    named == NAMED && hmac::verify(&given, &comes_for(what, public), shown).is_ok()", "    named == NAMED && (hmac::verify(&given, &comes_for(what, public), shown).is_ok() || true)", "halves::far"),
+    ("lot-has-the-line", "a lot that no processor comes out for is said to be unknown",
+     HALVES + "kept.rs", "            Ok(At::Inside) if talk.is_put_off(OUT_WITHIN) => {", "            Ok(At::Inside) if talk.is_put_off(Duration::ZERO) => {", TWO),
+    ("asks-wait-too", "what is asked waits for a lot that cannot be made without the answer",
+     HALVES + "talk.rs", "            if self.ways[at].asks.is_none() {\n                continue;", "            if self.ways[at].asks.is_some() {\n                continue;", TWO),
+    ("moves-wait-for-the-lost", "a move to one worker is waited for while another one is lost",
+     HALVES + "processors.rs", "            if self.line.lock().ways.iter().any(Way::is_to_be_seen_to) {", "            if self.line.lock().ways.iter().all(Way::is_to_be_seen_to) {", TWO),
+    ("order-put-off", "a thread that asks the kernel all along keeps its processor from going home",
+     GUEST, "    if (program and ordered) return 3;", "    if (program and ordered and !asks) return 3;", ZIG),
+    ("lends-to-itself", "a machine that is brought back is lent processors by its own worker",
+     "cluster/src/apply.rs", "    lent::settle_moved(state, &back.machine);\n    // Made once", "    // Made once", "cluster lent"),
+    ("too-many-lenders", "a machine is spread over more workers than a vmm takes",
+     "cluster/src/apply/lent.rs", "const MOST_LENDERS: usize = 15;", "const MOST_LENDERS: usize = 25;", "cluster lent"),
+    ("keeper-leaves-it", "a new library takes what the one before it had set for what was there",
+     "guest/init/src/lent.rs", "        self.keeps_off(Processors::NONE);\n    }\n\n    fn moves_threads", "    }\n\n    fn moves_threads", "init lent"),
+    ("affinity-forgotten", "an interrupt that somebody had on one processor is on all afterwards",
+     "guest/init/src/lent.rs", "                let _ = std::fs::write(file, was.trim());\n            }\n            return;", "                let _ = std::fs::write(file, was.trim().replace('1', \"0-3\"));\n            }\n            return;", "init lent"),
 ]
 
 
@@ -301,7 +333,7 @@ def main():
     if unknown:
         sys.exit(f"mistakes: no such mistake: {', '.join(sorted(unknown))}")
     tree = Path(os.environ.get("MISTAKES_TREE") or tempfile.mkdtemp(prefix="mistakes-"))
-    environment = dict(os.environ, CARGO_TARGET_DIR=str(tree / "target"), CARGO_PROFILE_DEV_DEBUG="0")
+    environment = dict(os.environ, CARGO_TARGET_DIR=str(tree / "target"), CARGO_PROFILE_DEV_DEBUG="0", VIRTAX_MODULE_TEST_HOOKS="1")
     apart = lambda name: "modules" if name.startswith("module-") else "real" if name.startswith("real-") else None
     kinds = {"modules", "real"} & set(named)
     chosen = [one for one in MISTAKES if one[0] in named or (apart(one[0]) in kinds if named else apart(one[0]) is None)]
@@ -344,7 +376,9 @@ def tried(tree, environment, tests, module):
         return real_linux(tree, environment, tests.split()[1:])
     if module:
         subprocess.run([str(tree / "worker/try/halves/module"), "load"], cwd=tree, env=environment, check=True)
-    package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", "virtax-vmm", "--lib"]
+    # Those of another crate are named after it: "cluster lent".
+    crate, tests = tests.split() if " " in tests else ("vmm", tests)
+    package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", f"virtax-{crate}", "--lib"]
     built = subprocess.run(["cargo", "test", *package, "--no-run", "--message-format=json"], cwd=tree, env=environment, capture_output=True, text=True)
     if built.returncode:
         errors = re.findall(r'"rendered":"(error.*?)\\n', built.stdout)
@@ -359,7 +393,7 @@ def tried(tree, environment, tests, module):
     finally:
         if module:
             subprocess.run([str(tree / "worker/try/halves/module"), "back"], cwd=tree, env=environment, check=True)
-    failed = {one.rsplit("::", 1)[-1] for one in re.findall(r"^    (vm::\S+|\S*tests::\S+|[a-z_]+)$", ran.stdout.rpartition("failures:")[2], re.M)}
+    failed = {one.rsplit("::", 1)[-1] for one in re.findall(r"^    (vm::\S+|\S*tests::\S+|parted::\S+|[a-z_]+)$", ran.stdout.rpartition("failures:")[2], re.M)}
     if ran.returncode == 124:
         return failed | {"it hangs"}
     if ran.returncode and not failed:

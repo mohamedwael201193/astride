@@ -2,6 +2,7 @@
 # module load: builds this tree's host module for the kernel that runs and puts
 # it in the place of the one loaded; module back: puts that one back. For tests
 # of the module alone, on a machine where no worker and no storage server runs.
+# It is built with the hooks that some of its tests hold it by.
 set -euo pipefail
 kept=/var/tmp/virtax_host.kept.ko
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -20,7 +21,7 @@ load)
     cp -r "$root"/worker/kernel/{Makefile,compiler,Kbuild,c,zig-kernel,zig.c,zig} "$built"
     # shellcheck disable=SC2046
     (cd "$built" && zig $(grep -v '^#' "$root/worker/kernel/zig-as-c") -femit-bin=host.c zig/host.zig \
-        && make "KERNELDIR=/lib/modules/$(uname -r)/build" VIRTAX_TEST_HOOKS= modules >log 2>&1) || { tail -5 "$built/log" >&2; exit 1; }
+        && make "KERNELDIR=/lib/modules/$(uname -r)/build" VIRTAX_TEST_HOOKS=y modules >log 2>&1) || { tail -5 "$built/log" >&2; exit 1; }
     [ -f "$kept" ] || cp "${VIRTAX_HOST_MODULE:?the module that is loaded now, to put back}" "$kept"
     out
     sudo insmod "$built/virtax_host.ko"
