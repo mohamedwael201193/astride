@@ -149,6 +149,7 @@ NUMBERS = {
     "order": lambda: f"{many(number('order', 'turns'))} turns, {number('order', 'forbidden')} outcomes that x86 forbids",
     "crossing": lambda: f"{number('order', 'word there and back us')} µs",
     "states": lambda: many(number("rules", "states")) + " states",
+    "states-largest": lambda: f"{int(number('states', 'states')) / 1e9:.2f} billion states",
     "soak": lambda: f"{number('soak', 'machines')} machines, {number('soak', 'jobs')} jobs, {number('soak', 'stood still')} stood still",
     "mistakes": lambda: f"{number('mistakes', 'found')} of {number('mistakes', 'planted')} are found by a test",
     "secret": lambda: f"{many(number('secret', 'packets'))} packets, the word in {number('secret', 'word seen')} of them",
