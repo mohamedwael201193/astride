@@ -11,7 +11,7 @@ import './nothing.css';
 const STEPS = [
   ['A far half runs.', 'Its processors compute and write pages of the machine’s memory. Nobody sees anything of that yet.'],
   ['Before anything is shown, a lot goes home.', 'The processors are held out of the machine for that moment. What each of them is at, and every page written since the last lot, cross the line in one message, sealed.'],
-  ['Home takes it whole, or not at all.', 'It lays the bytes into its own memory, under the mark that the page is elsewhere: nothing can read them there. Only now is the thing that was said, said.'],
+  ['Home takes it whole, or not at all.', 'It lays the bytes into its own memory, under the mark that the page is elsewhere: nothing can read them there. Then, and not before, is the world shown what was done.'],
   ['The plug is pulled.', 'What the far half did since the last lot goes with it. Nobody had seen any of that.'],
   ['Home goes on from the last lot.', 'The marks are taken away, and those processors go on at home, as if they had been held still for a moment. What they had done since is done once more.'],
 ] as const;
@@ -88,7 +88,7 @@ const Label = ({ x, y, z = 0, children, className }: { x: number; y: number; z?:
 const SAID = [
   'Home and a far half. The far half’s two processors run and write two pages of memory.',
   'The far half’s processors are held, and a lot with its pages and the account of each processor crosses the line to home.',
-  'Home has the whole lot, lays its bytes under the mark, and only then is something shown to the world.',
+  'Home has the whole lot, lays its bytes under the mark, and then something is shown to the world.',
   'The plug of the far half is pulled. What it wrote since the last lot is gone with it.',
   'Home takes the marks away, and the two processors go on at home from the last lot.',
 ];
