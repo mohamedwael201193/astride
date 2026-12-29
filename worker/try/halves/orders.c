@@ -43,7 +43,8 @@
 #include <unistd.h>
 
 #define MOST 4096
-#define BATCH 4096
+/* As much as can come at once, from 256 connections: nobody is passed over for want of room, again and again. */
+#define BATCH (256 * 64)
 
 struct order {
 	uint32_t who, zero;
@@ -219,7 +220,7 @@ static void *serve(void *own)
 			got -= got % sizeof(*some);
 			/* All that come over one connection are of one customer. */
 			batch = &counter->batches[some[0].who / counter->clerks_of % counter->clerks];
-			if (!got || batch->many + 64 > BATCH)
+			if (!got)
 				continue;
 			got = recv(line, &batch->orders[batch->many], got, 0);
 			for (ssize_t next = 0; next < got / (ssize_t)sizeof(*some); next++) {
