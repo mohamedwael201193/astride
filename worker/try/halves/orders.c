@@ -9,8 +9,9 @@
  *     (fdatasync), and answers each only then.
  * orders buy ADDRESS PORT THREADS CONNECTIONS SECONDS WINDOW
  *     outside: opens so many connections, spread over the threads there, and has
- *     WINDOW orders under way on each. Says a line of JSON each second and one at
- *     the end. It opens no connection twice: one that ends is counted as broken.
+ *     WINDOW orders under way on each. Says a line of JSON each second, with the
+ *     longest that any of them waited for an answer which came in it, and for how long
+ *     nobody had one, and a line at the end. It opens no connection twice: one that ends is counted as broken.
  * orders check DIRECTORY THREADS
  *     inside: reads the journals back, from the disk.
  *
@@ -187,7 +188,7 @@ static int buy(char **words)
 {
 	int port = atoi(words[1]), threads = atoi(words[2]), many = atoi(words[3]), window = atoi(words[5]);
 	struct line *lines = calloc(many, sizeof(*lines));
-	double began = now(), end = began + atof(words[4]), told = began;
+	double began = now(), end = began + atof(words[4]), told = began, gap = 0, any = 0, all_wait = 0;
 	uint64_t confirmed = 0, wrong = 0, before = 0;
 	int all = epoll_create1(0), yes = 1, broken = 0, open = 0, over = 0;
 
@@ -258,6 +259,11 @@ static int buy(char **words)
 			line->rest -= whole * sizeof(struct answer);
 			if (at - line->last > line->longest)
 				line->longest = at - line->last;
+			if (at - line->last > gap)
+				gap = at - line->last;
+			if (any && at - any > all_wait)
+				all_wait = at - any;
+			any = at;
 			line->last = at;
 			if (at < end)
 				says(line, window);
@@ -268,11 +274,12 @@ static int buy(char **words)
 			for (int one = 0; one < many; one++)
 				if (lines[one].socket >= 0 && at - lines[one].last > silent)
 					silent = at - lines[one].last;
-			printf("{\"s\":%.1f,\"unix\":%.2f,\"confirmed\":%lu,\"in_it\":%lu,\"wrong\":%lu,\"broken\":%d,\"open\":%d,\"silent_s\":%.3f}\n", at - began,
-			       (double)time(NULL), confirmed, confirmed - before, wrong, broken, open, silent);
+			printf("{\"s\":%.1f,\"unix\":%.2f,\"confirmed\":%lu,\"in_it\":%lu,\"wrong\":%lu,\"broken\":%d,\"open\":%d,\"silent_s\":%.3f,\"longest_wait_s\":%.3f,\"nobody_answered_s\":%.3f}\n", at - began,
+			       (double)time(NULL), confirmed, confirmed - before, wrong, broken, open, silent, gap, all_wait);
 			fflush(stdout);
 			before = confirmed;
 			told = at;
+			gap = all_wait = 0;
 		}
 		if (at >= end) {
 			over = 1;

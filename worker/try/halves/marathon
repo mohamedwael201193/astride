@@ -14,6 +14,7 @@ What is written as it happens, a line of JSON for each, is the receipt:
   customers.jsonl   each second: how many orders were confirmed, what broke, the
                     longest silence just then
   end.json          the sums of both, and what the journals on the disk have
+  about.json        when, where, with which build, and how the servers were lost
 
 The other halves are named with how each is lost and begun again:
   --far NAME ADDRESS:PORT PROCESSORS 'how it is lost' 'how it is begun'
@@ -47,6 +48,8 @@ class Marathon:
         self.into.mkdir(parents=True, exist_ok=False)
         self.losses = open(self.into / "losses.jsonl", "a", buffering=1)
         self.last, self.over, self.lost, self.rounds = {}, None, 0, 0
+        about = {"began_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "where": asked.where, "how": asked.how, "tree": asked.tree, "servers_lost_at_most_at_once": asked.each}
+        (self.into / "about.json").write_text(json.dumps(about) + "\n")
         self.took, self.again, self.asked_for = [], [], 0.0
 
     def inside(self, *words, within=20):
@@ -223,29 +226,37 @@ class Marathon:
 
 
 def told(directories):
-    """The sums of runs, each of which has to have ended with nothing lost."""
-    all_ = {"runs": 0, "losses": 0, "confirmed": 0, "connections": 0, "broken": 0, "wrong": 0, "failed_runs": 0, "longest_silence_s": 0.0}
-    for directory in directories:
-        end = json.loads((Path(directory) / "end.json").read_text())
-        customers = end.get("customers") or {}
+    """The sums of runs, counted anew from what was written as it happened: what
+    end.json says of itself is not believed."""
+    all_ = {"runs": 0, "failed runs": 0, "losses": 0, "orders": 0, "connections": 0, "broken": 0, "wrong": 0, "unanswered": 0, "hours": 0.0, "longest silence s": 0.0}
+    for directory in map(Path, directories):
+        lines = [json.loads(line) for line in (directory / "customers.jsonl").read_text().splitlines()]
+        last, end = lines[-1], json.loads((directory / "end.json").read_text())
+        journals = end.get("journals")
+        is_whole = last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"]
         all_["runs"] += 1
-        all_["failed_runs"] += not end["nothing_lost"]
-        all_["losses"] += end["losses"]
-        all_["confirmed"] += customers.get("confirmed", 0)
-        all_["connections"] += customers.get("connections", 0)
-        all_["broken"] += customers.get("broken", 0)
-        all_["wrong"] += customers.get("wrong", 0)
-        all_["longest_silence_s"] = max(all_["longest_silence_s"], customers.get("longest_silence_s", 0))
-    print(json.dumps(all_))
+        all_["failed runs"] += not (is_whole and end["nothing_lost"])
+        all_["losses"] += len((directory / "losses.jsonl").read_text().splitlines())
+        all_["orders"] += last["confirmed"]
+        all_["connections"] += last.get("connections", last.get("open", 0) + last["broken"])
+        for what in ("broken", "wrong", "unanswered"):
+            all_[what] += last.get(what, 0)
+        all_["hours"] += last.get("seconds", last.get("s", 0)) / 3600
+        all_["longest silence s"] = max(all_["longest silence s"], last.get("longest_silence_s", 0))
+    return all_
 
 
 def main():
     if sys.argv[1:2] == ["told"]:
-        return told(sys.argv[2:])
+        print(json.dumps(told(sys.argv[2:])))
+        return 0
     asks = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     asks.add_argument("machine")
     asks.add_argument("--into", required=True)
     asks.add_argument("--far", nargs=5, action="append", required=True, metavar=("NAME", "ADDRESS", "PROCESSORS", "LOSES", "BEGINS"))
+    asks.add_argument("--where", default="not said", help="what this ran on, in words: it is in the receipt")
+    asks.add_argument("--how", default="killed", choices=("killed", "reset"), help="how servers are lost here")
+    asks.add_argument("--tree", default="not said", help="the git tree of worker/vmm that was built")
     asks.add_argument("--home", type=int, default=2, help="how many processors stay at home")
     asks.add_argument("--address", help="where the machine is reached")
     asks.add_argument("--hours", type=float, default=1.0)
