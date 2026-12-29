@@ -17,19 +17,23 @@ import time
 from servers import SSH, Looks, Machine, Stops, built, faults, is_on, run, said_by_vmm, tried, until, vmm_of, vx
 
 PORT = 7007
-# How long the programs run in each try, and the spans after their beginning out
-# of which the moment of the loss is drawn, each in its turn: in the first
-# second nothing of them has settled yet.
+# What vx ends with when it is vx that failed, and not what it ran.
+SESSION = 125
 PORTS = itertools.cycle(range(PORT + 1, PORT + 400))
+# How long what runs beside the programs goes on in each try, and the spans
+# after the programs' beginning out of which the moment of the loss is drawn,
+# each in its turn: in the first second nothing of them has settled yet.
 RUNS, MOMENTS = 16, ((0, 1), (1, 9))
 KINDS = {
-    "compute": "each program computes on memory of its own and says nothing until its end",
-    "counts": "each program computes on memory of its own and says a running count twenty times a second",
-    "mixed": "each program computes and writes a file twenty times a second",
-    "kernel": "each program writes and reads files and pipes all the time, and is in the kernel most of it; it says a running count",
-    "flood": "each program writes 32 MiB of its own over and over, more than goes over the line, and says a running count",
+    "compute": "each program computes on 64 KiB of its own and says nothing until its end",
+    "counts": "each program computes on 64 KiB of its own, and says after each round how far it is and what it has",
+    "mixed": "as counts, and each writes a file in each round as well",
+    "kernel": "each program writes and reads files and pipes and begins a process in each round, and is in the kernel most of the time",
+    "holds": "each program writes 24 MiB, sleeps half a second and finds it as it was",
+    "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is lost with its server",
 }
-SAYS = {"counts", "kernel", "flood"}
+# How many rounds of each take some ten to twenty seconds.
+ROUNDS = {"compute": 250, "counts": 250, "mixed": 250, "kernel": 300, "holds": 20, "flood": 400, "repeats": 60}
 
 
 class Lines:
@@ -178,7 +182,7 @@ def pid_there(server, ports):
     return pids.pop()
 
 
-def controls(say, machine, every):
+def controls(say, machine, every, lives):
     """Each way in which a loss would be seen is shown something to see."""
     say("Controls: each of these has to be found, or the tries below find nothing.")
     good = True
@@ -205,13 +209,13 @@ def controls(say, machine, every):
     found = before == (many, 0, 0) and after == (many, 1, 1)
     good &= found
     say(f"  {'found' if found else 'NOT FOUND'}: of {many} confirmed files one byte of one is changed and another is removed: {after[2]} differ and {after[1]} missing, and {before[2]} and {before[1]} before")
-    load = Lines(machine.start("/lives", "repeats", 3))
-    load.ends(15)
-    said = Said(load.lines)
-    orders, wrong = sum(map(len, said.wrong.values())), sum(said.misread.values())
-    found = orders and wrong
-    good &= bool(found)
-    say(f"  {'found' if found else 'NOT FOUND'}: programs that say some numbers twice, leave some out and change a word of their memory: {orders} numbers out of their turn, {wrong} words wrong")
+    right = without_a_loss("counts", 4, ROUNDS["repeats"], [lives])
+    load = Load(machine, "repeats", 4, ROUNDS["repeats"])
+    load.session.ends(60)
+    differs = Said(load.lines).differs(right)
+    found = len(differs) == 4
+    good &= found
+    say(f"  {'found' if found else 'NOT FOUND'}: of 4 programs that say some rounds twice and others not at all and change a word of their memory, {len(differs)} are found to say other than they should: {next(iter(differs.values()), '')}")
     serial = Serial(machine, "control")
     process = Lines(machine.start("/lives", "device", 0, 2, "control"))
     process.ends(10)
@@ -241,23 +245,46 @@ def controls(say, machine, every):
 
 
 class Said:
-    """What the programs on the processors said, one on each: `count PROGRAM
-    NUMBER`, and how each came to its end."""
+    """What the programs said, `count PROGRAM ROUND SUM`, and how each ended."""
 
     def __init__(self, lines):
         self.counts, self.when, self.ended, self.lived, self.misread, self.rounds = {}, {}, {}, {}, {}, {}
         for at, line in lines:
-            if found := re.fullmatch(r"count (\d+) (\d+)", line):
-                self.counts.setdefault(int(found[1]), []).append(int(found[2]))
+            if found := re.fullmatch(r"count (\d+) (\d+) (\w+)", line):
+                self.counts.setdefault(int(found[1]), []).append((int(found[2]), found[3]))
                 self.when.setdefault(int(found[1]), []).append(at)
             elif found := re.match(r"program (\d+) (?:was ended by|gave up with) (.*) after", line):
                 self.ended[int(found[1])] = found[2]
-            elif found := re.match(r"program (\d+) went on to its end: \d+ rounds, (\d+) wrong, said (\d+), longest round (\d+) ms", line):
-                self.lived[int(found[1])], self.misread[int(found[1])], self.rounds[int(found[1])] = int(found[3]), int(found[2]), int(found[4]) / 1000
-        self.wrong = {id: in_order(numbers) for id, numbers in self.counts.items()}
-        for id, many in self.lived.items():
-            if many != len(self.counts.get(id, [])):
-                self.wrong.setdefault(id, []).append(f"{len(self.counts.get(id, []))} came of {many}")
+            elif found := re.match(r"program (\d+) went on to its end: \d+ rounds, sum (\w+), (\d+) wrong, longest round (\d+) ms", line):
+                self.lived[int(found[1])], self.misread[int(found[1])], self.rounds[int(found[1])] = found[2], int(found[3]), int(found[4]) / 1000
+
+    def differs(self, without_a_loss):
+        """What is other than in a run without a loss, by program. One that was
+        ended has to have said the same until then."""
+        wrong = {}
+        for id, right in without_a_loss.lived.items():
+            said, wanted = self.counts.get(id, []), without_a_loss.counts.get(id, [])
+            if id in self.lived:
+                if self.lived[id] != right:
+                    wrong[id] = f"its last sum is {self.lived[id]} and not {right}"
+                if len(said) != len(wanted):
+                    wrong[id] = f"{len(said)} lines and not {len(wanted)}"
+            at = next((at for at, (one, other) in enumerate(zip(said, wanted)) if one != other), None)
+            if at is not None:
+                wrong[id] = f"line {at + 1} is {said[at]} and not {wanted[at]}"
+            elif len(said) > len(wanted):
+                wrong[id] = "more lines than there are rounds"
+        return wrong
+
+
+def without_a_loss(kind, programs, rounds, words=()):
+    """What the programs say when nothing is lost, `words` before them being
+    how they are begun in a machine: without, on this server itself."""
+    out, code = run([*words, kind, str(rounds), str(programs)], 600)
+    said = Said([(0, line) for line in out.splitlines()])
+    if code != 0 or len(said.lived) != programs:
+        raise Stops(f"the programs of {kind} do not come to their end without a loss: {out[-300:]}")
+    return said
 
 
 class Serial:
@@ -293,23 +320,55 @@ def foretold_as(what):
     return "programs", f"{what['programs']} programs are lost"
 
 
+class Load:
+    """The programs of a try. What they say comes over a session of vx, and is
+    in a file in the machine as well: when the session breaks, that shows what
+    became of the programs."""
+
+    def __init__(self, machine, kind, programs, rounds):
+        self.machine, self.file = machine, "/var/tmp/said"
+        machine.do("rm", "-f", self.file)
+        self.session = Lines(machine.start("/lives", kind, rounds, programs, self.file))
+        self.asked = 0
+
+    @property
+    def lines(self):
+        return self.session.lines
+
+    def broke(self):
+        """Whether the session ended before the programs did."""
+        return not self.session.thread.is_alive() and not (self.lines and self.lines[-1][1] == "all ended")
+
+    def is_over(self):
+        if not self.broke():
+            return bool(self.lines) and self.lines[-1][1] == "all ended"
+        if time.time() < self.asked + 1:
+            return False
+        self.asked = time.time()
+        return self.machine.do("tail", "-n", "1", self.file, seconds=10)[0].strip() == "all ended"
+
+    def kept(self):
+        out, _ = self.machine.do("cat", self.file, seconds=60)
+        return [(0, line) for line in out.splitlines()]
+
+
 class Try:
     """One loss, and all that came of it."""
 
-    def __init__(self, machine, kind, every, draw, number, resets, beside="everywhere"):
+    def __init__(self, machine, kind, every, draw, number, resets, right=None, beside="everywhere", at_once=1):
         self.machine, self.kind, self.draw, self.number = machine, kind, draw, number
         self.others = [one for one in every if not one.is_here]
-        self.resets, self.beside = resets, beside
+        self.resets, self.beside, self.right, self.at_once = resets, beside, right, at_once
         self.bad, self.cost = [], None
 
-    def loses(self, victim, pid):
-        """When the server or its vmm was ended, by this server's clock."""
+    def loses(self, pids):
+        """When the servers or their vmms were ended, by this server's clock."""
         self.foresees()
         at = time.time()
-        if self.resets:
-            subprocess.Popen(victim.words("sudo sh -c 'echo b > /proc/sysrq-trigger'"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif victim.do(f"sudo kill -9 {pid}")[1] != 0:
-            raise Stops(f"the vmm on {victim.name} was gone before it was killed")
+        how = {one: "sudo sh -c 'echo b > /proc/sysrq-trigger'" if self.resets else f"sudo kill -9 {pids[one.name]}" for one in self.victims}
+        ordered = [subprocess.Popen(one.words(order), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for one, order in how.items()]
+        if not self.resets and any(order.wait(20) for order in ordered):
+            raise Stops("a vmm was gone before it was killed")
         return at
 
     def foresees(self):
@@ -318,8 +377,11 @@ class Try:
         look = next((look for look in reversed(self.looks.all) if len(look.get("if_lost", ())) == len(self.lent)), None)
         if look is None:
             raise Stops(f"nothing is said of the machine's halves: {self.looks.last}")
-        self.there = [cpu for cpu in self.lent[self.victim.name] if cpu in look["away"]]
-        self.foretold = dict(zip(self.lent, look["if_lost"])).get(self.victim.name)
+        names = [one.name for one in self.victims]
+        self.there = [cpu for name in names for cpu in self.lent[name] if cpu in look["away"]]
+        told = [one for name, one in zip(self.lent, look["if_lost"]) if name in names]
+        ends = [one["ends"] for one in told if "ends" in one]
+        self.foretold = {"ends": ends[0]} if ends else {"programs": sum(one.get("programs", 0) for one in told)}
         self.seen_at = look["at"]
 
     def is_again(self, seconds):
@@ -347,13 +409,14 @@ class Try:
         machine.marks(mark)
         # By order: whether they would go by themselves is for `speed` to say, and a server with nothing of the machine is no loss.
         machine.sent(away)
-        self.victim = self.draw.choice(self.others)
+        self.victims = self.draw.sample(self.others, self.at_once)
+        self.lost = " and ".join(one.name for one in self.victims)
         pid, ports = vmm_of(machine)
         log = run(["sudo", "readlink", f"/proc/{pid}/fd/1"])[0].strip()
         begins = int(run(["sudo", "stat", "-c", "%s", log])[0])
-        far = pid_there(self.victim, ports.get(self.victim.at, ()))
-        if self.resets:
-            self.victim.do("sync")
+        far = {one.name: pid_there(one, ports.get(one.at, ())) for one in self.victims}
+        for one in self.victims if self.resets else ():
+            one.do("sync; echo 1 | sudo tee /proc/sys/kernel/sysrq")
         # The rest runs on a processor of each server, that of the lost one too.
         places = away if self.beside == "everywhere" else home
         self.on = {"echo at home": home[0], **{f"echo on {name}": cpus[0] for name, cpus in self.lent.items() if self.beside == "everywhere"}}
@@ -364,34 +427,34 @@ class Try:
         self.device = Lines(machine.start("/lives", "device", self.on["serial port"], RUNS, f"try{self.number}"))
         self.looks = Looks(machine, RUNS + 60, 50)
         until(5, lambda: self.looks.all and confirmed(self.files))
-        self.load = Lines(machine.start("/lives", self.kind, RUNS))
-        until(5, lambda: self.load.lines, "the programs do not begin")
+        self.load = Load(machine, self.kind, machine.processors, ROUNDS[self.kind])
+        until(15, lambda: self.load.lines, "the programs do not begin")
         self.began = self.load.lines[0][0]
         time.sleep(self.draw.uniform(*MOMENTS[(self.number - 1) % len(MOMENTS)]))
-        self.at = self.loses(self.victim, far)
+        self.at = self.loses(far)
         ended = None
-        while time.time() < self.began + RUNS + 10:
+        while time.time() < self.began + 240:
             # The vmm has gone, or the programs have done what they had to do.
-            if (self.looks.over or not self.load.thread.is_alive()) and machine.state()["phase"] != "running":
+            if (self.looks.over or self.load.broke()) and machine.state()["phase"] != "running":
                 ended = time.time()
                 break
-            if self.load.lines[-1][1] == "all ended":
+            if self.load.is_over():
                 break
             time.sleep(0.1)
         self.vmm = [line for line in said_by_vmm(log, begins) if "WARN" in line or "ERROR" in line]
         word, in_full = foretold_as(self.foretold)
-        said = (f"{self.number}, {self.kind}: {self.victim.name} {'is reset' if self.resets else 'loses its vmm'} {self.at - self.began:.2f} s after the programs began, with processors {self.there or 'NONE'} there. "
+        said = (f"{self.number}, {self.kind}: {self.lost} {'reset' if self.resets else 'loses its vmm' if self.at_once == 1 else 'lose their vmms'} {self.at - self.began:.2f} s after the programs began, with processors {self.there or 'NONE'} there. "
                 f"Foretold {1000 * (self.at - self.seen_at):.0f} ms before: {in_full}. It cost ")
         if ended:
             self.cost = "machine"
             self.looks.ends()
-            for one in (self.files, self.load, self.device):
+            for one in (self.files, self.load.session, self.device):
                 one.ends(3)
             said += self.did_end(ended, directory)
         else:
             said += self.did_go_on(boot, mark, directory)
             # A server that was reset is a worker again only after `is_back`.
-            again = None if self.resets else self.is_again(90)
+            again = None if self.resets else self.is_again(120)
             self.looks.ends()
             if again:
                 said += f"; on all servers again after {again - self.at:.1f} s"
@@ -399,7 +462,8 @@ class Try:
                 said += "; NOT ON ALL SERVERS AGAIN"
                 self.bad.append("it is not on all servers again")
         self.closes()
-        self.came_so = word == self.cost
+        # A connection has no program that could be foretold.
+        self.came_so = word == ("nothing" if self.cost == "connections" else self.cost)
         said += "".join(f"\n    the vmm at home: {line[:400]}" for line in self.vmm[-3:])
         said += f"\n    NOT AS IT SHOULD BE: {'; '.join(self.bad)}" if self.bad else ""
         return said
@@ -408,7 +472,7 @@ class Try:
         """What is known of a try that came to no end."""
         if not hasattr(self, "at"):
             return ""
-        said = f"\n    before that: {self.victim.name} was lost {self.at - self.began:.2f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}"
+        said = f"\n    before that: {self.lost} was lost {self.at - self.began:.2f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}"
         state = self.machine.state()
         ended = (state.get("calledOff") or {}).get("why")
         said += f"\n    {time.time() - self.at:.0f} s after the loss the machine is {state['phase']}" + (f", as \"{ended}\"" if ended else "")
@@ -454,51 +518,60 @@ class Try:
         until(20, machine.boot)
         now = machine.boot()
         if not now:
-            raise Stops(f"{self.victim.name} lost its part {self.at - self.began:.1f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}. "
+            raise Stops(f"{self.lost} lost its part {self.at - self.began:.1f} s after the programs began, with processors {self.there} there; foretold: {self.foretold}. "
                         f"The machine is said to be {machine.state()['phase']} and DOES NOT ANSWER within 20 s{self.stands()}")
         if time.time() - asked > 3:
             self.bad.append(f"it answered only after {time.time() - asked:.0f} s")
         if now != boot:
             self.bad.append("its kernel started anew")
-        # What the programs beside had to do is over with those on the processors, or a moment later.
-        for one in (self.load, self.files, self.device):
-            one.ends(12)
+        # What runs beside the programs is over with them, or some seconds later.
+        for one in (self.files, self.device):
+            one.ends(RUNS + 8)
         time.sleep(0.5)
+        broke = self.load.broke()
+        said = Said(self.load.kept() if broke else self.load.lines)
         to = self.load.lines[-1][0]
-        said = Said(self.load.lines)
         unheard = set(range(machine.processors)) - set(said.ended) - set(said.lived)
         if unheard:
             self.bad.append(f"nothing was heard of programs {sorted(unheard)}")
-        # Which programs ended, by the processor each ran on.
+        # Which programs ended, by the processor each ran on; a session of vx is none.
+        ends = lambda one: one.process.poll() not in (0, SESSION)
         self.ended = {f"program {id}": id for id in said.ended}
-        self.ended |= {name: self.on[name] for name, echo in self.echoes.items() if echo.broke and echo.broke[0] < to}
-        self.ended |= {name: self.on[name] for name, one in (("files", self.files), ("serial port", self.device)) if one.process.poll() != 0}
+        self.ended |= {name: self.on[name] for name, one in (("files", self.files), ("serial port", self.device)) if ends(one)}
         elsewhere = [name for name, cpu in self.ended.items() if cpu not in self.there]
         if elsewhere:
             self.bad.append(f"ended and ran elsewhere: {', '.join(elsewhere)}")
-        self.cost = "programs" if self.ended else "nothing"
+        if len(self.ended) > self.foretold.get("programs", 0) and "ends" not in self.foretold:
+            self.bad.append(f"{len(self.ended)} programs ended and {self.foretold['programs']} were foretold")
+        self.broken = [f"the connection to {name}" for name, echo in self.echoes.items() if echo.broke and echo.broke[0] < to]
+        self.broken += [f"the vx session of {name}" for name, one in (("the files", self.files), ("the serial port", self.device)) if one.process.poll() == SESSION] + (["the vx session of the programs"] if broke else [])
+        self.cost = "programs" if self.ended else "connections" if self.broken else "nothing"
         # Each number once and in its turn, whatever became of who said it.
         numbers = self.serial.numbers()
-        order = {**{f"program {id}": wrong for id, wrong in said.wrong.items()}, **{name: echo.wrong() for name, echo in self.echoes.items()}, "serial port": in_order(numbers)}
+        order = {**{name: echo.wrong() for name, echo in self.echoes.items()}, "serial port": in_order(numbers)}
         order = {name: wrong for name, wrong in order.items() if wrong}
         self.out_of_turn, self.misread = sum(map(len, order.values())), sum(said.misread.values())
         for name, wrong in order.items():
             self.bad.append(f"{name}: numbers not each once and in their turn: {', '.join(wrong[:3])}")
+        self.differs = said.differs(self.right)
+        for id, what in self.differs.items():
+            self.bad.append(f"program {id} SAID OTHER THAN WITHOUT A LOSS: {what}")
         if len(numbers) < 5:
             self.bad.append(f"only {len(numbers)} numbers came out of the serial port")
         if self.misread:
-            self.bad.append(f"{self.misread} words of memory found wrong")
-        # How long each stood still: by what came of it out here, or by its own clock when it says nothing.
-        self.still = {id: longest(said.when[id], self.at - 0.1, to - 0.3) if id in said.when else said.rounds[id] for id in said.lived}
+            self.bad.append(f"{self.misread} words found wrong")
+        # By its own clock, the longest round: what a round takes is in it.
+        self.still = said.rounds
         self.silence = max((echo.silence(self.at - 0.1, to) for name, echo in self.echoes.items() if name not in self.ended), default=0)
         calm = max(echo.silence(max(self.began - 1, echo.back[0]), self.at) for echo in self.echoes.values() if echo.back)
         kernel = machine.kernel_says(mark)
         wrong = faults(kernel)
         if wrong:
             self.bad.append("the machine's kernel speaks of a fault")
-        cost = f"{len(self.ended)} PROGRAMS: {', '.join(f'{name} (processor {cpu})' for name, cpu in self.ended.items())}" if self.ended else "NOTHING"
+        lines = sum(map(len, said.counts.values()))
+        cost = f"{len(self.ended)} PROGRAMS: {', '.join(f'{name} (processor {cpu})' for name, cpu in self.ended.items())}" if self.ended else f"CONNECTIONS AND NO PROGRAM: {', '.join(self.broken)}" if self.broken else "NOTHING"
         still = ", ".join(f"{id}: {seconds:.2f}" for id, seconds in sorted(self.still.items()))
-        return (f"{cost}; {len(said.lived)} of {machine.processors} programs went on to their end, {self.misread} words wrong and {self.out_of_turn} numbers out of their turn; the longest each stood still, s: {still}; "
+        return (f"{cost}; {len(said.lived)} of {machine.processors} programs went on to their end, and {'each of' if not self.differs else 'NOT ALL OF'} their {lines} lines and last sums are as without a loss; {self.misread} words wrong, {self.out_of_turn} numbers out of their turn; the longest round of each, s: {still} ({max(self.right.rounds.values()):.2f} on this server alone); "
                 f"longest silence of the connections that went on {self.silence:.2f} s ({calm:.2f} before the loss); {len(numbers)} numbers out of the serial port; {self.files_are(directory)}; "
                 f"{len(wrong)} faults of its kernel" + "".join(f"\n    its kernel: {line}" for line in wrong[:6]))
 
@@ -509,23 +582,37 @@ def tries(given, say, every, resets):
     where_ = "on each server" if given.beside == "everywhere" else "AT HOME ALONE"
     say(f"One machine of {given.processors} processors on {len(every)} servers, a program on each processor. Beside them run a program {where_} that sends back what a connection from")
     say("outside says, ten times a second; one that writes files and says the number of each that is confirmed to be on the disk; and one that writes a running count to the")
-    say("serial port, a device. All processors that may be away are sent there by order before. Which server is lost is drawn by lot, and when: in every other try in")
-    say(f"the first second of the programs. The lots are those of seed {seed}.")
+    say(f"serial port, a device. {'One other server is' if given.at_once == 1 else f'{given.at_once} OTHER SERVERS AT ONCE are'} lost in each try: which is drawn by lot, and when: in every other try in the first second of the programs. The lots are")
+    say(f"those of seed {seed}. All processors that may be away are sent there by order before.")
     if given.beside == "home":
         say("What runs beside the programs, runs on the processors at home: nothing on another server speaks to a device but the programs themselves.")
-    say("What a loss cost: nothing, when every program, connection, file and number is there as if there had been none; or the programs that ended, which may only be")
-    say("ones that ran on the lost server; or the machine, which then has to say why and start again with every file it had confirmed.")
-    say("The vmm at home says all the time what the loss of each server would cost. What it said last is written down before each loss; the loss comes some")
-    say("milliseconds after that look, so that the two can differ.")
+    say("Whether anything was lost: every word that a program writes comes of all that it did before, and so does each line that it says. The same programs were run on this")
+    say("server itself, in no machine, and once in the machine with no loss; after a loss every line has to be the same as there, each once and in its turn.")
+    say("What a loss cost: nothing, when every program, connection, file and number is there as if there had been none; connections, when a session of vx or a connection broke")
+    say("and no program ended; programs that ended, which is right only for so many as the vmm had foretold, and only for ones that ran on the lost server; or the machine,")
+    say("which then has to say why and start again with every file it had confirmed. What the vmm at home said last is written down before each loss.")
     say()
-    machine = Machine(given.processors, given.memory, files=built("lives"))
+    files = built("lives")
+    say("The programs, on this server itself, in no machine:")
+    rights = {}
+    for kind in given.kinds:
+        rights[kind] = without_a_loss(kind, given.processors, ROUNDS[kind], [str(files[0])])
+        lines = sum(map(len, rights[kind].counts.values()))
+        say(f"  {kind}, {KINDS[kind]}: {ROUNDS[kind]} rounds, {lines} lines, the longest round {max(rights[kind].rounds.values()):.2f} s; the last sum of program 0 is {rights[kind].lived[0]}")
+    say()
+    machine = Machine(given.processors, given.memory, files=files)
     try:
         prepared(machine)
-        good = controls(say, machine, every)
+        good = controls(say, machine, every, str(files[0]))
         for kind in given.kinds:
-            say(f"\nOn every processor a program of its own: {KINDS[kind]}.")
+            say(f"\n{kind}: {KINDS[kind]}.")
+            machine.spread(len(every) - 1, 90)
+            in_it = without_a_loss(kind, given.processors, ROUNDS[kind], ["vx", "machine", "exec", machine.id, "--", "/lives"])
+            differs = in_it.differs(rights[kind])
+            say(f"  in the machine with no loss: {'the same, line by line' if not differs else f'OTHER THAN ON THE SERVER: {differs}'}; the longest round {max(in_it.rounds.values()):.2f} s")
+            good &= not differs
             for number in range(1, given.times + 1):
-                one = Try(machine, kind, every, draw, number, resets, given.beside)
+                one = Try(machine, kind, every, draw, number, resets, rights[kind], given.beside, given.at_once)
                 try:
                     say("  " + one.run())
                 except Stops as why:
@@ -537,13 +624,14 @@ def tries(given, say, every, resets):
                     one.bad.append(str(why))
                     one.cost = None
                     machine.__exit__()
-                    machine = Machine(given.processors, given.memory, files=built("lives"))
+                    machine = Machine(given.processors, given.memory, files=files)
                     prepared(machine)
                 done.append(one)
                 if resets:
-                    is_back(one.victim, given.after)
-                    machine.spread(len(every) - 1, 180)
-                    say(f"    {one.victim.name} runs again, and the machine is on all servers {time.time() - one.at:.0f} s after the reset")
+                    for victim in one.victims:
+                        is_back(victim, given.after)
+                    machine.spread(len(every) - 1, 240)
+                    say(f"    {one.lost} runs again, and the machine is on all servers {time.time() - one.at:.0f} s after the reset")
     finally:
         machine.__exit__()
     say()
@@ -551,14 +639,15 @@ def tries(given, say, every, resets):
     for kind in given.kinds:
         mine = [one for one in done if one.kind == kind]
         cost = lambda what: [one for one in mine if one.cost == what]
-        on = cost("nothing") + cost("programs")
-        numbers |= {f"{kind}_losses": len(mine), f"{kind}_cost_nothing": len(cost("nothing")), f"{kind}_cost_programs": len(cost("programs")), f"{kind}_cost_the_machine": len(cost("machine")),
-                    f"{kind}_not_known": len(cost(None)), f"{kind}_came_as_foretold": sum(one.came_so for one in on + cost("machine")),
-                    f"{kind}_longest_a_program_stood_still_s": f"{max((max(one.still.values(), default=0) for one in on), default=0):.2f}",
+        on = cost("nothing") + cost("connections") + cost("programs")
+        numbers |= {f"{kind}_losses": len(mine), f"{kind}_cost_nothing": len(cost("nothing")), f"{kind}_cost_connections": len(cost("connections")), f"{kind}_cost_programs": len(cost("programs")),
+                    f"{kind}_cost_the_machine": len(cost("machine")), f"{kind}_not_known": len(cost(None)), f"{kind}_came_as_foretold": sum(one.came_so for one in on + cost("machine")),
+                    f"{kind}_longest_round_s": f"{max((max(one.still.values(), default=0) for one in on), default=0):.2f}",
                     f"{kind}_longest_silence_s": f"{max((one.silence for one in on), default=0):.2f}", f"{kind}_latest_end_s": f"{max((one.took for one in cost('machine')), default=0):.1f}"}
-        say(f"{kind}: of {len(mine)} losses {len(cost('nothing'))} cost nothing, {len(cost('programs'))} programs, {len(cost('machine'))} the machine" + (f", and {len(cost(None))} left it not known: SEE ABOVE" if cost(None) else ""))
+        say(f"{kind}: of {len(mine)} losses {len(cost('nothing'))} cost nothing, {len(cost('connections'))} connections, {len(cost('programs'))} programs, {len(cost('machine'))} the machine" + (f", and {len(cost(None))} left it not known: SEE ABOVE" if cost(None) else ""))
     whole = [one for one in done if hasattr(one, "gone")]
-    say.ends(**numbers, beside_them=given.beside, words_wrong=sum(getattr(one, "misread", 0) for one in done), numbers_out_of_turn=sum(getattr(one, "out_of_turn", 0) for one in done),
+    say.ends(**numbers, beside_them=given.beside, servers_at_once=given.at_once, programs_that_said_other_than_without_a_loss=sum(len(getattr(one, "differs", ())) for one in done),
+             words_wrong=sum(getattr(one, "misread", 0) for one in done), numbers_out_of_turn=sum(getattr(one, "out_of_turn", 0) for one in done),
              files_confirmed=sum(one.confirmed for one in whole), files_lost=sum(one.gone for one in whole), not_as_they_should_be=sum(bool(one.bad) for one in done), controls_found="all" if good else "NOT ALL", servers=len(every))
     return good and not any(one.bad for one in done)
 

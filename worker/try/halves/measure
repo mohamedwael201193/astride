@@ -8,6 +8,7 @@ of itself is from there (`told` puts them into the README).
     refused    machines that no server has room for are asked for
     speed      programs that compute: on a machine of one server's size on each
                server alone, and on one machine on 2, 3, .. all of them
+    daily      what is done with a machine every day, idle and while it computes
     order      the order of memory between processors of all servers
     moves      processors sent and fetched all the time, while every write
                inside is checked
@@ -99,16 +100,31 @@ def spread(numbers):
     return f"{statistics.median(numbers):.1f} ({min(numbers):.1f} to {max(numbers):.1f})"
 
 
+def tenths(out):
+    """What all programs of `rate` did in each tenth of a second, in thousand passes a second."""
+    return [float(one) for line in out.splitlines() for one in line.split() if re.fullmatch(r"[\d. ]+", line)]
+
+
+def ramp(did, level):
+    """After how many seconds a whole second was at nine tenths of the level."""
+    for at in range(len(did) - 9):
+        if statistics.mean(did[at:at + 10]) >= 0.9 * level:
+            return at / 10
+    return None
+
+
 def speed(given, say, every):
     each, files, made, lenders = every[0].cpus, built("rate"), {}, {}
-    alone = [(one.name, one, each, each, 0) for one in every]
+    most, seconds = each * len(every), given.seconds
+    alone = [(one.name, one, each, each, 0) for one in every] + [(f"{every[0].name}, {2 * most} programs", every[0], each, 2 * most, 0)]
     on_many = [(f"{many} servers", None, each * many, each * many, many - 1) for many in range(2, len(every) + 1)]
-    most = each * len(every)
-    # Worse and useless ways to use it stand beside the good one.
-    odd = [(f"{len(every)} servers, few programs", None, most, each, len(every) - 1), ("control: none sent", None, most, most, -1)]
-    say(f"Programs that compute, each on 16 KiB of its own. A machine of {each} processors on each server alone, one machine on 2 to {len(every)} servers with")
-    say(f"the processors of all of them, and that machine with only {each} programs. The control is the machine of all servers' size with every processor")
-    say("kept at home: it has to be no faster than home alone. Thousand passes a second, by the clock on the wall, from a standing start.\n")
+    odd = [(f"{len(every)} servers, {programs_} programs", None, most, programs_, len(every) - 1) for programs_ in (each, 2 * most, 4 * most)]
+    odd += [("control: none sent", None, most, most, -1)]
+    say(f"Programs that compute, each on 16 KiB of its own, for {seconds} s from a standing start: a machine of {each} processors on each server alone, one machine on 2 to {len(every)}")
+    say(f"servers with the processors of all of them and as many programs, and that machine with {each}, {2 * most} and {4 * most} programs. The control is the machine of all servers' size")
+    say("with every processor kept at home: it has to be no faster than one server. Thousand passes a second, by the clock on the wall.")
+    say(f"Programs begin at home and go to the other servers one after another once they have computed for a while. That is the ramp, and it is said: the whole run has it in it,")
+    say(f"and `after it` is the middle tenth of a second of all from {seconds // 3} s on.\n")
     for round_ in range(1, given.rounds + 1):
         for place, server, processors, programs_, others in [*alone, *on_many, *odd]:
             with Machine(processors, given.memory, on=server, files=files) as machine:
@@ -118,37 +134,97 @@ def speed(given, say, every):
                 if others < 0:
                     machine.fetched()
                 time.sleep(3)
-                for seconds in given.seconds:
-                    out, _ = machine.do("/rate", programs_, seconds, seconds=seconds + 40)
-                    did = passes(out)
-                    say(f"round {round_}, {place}, {processors} processors, {programs_} programs, {seconds} s: {did if did is not None else 'NO ANSWER'}")
-                    made.setdefault((place, seconds), []).append(did or 0.0)
-                    time.sleep(4)
-    numbers = {"rounds": given.rounds, "servers": len(every)}
-    for seconds in given.seconds:
-        middle = {place: statistics.median(made[place, seconds]) for place, *_ in [*alone, *on_many, *odd]}
-        best = max(middle[one.name] for one in every)
-        say(f"\n{seconds} s, middle of {given.rounds} (lowest to highest):")
-        for place, server, _, programs_, others in [*alone, *on_many, *odd]:
-            line = f"  {place:28} {spread(made[place, seconds]):>26}"
-            if server is None:
-                times = middle[place] / best if best else 0
-                line += f", {times:.2f} times the best server alone"
-                if others > 0 and programs_ > each:
-                    used = sum(middle[name] for name in lenders[place])
-                    share = 100 * middle[place] / used if used else 0
-                    line += f", {share:.0f}% of what {', '.join(lenders[place])} do side by side"
-                    numbers[f"on_{others + 1}_for_{seconds}_s_times"] = f"{times:.2f}"
-                    numbers[f"on_{others + 1}_for_{seconds}_s_percent"] = f"{share:.0f}"
-                else:
-                    numbers[f"{'few_programs' if others > 0 else 'control'}_for_{seconds}_s_times"] = f"{times:.2f}"
-                line += ": SLOWER than one server" if times < 0.98 else ""
-            say(line)
-    longest = max(given.seconds)
-    good = float(numbers[f"control_for_{longest}_s_times"]) < 1.15
+                out, _ = machine.do("/rate", programs_, seconds, seconds=seconds + 60)
+            did = tenths(out)
+            if len(did) != seconds * 10:
+                raise Stops(f"{place}: rate said {len(did)} tenths of {seconds} s: {out[-200:]}")
+            level = statistics.median(did[len(did) // 3:])
+            one = {"whole": passes(out), "after": level, "first 3 s": statistics.mean(did[:30]), "ramp": ramp(did, level)}
+            made.setdefault(place, []).append(one)
+            by_second = " ".join(f"{statistics.mean(did[at:at + 10]):.0f}" for at in range(0, len(did), 10))
+            say(f"round {round_}, {place}, {processors} processors, {programs_} programs: the whole run {one['whole']:.1f}, after the ramp {level:.1f}, slowest tenth after it {min(did[len(did) // 3:]):.0f}; second by second: {by_second}")
+    middle = {place: {what: statistics.median(one[what] for one in ones) for what in ("whole", "after", "first 3 s")} for place, ones in made.items()}
+    best = {what: max(middle[one.name][what] for one in every) for what in ("whole", "after", "first 3 s")}
+    numbers = {"rounds": given.rounds, "servers": len(every), "seconds": seconds, "one_server": f"{best['whole']:.1f}"}
+    say(f"\nmiddle of {given.rounds} (lowest to highest); `times` is of the best server alone in the same span:")
+    for place, server, _, programs_, others in [*alone, *on_many, *odd]:
+        ones, times = made[place], {what: middle[place][what] / best[what] for what in best}
+        line = f"  {place:28} whole run {spread([one['whole'] for one in ones]):>25}, after the ramp {spread([one['after'] for one in ones]):>25}"
+        if server is None:
+            line += f": {times['whole']:.2f} times the whole run, {times['after']:.2f} after the ramp, {times['first 3 s']:.2f} in the first 3 s"
+            ramps = [one["ramp"] for one in ones if one["ramp"] is not None]
+            line += f"; nine tenths of it after {max(ramps):.1f} s at the latest" if ramps else ""
+            key = place.replace("control: none sent", "control").replace(f"{len(every)} servers, ", "").replace(" servers", "") if others < 0 or programs_ != processors_of(others, each) else f"on {others + 1}"
+            if others > 0 and programs_ == processors_of(others, each):
+                used = sum(middle[name]["after"] for name in lenders[place])
+                line += f"; {100 * middle[place]['after'] / used:.0f}% of what {', '.join(lenders[place])} do side by side"
+                numbers[f"{key}_percent"] = f"{100 * middle[place]['after'] / used:.0f}"
+                numbers[f"{key}_ramp_s"] = f"{max(ramps):.1f}" if ramps else "none"
+            numbers |= {f"{key}_times": f"{times['whole']:.2f}", f"{key}_times_after_the_ramp": f"{times['after']:.2f}", f"{key}_times_in_the_first_3_s": f"{times['first 3 s']:.2f}"}
+            line += ": SLOWER than one server" if times["whole"] < 0.98 else ""
+        say(line)
+    good = float(numbers["control_times"]) < 1.15
     say(f"\nThe control is {verdict(good)}: with every processor at home the machine gains nothing.")
     say.ends(**numbers)
     return good
+
+
+def processors_of(others, each):
+    return (others + 1) * each
+
+
+THINGS = {
+    "exec": ("an exec of `true`, from vx to its end", 10, ["true"]),
+    "processes": ("200 processes, one after another", 3, ["sh", "-c", "i=0; while [ $i -lt 200 ]; do /bin/true; i=$((i+1)); done"]),
+    "file": ("64 MiB written to a file, read and summed", 3, ["sh", "-c", "head -c 67108864 /dev/zero > /var/tmp/f; cksum /var/tmp/f; rm /var/tmp/f"]),
+    "lines": ("400 lines of output", 3, ["sh", "-c", "i=0; while [ $i -lt 400 ]; do echo $i; i=$((i+1)); done"]),
+}
+
+
+def daily(given, say, every):
+    each, most = every[0].cpus, every[0].cpus * len(every)
+    say(f"What is done with a machine every day, on one of {most} processors on {len(every)} servers and on one of {each} on one server: while nothing else runs in it, and while {each} and {most}")
+    say("programs compute there. Milliseconds from the order to its end, by the clock out here: the middle, and the longest. This is where a machine on several servers is slower.")
+    say("The control is an exec that sleeps for 0.3 s, which has to take that much longer.\n")
+    took, places, good = {}, [("one server", each, 0), (f"{len(every)} servers", most, len(every) - 1)], True
+    for round_ in range(1, given.rounds + 1):
+        for place, processors, others in places if round_ % 2 else places[::-1]:
+            with Machine(processors, given.memory, files=built("rate")) as machine:
+                if others:
+                    machine.spread(others)
+                for loads in (0, each, most):
+                    load = machine.start("timeout", 400, "/rate", loads, 380) if loads else None
+                    time.sleep(6 if loads else 3)
+                    for thing, (_, times, words) in THINGS.items():
+                        for _ in range(times):
+                            began = time.time()
+                            _, code = machine.do(*words, seconds=120)
+                            took.setdefault((thing, loads, place), []).append(1000 * (time.time() - began) if code == 0 else None)
+                    if load:
+                        machine.do("sh", "-c", "for one in /proc/[0-9]*; do case $(cat $one/comm 2>/dev/null) in rate|timeout) kill -9 ${one#/proc/};; esac; done")
+                        load.kill()
+                began = time.time()
+                machine.do("sleep", "0.3")
+                longer = 1000 * (time.time() - began) - min(one for one in took["exec", 0, place] if one)
+                found = 250 < longer < 800
+                good &= found
+                say(f"round {round_}, {place}: control {'found' if found else 'NOT FOUND'}: an exec that sleeps for 300 ms took {longer:.0f} ms longer")
+    say("")
+    numbers, slower, failed = {}, 0, 0
+    for thing, (what, _, _) in THINGS.items():
+        say(f"{what}:")
+        for loads in (0, each, most):
+            one, all_ = (took[thing, loads, place] for place, *_ in places)
+            failed += one.count(None) + all_.count(None)
+            one, all_ = ([ms for ms in some if ms] or [float("nan")] for some in (one, all_))
+            times = statistics.median(all_) / statistics.median(one)
+            slower += times > 1.05
+            say(f"  {f'while {loads} compute' if loads else 'nothing else':18} one server {statistics.median(one):8.0f} (longest {max(one):.0f}), {len(every)} servers {statistics.median(all_):8.0f} (longest {max(all_):.0f}): "
+                + (f"{times:.1f} times as long: SLOWER" if times > 1.05 else f"{1 / times:.1f} times as fast" if times < 0.95 else "the same"))
+            numbers |= {f"{thing}_{loads}_on_one_ms": f"{statistics.median(one):.0f}", f"{thing}_{loads}_on_all_ms": f"{statistics.median(all_):.0f}", f"{thing}_{loads}_on_all_longest_ms": f"{max(all_):.0f}"}
+    say("")
+    say.ends(**numbers, slower_on_all=slower, of=3 * len(THINGS), without_an_end=failed, rounds=given.rounds, control="found" if good else "NOT FOUND", servers=len(every))
+    return good and not failed
 
 
 def order(given, say, every):
@@ -305,8 +381,9 @@ def reset(given, say, every):
 
 def safe(given, say, every):
     most, others, kinds = every[0].cpus * len(every), every[1:], {"nothing": "nothing runs in it", **killed.KINDS}
+    kinds = {kind: kinds[kind] for kind in ["nothing", *given.kinds]}
     say("The vmm at home says at any time what would come of the machine if one of the other servers were lost now: so many programs, or the end of the")
-    say(f"machine and why. It is asked fifty times a second for {given.each} s with each kind of programs, one on every processor, and all of those that may be away are")
+    say(f"machine and why. It is asked fifty times a second for {given.each} s with each kind of programs, one on every processor, and all processors that may be away are")
     say("sent there first. The control has every processor at home: then no loss may cost anything. Whether what is foretold comes so, `lost` tries.\n")
     numbers, good = {}, True
     with Machine(most, given.memory, files=built("lives")) as machine:
@@ -319,7 +396,7 @@ def safe(given, say, every):
                 machine.fetched()
             else:
                 machine.sent(may)
-                load = machine.start("/lives", kind, given.each + 6) if kind != "nothing" else None
+                load = killed.Lines(machine.start("timeout", given.each + 8, "/lives", kind, 1000000, most)) if kind != "nothing" else None
             time.sleep(3)
             looks = Looks(machine, given.each, 20)
             looks.thread.join(given.each + 20)
@@ -343,7 +420,7 @@ def safe(given, say, every):
             else:
                 numbers |= {f"{kind}_nothing_percent": f"{nothing:.1f}", f"{kind}_percent": f"{share:.1f}", f"{kind}_every_server_percent": f"{any_:.1f}"}
             if load:
-                load.communicate(timeout=60)
+                load.ends(60)
     say.ends(**numbers, seconds_each=given.each, control="found" if good else "NOT FOUND", servers=len(every))
     return good
 
@@ -837,7 +914,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 
 
@@ -850,11 +927,12 @@ def main():
     words.add_argument("--memory", help="of each machine (1G; programs: 4G)")
     words.add_argument("--minutes", type=float, default=10, help="order, moves, soak")
     words.add_argument("--rounds", type=int, default=3, help="speed, programs")
-    words.add_argument("--seconds", type=int, nargs="+", default=[3, 10, 20], help="speed: how long the programs compute")
+    words.add_argument("--seconds", type=int, default=30, help="speed: how long the programs compute")
     words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); memory: the most minutes (20)")
     words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (1)")
-    words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["compute", "counts", "kernel", "flood"], help="lost, reset: what the programs do")
+    words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["counts", "compute", "holds"], help="lost, reset: what the programs do")
     words.add_argument("--beside", choices=["everywhere", "home"], default="everywhere", help="lost, reset: where the connections, the files and the serial port are used")
+    words.add_argument("--at-once", type=int, default=1, help="lost, reset: how many servers are lost at the same moment")
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
     words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")

@@ -62,7 +62,7 @@ class Tries(unittest.TestCase):
     def one(self, looks, victim="worker-3"):
         one = killed.Try(Machine(), "compute", [], None, 1, False)
         one.lent = Machine().lent()
-        one.victim = types.SimpleNamespace(name=victim)
+        one.victims, one.lost = [types.SimpleNamespace(name=victim)], victim
         one.looks = types.SimpleNamespace(all=looks, last=looks[-1], over=True)
         return one
 
@@ -85,44 +85,58 @@ class Tries(unittest.TestCase):
             look["at"] += one.at - 10
         self.assertAlmostEqual(one.is_again(60) - one.at, 2.5, places=3)
 
-    def judged(self, ended=(), said_wrong=0, files="300 files read back, 0 missing, 0 differ", boot="same", counts=lambda id: range(1, 151), echo=lambda number: number, serial=range(1, 80)):
-        """What is made of a loss after which this is what was seen."""
-        one = self.one([{"at": 1}], "worker-2")
+    def lines(self, ended=(), wrong=0, counts=lambda id, round_: f"{id * 1000 + round_:x}", many=150):
+        """What eight programs say in a run in which these were ended."""
         lines = [(1.0, "8 programs began")]
         for id in range(8):
-            numbers = list(counts(id))[:60 if id in ended else None]
-            lines += [(1 + 0.05 * at, f"count {id} {number}") for at, number in enumerate(numbers)]
-            lines += [(8.9, f"program {id} was ended by signal 9 after 3.00 s" if id in ended else f"program {id} went on to its end: 5 rounds, {said_wrong} wrong, said 150, longest round 20 ms")]
+            rounds = many if id not in ended else 60
+            lines += [(1 + 0.05 * at, f"count {id} {at + 1} {counts(id, at + 1)}") for at in range(rounds)]
+            lines += [(8.9, f"program {id} was ended by signal 9 after 3.00 s" if id in ended else f"program {id} went on to its end: {many} rounds, sum {counts(id, many)}, {wrong} wrong, longest round 20 ms")]
+        return [*sorted(lines, key=lambda one: one[0]), (9.0, "all ended")]
+
+    def judged(self, files="300 files read back, 0 missing, 0 differ", boot="same", echo=lambda number: number, serial=range(1, 80), foretold=0, broke=False, sessions=0, lose=(), **said):
+        """What is made of a loss after which this is what was seen."""
+        one = self.one([{"at": 1}], "worker-2")
         one.machine.boot, one.machine.marks, one.machine.do = lambda: boot, lambda _: None, lambda *words, **_: (files, 0)
         one.machine.kernel_says = lambda _: ["check (5) ran on a worker that is lost, and is killed"]
-        one.there, one.at, one.began, one.vmm = [6, 7], 5.0, 1.0, []
-        process = lambda lines: types.SimpleNamespace(lines=lines, ends=lambda _: None, process=types.SimpleNamespace(poll=lambda: 0))
+        one.there, one.at, one.began, one.vmm, one.foretold = [6, 7], 5.0, 1.0, [], {"programs": foretold}
+        one.right = killed.Said(self.lines())
+        process = lambda lines: types.SimpleNamespace(lines=lines, ends=lambda _: None, process=types.SimpleNamespace(poll=lambda: sessions))
         line = killed.Echo.__new__(killed.Echo)
         line.back, line.broke = [1 + at / 10 for at in range(80)], None
         line.got = b"".join(b"%08d" % echo(number) for number in range(1, 80))
         one.on, one.echoes = {"echo at home": 0, "files": 3, "serial port": 6}, {"echo at home": line}
-        one.load, one.files, one.device = process(sorted(lines, key=lambda one: one[0]) + [(9.0, "all ended")]), process([(4.0, "300")]), process([])
+        lines = [one for one in self.lines(**said) if one[1] not in lose]
+        one.load = types.SimpleNamespace(lines=lines[:40] if broke else lines, kept=lambda: lines, broke=lambda: broke)
+        one.files, one.device = process([(4.0, "300")]), process([])
         one.serial = types.SimpleNamespace(numbers=lambda: list(serial))
         return one, one.did_go_on("same", "mark", "/x")
 
     def test_a_loss_after_which_all_is_there_cost_nothing(self):
         one, said = self.judged()
         self.assertEqual((one.bad, one.cost, one.confirmed, one.gone), ([], "nothing", 300, 0))
-        self.assertIn("NOTHING; 8 of 8 programs", said)
-        self.assertLess(max(one.still.values()), 0.3)
+        self.assertIn("NOTHING; 8 of 8 programs went on to their end, and each of their 1200 lines", said)
 
-    def test_programs_that_ran_there_are_what_it_cost(self):
-        one, said = self.judged({6})
+    def test_programs_that_were_foretold_are_what_it_cost(self):
+        one, said = self.judged(ended={6}, foretold=1)
         self.assertEqual((one.bad, one.cost, list(one.ended)), ([], "programs", ["program 6"]))
         self.assertIn("1 PROGRAMS: program 6 (processor 6)", said)
 
+    def test_a_session_that_breaks_is_no_program_that_is_lost(self):
+        one, said = self.judged(broke=True)
+        self.assertEqual((one.bad, one.cost, one.broken), ([], "connections", ["the vx session of the programs"]))
+        self.assertIn("each of their 1200 lines", said)
+        self.assertEqual(self.judged(sessions=killed.SESSION)[0].cost, "connections")
+
     def test_whatever_else_comes_of_a_loss_is_said(self):
-        twice = lambda number: number - (number > 40)
-        for what, given in [("ended and ran elsewhere: program 2", {"ended": {2, 6}}), ("8 words of memory found wrong", {"said_wrong": 1}), ("its kernel started anew", {"boot": "another"}),
-                            ("files it had confirmed are gone", {"files": "300 files read back, 1 missing, 0 differ"}),
-                            ("program 7: numbers not each once and in their turn: 40 after 40", {"counts": lambda id: [twice(one) if id == 7 else one for one in range(1, 151)]}),
-                            ("program 3: numbers not each once and in their turn: 42 after 40", {"counts": lambda id: [one for one in range(1, 152) if id != 3 or one != 41][:150]}),
-                            ("echo at home: numbers not each once", {"echo": twice}), ("serial port: numbers not each once and in their turn: 9 after 7", {"serial": [*range(1, 8), *range(9, 80)]}),
+        right = lambda id, round_: f"{id * 1000 + round_:x}"
+        for what, given in [("ended and ran elsewhere: program 2", {"ended": {2, 6}, "foretold": 2}), ("8 words found wrong", {"wrong": 1}), ("its kernel started anew", {"boot": "another"}),
+                            ("1 programs ended and 0 were foretold", {"ended": {6}}), ("files it had confirmed are gone", {"files": "300 files read back, 1 missing, 0 differ"}),
+                            ("program 7 SAID OTHER THAN WITHOUT A LOSS: line 41 is", {"counts": lambda id, round_: "bad" if (id, round_) == (7, 41) else right(id, round_)}),
+                            ("program 3 SAID OTHER THAN WITHOUT A LOSS: line 41 is", {"lose": ("count 3 41 be1",)}),
+                            ("program 3 SAID OTHER THAN WITHOUT A LOSS: 149 lines and not 150", {"lose": (f"count 3 150 {right(3, 150)}",)}),
+                            ("program 5 SAID OTHER THAN WITHOUT A LOSS", {"counts": lambda id, round_: "bad" if (id, round_) == (5, 150) else right(id, round_), "lose": ("count 5 150 bad",)}),
+                            ("echo at home: numbers not each once", {"echo": lambda number: number - (number > 40)}), ("serial port: numbers not each once and in their turn: 9 after 7", {"serial": [*range(1, 8), *range(9, 80)]}),
                             ("only 0 numbers came out of the serial port", {"serial": []})]:
             with self.subTest(what):
                 bad = self.judged(**given)[0].bad
@@ -205,6 +219,16 @@ class States(unittest.TestCase):
             self.assertEqual(states_in(line), many, line)
 
 
+class Speed(unittest.TestCase):
+    def test_the_ramp_ends_when_a_whole_second_is_as_fast_as_what_follows(self):
+        measure = program("measure")
+        out = "8 programs: 90.0 thousand passes a second for 4.0 s, and ended after 4.00 s\nbegan 1798.250\n" + ("20.0 " * 10 + "\n") + ("100.0 " * 10 + "\n") * 3
+        did = measure.tenths(out)
+        self.assertEqual((len(did), measure.passes(out)), (40, 90.0))
+        self.assertAlmostEqual(measure.ramp(did, 100), 0.9)
+        self.assertIsNone(measure.ramp([1.0] * 40, 100))
+
+
 class Results(unittest.TestCase):
     def test_a_file_has_its_name_only_once_it_is_whole(self):
         at = Path(tempfile.mkdtemp()) / "one.txt"
@@ -229,7 +253,7 @@ class Results(unittest.TestCase):
             self.assertEqual(servers.quiet([calm], False, 0), {"worker-1": 0.3})
             with self.assertRaisesRegex(servers.Stops, "more than 0.3 is no measurement"):
                 servers.quiet([calm, busy], False, -1)
-            calm.memory = 32 << 30
+            calm.memory = 64 << 30
             with self.assertRaisesRegex(servers.Stops, "something was left behind there"):
                 servers.quiet([calm], False, 0)
         finally:

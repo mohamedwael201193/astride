@@ -4,20 +4,24 @@
  * output what it did, and `measure` holds that against what it knows from
  * outside the machine.
  *
- * compute SECONDS   a program on each processor, each a process of its own that
- *                   was started anew and stays on its processor, computes on
- *                   memory of its own and finds each word as it left it. Says
- *                   which of them ended before their time, when and by what.
- * mixed SECONDS     the same, with programs that write 4 KiB into a file twenty
- *                   times a second beside that
- * counts SECONDS    the same as compute, with programs that say a running count
- *                   beside that, twenty times a second: "COUNT PROGRAM NUMBER"
- * flood SECONDS     the same, each on 32 MiB, which it writes as fast as it can:
- *                   more than goes over a line between servers
- * repeats SECONDS   counts, but some numbers are said twice, some are
- *                   left out, and a word of the memory is changed: a control
- * kernel SECONDS    the same as counts, with programs that write and read files and pipes
- *                   all the time, and so are in the kernel most of it
+ * KIND ROUNDS PROGRAMS [FILE]
+ *                   so many programs, each a process of its own that was started
+ *                   anew and stays on a processor of its own, do so many rounds of
+ *                   work. Each word that one writes into its memory comes of all
+ *                   that it did before, and so does what it says after a round:
+ *                   "count PROGRAM ROUND SUM". Two runs say the same, line by line,
+ *                   whatever became of the processors meanwhile. With FILE each line
+ *                   goes there too, for whoever loses the connection. KIND is:
+ *     compute       on 64 KiB, and says nothing until its end
+ *     counts        the same, and says each round
+ *     mixed         writes 4 KiB of it into a file in each round as well
+ *     kernel        little of its own: files and pipes are written and read back,
+ *                   and a process begins and ends in each round
+ *     holds         writes 24 MiB, sleeps half a second, and finds it as it was
+ *     flood         on 32 MiB, all of which it writes again and again: more than
+ *                   goes over a line between servers
+ *     repeats       counts with mistakes: some rounds are said twice, some not at
+ *                   all, and a word of the memory is changed. A control
  * files DIRECTORY PROCESSOR SECONDS
  *                   writes files of 64 KiB one after another, and says the
  *                   number of each once the kernel has confirmed that it is on
@@ -52,16 +56,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
-#include <x86intrin.h>
 
 #define MOST 256
 #define FILE_WORDS (64 * 1024 / 8)
-#define OWN_WORDS (256 * 1024 / 8)
+#define OWN_WORDS (64 * 1024 / 8)
+#define HELD_WORDS (24 * 1024 * 1024 / 8)
+#define FLOOD_WORDS (32 * 1024 * 1024 / 8)
 
 static double now(void)
 {
@@ -88,32 +94,56 @@ static uint64_t word(uint64_t at, uint64_t of)
 	return (at + 1) * 0x9e3779b97f4a7c15ULL ^ of * 0xd6e8feb86659fd93ULL;
 }
 
-static double ticks_in_a_second(void)
-{
-	double began = now();
-	uint64_t ticks = __rdtsc();
+static int kept = -1;
 
-	while (now() - began < 0.05)
-		;
-	return (__rdtsc() - ticks) / (now() - began);
+/* To whoever listens, and to the file. That nobody listens ends nothing. */
+static void says(const char *line, int letters)
+{
+	if (write(1, line, letters) != letters && kept < 0)
+		_exit(3);
+	if (kept >= 0 && write(kept, line, letters) != letters)
+		_exit(4);
 }
 
-/* The programs of `compute` and `kernel`: the time is told by the processor's
- * own count, for the kernel's clock is on a page that all processors share. */
-static int one(const char *kind, int processor, double seconds)
+/* What the kernel does with it is found again as it was. */
+static uint64_t through_the_kernel(const uint64_t *own, int file, const int *pipes)
 {
 	static uint64_t back[FILE_WORDS];
-	int floods = !strcmp(kind, "flood"), repeats = !strcmp(kind, "repeats");
-	uint64_t words = floods ? 128 * OWN_WORDS : OWN_WORDS, *own = aligned_alloc(4096, words * 8);
-	uint64_t end, wrong = 0, round = 0, count = 0, was, is, still = 0, per_ms;
-	int in_kernel = !strcmp(kind, "kernel"), mixed = !strcmp(kind, "mixed"), pipes[2], file = -1;
-	int says = strcmp(kind, "compute") && !mixed;
-	uint64_t next = 0, step;
-	char name[64], said[128];
+	uint64_t wrong = 0;
+	int status = -1;
+	pid_t child;
 
-	only_on(processor);
+	wrong += pwrite(file, own, sizeof(back), 0) != sizeof(back);
+	wrong += pread(file, back, sizeof(back), 0) != sizeof(back);
+	wrong += memcmp(own, back, sizeof(back)) != 0;
+	for (int more = 0; more < 16; more++) {
+		wrong += write(pipes[1], own + more * 512, 4096) != 4096;
+		wrong += read(pipes[0], back, 4096) != 4096;
+		wrong += memcmp(own + more * 512, back, 4096) != 0;
+	}
+	child = fork();
+	if (!child)
+		_exit(memcmp(own, back, 8) == 0 ? 7 : 9);
+	waitpid(child, &status, 0);
+	return wrong + !(WIFEXITED(status) && (WEXITSTATUS(status) == 7 || WEXITSTATUS(status) == 9));
+}
+
+static int one(const char *kind, int id, uint64_t rounds)
+{
+	int in_kernel = !strcmp(kind, "kernel"), mixed = !strcmp(kind, "mixed"), holds = !strcmp(kind, "holds"), repeats = !strcmp(kind, "repeats");
+	int silent = !strcmp(kind, "compute"), pipes[2], file = -1, letters;
+	uint64_t many = !strcmp(kind, "flood") ? FLOOD_WORDS : OWN_WORDS, steps = in_kernel ? 100000 : holds ? 500000 : many == FLOOD_WORDS ? 2000000 : 10000000;
+	uint64_t *own = aligned_alloc(4096, many * 8), *held = holds ? aligned_alloc(4096, HELD_WORDS * 8) : NULL;
+	uint64_t at = 88172645463325252ull + id, sum = 0, wrong = 0;
+	double last, longest = 0;
+	char line[160], name[64];
+
+	/* On a server with fewer processors than there are programs they share. */
+	only_on(id % (int)sysconf(_SC_NPROCESSORS_ONLN));
+	if (!own || (holds && !held))
+		return 2;
 	if (in_kernel || mixed) {
-		snprintf(name, sizeof(name), "/var/tmp/lives-%d", processor);
+		snprintf(name, sizeof(name), "/var/tmp/lives-%d", id);
 		file = open(name, O_RDWR | O_CREAT | O_TRUNC, 0600);
 		unlink(name);
 		if (file < 0 || pipe(pipes)) {
@@ -121,79 +151,86 @@ static int one(const char *kind, int processor, double seconds)
 			return 2;
 		}
 	}
-	step = ticks_in_a_second() / 20;
-	end = __rdtsc() + seconds * 20 * step;
-	per_ms = step / 50;
-	for (uint64_t at = 0; at < words; at++)
-		own[at] = word(at, processor);
-	for (was = __rdtsc(); (is = __rdtsc()) < end; was = is) {
-		still = is - was > still ? is - was : still;
-		round++;
-		if (says && is > next) {
-			int letters;
+	for (uint64_t word = 0; word < many; word++)
+		own[word] = word;
+	last = now();
+	for (uint64_t round = 1; round <= rounds; round++) {
+		double took;
 
-			count++;
-			letters = snprintf(said, sizeof(said), "count %d %lu\n", processor, (unsigned long)count);
-			for (int times = !repeats || count % 10 ? 1 : count % 20 ? 2 : 0; times; times--)
-				wrong += write(1, said, letters) != letters;
-			next = is + step;
-			if (repeats)
-				own[processor] ^= 1;
+		for (uint64_t step = 0; step < steps; step++) {
+			at ^= at << 13;
+			at ^= at >> 7;
+			at ^= at << 17;
+			sum = (sum + own[at % many]) * 0x9e3779b97f4a7c15ull;
+			own[at % many] = sum ^ at;
 		}
-		if (!in_kernel) {
-			for (uint64_t at = 0; at < words; at++) {
-				wrong += own[at] != word(at, processor + (round - 1) * MOST);
-				own[at] = word(at, processor + round * MOST);
-			}
-			if (mixed && __rdtsc() > next) {
-				wrong += pwrite(file, own, 4096, 0) != 4096;
-				next = __rdtsc() + step;
-			}
-			continue;
+		if (in_kernel)
+			wrong += through_the_kernel(own, file, pipes);
+		if (mixed)
+			wrong += pwrite(file, own, 4096, 0) != 4096;
+		if (holds) {
+			for (uint64_t word = 0; word < HELD_WORDS; word++)
+				held[word] = word * 0x9e3779b97f4a7c15ull ^ sum;
+			usleep(500000);
+			for (uint64_t word = 0; word < HELD_WORDS; word++)
+				wrong += held[word] != (word * 0x9e3779b97f4a7c15ull ^ sum);
 		}
-		wrong += pwrite(file, own, sizeof(back), 0) != sizeof(back);
-		wrong += pread(file, back, sizeof(back), 0) != sizeof(back);
-		wrong += memcmp(own, back, sizeof(back)) != 0;
-		for (int more = 0; more < 16; more++) {
-			wrong += write(pipes[1], own + more * 512, 4096) != 4096;
-			wrong += read(pipes[0], back, 4096) != 4096;
-			wrong += memcmp(own + more * 512, back, 4096) != 0;
-		}
+		if (repeats && round % 7 == 0)
+			own[round % many] ^= 1;
+		letters = snprintf(line, sizeof(line), "count %d %lu %016lx\n", id, (unsigned long)round, (unsigned long)sum);
+		for (int times = silent || (repeats && round % 20 == 0) ? 0 : repeats && round % 10 == 0 ? 2 : 1; times; times--)
+			says(line, letters);
+		took = now() - last;
+		last += took;
+		longest = took > longest ? took : longest;
 	}
-	snprintf(said, sizeof(said), "program %d went on to its end: %lu rounds, %lu wrong, said %lu, longest round %lu ms\n", processor, (unsigned long)round,
-		 (unsigned long)wrong, (unsigned long)count, (unsigned long)(still / per_ms));
-	return write(1, said, strlen(said)) < 0;
+	letters = snprintf(line, sizeof(line), "program %d went on to its end: %lu rounds, sum %016lx, %lu wrong, longest round %.0f ms\n", id, (unsigned long)rounds,
+			   (unsigned long)sum, (unsigned long)wrong, longest * 1000);
+	says(line, letters);
+	return 0;
 }
 
-static int programs(const char *kind, const char *seconds)
+static int programs(const char *kind, const char *rounds, int many, const char *file)
 {
-	int many = sysconf(_SC_NPROCESSORS_ONLN), status;
+	char line[160];
+	int status;
 	pid_t each[MOST], ended;
 	double began = now();
 
 	for (int id = 0; id < many; id++) {
 		each[id] = fork();
 		if (!each[id]) {
-			char processor[16];
+			char which[16];
 
-			snprintf(processor, sizeof(processor), "%d", id);
-			execl("/proc/self/exe", "lives", "one", kind, processor, seconds, NULL);
+			/* Not one goes on when whoever began them is stopped. */
+			prctl(PR_SET_PDEATHSIG, SIGKILL);
+			snprintf(which, sizeof(which), "%d", id);
+			execl("/proc/self/exe", "lives", "one", kind, which, rounds, file ? file : "", NULL);
 			_exit(127);
 		}
 	}
-	printf("%d programs began\n", many);
-	fflush(stdout);
+	says(line, snprintf(line, sizeof(line), "%d programs began\n", many));
 	while ((ended = wait(&status)) > 0)
 		for (int id = 0; id < many; id++)
-			if (each[id] == ended && status) {
-				if (WIFSIGNALED(status))
-					printf("program %d was ended by signal %d after %.2f s\n", id, WTERMSIG(status), now() - began);
-				else
-					printf("program %d gave up with %d after %.2f s\n", id, WEXITSTATUS(status), now() - began);
-				fflush(stdout);
-			}
-	printf("all ended\n");
+			if (each[id] == ended && status)
+				says(line, WIFSIGNALED(status) ?
+						   snprintf(line, sizeof(line), "program %d was ended by signal %d after %.2f s\n", id, WTERMSIG(status), now() - began) :
+						   snprintf(line, sizeof(line), "program %d gave up with %d after %.2f s\n", id, WEXITSTATUS(status), now() - began));
+	says(line, snprintf(line, sizeof(line), "all ended\n"));
 	return 0;
+}
+
+/* The file is begun by the first and added to by all. */
+static void keeps(const char *file, int begins)
+{
+	signal(SIGPIPE, SIG_IGN);
+	if (!*file)
+		return;
+	kept = open(file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (begins ? O_TRUNC : 0), 0600);
+	if (kept < 0) {
+		perror("lives: the file");
+		exit(2);
+	}
 }
 
 static int files(const char *directory, int processor, double seconds)
@@ -421,11 +458,17 @@ int main(int count, char **words)
 {
 	const char *what = count > 1 ? words[1] : "";
 
-	if (count == 3 && (!strcmp(what, "compute") || !strcmp(what, "mixed") || !strcmp(what, "kernel") || !strcmp(what, "counts") ||
-			   !strcmp(what, "flood") || !strcmp(what, "repeats")))
-		return programs(what, words[2]);
-	if (count == 5 && !strcmp(what, "one"))
-		return one(words[2], atoi(words[3]), atof(words[4]));
+	static const char *const kinds[] = { "compute", "counts", "mixed", "kernel", "holds", "flood", "repeats" };
+
+	for (size_t kind = 0; kind < sizeof(kinds) / sizeof(*kinds); kind++)
+		if ((count == 4 || count == 5) && !strcmp(what, kinds[kind]) && atoi(words[3]) > 0 && atoi(words[3]) <= MOST) {
+			keeps(count == 5 ? words[4] : "", 1);
+			return programs(what, words[2], atoi(words[3]), count == 5 ? words[4] : NULL);
+		}
+	if (count == 6 && !strcmp(what, "one")) {
+		keeps(words[5], 0);
+		return one(words[2], atoi(words[3]), strtoull(words[4], NULL, 10));
+	}
 	if (count == 5 && !strcmp(what, "files"))
 		return files(words[2], atoi(words[3]), atof(words[4]));
 	if (count == 4 && !strcmp(what, "read"))
@@ -438,6 +481,6 @@ int main(int count, char **words)
 		return counting(words[2]);
 	if (count == 5 && !strcmp(what, "secret"))
 		return secret(words[2], strtoull(words[3], NULL, 10), atof(words[4]));
-	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|flood|files|read|echo|device|steps|secret ...\n");
+	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|holds|flood|files|read|echo|device|steps|secret ...\n");
 	return 2;
 }
