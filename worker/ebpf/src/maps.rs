@@ -8,8 +8,8 @@ use aya_ebpf::maps::{Array, HashMap, LpmTrie, LruHashMap, PerCpuArray};
 use virtax_fabric_maps::{Reached, Ways};
 use virtax_network_maps::{
     Address, Back, Block, Blocks, Config, Egress, Fabric, FlowKey, Host, Left, MOST_BLOCKS, Net,
-    Pointed, Range, Scoped, SingleNodeConfig, Tap, Through, Trace, flags, host, most, protocol,
-    reason, scope, single_node_port,
+    Pointed, Published, Range, Scoped, SingleNodeConfig, Tap, Through, Trace, flags, host, most,
+    own, protocol, reason, scope, single_node_port,
 };
 
 use crate::packet::tcp;
@@ -68,7 +68,7 @@ static SCOPES: HashMap<u32, u8> = HashMap::pinned(most::SCOPES, BPF_F_NO_PREALLO
 #[map(name = "VIRTAX_FABRIC")]
 static FABRIC: Array<Fabric> = Array::pinned(1, 0);
 
-#[map(name = "fabric_learned")]
+#[map(name = "fabric_reach")]
 static LEARNED: LpmTrie<Reached, Ways> = LpmTrie::pinned(
     virtax_fabric_maps::LEARNED_SHAPE.entries,
     virtax_fabric_maps::LEARNED_SHAPE.flags,
@@ -130,6 +130,28 @@ static ANSWERS: LruHashMap<FlowKey, Back> = LruHashMap::pinned(most::FLOWS, 0);
 
 #[map(name = "VIRTAX_POINTED")]
 static POINTED: HashMap<Pointed, u8> = HashMap::pinned(most::POINTED, 0);
+
+/// The ports of machines that public ports point at, whatever the public
+/// address and port, as the worker's view of the ports has them.
+#[map(name = "VIRTAX_PUBLISHED")]
+static PUBLISHED: HashMap<Published, u8> = HashMap::pinned(most::POINTED, 0);
+
+/// The connections machines opened themselves from a port a public port
+/// points at, with the time each was last known: kept apart from OPENED, so
+/// that no eviction and no hibernation forgets them, and what a machine
+/// sends on one is never taken for a caller's. Each goes at the machine's
+/// reset of it, when its address is another machine's, or once it has been
+/// idle for as long as the host's own record of a connection lasts.
+#[map(name = "VIRTAX_OWN_OPENED")]
+static OWN_OPENED: HashMap<FlowKey, u64> = HashMap::pinned(most::OWN_OPENED, BPF_F_NO_PREALLOC);
+
+/// How many of [`OWN_OPENED`] each machine has.
+#[map(name = "VIRTAX_OWN_COUNT")]
+static OWN_COUNT: HashMap<Address, u64> = HashMap::pinned(most::NETS, BPF_F_NO_PREALLOC);
+
+/// The machines refused a noting in [`OWN_OPENED`], and when last.
+#[map(name = "VIRTAX_OWN_REFUSED")]
+static OWN_REFUSED: HashMap<Address, u64> = HashMap::pinned(most::NETS, BPF_F_NO_PREALLOC);
 
 /// The blocks of this worker's own ranges whose answers leave from the
 /// worker: the only public addresses it sends answers out under.
@@ -418,16 +440,132 @@ pub fn through(key: &FlowKey) -> Option<Address> {
     unsafe { FLOWS.get(key).map(|through| through.ingress) }
 }
 
+/// Notes that the machine sent on a flow it opened, when one is noted for
+/// it already: whether one was.
+pub fn sent_on_opened(key: &FlowKey) -> bool {
+    match OPENED.get_ptr_mut(key) {
+        Some(at) => {
+            // SAFETY: bpf_ktime_get_ns has no preconditions.
+            let now = unsafe { bpf_ktime_get_ns() };
+            // SAFETY: the pointer is the map's value for this key, valid for the program's run; an 8-byte store cannot tear.
+            unsafe { at.write_volatile(now) };
+            true
+        }
+        None => false,
+    }
+}
+
+/// Notes a flow the machine opened, from now.
 pub fn opened(key: &FlowKey) {
     // SAFETY: bpf_ktime_get_ns has no preconditions.
     let now = unsafe { bpf_ktime_get_ns() };
-    match OPENED.get_ptr_mut(key) {
+    let _ = OPENED.insert(key, &now, u64::from(BPF_ANY));
+}
+
+/// Notes a connection the machine opens itself from a port a public port
+/// points at, as opening: within the machine's share of the record. One it
+/// cannot note is counted, and the machine is noted as refused, so that the
+/// guard drops nothing of it: its own connection is never taken for a
+/// caller's for want of room.
+pub fn opened_own(key: &FlowKey) {
+    // SAFETY: bpf_ktime_get_ns has no preconditions.
+    let now = unsafe { bpf_ktime_get_ns() };
+    let value = own::value(now, own::OPENING);
+    if let Some(at) = OWN_OPENED.get_ptr_mut(key) {
         // SAFETY: the pointer is the map's value for this key, valid for the program's run; an 8-byte store cannot tear.
-        Some(at) => unsafe { at.write_volatile(now) },
-        None => {
-            let _ = OPENED.insert(key, &now, u64::from(BPF_ANY));
-        }
+        unsafe { at.write_volatile(value) };
+        return;
     }
+    let count = OWN_COUNT.get_ptr_mut(&key.machine);
+    // SAFETY: as above; an 8-byte read cannot tear.
+    if count.is_some_and(|count| over_share(unsafe { count.read_volatile() })) {
+        refused(key.machine, now);
+        return;
+    }
+    if OWN_OPENED
+        .insert(key, &value, u64::from(BPF_NOEXIST))
+        .is_err()
+    {
+        refused(key.machine, now);
+        return;
+    }
+    // The machine's first is counted by the processor that makes its count;
+    // one that finds it made meanwhile adds to it, as every later one does.
+    let count = match count {
+        Some(count) => Some(count),
+        None => match OWN_COUNT.insert(&key.machine, &1, u64::from(BPF_NOEXIST)) {
+            Ok(()) => None,
+            Err(_) => OWN_COUNT.get_ptr_mut(&key.machine),
+        },
+    };
+    if let Some(count) = count {
+        // SAFETY: as above; the count is added to atomically, other processors counting too.
+        unsafe { atomic_xadd::<u64, u64, { AtomicOrdering::Relaxed }>(count, 1) };
+    }
+}
+
+/// Whether a machine's count `count` leaves it no room: one larger than the
+/// record itself can only be a count taken below none by two resets at
+/// once, and is taken for none until the worker counts again.
+fn over_share(count: u64) -> bool {
+    count >= most::OWN_SHARE && count <= u64::from(most::OWN_OPENED)
+}
+
+fn refused(machine: Address, now: u64) {
+    let _ = OWN_REFUSED.insert(&machine, &now, u64::from(BPF_ANY));
+    dropped(reason::OWN_OPENINGS_FULL);
+}
+
+/// Whether the machine opened the connection of `key` itself, from a port a
+/// public port points at.
+pub fn own_opened(key: &FlowKey) -> bool {
+    OWN_OPENED.get_ptr(key).is_some()
+}
+
+/// Whether the machine of `key` was refused a noting of its own openings
+/// lately: what it sends is then never dropped as a caller's.
+pub fn refused_lately(key: &FlowKey) -> bool {
+    OWN_REFUSED.get_ptr(&key.machine).is_some()
+}
+
+/// What the machine's flags `flags` tell of a connection it opened itself,
+/// if it is one: a reset ends it, a FIN begins its close.
+pub fn own_told(key: &FlowKey, flags: u8) {
+    let Some(at) = OWN_OPENED.get_ptr_mut(key) else {
+        return;
+    };
+    if flags & RST != 0 {
+        if OWN_OPENED.remove(key).is_ok()
+            && let Some(count) = OWN_COUNT.get_ptr_mut(&key.machine)
+            // SAFETY: as in opened_own; an 8-byte read cannot tear.
+            && unsafe { count.read_volatile() } > 0
+        {
+            // SAFETY: as in opened_own; adding the all-ones value takes one
+            // away. A count is never taken below none but by two resets on
+            // two processors at the very same time, which over_share reads
+            // as none until the worker counts again.
+            unsafe { atomic_xadd::<u64, u64, { AtomicOrdering::Relaxed }>(count, u64::MAX) };
+        }
+        return;
+    }
+    // SAFETY: bpf_ktime_get_ns has no preconditions.
+    let now = unsafe { bpf_ktime_get_ns() };
+    if flags & FIN != 0 {
+        // SAFETY: as in opened_own.
+        unsafe { at.write_volatile(own::value(now, own::CLOSING)) };
+    }
+}
+
+/// Whether some public port points at the port the machine sends `key` from.
+pub fn published(key: &FlowKey) -> bool {
+    let port = Published {
+        machine: key.machine,
+        machine_port: key.machine_port,
+        protocol: key.protocol,
+        _pad: 0,
+    };
+    // SAFETY: only the value's presence is read.
+    unsafe { PUBLISHED.get(&port) }.is_some()
 }
 
 const FIN: u8 = 0x01;

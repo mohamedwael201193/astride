@@ -2420,3 +2420,65 @@ fn a_read_gives_every_byte_asked_that_the_object_holds() {
         rig.clean();
     }
 }
+
+/// A piece that grows, its writing found finalized by a life after the one
+/// that wrote it (settled for a whole write that never came, or finalized
+/// by another), is never appended to: where the record says this worker
+/// holds the place, the piece is put whole on that tag, and grows by
+/// appends again after.
+#[test]
+fn a_finalized_writing_of_a_growing_piece_is_put_whole_on_its_tag_where_held() {
+    const MIB: u64 = 1 << 20;
+    let rig = rig();
+    let pool_of = |zonal: Zonal| {
+        let mut settings = crate::pool::Settings::new("cluster/pool-z", 4 * 64 * MIB, 64 * MIB);
+        settings.patience = Duration::from_secs(4);
+        let pool = crate::pool::BucketPool::new(Arc::new(zonal), settings);
+        pool.held_by(Arc::new(|_| crate::Holding::Holds));
+        pool
+    };
+    let first = pattern(1, 64 * 1024);
+    let before = pool_of(client(&rig));
+    before.write(0, &first).expect("written");
+    before.flush().expect("flushed");
+    let key = before.key(0);
+    drop(before);
+    // The earlier life's writing, finalized as it is.
+    let kept = rig.data(&key);
+    rig.stand_in.put(&key, &kept);
+    assert!(
+        rig.stand_in
+            .object(&key)
+            .is_some_and(|object| object.finalized)
+    );
+
+    let after = pool_of(client(&rig));
+    let more = pattern(2, 64 * 1024);
+    after.write(first.len() as u64, &more).expect("written");
+    after
+        .flush()
+        .expect("put whole on the finalized writing's tag, not appended to");
+    let mut read = vec![0; first.len() + more.len()];
+    after.read(0, &mut read).expect("read");
+    assert_eq!(&read[..first.len()], first.as_slice());
+    assert_eq!(&read[first.len()..], more.as_slice());
+    assert!(
+        rig.stand_in
+            .object(&key)
+            .is_some_and(|object| !object.finalized),
+        "the piece grows by appends again"
+    );
+    let grown = pattern(3, 64 * 1024);
+    after
+        .write((first.len() + more.len()) as u64, &grown)
+        .expect("written");
+    after.flush().expect("appended");
+    drop(after);
+    let fresh = pool_of(client(&rig));
+    let mut read = vec![0; grown.len()];
+    fresh
+        .read((first.len() + more.len()) as u64, &mut read)
+        .expect("read by a new life");
+    assert_eq!(read, grown);
+    rig.clean();
+}

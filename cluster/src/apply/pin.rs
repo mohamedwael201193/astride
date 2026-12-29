@@ -223,7 +223,8 @@ pub fn architecture_of(state: &State, thing: Thing<'_>) -> Option<Architecture> 
 /// Every layer a worker keeps of `thing` while it is pinned: of a disk,
 /// every frozen layer of its chain, so of a disk that is not frozen only
 /// what no longer changes; of a point, the frozen layers of each of its
-/// disks, each layer of its memory, and its state.
+/// disks, each layer of its memory, and its state: from the fourteenth
+/// rules, of a point that carries another, that one's memory and state.
 pub fn layers_of(state: &State, thing: Thing<'_>) -> BTreeSet<LayerKey> {
     let mut layers = BTreeSet::new();
     let of_disk = |layers: &mut BTreeSet<LayerKey>, disk: &str| {
@@ -241,13 +242,31 @@ pub fn layers_of(state: &State, thing: Thing<'_>) -> BTreeSet<LayerKey> {
         Thing::Disk(id) => of_disk(&mut layers, id),
         Thing::Point(id) => {
             let key = String::from(id);
+            // From the fourteenth rules a point captured from a hibernated
+            // machine keeps the memory and state of the point it carries,
+            // which is what a machine made from it reads; its disks are its
+            // own.
+            let carrier = match crate::rules::fourteenth(state) {
+                true => super::carrier(state, id),
+                false => key.clone(),
+            };
             if let Some(point) = state.table::<Points>().get(&key) {
                 for disk in &point.disks {
                     of_disk(&mut layers, &disk.disk);
                 }
+                layers.insert(LayerKey::State(carrier.clone()));
+            } else if crate::rules::fourteenth(state)
+                && state
+                    .table::<crate::state::Carried>()
+                    .count::<crate::state::ByHidden>(&key)
+                    > 0
+            {
+                // A hidden point some point carries, as a machine made from
+                // that point names it once placed: its own state, and its
+                // memory below.
                 layers.insert(LayerKey::State(key.clone()));
             }
-            if let Some(taken) = state.table::<Taken>().get(&key) {
+            if let Some(taken) = state.table::<Taken>().get(&carrier) {
                 layers.extend(
                     taken
                         .taken

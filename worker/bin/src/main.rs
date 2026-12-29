@@ -30,6 +30,7 @@ mod seen_kept;
 mod services;
 mod speaker;
 mod state;
+mod taps;
 mod triggers;
 mod vhost_net;
 mod vmm;
@@ -985,6 +986,9 @@ async fn run_loaded(
             )
             .await?;
             real.overcommits(own.overcommit());
+            if let Some(put_away) = own.put_away.as_ref() {
+                real.keeps(away::keep(put_away, measure::host_memory()));
+            }
             let network = match flags.network {
                 true => Some(Networked {
                     said: endpoint.as_ref().map(|configured| {
@@ -1179,7 +1183,7 @@ async fn serve<C: cluster::Cluster>(
         vmms: flags.vmms,
         blocks: flags.blocks,
         held: flags.held,
-        taps: flags.taps,
+        taps: flags.taps.into(),
     };
     let (seen_cache, seen_guest) = (
         flags

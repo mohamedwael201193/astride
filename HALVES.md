@@ -33,7 +33,7 @@ ships. The machine runs an ordinary Linux, whose programs know of nothing.
 | The host module owns every mapping of a machine's memory | A memory may be in several halves: a fault waits for a page that another has, and home keeps what a page held after it gave it away (`worker/kernel/zig/Apart.zig`, `written.zig`) |
 | A move saves and sets all processors at once | One processor leaves and arrives alone while the others run, and can be looked at from outside (`arch/x86_64/state.rs`) |
 | Workers reach each other's vmms for a move | The same way leads to those that lend, with a key for each machine |
-| The cluster's rules place a machine, and refuse one larger than any worker | The fourteenth rules lend: who, how many processors, how much memory, and again after every change (`cluster/src/apply/lent.rs`) |
+| The cluster's rules place a machine, and refuse one larger than any worker | The fifteenth rules lend: who, how many processors, how much memory, and again after every change (`cluster/src/apply/lent.rs`) |
 | The guest module and init | They choose which threads go away (`guest/kernel/c/split.c`, `guest/init/src/lent.rs`) |
 
 `vx machine lend MACHINE N`, the API and the three SDKs ask for it. A machine larger than its worker is lent the rest

@@ -575,7 +575,7 @@ impl Service for Api {
         let request = request.into_inner();
         crate::given::Given::given(&request)?;
         let kinds = kinds(&request.devices);
-        let state = self.state();
+        let state = holding_the_point(self, request.start.as_ref()).await?;
         crate::limits::devices(&request.devices)?;
         if let Some(start::From::Oci(oci)) =
             request.start.as_ref().and_then(|start| start.from.as_ref())
@@ -602,7 +602,11 @@ impl Service for Api {
         {
             return Err(self.rules_not_agreed(&state, virtax_cluster::rules::EIGHTH));
         }
-        let devices = self.new_devices(&state, kinds)?;
+        let devices = at_the_point_s_places(
+            &state,
+            request.start.as_ref(),
+            self.new_devices(&state, kinds)?,
+        );
         let named = request.on.clone().filter(|on| !on.is_empty());
         if named.is_none() {
             crate::no_room::before(&state)?;
@@ -1134,6 +1138,71 @@ fn own_disks(
 
 #[cfg(test)]
 mod own_disks_tests;
+
+/// This node's copy of the state, to make a machine from: when it is made
+/// from a point the copy does not hold, the copy once it holds every change
+/// agreed before the create came, so that a point captured through another
+/// control node a moment before gives its blocks' places. A point still not
+/// held then is one the cluster answers as no such point.
+pub(crate) async fn holding_the_point(
+    agrees: &impl Agrees,
+    start: Option<&Start>,
+) -> Result<std::sync::Arc<virtax_cluster::state::State>, Status> {
+    let state = agrees.state();
+    let Some(start::From::Point(from)) = start.and_then(|start| start.from.as_ref()) else {
+        return Ok(state);
+    };
+    if state
+        .table::<virtax_cluster::state::Points>()
+        .get(&from.point)
+        .is_some()
+    {
+        return Ok(state);
+    }
+    agrees.caught_up().await?;
+    Ok(agrees.state())
+}
+
+/// The devices of a machine made from a point, each block given without a
+/// place at the place the point's block of that name had. A block given with
+/// a place, an empty one too, keeps it; so does every device of a machine
+/// not made from a point.
+fn at_the_point_s_places(
+    state: &virtax_cluster::state::State,
+    start: Option<&Start>,
+    mut devices: Vec<NewDevice>,
+) -> Vec<NewDevice> {
+    let Some(start::From::Point(from)) = start.and_then(|start| start.from.as_ref()) else {
+        return devices;
+    };
+    let Some(point) = state
+        .table::<virtax_cluster::state::Points>()
+        .get(&from.point)
+    else {
+        return devices;
+    };
+    let place_of = |name: &str| {
+        point
+            .shape
+            .iter()
+            .flat_map(|shape| &shape.devices)
+            .find_map(|device| match &device.kind {
+                Some(device::Kind::Block(theirs)) if theirs.name == name => theirs.mount_at.clone(),
+                _ => None,
+            })
+    };
+    for device in &mut devices {
+        if let Some(new_device::Kind::Block(block)) = &mut device.kind
+            && block.mount_at.is_none()
+        {
+            block.mount_at = place_of(&block.name);
+        }
+    }
+    devices
+}
+
+#[cfg(test)]
+mod point_places_tests;
 
 /// A machine to be made from a point whose environment names a secret or a
 /// store that is gone, refused as the request comes in, as one that names

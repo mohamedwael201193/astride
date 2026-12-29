@@ -342,6 +342,11 @@ impl Command {
     /// was read is all that reaches the input from the callers before it.
     /// False once the input or the caller is gone.
     async fn type_in(&self, id: u64, typed: Typed) -> bool {
+        if let Some(typed::Typed::Signal(sent)) = &typed.typed
+            && let Some(sent) = self.signalled(id, *sent)
+        {
+            return sent;
+        }
         let Ok(permit) = self.input.reserve().await else {
             return false;
         };
@@ -354,6 +359,31 @@ impl Command {
         }
         permit.send(Input::Typed(typed));
         true
+    }
+
+    /// A signal caller `id` typed, sent to the command at once, as a
+    /// terminal's is, whatever input before it the command has not read:
+    /// Some(true) once sent, Some(false) when that caller does not have the
+    /// command, and None while the command has not started yet, when the
+    /// signal waits its turn in the input. A signal typed once the command's
+    /// pid is known goes at once, so it can overtake one still queued from
+    /// before the pid was known: two such signals can arrive swapped.
+    fn signalled(&self, id: u64, sent: i32) -> Option<bool> {
+        if self
+            .held()
+            .holder
+            .as_ref()
+            .is_none_or(|holder| holder.id != id)
+        {
+            return Some(false);
+        }
+        let pid = (*self.pids.lock().unwrap_or_else(PoisonError::into_inner))?.0;
+        if !self.exited.load(std::sync::atomic::Ordering::Acquire)
+            && let Ok(sent) = Signal::try_from(sent)
+        {
+            signal(pid, sent);
+        }
+        Some(true)
     }
 
     /// Passes on what the command wrote to whoever has it, keeping it as

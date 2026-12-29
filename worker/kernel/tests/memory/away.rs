@@ -1026,6 +1026,168 @@ fn a_merge_over_pages_put_away_keeps_every_byte() {
     stop_putting_away(&control);
 }
 
+/// A merge over pages put away whose bringing back stops at its first read,
+/// which fails: the gathering, with the module's lock not held, meets the
+/// pages still put away and leaves them to the merge under the lock, which
+/// reads them back. Every byte of the merged layers comes back.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_merge_whose_bringing_back_stops_takes_the_pages_left_put_away_under_the_lock() {
+    test_hooks();
+    const REGION: u64 = 32 * MIB / PAGE;
+    let run = std::process::id();
+    let control = crate::common::open().unwrap();
+    let file = File::made("merge-left", 256 * MIB);
+    let (region, mapping) = mapped(&control, REGION, &[], &format!("away-merge-left-{run}"));
+    for index in 0..REGION {
+        fill(&mapping, 1, index);
+    }
+    let region = freeze(&control, &region);
+    let first = frozen_layer(&region);
+    for index in (0..REGION).step_by(2) {
+        fill(&mapping, 2, index);
+    }
+    let region = freeze(&control, &region);
+    let second = frozen_layer(&region);
+    let _away = put_away(&control, &file, 8 * MIB);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while held(&control).put_away.0 < 16 * MIB && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let away_before = held(&control).put_away;
+    assert!(
+        away_before.0 >= 16 * MIB,
+        "pages are put away: {away_before:?}"
+    );
+    let merged =
+        virtax_host_module::MemoryLayerName::try_from(format!("away-merged-left-{run}").as_str())
+            .unwrap();
+    fail_reads(1);
+    let answer = control.merge(&region.name, &[first.clone(), second.clone()], &merged);
+    fail_reads(0);
+    answer
+        .expect("the test machine can do this")
+        .expect("the layers lie one on the other");
+    forgotten(&control, [&first, &second]);
+    let wrong = (0..REGION)
+        .filter(|&index| {
+            let tag = if index % 2 == 0 { 2 } else { 1 };
+            mapping.page(index) != pattern(tag, index).as_slice()
+        })
+        .count();
+    assert_eq!(wrong, 0, "every byte of the merged layers comes back");
+    println!(
+        "virtax-try: 2 layers of {} MiB merged with {} MiB of them put away and their bringing back stopped at once: every byte read back",
+        REGION * PAGE / MIB,
+        away_before.0 / MIB
+    );
+    removed(&control, vec![(region, mapping)]);
+    forgotten(&control, [&merged]);
+    assert_eq!(
+        held(&control).put_away,
+        Bytes(0),
+        "nothing is left put away"
+    );
+    stop_putting_away(&control);
+}
+
+/// A batch put away begun before a merge, its finish held, and let finish
+/// while the merge is held with the module's lock not held: once before it
+/// gathers its layers' pages (hold_merge_gathering), once after
+/// (hold_merge_gathered). The merged layer has each page by its own
+/// reference, or meets its slot and leaves it to the merge under the lock:
+/// either way every byte of the merged layers comes back.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_batch_begun_before_a_merge_and_finished_while_it_gathers_loses_no_byte() {
+    test_hooks();
+    const REGION: u64 = 32 * MIB / PAGE;
+    let run = std::process::id();
+    let control = crate::common::open().unwrap();
+    let file = File::made("merge-batch", 256 * MIB);
+    for (round, held_at) in ["hold_merge_gathering", "hold_merge_gathered"]
+        .into_iter()
+        .enumerate()
+    {
+        let (region, mapping) = mapped(
+            &control,
+            REGION,
+            &[],
+            &format!("away-merge-batch-{round}-{run}"),
+        );
+        for index in 0..REGION {
+            fill(&mapping, 1, index);
+        }
+        let region = freeze(&control, &region);
+        let first = frozen_layer(&region);
+        for index in (0..REGION).step_by(2) {
+            fill(&mapping, 2, index);
+        }
+        let region = freeze(&control, &region);
+        let second = frozen_layer(&region);
+        let away = put_away(&control, &file, 8 * MIB);
+        // A batch's finish is held only when it has pages (Away.finish), and
+        // only these layers have any: its pages are theirs, put away from
+        // them when it began, held in memory by the batch alone until it
+        // finishes.
+        let batch = HeldWriteback::held();
+        let merged = virtax_host_module::MemoryLayerName::try_from(
+            format!("away-merged-batch-{round}-{run}").as_str(),
+        )
+        .unwrap();
+        std::fs::write(hook(held_at), "1\n").expect("the module holds the next merge");
+        let (answer, merge_held) = std::thread::scope(|scope| {
+            let merging = scope
+                .spawn(|| control.merge(&region.name, &[first.clone(), second.clone()], &merged));
+            let until = Instant::now() + Duration::from_secs(20);
+            let mut merge_held = false;
+            while Instant::now() < until {
+                let state = std::fs::read_to_string(hook(held_at))
+                    .expect("the module says how its hook holds");
+                if state.trim() == "2" {
+                    merge_held = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // The batch finishes while the merge is held: its finish takes the
+            // module's lock, which the merge does not hold there.
+            drop(batch);
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::write(hook(held_at), "0\n").expect("the module lets the merge go");
+            (merging.join().expect("the merge ends"), merge_held)
+        });
+        assert!(
+            merge_held,
+            "the merge was held at {held_at} while the batch was held"
+        );
+        answer
+            .expect("the test machine can do this")
+            .expect("the layers lie one on the other");
+        forgotten(&control, [&first, &second]);
+        let wrong = (0..REGION)
+            .filter(|&index| {
+                let tag = if index % 2 == 0 { 2 } else { 1 };
+                mapping.page(index) != pattern(tag, index).as_slice()
+            })
+            .count();
+        assert_eq!(wrong, 0, "every byte of the merged layers comes back");
+        println!(
+            "virtax-try: a batch put away, begun before a merge of 2 layers of {} MiB, finished while the merge was held at {held_at}: every byte read back",
+            REGION * PAGE / MIB
+        );
+        removed(&control, vec![(region, mapping)]);
+        forgotten(&control, [&merged]);
+        drop(away);
+        assert_eq!(
+            held(&control).put_away,
+            Bytes(0),
+            "nothing is left put away"
+        );
+        stop_putting_away(&control);
+    }
+}
+
 /// A merge of two layers whose higher one has every page of the region, all
 /// put away: the lower layer's pages are hidden, and the merge never takes
 /// them, so it never brings them back either. It holds in memory no more than
@@ -2522,6 +2684,8 @@ pub(crate) fn test_hooks() {
     hook("hold_copied");
     hook("hold_freeze_faults");
     hook("hold_looked");
+    hook("hold_merge_gathering");
+    hook("hold_merge_gathered");
 }
 
 pub(crate) fn fail_writebacks(count: u32) {

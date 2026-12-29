@@ -23,7 +23,7 @@ use virtax_cluster::NodeName;
 use crate::state::{Learned, RangeUse};
 
 pub use asking::Asking;
-pub use control::Controls;
+pub use control::{Controls, Source};
 pub use wake::{Asked, Asker, Wakes};
 
 /// How much one direction of a connection passed through as it is carries

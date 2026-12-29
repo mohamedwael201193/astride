@@ -159,7 +159,7 @@ pub const file = struct {
     extern fn virtax_file_open(path: [*:0]const u8, write: bool, size: *u64) ?*File;
     extern fn virtax_file_close(which: *File) void;
     extern fn virtax_file_page(from: *File, index: u64, into: *Page) c_int;
-    extern fn virtax_file_data(of: *File, from: u64, data: *u64, hole: *u64) bool;
+    extern fn virtax_file_data(of: *File, from: u64, data: *u64, hole: *u64) c_int;
     extern fn virtax_file_open_away(path: [*:0]const u8, size: *u64) ?*File;
     extern fn virtax_file_write_at(to: *File, index: u64, page: *Page) c_int;
     extern fn virtax_file_read_at(from: *File, index: u64, page: *Page) c_int;
@@ -288,6 +288,15 @@ pub const hooks = struct {
     /// before. A module built without the hooks has an empty inline function
     /// here (c/hooks.h).
     pub const holdFreezeFaults = virtax_hold_freeze_faults;
+    extern fn virtax_hold_merge_gathering() void;
+    /// For the module's tests only (hold_merge_gathering): holds a merge once
+    /// it has brought its layers' pages back, before it gathers them.
+    pub const holdMergeGathering = virtax_hold_merge_gathering;
+    extern fn virtax_hold_merge_gathered() void;
+    /// For the module's tests only (hold_merge_gathered): holds a merge once
+    /// it has gathered its layers' pages with the module's lock not held,
+    /// before it takes that lock to put the merged layer in place.
+    pub const holdMergeGathered = virtax_hold_merge_gathered;
     extern fn virtax_hold_looked() void;
     /// For the module's tests only (hold_looked): holds a look for a layer's
     /// page that did not find it in memory, before it goes on. A module built

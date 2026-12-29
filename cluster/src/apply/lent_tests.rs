@@ -38,7 +38,7 @@ fn why(outcome: Outcome) -> String {
 /// Workers w1, w2 and so on, with these many processors and 64 GiB each.
 fn cluster(cpus: &[u32]) -> State {
     let mut state = State::default();
-    state.set_rules(crate::rules::FOURTEENTH);
+    state.set_rules(crate::rules::FIFTEENTH);
     for (at, cpus) in cpus.iter().enumerate() {
         let name = format!("w{}", at + 1);
         done::<proto::Member>(apply_to(
@@ -834,9 +834,9 @@ fn a_machine_that_may_grow_is_not_laid_on_several_by_its_memory_and_says_why() {
 }
 
 #[test]
-fn rules_before_the_fourteenth_and_memory_that_is_there_already_are_laid_on_one() {
+fn rules_before_the_fifteenth_and_memory_that_is_there_already_are_laid_on_one() {
     let mut state = cluster(&[8, 8]);
-    state.set_rules(crate::rules::THIRTEENTH);
+    state.set_rules(crate::rules::FOURTEENTH);
     refused(create_large(&mut state, "wide", 16, 96 * GIB, ""));
     refused(create_large(&mut state, "tall", 16, GIB, ""));
 }

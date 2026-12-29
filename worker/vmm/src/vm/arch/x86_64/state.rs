@@ -290,12 +290,14 @@ pub fn restore_processor(
     vcpu.set_cpuid2(&cpuid)
         .context("this host does not take the machine's CPUID")?;
     count_as(vcpu, saved)?;
-    vcpu.set_mp_state(read(&saved.mp_state, "processor state")?)
-        .context("this host does not take the machine's processor state")?;
     vcpu.set_regs(&read(&saved.regs, "registers")?)
         .context("this host does not take the machine's registers")?;
     vcpu.set_sregs(&read(&saved.sregs, "special registers")?)
         .context("this host does not take the machine's special registers")?;
+    // After the special registers: KVM makes a bootstrap processor at the
+    // reset vector runnable as they are set, whatever state it was given.
+    vcpu.set_mp_state(read(&saved.mp_state, "processor state")?)
+        .context("this host does not take the machine's processor state")?;
     let xsave: kvm_xsave = read(&saved.xsave, "XSAVE area")?;
     // SAFETY: the area is a whole kvm_xsave, the size KVM_SET_XSAVE reads.
     unsafe { vcpu.set_xsave(&xsave) }
@@ -1045,6 +1047,71 @@ fn tsc_and_deadline(vcpu: &VcpuFd) -> anyhow::Result<(u64, u64)> {
     Ok((entries[0].data, entries[1].data))
 }
 
+/// Sets the helper processor (one the machine is never told of, and that
+/// never runs, which puts its memory back in sight: `vm::refill`) to count
+/// time as `first`, the machine's processor 0, does: its CPUID (which sets
+/// how deep KVM's tables for it are), its TSC's rate and its TSC offset.
+/// KVM keeps the clock it gives a machine (kvm-clock's masterclock) only
+/// while every processor it has counts the TSC alike, the helper among
+/// them: after each write of the processors' TSCs (a start, a restore, a
+/// resume), the helper is set as processor 0 is.
+/// Each part is set whatever becomes of the one before, so that a CPUID KVM
+/// refuses still leaves the TSC as the machine's: the first that failed is
+/// answered.
+pub fn follow(helper: &VcpuFd, first: &VcpuFd) -> anyhow::Result<()> {
+    let cpuid = first
+        .get_cpuid2(KVM_MAX_CPUID_ENTRIES)
+        .context("cannot read processor 0's CPUID")
+        .and_then(|cpuid| {
+            helper
+                .set_cpuid2(&cpuid)
+                .context("the helper does not take processor 0's CPUID")
+        });
+    cpuid.and(follow_clock(helper, first))
+}
+
+/// Gives `helper` processor 0's TSC rate and offset: what [`follow`] sets
+/// whatever KVM does with the CPUID, and what is set again after each set
+/// of the processors' TSCs (a resume, a save while held).
+pub fn follow_clock(helper: &VcpuFd, first: &VcpuFd) -> anyhow::Result<()> {
+    let rate = match first.get_tsc_khz() {
+        Ok(khz) if helper.get_tsc_khz().ok() != Some(khz) => helper
+            .set_tsc_khz(khz)
+            .context("the helper does not take processor 0's TSC rate"),
+        _ => Ok(()),
+    };
+    let mut offset = 0;
+    let offset = tsc_offset(first, GET_DEVICE_ATTR, &mut offset)
+        .context("cannot read processor 0's TSC offset")
+        .and_then(|()| {
+            tsc_offset(helper, SET_DEVICE_ATTR, &mut offset)
+                .context("the helper does not take processor 0's TSC offset")
+        });
+    rate.and(offset)
+}
+
+/// Sets the machine's clock again as `run_on` set it, once the helper has
+/// taken processor 0's TSC after it: KVM works its masterclock out at a set
+/// of the clock, and otherwise only as the processor whose TSC write matched
+/// them all next enters the guest, which the helper, never run, never does.
+pub fn clock_again(vm: &VmFd, still: &Still) -> anyhow::Result<()> {
+    let mut clock = still.clock;
+    clock.flags = 0;
+    vm.set_clock(&clock)
+        .context("cannot set the machine's clock again")
+}
+
+/// Sets the machine's clock again to what it reads, once the helper has
+/// taken processor 0's TSC at a start or a restore: for the reason
+/// [`clock_again`] gives. The clock is set to the value it had a moment
+/// before, which no guest sees: none has run since.
+pub fn clock_set_again(vm: &VmFd) -> anyhow::Result<()> {
+    let mut clock = vm.get_clock().context("cannot read the machine's clock")?;
+    clock.flags = 0;
+    vm.set_clock(&clock)
+        .context("cannot set the machine's clock again")
+}
+
 pub fn still(vm: &VmFd, vcpus: &[&VcpuFd]) -> anyhow::Result<Still> {
     let clock = vm.get_clock().context("cannot read the machine's clock")?;
     let processors = vcpus
@@ -1106,8 +1173,10 @@ pub fn run_on(vm: &VmFd, vcpus: &[&VcpuFd], still: &Still) -> anyhow::Result<()>
     Ok(())
 }
 
-pub fn save_chips(vm: &VmFd, _irqchip: &super::Irqchip) -> anyhow::Result<saved::Chips> {
-    let clock = vm.get_clock()?;
+/// The interrupt controllers, read before the processors (see `save_chips`).
+pub struct Early(Vec<Vec<u8>>);
+
+pub fn chips_early(vm: &VmFd, _irqchip: &super::Irqchip) -> anyhow::Result<Early> {
     let irqchips = CHIPS
         .iter()
         .map(|&chip_id| {
@@ -1119,9 +1188,20 @@ pub fn save_chips(vm: &VmFd, _irqchip: &super::Irqchip) -> anyhow::Result<saved:
             Ok(bytes(&chip))
         })
         .collect::<anyhow::Result<_>>()?;
+    Ok(Early(irqchips))
+}
+
+/// The machine's chips: its interrupt controllers as `early` read them,
+/// before the processors, and its clock now.
+pub fn save_chips(
+    vm: &VmFd,
+    _irqchip: &super::Irqchip,
+    early: Early,
+) -> anyhow::Result<saved::Chips> {
+    let clock = vm.get_clock()?;
     Ok(saved::Chips {
         clock: bytes(&clock),
-        irqchips,
+        irqchips: early.0,
         gic: Vec::new(),
         interrupt_controller: saved::InterruptController::GicV3.into(),
     })
@@ -1505,6 +1585,48 @@ mod tests {
     /// On KVM: the clock KVM gives a machine and its processors' TSCs, read
     /// when it is held still and set back after a while, read as they did
     /// then, and go on from there.
+    /// A bootstrap processor saved halted with its registers at the reset
+    /// vector (as a machine that halted processor 0 there) is restored halted:
+    /// its special registers are set before its state, since KVM makes such a
+    /// processor runnable as its special registers are set.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn on_kvm_a_bootstrap_processor_saved_halted_at_the_reset_vector_is_restored_halted() {
+        let kvm = Kvm::new().expect("KVM");
+        let host = Host::new(&kvm).expect("the host");
+        let made = || {
+            let vm = kvm.create_vm().expect("a VM");
+            super::super::create(&vm, crate::fitting::InterruptController::GicV3, 1)
+                .expect("its interrupt controllers");
+            vm
+        };
+        let saving = made();
+        let first = saving.create_vcpu(0).expect("processor 0");
+        first
+            .set_cpuid2(&cpu::cpuid(&kvm, 0, 1).expect("this host's CPUID"))
+            .expect("KVM takes it");
+        let regs = first.get_regs().expect("its registers");
+        let sregs = first.get_sregs().expect("its special registers");
+        assert_eq!(
+            (regs.rip, sregs.cs.selector, sregs.cs.base),
+            (0xfff0, 0xf000, 0xffff_0000),
+            "a processor made anew is at the reset vector"
+        );
+        let mut saved = save_processor(&first, &host).expect("processor 0 is saved");
+        saved.mp_state = bytes(&kvm_bindings::kvm_mp_state {
+            mp_state: kvm_bindings::KVM_MP_STATE_HALTED,
+        });
+
+        let restoring = made();
+        let zero = restoring.create_vcpu(0).expect("processor 0");
+        restore_processor(&zero, &saved, &host).expect("restored");
+        assert_eq!(
+            zero.get_mp_state().expect("its state").mp_state,
+            kvm_bindings::KVM_MP_STATE_HALTED,
+            "it is restored halted, as it was saved"
+        );
+    }
+
     #[test]
     #[ignore = "needs /dev/kvm"]
     fn on_kvm_the_clocks_set_back_after_a_hold_leave_the_hold_out() {
@@ -1534,7 +1656,23 @@ mod tests {
         let stable = |vm: &VmFd| {
             vm.get_clock().expect("the clock reads").flags & kvm_bindings::KVM_CLOCK_TSC_STABLE
         };
-        let was_stable = stable(&vm);
+        // KVM works out its masterclock when the clock is set, as the hold's
+        // end sets it: a new machine whose clock was never set reads 0 on
+        // every host. So the clock is set once first, and what it reads then
+        // says whether this host's KVM keeps a masterclock at all (its own
+        // clocksource the TSC).
+        let clock = vm.get_clock().expect("the clock reads");
+        vm.set_clock(&kvm_clock_data {
+            clock: clock.clock,
+            ..Default::default()
+        })
+        .expect("the clock is set");
+        let masterclock = stable(&vm) != 0;
+        if !masterclock {
+            crate::lacking::lacks(
+                "this host's KVM keeps no masterclock (its clocksource is not the TSC): that a hold leaves the clock stable, and that each processor's TSC goes on from where it was held, are not tested here",
+            );
+        }
         let still = still(&vm, &held).expect("read");
         let khz = u64::from(vcpus[0].get_tsc_khz().expect("its rate"));
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1550,18 +1688,535 @@ mod tests {
             second.abs_diff(first) < khz,
             "the processors' TSCs stay in step: {first} and {second}"
         );
-        assert_eq!(
-            stable(&vm),
-            was_stable,
-            "KVM's clock is as stable as before"
-        );
-        for (vcpu, held) in vcpus.iter().zip(&still.processors) {
-            let (now, was) = (tsc(vcpu), held.tsc);
-            assert!(
-                now >= was && now - was < khz * 10,
-                "each TSC goes on from where it was held, not 300 ms later: {was} then {now} at {khz} kHz"
+        if masterclock {
+            assert_ne!(
+                stable(&vm),
+                0,
+                "on a host whose KVM keeps a masterclock, the clocks set back after a hold leave KVM's clock stable (KVM_CLOCK_TSC_STABLE)"
             );
         }
+        // A host with no masterclock may move a processor's TSC as its
+        // thread is taken up on another of the host's processors: what it
+        // reads after the set-back need not follow what was held.
+        if masterclock {
+            for (vcpu, held) in vcpus.iter().zip(&still.processors) {
+                let (now, was) = (tsc(vcpu), held.tsc);
+                assert!(
+                    now >= was && now - was < khz * 10,
+                    "each TSC goes on from where it was held, not 300 ms later: {was} then {now} at {khz} kHz"
+                );
+            }
+        }
+    }
+
+    /// On KVM: the helper of a machine's refill (`vm::refill`), set as
+    /// processor 0 after each write of the processors' TSCs (a start, a
+    /// restore, a resume), leaves the clock KVM gives the machine (kvm-clock's
+    /// masterclock, KVM_CLOCK_TSC_STABLE) as a machine without it has it, also
+    /// when it is given processor 0's rate and offset and not its CPUID; a
+    /// helper left out of a write turns it off.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn on_kvm_the_refill_s_helper_keeps_the_machine_s_clock_at_a_start_a_restore_and_a_resume() {
+        let kvm = Kvm::new().expect("KVM");
+        let host = Host::new(&kvm).expect("the host");
+        let machine = |helper: bool| {
+            let vm = kvm.create_vm().expect("a VM");
+            super::super::create(&vm, crate::fitting::InterruptController::GicV3, 2)
+                .expect("its interrupt controllers");
+            let vcpus: Vec<VcpuFd> = (0..2u8)
+                .map(|id| {
+                    let vcpu = vm.create_vcpu(u64::from(id)).expect("a processor");
+                    vcpu.set_cpuid2(
+                        &cpu::cpuid(&kvm, u32::from(id), 2).expect("this host's CPUID"),
+                    )
+                    .expect("KVM takes it");
+                    cpu::msrs(&vcpu).expect("its MSRs");
+                    vcpu
+                })
+                .collect();
+            let helper = helper.then(|| vm.create_vcpu(2).expect("the helper"));
+            (vm, vcpus, helper)
+        };
+        // KVM works its masterclock out again when its clock is set.
+        let stable = |vm: &VmFd| {
+            let mut clock = vm.get_clock().expect("the clock reads");
+            clock.flags = 0;
+            vm.set_clock(&clock).expect("the clock is set");
+            vm.get_clock().expect("the clock reads").flags & kvm_bindings::KVM_CLOCK_TSC_STABLE != 0
+        };
+        let (without, _, _) = machine(false);
+        if !stable(&without) {
+            crate::lacking::lacks(
+                "this host's KVM keeps no masterclock for any machine (its own clocksource is not the TSC): nothing to compare",
+            );
+            return;
+        }
+
+        // A start: made, and set as processor 0.
+        let (vm, vcpus, helper) = machine(true);
+        let helper = helper.expect("a helper");
+        follow(&helper, &vcpus[0]).expect("set as processor 0");
+        assert!(stable(&vm), "at a start, with the helper made");
+
+        // A restore of processors that counted a long while: their TSCs are
+        // far from what KVM gave the helper as it was made.
+        let saved: Vec<saved::Processor> = vcpus
+            .iter()
+            .map(|vcpu| {
+                let mut saved = save_processor(vcpu, &host).expect("saved");
+                for msr in &mut saved.msrs {
+                    if msr.index == TSC {
+                        msr.data = 9_000_000_000_000_000;
+                    }
+                }
+                saved
+            })
+            .collect();
+        for follows in [false, true] {
+            let (vm, restored, helper) = machine(true);
+            let helper = helper.expect("a helper");
+            for (vcpu, saved) in restored.iter().zip(&saved) {
+                restore_processor(vcpu, saved, &host).expect("restored");
+            }
+            if follows {
+                follow(&helper, &restored[0]).expect("set as processor 0");
+            }
+            assert_eq!(
+                stable(&vm),
+                follows,
+                "at a restore, the helper set as processor 0: {follows}"
+            );
+        }
+
+        // A helper whose CPUID KVM refused: `follow` sets its rate and offset
+        // all the same, and the clock stays as it was, at a start and at a
+        // restore.
+        let (vm, vcpus, helper) = machine(true);
+        let helper = helper.expect("a helper");
+        follow_clock(&helper, &vcpus[0]).expect("its rate and offset");
+        assert!(
+            stable(&vm),
+            "at a start, the helper given processor 0's rate and offset and no CPUID"
+        );
+        let (vm, restored, helper) = machine(true);
+        let helper = helper.expect("a helper");
+        for (vcpu, saved) in restored.iter().zip(&saved) {
+            restore_processor(vcpu, saved, &host).expect("restored");
+        }
+        follow_clock(&helper, &restored[0]).expect("its rate and offset");
+        assert!(
+            stable(&vm),
+            "at a restore, the helper given processor 0's rate and offset and no CPUID"
+        );
+
+        // A resume: the clocks read at the hold and set back, the helper among
+        // the processors or not.
+        for among in [false, true] {
+            let (vm, vcpus, helper) = machine(true);
+            let helper = helper.expect("a helper");
+            follow(&helper, &vcpus[0]).expect("set as processor 0");
+            let mut clocked: Vec<&VcpuFd> = vcpus.iter().collect();
+            if among {
+                clocked.push(&helper);
+            }
+            let held = still(&vm, &clocked).expect("read");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            run_on(&vm, &clocked, &held).expect("set back");
+            assert_eq!(
+                stable(&vm),
+                among,
+                "at a resume, the helper among the processors: {among}"
+            );
+        }
+    }
+
+    /// Two processors and a helper, made as a machine's are, the helper set
+    /// as processor 0 at the start: their VM, the processors, the helper.
+    fn helped(kvm: &Kvm) -> (VmFd, Vec<VcpuFd>, VcpuFd) {
+        let vm = kvm.create_vm().expect("a VM");
+        super::super::create(&vm, crate::fitting::InterruptController::GicV3, 2)
+            .expect("its interrupt controllers");
+        let vcpus: Vec<VcpuFd> = (0..2u8)
+            .map(|id| {
+                let vcpu = vm.create_vcpu(u64::from(id)).expect("a processor");
+                vcpu.set_cpuid2(&cpu::cpuid(kvm, u32::from(id), 2).expect("this host's CPUID"))
+                    .expect("KVM takes it");
+                cpu::msrs(&vcpu).expect("its MSRs");
+                vcpu
+            })
+            .collect();
+        let helper = vm.create_vcpu(2).expect("the helper");
+        follow(&helper, &vcpus[0]).expect("set as processor 0");
+        (vm, vcpus, helper)
+    }
+
+    fn msr(vcpu: &VcpuFd, index: u32) -> u64 {
+        let mut msrs = Msrs::from_entries(&[kvm_msr_entry {
+            index,
+            ..Default::default()
+        }])
+        .expect("one MSR");
+        assert_eq!(vcpu.get_msrs(&mut msrs).expect("it reads"), 1);
+        msrs.as_slice()[0].data
+    }
+
+    /// On KVM: the helper of a machine's refill is a favour to its clocks,
+    /// never a condition. One whose every call fails (here its file is made
+    /// /dev/null under it) leaves a set-back after a hold (a resume, a save
+    /// while held) as one without a refill: the processors' TSCs go on from
+    /// where they were held, their deadlines are set back, KVM's clock goes
+    /// on from the hold, and the clocks read again after it, as a save does.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn on_kvm_a_helper_whose_clock_cannot_be_set_leaves_a_set_back_as_without_it() {
+        use std::os::fd::AsRawFd;
+        let kvm = Kvm::new().expect("KVM");
+        let (vm, vcpus, helper) = helped(&kvm);
+        let null = std::fs::File::open("/dev/null").expect("/dev/null");
+        // SAFETY: dup2 onto the helper's own open descriptor: it stays open,
+        // now /dev/null, and is closed once, by the helper's drop.
+        assert!(unsafe { libc::dup2(null.as_raw_fd(), helper.as_raw_fd()) } >= 0);
+        assert!(
+            follow_clock(&helper, &vcpus[0]).is_err(),
+            "its clock cannot be set"
+        );
+        let held: Vec<&VcpuFd> = vcpus.iter().collect();
+        let deadlines: Vec<u64> = vcpus
+            .iter()
+            .map(|vcpu| {
+                // Its local APIC's timer in TSC-deadline mode, unmasked: KVM
+                // takes a deadline only then.
+                let mut lapic = vcpu.get_lapic().expect("its local APIC");
+                let lvtt = (0xec_u32 | (0b10 << 17)).to_le_bytes();
+                for (at, byte) in lvtt.iter().enumerate() {
+                    lapic.regs[0x320 + at] = i8::from_le_bytes([*byte]);
+                }
+                vcpu.set_lapic(&lapic).expect("its local APIC is set");
+                let deadline = msr(vcpu, TSC).wrapping_add(1 << 40);
+                let msrs = Msrs::from_entries(&[kvm_msr_entry {
+                    index: TSC_DEADLINE,
+                    data: deadline,
+                    ..Default::default()
+                }])
+                .expect("one MSR");
+                assert_eq!(vcpu.set_msrs(&msrs).expect("it is set"), 1);
+                deadline
+            })
+            .collect();
+        let still = still(&vm, &held).expect("read");
+        let khz = u64::from(vcpus[0].get_tsc_khz().expect("its rate"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        crate::vm::set_back(&vm, &held, Some(&helper), &still)
+            .expect("set back, the helper's failure said and no more");
+        let clock = vm.get_clock().expect("the clock reads").clock;
+        assert!(
+            clock >= still.clock.clock && clock - still.clock.clock < 10_000_000,
+            "KVM's clock goes on from the hold: {} then {clock} ns",
+            still.clock.clock
+        );
+        for ((vcpu, held), deadline) in vcpus.iter().zip(&still.processors).zip(&deadlines) {
+            let now = msr(vcpu, TSC);
+            assert!(
+                now >= held.tsc && now - held.tsc < khz * 10,
+                "each TSC goes on from where it was held: {} then {now}",
+                held.tsc
+            );
+            assert_eq!(
+                msr(vcpu, TSC_DEADLINE),
+                *deadline,
+                "each deadline is set back"
+            );
+        }
+        drop(super::still(&vm, &held).expect("the clocks read again, as a save reads them"));
+    }
+
+    /// On KVM: a machine held and set back with its helper kept out of the
+    /// hold and set as processor 0 after it (a pause and a resume; a save
+    /// while held) keeps the clock KVM gives it (kvm-clock's masterclock).
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn on_kvm_a_helper_set_after_a_set_back_keeps_the_machine_s_clock() {
+        let kvm = Kvm::new().expect("KVM");
+        let (vm, vcpus, helper) = helped(&kvm);
+        // KVM works its masterclock out again when its clock is set.
+        let stable = |vm: &VmFd| {
+            let mut clock = vm.get_clock().expect("the clock reads");
+            clock.flags = 0;
+            vm.set_clock(&clock).expect("the clock is set");
+            vm.get_clock().expect("the clock reads").flags & kvm_bindings::KVM_CLOCK_TSC_STABLE != 0
+        };
+        if !stable(&vm) {
+            crate::lacking::lacks(
+                "this host's KVM keeps no masterclock for any machine (its own clocksource is not the TSC): nothing to compare",
+            );
+            return;
+        }
+        let held: Vec<&VcpuFd> = vcpus.iter().collect();
+        // A pause and a resume.
+        let still = still(&vm, &held).expect("read");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        crate::vm::set_back(&vm, &held, Some(&helper), &still).expect("set back");
+        assert!(
+            stable(&vm),
+            "after a resume, the helper set after the processors"
+        );
+        // A save while held: set back, then read again.
+        let still = super::still(&vm, &held).expect("read");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        crate::vm::set_back(&vm, &held, Some(&helper), &still).expect("set back");
+        drop(super::still(&vm, &held).expect("read again"));
+        assert!(
+            stable(&vm),
+            "after a save while held, the helper set after the processors"
+        );
+        // And one left out of the set-back: what the helper is set for.
+        let still = super::still(&vm, &held).expect("read");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        crate::vm::set_back(&vm, &held, None, &still).expect("set back");
+        assert!(
+            !stable(&vm),
+            "a helper left as it was turns the machine's clock off"
+        );
+    }
+
+    /// Runs each of `vcpus` once, to an `out`: what KVM asks of a processor
+    /// (a masterclock update among it) is done as it enters the guest.
+    fn entered(vm: &VmFd, vcpus: &mut [VcpuFd]) -> vm_memory::GuestMemoryMmap {
+        let memory =
+            vm_memory::GuestMemoryMmap::<()>::from_ranges(&[(vm_memory::GuestAddress(0), 0x10000)])
+                .expect("memory");
+        crate::vm::memory::register(vm, &memory).expect("its slots");
+        // mov al, 0x5a; out 0x80, al
+        vm_memory::Bytes::write_slice(
+            &memory,
+            &[0xb0, 0x5a, 0xe6, 0x80],
+            vm_memory::GuestAddress(0x1000),
+        )
+        .expect("the code");
+        for vcpu in vcpus.iter_mut() {
+            run_once(vcpu);
+        }
+        memory
+    }
+
+    fn run_once(vcpu: &mut VcpuFd) {
+        // An application processor waits for its start-up IPI otherwise.
+        vcpu.set_mp_state(kvm_bindings::kvm_mp_state {
+            mp_state: kvm_bindings::KVM_MP_STATE_RUNNABLE,
+        })
+        .expect("runnable");
+        let mut sregs = vcpu.get_sregs().expect("its special registers");
+        sregs.cs.base = 0;
+        sregs.cs.selector = 0;
+        vcpu.set_sregs(&sregs).expect("set");
+        let mut regs = vcpu.get_regs().expect("its registers");
+        regs.rip = 0x1000;
+        regs.rflags = 2;
+        vcpu.set_regs(&regs).expect("set");
+        match vcpu.run().expect("it runs") {
+            kvm_ioctls::VcpuExit::IoOut(0x80, _) => {}
+            other => panic!("the processor did not come to its out: {other:?}"),
+        }
+    }
+
+    /// The masterclock as a guest has it once its processors run again: the
+    /// flag KVM gives, read with no set of the clock of the test's own.
+    fn stable_as_run(vm: &VmFd, vcpus: &mut [VcpuFd]) -> bool {
+        for vcpu in vcpus.iter_mut() {
+            run_once(vcpu);
+        }
+        vm.get_clock().expect("the clock reads").flags & kvm_bindings::KVM_CLOCK_TSC_STABLE != 0
+    }
+
+    /// Holds `vcpus` and sets them back after 50 ms, as a pause and a resume
+    /// do; `saved` reads them again between, as a save while held does.
+    fn held_and_set_back(vm: &VmFd, vcpus: &[VcpuFd], helper: &VcpuFd, saved: bool) {
+        let held: Vec<&VcpuFd> = vcpus.iter().collect();
+        let mut still = still(vm, &held).expect("read");
+        if saved {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            crate::vm::set_back(vm, &held, Some(helper), &still).expect("set back");
+            still = super::still(vm, &held).expect("read again, as a save does");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        crate::vm::set_back(vm, &held, Some(helper), &still).expect("set back");
+    }
+
+    /// On KVM, as a guest has it: a machine with a refill's helper keeps the
+    /// clock KVM gives it (kvm-clock's masterclock) once its processors run
+    /// again after a start, a resume, and a save while held then a resume.
+    /// No set of the clock of the test's own: KVM works the masterclock out
+    /// again only at a set of the clock or as the processor that asked for it
+    /// enters the guest, and the helper, which never runs, never does.
+    #[test]
+    #[ignore = "needs /dev/kvm"]
+    fn on_kvm_a_machine_with_a_helper_runs_on_with_its_clock_stable() {
+        let kvm = Kvm::new().expect("KVM");
+        // A machine without a helper says whether this host's KVM keeps a
+        // masterclock at all.
+        let plain = kvm.create_vm().expect("a VM");
+        super::super::create(&plain, crate::fitting::InterruptController::GicV3, 2)
+            .expect("its interrupt controllers");
+        let mut plain_vcpus: Vec<VcpuFd> = (0..2u8)
+            .map(|id| {
+                let vcpu = plain.create_vcpu(u64::from(id)).expect("a processor");
+                vcpu.set_cpuid2(&cpu::cpuid(&kvm, u32::from(id), 2).expect("this host's CPUID"))
+                    .expect("KVM takes it");
+                cpu::msrs(&vcpu).expect("its MSRs");
+                vcpu
+            })
+            .collect();
+        let _plain_memory = entered(&plain, &mut plain_vcpus);
+        let (vm, mut vcpus, helper) = helped(&kvm);
+        let _memory = entered(&vm, &mut vcpus);
+        if !stable_as_run(&plain, &mut plain_vcpus) {
+            crate::lacking::lacks(
+                "this host's KVM keeps no masterclock for any machine (its own clocksource is not the TSC): nothing to compare",
+            );
+            return;
+        }
+        assert!(stable_as_run(&vm, &mut vcpus), "after a start");
+        held_and_set_back(&vm, &vcpus, &helper, false);
+        assert!(stable_as_run(&vm, &mut vcpus), "after a resume");
+        held_and_set_back(&vm, &vcpus, &helper, true);
+        assert!(
+            stable_as_run(&vm, &mut vcpus),
+            "after a save while held, then a resume"
+        );
+
+        // A restore, as `Built::restore` then `finish` do it: the processors
+        // from the state (counting far from this host's TSC), the clock from
+        // the state, and only then the helper set as processor 0.
+        let host = Host::new(&kvm).expect("the host");
+        let saved: Vec<saved::Processor> = vcpus
+            .iter()
+            .map(|vcpu| {
+                let mut saved = save_processor(vcpu, &host).expect("saved");
+                for msr in &mut saved.msrs {
+                    if msr.index == TSC {
+                        msr.data = 9_000_000_000_000_000;
+                    }
+                }
+                saved
+            })
+            .collect();
+        let clock = vm.get_clock().expect("the clock reads");
+        let restoring = kvm.create_vm().expect("a VM");
+        super::super::create(&restoring, crate::fitting::InterruptController::GicV3, 2)
+            .expect("its interrupt controllers");
+        let mut restored: Vec<VcpuFd> = (0..2u8)
+            .map(|id| restoring.create_vcpu(u64::from(id)).expect("a processor"))
+            .collect();
+        let restored_helper = restoring.create_vcpu(2).expect("the helper");
+        for (vcpu, saved) in restored.iter().zip(&saved) {
+            restore_processor(vcpu, saved, &host).expect("restored");
+        }
+        restoring
+            .set_clock(&kvm_clock_data {
+                clock: clock.clock,
+                ..Default::default()
+            })
+            .expect("the clock from the state");
+        assert!(
+            crate::vm::helper_follows(&restoring, &restored_helper, &restored[0]),
+            "set as processor 0, as `finish` sets it"
+        );
+        let _restored_memory = entered(&restoring, &mut restored);
+        assert!(
+            stable_as_run(&restoring, &mut restored),
+            "after a restore, the helper set after the clock"
+        );
+
+        // A restore into a VM whose masterclock is off before the restore's
+        // writes (its processors counted apart): the restore puts them in
+        // step, `finish` sets the helper as processor 0, and the clock is
+        // stable as the machine runs.
+        let off = kvm.create_vm().expect("a VM");
+        super::super::create(&off, crate::fitting::InterruptController::GicV3, 2)
+            .expect("its interrupt controllers");
+        // Their CPUID as the state's: KVM takes no other once they have run.
+        let mut off_vcpus: Vec<VcpuFd> = (0..2u8)
+            .map(|id| {
+                let vcpu = off.create_vcpu(u64::from(id)).expect("a processor");
+                vcpu.set_cpuid2(&cpu::cpuid(&kvm, u32::from(id), 2).expect("this host's CPUID"))
+                    .expect("KVM takes it");
+                vcpu
+            })
+            .collect();
+        let off_helper = off.create_vcpu(2).expect("the helper");
+        let _off_memory = entered(&off, &mut off_vcpus);
+        let apart = Msrs::from_entries(&[kvm_msr_entry {
+            index: TSC,
+            data: 1 << 40,
+            ..Default::default()
+        }])
+        .expect("one MSR");
+        assert_eq!(off_vcpus[1].set_msrs(&apart).expect("written"), 1);
+        assert!(
+            !stable_as_run(&off, &mut off_vcpus),
+            "the VM's clock is off before the restore"
+        );
+        for (vcpu, saved) in off_vcpus.iter().zip(&saved) {
+            restore_processor(vcpu, saved, &host).expect("restored");
+        }
+        off.set_clock(&kvm_clock_data {
+            clock: clock.clock,
+            ..Default::default()
+        })
+        .expect("the clock from the state");
+        assert!(
+            crate::vm::helper_follows(&off, &off_helper, &off_vcpus[0]),
+            "set as processor 0, as `finish` sets it"
+        );
+        assert!(
+            stable_as_run(&off, &mut off_vcpus),
+            "after a restore into a VM whose clock was off before it"
+        );
+
+        // A machine restored whose helper was not set at its start (`follow`
+        // failed: it runs without its refill, and its clock is off, the
+        // helper counting apart): at a set-back the helper takes processor
+        // 0's TSC, and the clock is stable again as the machine runs, though
+        // KVM asks that of the processor whose write matched them all.
+        let unset = kvm.create_vm().expect("a VM");
+        super::super::create(&unset, crate::fitting::InterruptController::GicV3, 2)
+            .expect("its interrupt controllers");
+        let mut unset_vcpus: Vec<VcpuFd> = (0..2u8)
+            .map(|id| unset.create_vcpu(u64::from(id)).expect("a processor"))
+            .collect();
+        let unset_helper = unset.create_vcpu(2).expect("the helper");
+        for (vcpu, saved) in unset_vcpus.iter().zip(&saved) {
+            restore_processor(vcpu, saved, &host).expect("restored");
+        }
+        unset
+            .set_clock(&kvm_clock_data {
+                clock: clock.clock,
+                ..Default::default()
+            })
+            .expect("the clock from the state");
+        let _unset_memory = entered(&unset, &mut unset_vcpus);
+        assert!(
+            !stable_as_run(&unset, &mut unset_vcpus),
+            "a helper not set at a restore leaves the clock off"
+        );
+        held_and_set_back(&unset, &unset_vcpus, &unset_helper, false);
+        assert!(
+            stable_as_run(&unset, &mut unset_vcpus),
+            "after a resume of a machine whose helper was not set at its start"
+        );
+
+        // And what it is for: a helper left as it was at a set-back turns
+        // the clock off, as the guest has it.
+        let held: Vec<&VcpuFd> = vcpus.iter().collect();
+        let still = super::still(&vm, &held).expect("read");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        crate::vm::set_back(&vm, &held, None, &still).expect("set back");
+        drop(held);
+        assert!(
+            !stable_as_run(&vm, &mut vcpus),
+            "a helper left out of the set-back turns the machine's clock off"
+        );
     }
 
     /// On a real vcpu: a machine saved with one processor present, on a set

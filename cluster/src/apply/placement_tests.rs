@@ -878,6 +878,7 @@ fn what_a_worker_is_short_of_is_what_keeps_placement_off_it() {
                         assert_eq!((free, total, needs), (7 * GIB, 8 * GIB, more));
                         "memory"
                     }
+                    place::Short::PutAway { .. } => "put away",
                     place::Short::MayGive {
                         given: so_far,
                         total,
@@ -931,6 +932,7 @@ fn short_agrees_with_check(
                 kinds.insert(match short {
                     place::Short::Processors { .. } => "processors",
                     place::Short::Memory { .. } => "memory",
+                    place::Short::PutAway { .. } => "put away",
                     place::Short::MayGive { .. } => "may give",
                 });
             }
@@ -994,4 +996,129 @@ fn what_a_worker_is_short_of_holds_at_takes_edges() {
         kinds.into_iter().collect::<Vec<_>>(),
         ["memory", "processors"]
     );
+}
+
+/// A state at `rules` with one worker, "w", of `total` bytes that puts
+/// memory away, with `in_use` of it in use, a put-away file of `file`, an
+/// overcommit of 4 so that its ratio holds nothing back here, and, when it
+/// says it, `kept` of its memory that it lets its machines hold.
+fn putting_away(rules: u32, total: u64, in_use: u64, file: u64, kept: Option<u64>) -> State {
+    let mut state = State::from(proto::State {
+        rules,
+        ..Default::default()
+    });
+    done::<proto::Member>(apply(
+        &mut state,
+        change(Change::Join(proto::JoinNode {
+            name: String::from("w"),
+            at: String::from("10.0.0.9"),
+            kind: proto::NodeKind::Worker as i32,
+            applies: Some(crate::APPLIES),
+            has: Some(virtax_machine::proto::Has {
+                architecture: virtax_machine::proto::Architecture::X8664 as i32,
+                interrupt_controllers: Vec::new(),
+            }),
+        })),
+    ));
+    done::<proto::Member>(apply(
+        &mut state,
+        change(Change::Capacity(proto::Capacity {
+            node: String::from("w"),
+            cpus: 64,
+            memory_total: total,
+            memory_in_use: Some(in_use),
+            memory_put_away: Some(0),
+            put_away_room: Some(file),
+            overcommit: Some(proto::Overcommit {
+                most: Some(proto::overcommit::Most::Times(4.0)),
+            }),
+            memory_kept: kept,
+            ..Default::default()
+        })),
+    ));
+    state
+}
+
+/// How many machines of `memory` bytes "w" of `state` takes, placed one by
+/// one, and what the record says of the next one.
+fn taken_one_by_one(mut state: State, memory: u64) -> (u32, Option<String>) {
+    let mut placed = 0;
+    loop {
+        let member = crate::state::members::member_at(&state, 0).clone();
+        if place::short_of(&state, "w", &member, 1, memory, &place::Under::Nothing).is_some() {
+            break;
+        }
+        placed += 1;
+        let Ok(_) = state.put::<Machines>(proto::Placed {
+            id: format!("m{placed}"),
+            shape: Some(virtax_machine::proto::Shape {
+                cpus: 1,
+                memory,
+                ..Default::default()
+            }),
+            on: Some(String::from("w")),
+            phase: Phase::Running as i32,
+            wanted: Phase::Running as i32,
+            ..Default::default()
+        });
+        assert!(placed <= 64, "never more than fits");
+    }
+    let words = place::short_of_whom(&state, Some("w"), None, 1, memory, &place::Under::Nothing);
+    (placed, words)
+}
+
+const GIB: u64 = 1 << 30;
+
+/// From the fourteenth rules a worker that puts memory away is not asked to
+/// have a machine's whole memory free: what it gave, with the machine, must
+/// fit in what it lets its machines hold and its put-away file together,
+/// its ratio counted as before. The issue's own figures: machines may hold
+/// 3.8 GiB, with a file of 8 GiB, and machines of 2 GiB: five fit, and the
+/// sixth is refused, saying why.
+#[test]
+fn from_the_fourteenth_rules_a_worker_that_puts_memory_away_takes_what_fits_with_its_file() {
+    let state = putting_away(14, 38 * GIB / 10, GIB / 2, 8 * GIB, Some(38 * GIB / 10));
+    assert_eq!(
+        taken_one_by_one(state, 2 * GIB),
+        (
+            5,
+            Some(String::from(
+                "w has no room for it: it lacks memory with its put-away file"
+            ))
+        ),
+        "five of 2 GiB fit in 3.8 GiB and 8 GiB, and the sixth is refused, saying why"
+    );
+}
+
+/// The part of the memory counted is what the worker lets its machines
+/// hold, never the host's whole: on a host of 512 GiB that keeps 100 GiB for
+/// its machines and has no room to put more away, two machines of 50 GiB
+/// fit, not ten.
+#[test]
+fn from_the_fourteenth_rules_what_counts_is_the_memory_a_worker_lets_its_machines_hold() {
+    let state = putting_away(14, 512 * GIB, GIB, 0, Some(100 * GIB));
+    assert_eq!(taken_one_by_one(state, 50 * GIB).0, 2);
+}
+
+/// Below the fourteenth rules, and from them while the worker has not said
+/// what it lets its machines hold, a worker that puts memory away is asked
+/// to have the machine's whole memory free, as it reports it: with 0.5 GiB
+/// free it takes no machine of 2 GiB, which from the fourteenth, its keep
+/// said, it takes, its file having room.
+#[test]
+fn below_the_fourteenth_rules_a_worker_that_puts_memory_away_is_asked_its_free_memory() {
+    for (rules, kept, takes) in [
+        (13, Some(38 * GIB / 10), false),
+        (14, None, false),
+        (14, Some(38 * GIB / 10), true),
+    ] {
+        let state = putting_away(rules, 38 * GIB / 10, 33 * GIB / 10, 8 * GIB, kept);
+        let member = crate::state::members::member_at(&state, 0).clone();
+        let short = place::short_of(&state, "w", &member, 1, 2 * GIB, &place::Under::Nothing);
+        assert_eq!(
+            short.is_none(),
+            takes,
+            "at rules {rules}, keep {kept:?}: {short:?}"
+        );
+    }
 }

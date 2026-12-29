@@ -250,13 +250,11 @@ pub(crate) fn warnings(said: &str, needs: &Needs, machines: &str) -> Vec<String>
             named(needs)
         ));
     }
-    if needs.forwards && line("forward") == "-P FORWARD DROP" {
-        let (chain, whose) = match line("docker-user").is_empty() {
-            false => ("DOCKER-USER", "Docker's chain for the host's own rules"),
-            true => ("FORWARD", "the FORWARD chain"),
-        };
+    if needs.forwards
+        && let Some((chain, whose)) = crate::one_host::forward_dropping(said, machines)
+    {
         warnings.push(format!(
-            "the host forwards nothing unless a rule lets it (iptables' FORWARD policy is DROP, as Docker or ufw sets it), so machines reach nothing outside; let them, in {whose}: iptables -I {chain} -s {machines} -j ACCEPT; iptables -I {chain} -d {machines} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT. Rules added so are gone at the host's next start unless kept (iptables-persistent, or the firewall's own files)"
+            "the host forwards nothing unless a rule lets it (iptables' FORWARD policy is DROP, as Docker or ufw sets it, and FORWARD, or the DOCKER-USER it jumps to, has no rule of the two below's shapes letting {machines} out and back before anything that may drop them), so machines reach nothing outside; let them, in {whose}: iptables -I {chain} -s {machines} -j ACCEPT; iptables -I {chain} -d {machines} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT. Rules added so are gone at the host's next start unless kept (iptables-persistent, or the firewall's own files)"
         ));
     }
     warnings

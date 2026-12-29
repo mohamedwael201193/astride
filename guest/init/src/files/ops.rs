@@ -480,6 +480,38 @@ fn in_the_way(errno: Errno, last: Last, index: usize, parts: &[Vec<u8>], path: &
     Failure::At(kind, path.to_vec())
 }
 
+/// Gives `file` the owner and group `(uid, gid)`.
+fn give(file: &File, (uid, gid): (u32, u32)) -> nix::Result<()> {
+    fchown(file, Some(Uid::from_raw(uid)), Some(Gid::from_raw(gid)))
+}
+
+/// Whether this thread may give a file any owner: CAP_CHOWN in its effective
+/// set, which root has and a thread whose fsuid is another user's has not.
+fn may_chown() -> bool {
+    #[repr(C)]
+    struct Header {
+        version: u32,
+        pid: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Data {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+    const VERSION_3: u32 = 0x2008_0522;
+    const CAP_CHOWN: u32 = 0;
+    let mut header = Header {
+        version: VERSION_3,
+        pid: 0,
+    };
+    let mut data = [Data::default(); 2];
+    // SAFETY: capget reads into a header and two data structs that live across the call.
+    let asked = unsafe { libc::syscall(libc::SYS_capget, &raw mut header, data.as_mut_ptr()) };
+    asked == 0 && data[0].effective & (1 << CAP_CHOWN) != 0
+}
+
 pub(crate) fn write(
     place: &Place,
     given: &Given,
@@ -523,6 +555,23 @@ pub(crate) fn write(
     };
     let temporary = Temporary::make(&directory, path)?;
     let mut file = File::from(temporary.opened.try_clone().at(path)?);
+    // The old file's owner, when the new one is not already its.
+    let made = fstat(&file).at(path)?;
+    let owner = existing
+        .as_ref()
+        .map(|existing| (existing.st_uid, existing.st_gid))
+        .filter(|owner| *owner != (made.st_uid, made.st_gid));
+    let gives_any_owner = may_chown();
+    // A writer who may not give any owner gives it while the new file is
+    // empty, before anything is sent: one who may not give it this owner is
+    // refused at once, as the kernel says it, not once every byte has come.
+    // One who may (root) gives it after the bytes, so that the old owner
+    // never has the part that has come.
+    if let Some(owner) = owner
+        && !gives_any_owner
+    {
+        give(&file, owner).at(path)?;
+    }
     let mut arrived = 0u64;
     loop {
         match arrivals.blocking_recv() {
@@ -545,16 +594,10 @@ pub(crate) fn write(
     {
         return Err(Failure::SizeMismatch { said, arrived }.into());
     }
-    let made = fstat(&file).at(path)?;
-    if let Some(existing) = existing
-        && (existing.st_uid, existing.st_gid) != (made.st_uid, made.st_gid)
+    if let Some(owner) = owner
+        && gives_any_owner
     {
-        fchown(
-            &file,
-            Some(Uid::from_raw(existing.st_uid)),
-            Some(Gid::from_raw(existing.st_gid)),
-        )
-        .at(path)?;
+        give(&file, owner).at(path)?;
     }
     let mode = mode.unwrap_or_else(|| existing.as_ref().map_or(NEW_FILE, permissions));
     fchmod(&file, Mode::from_bits_truncate(mode)).at(path)?;

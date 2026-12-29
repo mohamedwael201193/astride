@@ -11,7 +11,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::StartHandshake;
 
-use super::control::{self, Controls};
+use super::control::Controls;
 use super::forward::{self, Forwarding, Upstream};
 use super::hello::{self, Hello, NoHello};
 use super::machine::{self, Preface, Unanswered};
@@ -165,7 +165,8 @@ async fn own_name(
     match own.program {
         Program::Api => {
             let mut tls = handshake(accepted, stream, config, by).await?;
-            let mut control = controls.dial(control::API).await?;
+            let carried = learned.borrow().carries_callers;
+            let mut control = controls.dial_api(ends, carried).await?;
             let holding = OwnStanding::new(learned, own.hostname, Program::Api, ends.caller.ip());
             tokio::select! {
                 biased;

@@ -28,11 +28,24 @@ pub const WORKER_SOCKET: &str = "worker.sock";
 /// The directory, the worker's own and of the service's group, that holds the
 /// socket the worker answers the service on.
 const HOSTED: &str = "hosted";
+/// The service's own directory to keep things in, beside its files: made
+/// once, never filled, replaced or gone into by the worker, removed only
+/// with the service.
+const DATA: &str = "data";
+/// The variable in which the worker tells a host service where `DATA` is.
+const DATA_VARIABLE: &str = "VIRTAX_DATA";
 /// The worker's own directory, 0700 from the moment it is made, in which a
 /// new image's files are unpacked (as `MAKING/files`) and given to the
 /// service's user before they are renamed into place: no one else can reach
 /// any of them while that goes on, whatever modes the image gives them.
 const MAKING: &str = ".files.making";
+/// Where the files an image change replaces are set aside, the worker's
+/// name, before the new ones are renamed in and they are removed: files/
+/// is always one image's whole files, or not there.
+const REPLACED: &str = ".files.replaced";
+/// The names a removal of the worker's moves directories it found too deep
+/// up under, in the tree's top.
+const REMOVING: &str = ".virtax-removing.";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const WATCH: Duration = Duration::from_secs(1);
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -43,12 +56,14 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// How often a copy found running is compared again while what the
 /// configuration says of it cannot be known yet.
 const RECHECK: Duration = Duration::from_secs(5);
+const LONGEST_RECHECK: Duration = Duration::from_secs(60);
 /// Beside the pid files: what each copy was started with, and the key that
 /// stands a secret's value in for it there.
 const STARTED: &str = ".started";
 const KEY: &str = ".key";
 
-/// The user a host service runs as, which owns the service's files alone.
+/// The user a host service runs as, which owns the service's files and its
+/// directory to keep things in alone.
 pub trait Users: Send + Sync + 'static {
     /// The user and group of `service`, made when they are not there yet;
     /// `None` runs it as the worker's own user.
@@ -134,6 +149,10 @@ impl Place {
         self.directory.join(FILES)
     }
 
+    fn data(&self) -> PathBuf {
+        self.directory.join(DATA)
+    }
+
     fn socket(&self) -> PathBuf {
         self.directory.join(HOSTED).join(WORKER_SOCKET)
     }
@@ -142,12 +161,14 @@ impl Place {
 /// The service's directory brought to what only the worker may change: the
 /// directory itself, its config, its log, its socket's directory and what
 /// the worker keeps there are the worker's own; the service's user owns its
-/// files alone. A directory of a layout before, given whole to that user, is
+/// files and its directory to keep things in alone, the latter made once and
+/// never gone into. A directory of a layout before, given whole to that user, is
 /// taken back by the directory itself first, so that from then on no name
 /// in it can change but by the worker, whatever that user's process does;
 /// then each name the worker keeps there is taken back by the file itself,
 /// or removed when it is anything else.
-fn layout(place: &Place, group: u32) -> anyhow::Result<Held> {
+fn layout(place: &Place, user: Option<(u32, u32)>) -> anyhow::Result<Held> {
+    let group = group_of(user);
     match fs::DirBuilder::new()
         .recursive(true)
         .mode(0o755)
@@ -180,7 +201,40 @@ fn layout(place: &Place, group: u32) -> anyhow::Result<Held> {
     {
         directory.remove(MAKING)?;
     }
+    // What a removal cut short moved up here, as the directory of a service
+    // dropped and listed again before it was removed whole, goes now.
+    for name in directory.names()? {
+        if name.to_str().is_some_and(|name| name.starts_with(REMOVING))
+            && let Err(error) = directory.remove_tree(&name)
+        {
+            tracing::warn!(
+                directory = %place.directory.display(),
+                "what a removal cut short left is removed at the next start: {error:#}"
+            );
+        }
+    }
+    // A stop between the two renames of an image change leaves the files
+    // before set aside and none in place, and DIGEST and SAYS still theirs:
+    // they are put back before anything is fetched.
+    if directory.found_at(FILES.as_ref())?.is_none()
+        && directory
+            .found_at(REPLACED.as_ref())?
+            .is_some_and(|found| found.is_dir())
+    {
+        durable::rename_kept(
+            &durable::Disk,
+            &place.directory.join(REPLACED),
+            &place.files(),
+        )
+        .context("the files set aside cannot be put back")?;
+        tracing::info!(
+            directory = %place.directory.display(),
+            "a host service's files set aside by an image change cut short are put back"
+        );
+    }
     directory.own_directory(HOSTED, 0o750, group)?;
+    let (uid, gid) = user.unwrap_or((uid, gid));
+    directory.users_directory(DATA, uid, gid)?;
     Ok(directory)
 }
 
@@ -394,14 +448,15 @@ impl Hosts {
         for (_, record) in unlisted(&self.pids.join(STARTED)) {
             let _ = fs::remove_file(record);
         }
-        for (name, directory) in unlisted(&self.root) {
-            match fs::remove_dir_all(&directory) {
+        for (name, _) in unlisted(&self.root) {
+            let removed = Held::open(&self.root).and_then(|root| root.remove_tree(name.as_ref()));
+            match removed {
                 Ok(()) => tracing::info!(
                     service = name,
                     "the directory of a host service the configuration no longer lists is removed"
                 ),
                 Err(error) => {
-                    tracing::warn!(service = name, "its directory cannot be removed: {error}");
+                    tracing::warn!(service = name, "its directory cannot be removed: {error:#}");
                 }
             }
         }
@@ -439,16 +494,24 @@ impl Hosts {
     }
 
     /// What `service` would be started with now, as far as it can be told
-    /// without changing anything: none of its files are fetched, and its
-    /// command line is left empty when its image is not the one kept.
-    fn wanted(&self, service: &HostService, place: &Place) -> anyhow::Result<Started> {
+    /// without changing anything, and whether its registry answered: none of
+    /// its files are fetched, its command line is left empty when its image
+    /// is not the one kept, and its kept files stand in for what a registry
+    /// that did not give the image would say.
+    fn wanted(&self, service: &HostService, place: &Place) -> anyhow::Result<(Started, Answered)> {
         let kept = kept_digest(place).map(|(digest, _)| digest);
         let said = place.directory.join(SAYS);
-        let image = match self.fetch.resolve(service.image.as_str()) {
-            Ok(digest) => digest,
-            Err(error) => kept.clone().filter(|_| said.is_file()).ok_or_else(|| {
-                error.context(format!("its image {} cannot be had", service.image))
-            })?,
+        let (image, answered) = match self.fetch.resolve(service.image.as_str()) {
+            Ok(digest) => (digest, Answered::Yes),
+            Err(error) => {
+                let answered = Answered::by(&error);
+                (
+                    kept.clone().filter(|_| said.is_file()).ok_or_else(|| {
+                        error.context(format!("its image {} cannot be had", service.image))
+                    })?,
+                    answered,
+                )
+            }
         };
         let argv = if kept.as_deref() == Some(image.as_str()) {
             let says: Says = serde_json::from_slice(&fs::read(&said)?)?;
@@ -457,12 +520,15 @@ impl Hosts {
             Vec::new()
         };
         let (_, variables) = variables(service, &*self.secret, &self.key()?)?;
-        Ok(Started {
-            image,
-            argv,
-            config: hex(&Sha256::digest(config_text(service))),
-            variables,
-        })
+        Ok((
+            Started {
+                image,
+                argv,
+                config: hex(&Sha256::digest(config_text(service))),
+                variables,
+            },
+            answered,
+        ))
     }
 
     /// The copy found running of `service` held against what the
@@ -486,8 +552,13 @@ impl Hosts {
             return Compared::Differs("nothing says what it was started with".to_owned());
         };
         match self.wanted(service, &place) {
-            Ok(now) if now == recorded => Compared::Same,
-            Ok(now) => {
+            // Its registry did not give its image: what it runs is not known
+            // to be what its image is now, and it is held against it until then.
+            Ok((now, answered)) if now == recorded => match answered.held() {
+                Some(why) => Compared::Unknown(why.to_owned()),
+                None => Compared::Same,
+            },
+            Ok((now, _)) => {
                 Compared::Differs(format!("its {} changed", recorded.differs(&now).join(", ")))
             }
             Err(why) => Compared::Unknown(format!("{why:#}")),
@@ -505,7 +576,7 @@ impl Hosts {
                 let (hosts, service) = (Arc::clone(&self), service.clone());
                 tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                     let user = hosts.users.user(service.name.as_str())?;
-                    layout(&hosts.place(&service), group_of(user)).map(drop)
+                    layout(&hosts.place(&service), user).map(drop)
                 })
                 .await
             };
@@ -550,42 +621,63 @@ impl Hosts {
             {
                 let since = Instant::now();
                 let mut compared_at = Instant::now();
+                let mut recheck = RECHECK;
+                // Held against its registry on a task of its own: a registry
+                // that holds the try keeps neither the end of the process nor
+                // the stop from being seen.
+                let mut comparing: Option<tokio::task::JoinHandle<Compared>> = None;
                 let ended = loop {
                     if let Some(ended) = process.ended() {
                         break Some(ended);
                     }
-                    if unchecked.is_some() && compared_at.elapsed() >= RECHECK {
-                        compared_at = Instant::now();
+                    if unchecked.is_some()
+                        && comparing.is_none()
+                        && compared_at.elapsed() >= recheck
+                    {
                         let (hosts, service) = (Arc::clone(&self), service.clone());
-                        let pid = process.pid();
-                        let compared =
-                            tokio::task::spawn_blocking(move || hosts.compare(&service)).await;
-                        match compared {
-                            Ok(Compared::Same) => {
-                                tracing::info!(
-                                    service = name,
-                                    pid,
-                                    "the host service found running was started as the configuration says now; it is kept"
-                                );
-                                unchecked = None;
-                            }
-                            Ok(Compared::Differs(what)) => {
-                                tracing::info!(
-                                    service = name,
-                                    pid,
-                                    what,
-                                    "the host service found running differs from the configuration; it is replaced"
-                                );
-                                pause = FIRST_PAUSE;
-                                break None;
-                            }
-                            Ok(Compared::Unknown(why)) => unchecked = Some(why),
-                            Err(error) => tracing::error!(service = name, "{error}"),
-                        }
+                        comparing =
+                            Some(tokio::task::spawn_blocking(move || hosts.compare(&service)));
                     }
-                    tokio::select! {
+                    let compared = tokio::select! {
                         () = stop.cancelled() => return,
-                        () = tokio::time::sleep(WATCH) => {}
+                        () = tokio::time::sleep(WATCH) => None,
+                        compared = async {
+                            match comparing.as_mut() {
+                                Some(handle) => handle.await,
+                                None => std::future::pending().await,
+                            }
+                        } => Some(compared),
+                    };
+                    let Some(compared) = compared else {
+                        continue;
+                    };
+                    comparing = None;
+                    compared_at = Instant::now();
+                    let pid = process.pid();
+                    match compared {
+                        Ok(Compared::Same) => {
+                            tracing::info!(
+                                service = name,
+                                pid,
+                                "the host service found running was started as the configuration says now; it is kept"
+                            );
+                            unchecked = None;
+                        }
+                        Ok(Compared::Differs(what)) => {
+                            tracing::info!(
+                                service = name,
+                                pid,
+                                what,
+                                "the host service found running differs from the configuration; it is replaced"
+                            );
+                            pause = FIRST_PAUSE;
+                            break None;
+                        }
+                        Ok(Compared::Unknown(why)) => {
+                            unchecked = Some(why);
+                            recheck = (recheck * 2).min(LONGEST_RECHECK);
+                        }
+                        Err(error) => tracing::error!(service = name, "{error}"),
                     }
                 };
                 let Some(ended) = ended else {
@@ -620,7 +712,7 @@ impl Hosts {
         let place = self.place(service);
         let user = self.users.user(name)?;
         let group = group_of(user);
-        let directory = layout(&place, group)?;
+        let directory = layout(&place, user)?;
         private_directory(&self.pids)?;
         private_directory(&self.pids.join(STARTED))?;
         let mut replacing = None;
@@ -666,7 +758,7 @@ impl Hosts {
             (Some((uid, _)), Some(found)) if found.uid != uid => Fresh::Always,
             _ => Fresh::IfChanged,
         };
-        let (image, says, how) =
+        let (image, says, how, answered) =
             keep_files(&place, service, &*self.fetch, &durable::Disk, user, fresh)?;
         let (variables, kept) = variables(service, &*self.secret, &self.key()?)?;
         let text = config_text(service);
@@ -711,6 +803,7 @@ impl Hosts {
             .env("PATH", PATH)
             .envs(variables)
             .env(virtax_cluster::configuration::NODE_VARIABLE, &self.node)
+            .env(DATA_VARIABLE, place.data())
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -721,20 +814,89 @@ impl Hosts {
         // not started there.
         let into =
             std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(files.as_os_str()))?;
-        // SAFETY: crate::oom::set_own, setgroups, setgid, setuid and chdir are
-        // async-signal-safe and touch nothing of the parent's memory; `into`
-        // is NUL-terminated and moved into the closure.
+        // What it may keep of the worker's capabilities across its change of
+        // user: the one its program's file gives it, when it is given, and
+        // nothing else. With no new privileges, a file can give a program no
+        // capability its process does not hold already, so the low ports
+        // are held from here and the program's own file makes them its
+        // effective ones; nothing it starts holds them after its own exec.
+        let keeps = if matches!(low_ports, LowPorts::Given) {
+            1_u32 << CAP_NET_BIND_SERVICE
+        } else {
+            0
+        };
+        // SAFETY: crate::oom::set_own, prctl, setrlimit, setgroups, setgid,
+        // setuid, capset, chdir and close_range are async-signal-safe and touch nothing of the
+        // parent's memory; `into` is NUL-terminated and moved into the
+        // closure, and the capability header and data live on the child's
+        // own stack across the call.
         unsafe {
             command.pre_exec(move || {
                 crate::oom::set_own(crate::oom::HOST_SERVICE);
-                if let Some((uid, gid)) = user
-                    && (libc::setgroups(0, std::ptr::null()) != 0
+                if let Some((uid, gid)) = user {
+                    if keeps != 0 && libc::prctl(libc::PR_SET_KEEPCAPS, 1, 0, 0, 0) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::setgroups(0, std::ptr::null()) != 0
                         || libc::setgid(gid) != 0
-                        || libc::setuid(uid) != 0)
+                        || libc::setuid(uid) != 0
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if keeps != 0 {
+                        let header = CapabilityHeader {
+                            version: LINUX_CAPABILITY_VERSION_3,
+                            pid: 0,
+                        };
+                        let data = [
+                            CapabilityData {
+                                effective: 0,
+                                permitted: keeps,
+                                inheritable: 0,
+                            },
+                            CapabilityData {
+                                effective: 0,
+                                permitted: 0,
+                                inheritable: 0,
+                            },
+                        ];
+                        if libc::syscall(libc::SYS_capset, &raw const header, data.as_ptr()) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                }
+                if libc::chdir(into.as_ptr()) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // A host service locks at most HOST_SERVICE_MEMLOCK of memory,
+                // whatever the worker may lock itself; set before its user,
+                // as a hard limit, so that it cannot raise it.
+                let memlock = libc::rlimit {
+                    rlim_cur: HOST_SERVICE_MEMLOCK,
+                    rlim_max: HOST_SERVICE_MEMLOCK,
+                };
+                if libc::setrlimit(libc::RLIMIT_MEMLOCK, &raw const memlock) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // No descriptor of the worker's beyond the service's standard
+                // input, output and error outlives the exec, whatever is
+                // opened without O_CLOEXEC, now or later. Marked, not closed:
+                // the standard library's pipe that carries an exec's failure
+                // back is among them and must stay open until the exec.
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    3_u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) != 0
                 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if libc::chdir(into.as_ptr()) != 0 {
+                // Neither the program nor anything it starts gains privileges
+                // from a file: a program that runs as its owner runs as the
+                // service's user, and a file's capabilities give no more
+                // than the process holds.
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -760,13 +922,41 @@ impl Hosts {
         Ok(Running {
             process: Process::Child(child),
             // Run on files from before, it is held against its registry again
-            // and again, and replaced once they can be fetched and made safe.
-            unchecked: (how == FilesKept::Before).then(|| FROM_BEFORE.to_owned()),
+            // and again, and replaced once they can be fetched and made safe;
+            // run on its kept files because its registry did not answer, it is
+            // held against it until it does, and started again once on its
+            // image if that has changed.
+            unchecked: match (how, answered) {
+                (FilesKept::Before, _) => Some(FROM_BEFORE.to_owned()),
+                (FilesKept::Safe, answered) => answered.held().map(str::to_owned),
+            },
         })
     }
 }
 
 const CAP_NET_BIND_SERVICE: u32 = 10;
+/// How much memory a host service may lock: what a host without a word of
+/// its own gives a process, whatever the worker's own unit lets it lock.
+const HOST_SERVICE_MEMLOCK: libc::rlim_t = 8 * 1024 * 1024;
+
+/// linux/capability.h's `_LINUX_CAPABILITY_VERSION_3`.
+const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+
+/// linux/capability.h's `__user_cap_header_struct`.
+#[repr(C)]
+struct CapabilityHeader {
+    version: u32,
+    pid: libc::c_int,
+}
+
+/// linux/capability.h's `__user_cap_data_struct`: one of two, the first for
+/// capabilities 0 to 31.
+#[repr(C)]
+struct CapabilityData {
+    effective: u32,
+    permitted: u32,
+    inheritable: u32,
+}
 const VFS_CAP_REVISION_2: u32 = 0x0200_0000;
 const VFS_CAP_FLAGS_EFFECTIVE: u32 = 0x0000_0001;
 
@@ -938,6 +1128,43 @@ enum Fresh {
 /// What is said while a service runs on files a build before kept.
 const FROM_BEFORE: &str = "its files were kept by a build before and not made safe: they are used as they are, and fetched again as soon as its registry answers";
 
+/// Why a copy run on its kept files is held against its registry: the
+/// registry did not answer when it was started or found.
+const UNANSWERED: &str = "its registry did not answer: it runs on its kept files, and is held against its registry until it does";
+
+/// Why a copy run on its kept files is held against its registry: the
+/// registry answered, and refused its image.
+const REFUSED: &str = "its registry refused its image: it runs on its kept files, and is held against its registry until it gives it";
+
+/// Whether a host service's registry gave its image when asked for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answered {
+    Yes,
+    No,
+    Refused,
+}
+
+impl Answered {
+    /// What a registry that did not give the image did, by the error's type:
+    /// a refusal (no such image, or not one to be had) is an answer, and
+    /// anything else is none.
+    fn by(error: &anyhow::Error) -> Self {
+        match error.downcast_ref::<virtax_images::ImageError>() {
+            Some(virtax_images::ImageError::NoSuchImage { .. }) => Self::Refused,
+            _ => Self::No,
+        }
+    }
+
+    /// Why a copy is held against its registry, when it is.
+    fn held(self) -> Option<&'static str> {
+        match self {
+            Self::Yes => None,
+            Self::No => Some(UNANSWERED),
+            Self::Refused => Some(REFUSED),
+        }
+    }
+}
+
 /// The service's files as its image has them, the image's digest, and how
 /// the files were kept. The files are whole only once made safe: unpacked
 /// aside, synced, renamed into place, and only then are what the image says
@@ -950,7 +1177,7 @@ fn keep_files(
     steps: &dyn durable::Steps,
     user: Option<(u32, u32)>,
     fresh: Fresh,
-) -> anyhow::Result<(String, Says, FilesKept)> {
+) -> anyhow::Result<(String, Says, FilesKept, Answered)> {
     let digest = fetch
         .resolve(service.image.as_str())
         .with_context(|| format!("its image {} cannot be had", service.image));
@@ -963,7 +1190,7 @@ fn keep_files(
         (Ok(digest), Some((was, FilesKept::Safe)))
             if *was == digest && fresh == Fresh::IfChanged =>
         {
-            return Ok((digest, kept_says()?, FilesKept::Safe));
+            return Ok((digest, kept_says()?, FilesKept::Safe, Answered::Yes));
         }
         (Ok(digest), _) => digest,
         (Err(error), Some((was, how))) => {
@@ -975,14 +1202,15 @@ fn keep_files(
                     tracing::warn!(service = %service.name, "{error:#}; {FROM_BEFORE}")
                 }
             }
-            return Ok((was.clone(), kept_says()?, *how));
+            let answered = Answered::by(&error);
+            return Ok((was.clone(), kept_says()?, *how, answered));
         }
         (Err(error), None) => return Err(error),
     };
     let aside = place.directory.join(MAKING);
-    if aside.exists() {
-        fs::remove_dir_all(&aside)?;
-    }
+    let directory = Held::open(&place.directory)?;
+    directory.remove_tree(MAKING.as_ref())?;
+    set_aside_what_was_replaced(&directory, service)?;
     // 0700 from the moment it is made: the umask can only take from it.
     fs::DirBuilder::new().mode(0o700).create(&aside)?;
     let making = aside.join(FILES);
@@ -994,11 +1222,12 @@ fn keep_files(
         Err(error) => match &kept {
             Some((was, FilesKept::Before)) => {
                 tracing::warn!(service = %service.name, "{error:#}; {FROM_BEFORE}");
-                return Ok((was.clone(), kept_says()?, FilesKept::Before));
+                return Ok((was.clone(), kept_says()?, FilesKept::Before, Answered::No));
             }
+            // An unpack's error does not tell a refusal from no answer.
             Some((was, FilesKept::Safe)) if fresh == Fresh::Always => {
                 tracing::warn!(service = %service.name, "{error:#}; the files kept before are used, and given to the service's user");
-                return Ok((was.clone(), kept_says()?, FilesKept::Safe));
+                return Ok((was.clone(), kept_says()?, FilesKept::Safe, Answered::No));
             }
             _ => return Err(error),
         },
@@ -1012,10 +1241,17 @@ fn keep_files(
         made.give(uid, gid)?;
     }
     durable::sync_tree(steps, &making)?;
-    if files.exists() {
-        fs::remove_dir_all(&files)?;
+    let replaced = place.directory.join(REPLACED);
+    if directory.found_at(FILES.as_ref())?.is_some() {
+        durable::rename_kept(steps, &files, &replaced)?;
     }
     durable::rename_kept(steps, &making, &files)?;
+    if let Err(error) = directory.remove_tree(REPLACED.as_ref()) {
+        tracing::warn!(service = %service.name, "the files replaced are removed at the next image change: {error:#}");
+        // At once out of the name, which means only "set aside between the
+        // two renames": what is left of an older image is never put back.
+        directory.move_aside(REPLACED.as_ref(), REPLACED)?;
+    }
     // Empty now; one left by a stop here is removed at the next unpack.
     let _ = fs::remove_dir(&aside);
     durable::replace(
@@ -1038,7 +1274,7 @@ fn keep_files(
         durable::Keeping::Synced,
     )
     .map_err(|error| anyhow::anyhow!("the digest a build before kept is not removed: {error}"))?;
-    Ok((digest, says, FilesKept::Safe))
+    Ok((digest, says, FilesKept::Safe, Answered::Yes))
 }
 
 fn config_text(service: &HostService) -> String {
@@ -1049,6 +1285,27 @@ fn config_text(service: &HostService) -> String {
 }
 
 /// The whole command line of `service`: its own, then the worker's.
+/// Removes what earlier image changes set aside and could not remove, as
+/// much as can be: each `.files.replaced` and `.files.replaced.N`. What is
+/// still in the way of this change's own setting aside is moved under a
+/// fresh `.files.replaced.N`, so that no tree that cannot be removed ever
+/// stops an image change.
+fn set_aside_what_was_replaced(directory: &Held, service: &HostService) -> anyhow::Result<()> {
+    for name in directory.names()? {
+        let Some(text) = name.to_str() else { continue };
+        if text != REPLACED && !text.starts_with(&format!("{REPLACED}.")) {
+            continue;
+        }
+        if let Err(error) = directory.remove_tree(&name) {
+            tracing::warn!(service = %service.name, "the files an image change replaced are not removed yet: {error:#}");
+        }
+    }
+    if directory.found_at(REPLACED.as_ref())?.is_some() {
+        directory.move_aside(REPLACED.as_ref(), REPLACED)?;
+    }
+    Ok(())
+}
+
 fn command_line(service: &HostService, says: &Says, place: &Place) -> Vec<String> {
     let mut line = argv(service, says);
     line.extend([

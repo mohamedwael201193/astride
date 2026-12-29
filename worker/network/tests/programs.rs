@@ -11,8 +11,9 @@ use aya::{Ebpf, EbpfLoader, Pod};
 use tempfile::TempDir;
 use virtax_network_maps::{
     Address, Block, Config, Egress, Fabric, FlowKey, Hardware, Host, Left, MOST_NAME_SERVERS,
-    MOST_RULES, MOST_SPANS, Net, PortSpan, Range, Rule, Scoped, SingleNodeConfig, Tap, Trace,
-    flags, hardware, host, names, node, place, protocol, reason, scope, verdict, wrapped,
+    MOST_RULES, MOST_SPANS, Net, PortSpan, Published, Range, Rule, Scoped, SingleNodeConfig, Tap,
+    Trace, flags, hardware, host, names, node, own, place, protocol, reason, scope, verdict,
+    wrapped,
 };
 
 // The TC actions of linux/pkt_cls.h.
@@ -3476,6 +3477,7 @@ fn way(endpoint: Address, router: Hardware) -> virtax_fabric_maps::Way {
         endpoint,
         router,
         _pad: [0; 2],
+        vni: 0,
     }
 }
 
@@ -3572,6 +3574,10 @@ impl Kernel {
 }
 
 fn into_the_fabric(run: &Run, endpoint: Address, router: Hardware) {
+    into_the_fabric_under(run, endpoint, router, VNI);
+}
+
+fn into_the_fabric_under(run: &Run, endpoint: Address, router: Hardware, vni: u32) {
     assert_eq!(run.action, REDIRECTED);
     assert_eq!(
         run.trace,
@@ -3579,7 +3585,7 @@ fn into_the_fabric(run: &Run, endpoint: Address, router: Hardware) {
             action: REDIRECTED as u32,
             ifindex: FABRIC_DEVICE,
             remote: endpoint,
-            wrapped: VNI,
+            wrapped: vni,
             ..Trace::default()
         }
     );
@@ -3605,6 +3611,30 @@ fn what_is_for_no_net_of_its_network_goes_into_the_fabric_by_the_longest_block()
     dropped(
         &kernel.sent_by_the_connected_machine(&tcp_from_sender([172, 17, 0, 1], 443)),
         reason::NOT_REACHED,
+    );
+}
+
+/// A way a route of a joined routed network gave, under that network's own
+/// number, wraps what it carries under that number; one with no number of
+/// its own, under the connected network's.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn what_goes_a_way_into_the_fabric_is_wrapped_under_the_number_its_route_came_under() {
+    let mut kernel = Kernel::endpoint();
+    let mut joined = way(FAR, FAR_ROUTER);
+    joined.vni = 16;
+    kernel.learn(([172, 16, 0, 0], 16), &[joined]);
+    kernel.learn(([172, 17, 0, 0], 16), &[way(NEARER, NEARER_ROUTER)]);
+    into_the_fabric_under(
+        &kernel.sent_by_the_connected_machine(&tcp_from_sender(BEYOND, 443)),
+        FAR,
+        FAR_ROUTER,
+        16,
+    );
+    into_the_fabric(
+        &kernel.sent_by_the_connected_machine(&tcp_from_sender([172, 17, 0, 1], 443)),
+        NEARER,
+        NEARER_ROUTER,
     );
 }
 
@@ -4362,4 +4392,711 @@ fn what_a_packet_costs_by_where_it_goes_and_its_nets_rules() {
             run.action, run.trace.reason
         );
     }
+}
+
+impl Kernel {
+    /// Has a public port point at `port` of `machine`, as the worker's view
+    /// of the ports writes it.
+    fn publish(&mut self, machine: Address, port: u16, protocol: u8) {
+        self.hash::<Published, u8>(names::PUBLISHED)
+            .insert(
+                &Published {
+                    machine,
+                    machine_port: port.to_be_bytes(),
+                    protocol,
+                    _pad: 0,
+                },
+                &1,
+                0,
+            )
+            .expect("published");
+    }
+
+    /// Forgets every connection kept of the machines, as a hibernation does.
+    fn forget_connections(&mut self) {
+        let mut flows = self.hash::<FlowKey, [u8; 4]>(names::FLOWS);
+        let keys: Vec<FlowKey> = flows.keys().collect::<Result<_, _>>().expect("keys");
+        for key in keys {
+            flows.remove(&key).expect("forgotten");
+        }
+        let mut opened = self.hash::<FlowKey, u64>(names::OPENED);
+        let keys: Vec<FlowKey> = opened.keys().collect::<Result<_, _>>().expect("keys");
+        for key in keys {
+            opened.remove(&key).expect("forgotten");
+        }
+    }
+
+    /// Puts out the noting of every opening, as a full record's eviction of
+    /// long idle ones does.
+    fn forget_openings(&mut self) {
+        let mut opened = self.hash::<FlowKey, u64>(names::OPENED);
+        let keys: Vec<FlowKey> = opened.keys().collect::<Result<_, _>>().expect("keys");
+        for key in keys {
+            opened.remove(&key).expect("put out");
+        }
+    }
+
+    fn own_opened(&mut self, key: &FlowKey) -> bool {
+        self.hash::<FlowKey, u64>(names::OWN_OPENED)
+            .get(key, 0)
+            .is_ok()
+    }
+
+    fn own_value(&mut self, key: &FlowKey) -> Option<u64> {
+        self.hash::<FlowKey, u64>(names::OWN_OPENED)
+            .get(key, 0)
+            .ok()
+    }
+
+    fn own_count(&mut self, machine: Address) -> u64 {
+        self.hash::<Address, u64>(names::OWN_COUNT)
+            .get(&machine, 0)
+            .unwrap_or(0)
+    }
+
+    fn set_own_count(&mut self, machine: Address, count: u64) {
+        self.hash::<Address, u64>(names::OWN_COUNT)
+            .insert(&machine, &count, 0)
+            .expect("a count");
+    }
+
+    fn refused(&mut self, machine: Address) -> bool {
+        self.hash::<Address, u64>(names::OWN_REFUSED)
+            .get(&machine, 0)
+            .is_ok()
+    }
+
+    fn opened_flow(&mut self, key: &FlowKey) -> bool {
+        self.hash::<FlowKey, u64>(names::OPENED).get(key, 0).is_ok()
+    }
+}
+
+/// The flow `machine` sends on, from `port` to `caller`'s `caller_port`.
+fn sent_flow(
+    machine: Address,
+    port: u16,
+    caller: Address,
+    caller_port: u16,
+    protocol: u8,
+) -> FlowKey {
+    FlowKey {
+        machine,
+        caller,
+        machine_port: port.to_be_bytes(),
+        caller_port: caller_port.to_be_bytes(),
+        protocol,
+        _pad: [0; 3],
+    }
+}
+
+/// What a machine sends on a connection through a public port that the
+/// worker forgot, as a hibernation forgets it, before its caller sends again:
+/// dropped, never out under the worker's own address, and nothing noted of
+/// it; the caller's next segment through the port finds the connection again.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_segment_a_machine_sends_first_on_a_public_connection_the_worker_forgot_is_dropped() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    let run = kernel.sent_by_another_host(
+        &call(OUTSIDE, 51000, protocol::TCP),
+        INGRESS,
+        wrapped::PUBLIC,
+    );
+    redirected(&run, LOOPBACK);
+    kernel.forget_connections();
+    let flow = sent_flow(SENDER, PUBLISHED_PORT, OUTSIDE, 51000, protocol::TCP);
+    for flags in [ACK, ACK | 0x08, ACK | FIN, RST] {
+        let segment = from_machine(
+            SENDER,
+            OUTSIDE,
+            protocol::TCP,
+            &tcp_flagged(PUBLISHED_PORT, 51000, flags),
+        );
+        dropped(&kernel.sent_by_the_machine(&segment), reason::NOT_OPENED);
+        assert!(!kernel.opened_flow(&flow), "nothing is noted of it");
+        assert!(!kernel.own_opened(&flow), "nor taken for the machine's own");
+    }
+    let run =
+        kernel.sent_by_another_host(&segment_in(OUTSIDE, 51000, ACK), INGRESS, wrapped::PUBLIC);
+    redirected(&run, LOOPBACK);
+    let segment = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 51000, ACK),
+    );
+    wrapped_to(
+        &kernel.sent_by_the_machine(&segment),
+        INGRESS,
+        wrapped::PUBLIC,
+    );
+}
+
+/// A connection a machine opened itself goes on whatever the worker lost of
+/// it, its record of the opening put out of a full record or forgotten: from
+/// a port no public port points at, its next segment leaves as before, and
+/// is noted again.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_connection_a_machine_opened_goes_on_though_the_worker_lost_its_opening() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    into_the_host(&kernel.sent_by_the_machine(&tcp_from_sender(OUTSIDE, 443)));
+    let flow = sent_flow(SENDER, 40000, OUTSIDE, 443, protocol::TCP);
+    assert!(kernel.opened_flow(&flow));
+    kernel.forget_connections();
+    let segment = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(40000, 443, ACK),
+    );
+    into_the_host(&kernel.sent_by_the_machine(&segment));
+    assert!(kernel.opened_flow(&flow), "noted again");
+}
+
+/// A machine may open a connection from a port a public port points at, as
+/// a peer that dials from its listening port does: it goes on whatever the
+/// worker forgets of it, its noting forgotten with its machine's other
+/// connections, as a hibernation forgets them, or put out of a full record.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_connection_a_machine_opens_from_a_published_port_goes_on_whatever_is_forgotten() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    let opening = from_machine(SENDER, OUTSIDE, protocol::TCP, &tcp(PUBLISHED_PORT, 443));
+    into_the_host(&kernel.sent_by_the_machine(&opening));
+    let flow = sent_flow(SENDER, PUBLISHED_PORT, OUTSIDE, 443, protocol::TCP);
+    assert!(
+        kernel.own_opened(&flow),
+        "noted as the machine's own, apart"
+    );
+    let segment = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 443, ACK),
+    );
+    into_the_host(&kernel.sent_by_the_machine(&segment));
+    kernel.forget_connections();
+    into_the_host(&kernel.sent_by_the_machine(&segment));
+    assert!(kernel.opened_flow(&flow), "noted again");
+    kernel.forget_openings();
+    into_the_host(&kernel.sent_by_the_machine(&segment));
+}
+
+/// A connection a machine opened from a published port and reset is its own
+/// no more: what comes on it after, once nothing notes it, is taken for a
+/// caller's.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_connection_a_machine_opened_from_a_published_port_and_reset_is_let_go() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    let opening = from_machine(SENDER, OUTSIDE, protocol::TCP, &tcp(PUBLISHED_PORT, 443));
+    into_the_host(&kernel.sent_by_the_machine(&opening));
+    let flow = sent_flow(SENDER, PUBLISHED_PORT, OUTSIDE, 443, protocol::TCP);
+    let reset = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 443, RST),
+    );
+    into_the_host(&kernel.sent_by_the_machine(&reset));
+    assert!(!kernel.own_opened(&flow), "let go");
+    // Opened again on the same addresses and ports: its own again.
+    into_the_host(&kernel.sent_by_the_machine(&opening));
+    assert!(kernel.own_opened(&flow), "opened again, its own again");
+    into_the_host(&kernel.sent_by_the_machine(&reset));
+    kernel.forget_connections();
+    let late = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 443, ACK),
+    );
+    dropped(&kernel.sent_by_the_machine(&late), reason::NOT_OPENED);
+}
+
+/// What is not TCP has no opening to tell a caller's flow by: a datagram a
+/// machine sends from a published port on a flow the worker forgot leaves as
+/// before, and a port's UDP flows are not judged as its TCP ones.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_datagram_from_a_published_port_on_a_forgotten_flow_leaves_as_before() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::UDP);
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    let run = kernel.sent_by_another_host(
+        &call(OUTSIDE, 51000, protocol::UDP),
+        INGRESS,
+        wrapped::PUBLIC,
+    );
+    redirected(&run, LOOPBACK);
+    kernel.forget_connections();
+    into_the_host(&kernel.sent_by_the_machine(&answer(OUTSIDE, 51000, protocol::UDP)));
+}
+
+/// Until the worker's view of the ports is written, as in the first moments
+/// of a program put in place again, nothing is dropped so: what a machine
+/// sends on a forgotten flow leaves as it did before this guard.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn nothing_is_dropped_so_before_the_ports_are_known() {
+    let mut kernel = Kernel::new();
+    let run = kernel.sent_by_another_host(
+        &call(OUTSIDE, 51000, protocol::TCP),
+        INGRESS,
+        wrapped::PUBLIC,
+    );
+    redirected(&run, LOOPBACK);
+    kernel.forget_connections();
+    let segment = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 51000, ACK),
+    );
+    into_the_host(&kernel.sent_by_the_machine(&segment));
+}
+
+/// What the guard costs a machine's segment on its way out: on a flow it
+/// opened, noted (every segment of its own connections), and on one not
+/// noted, from a published port (the lookup it adds) or not.
+#[test]
+#[ignore = "a measure, run by hand"]
+fn what_the_guard_costs_a_segment_out() {
+    const RUNS: u32 = 1_000_000;
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    let machine = SkBuff {
+        ifindex: LOOPBACK,
+        ..SkBuff::default()
+    };
+    let own = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(40000, 443, ACK),
+    );
+    into_the_host(&kernel.sent_by_the_machine(&own));
+    let opening = from_machine(SENDER, OUTSIDE, protocol::TCP, &tcp(40000, 443));
+    let opens = kernel.timed(Program::AtTheMachine, &opening, &machine, RUNS);
+    eprintln!("COSTS out, an opening: {opens} ns");
+    let inbound = frame(
+        hardware(SENDER),
+        hardware(GATEWAY),
+        ETHERNET_IPV4,
+        &ipv4(
+            OUTSIDE,
+            SENDER,
+            protocol::TCP,
+            &tcp_flagged(443, 40000, ACK),
+        ),
+    );
+    let host = kernel.timed(Program::FromThisHost, &inbound, &SkBuff::default(), RUNS);
+    eprintln!("COSTS in, from this host to the machine: {host} ns");
+    let noted = kernel.timed(Program::AtTheMachine, &own, &machine, RUNS);
+    eprintln!("COSTS out, own connection noted: {noted} ns");
+    let forgotten = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 51000, ACK),
+    );
+    let dropped_so = kernel.timed(Program::AtTheMachine, &forgotten, &machine, RUNS);
+    eprintln!("COSTS out, forgotten public flow, dropped: {dropped_so} ns");
+}
+
+/// A caller's segment for the published port, flagged `flags`, as `call` is.
+fn segment_in(caller: Address, port: u16, flags: u8) -> Vec<u8> {
+    frame(
+        [0x02, 0, 0, 0, 0, 0x99],
+        [0x02, 0, 0, 0, 0, 0x98],
+        ETHERNET_IPV4,
+        &ipv4(
+            caller,
+            SENDER,
+            protocol::TCP,
+            &tcp_flagged(port, PUBLISHED_PORT, flags),
+        ),
+    )
+}
+
+fn from_the_published_port(flags: u8) -> Vec<u8> {
+    from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 443, flags),
+    )
+}
+
+/// A connection a machine opens from a published port is noted as opening,
+/// closing once the machine sends its FIN, and gone at its reset, its
+/// machine's count with it.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_connection_a_machine_opens_from_a_published_port_is_followed_to_its_end() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    let flow = sent_flow(SENDER, PUBLISHED_PORT, OUTSIDE, 443, protocol::TCP);
+    let state = |kernel: &mut Kernel| kernel.own_value(&flow).map(|value| value & own::STATE);
+    into_the_host(&kernel.sent_by_the_machine(&from_the_published_port(SYN)));
+    assert_eq!(state(&mut kernel), Some(own::OPENING));
+    assert_eq!(kernel.own_count(SENDER), 1);
+    into_the_host(&kernel.sent_by_the_machine(&from_the_published_port(ACK)));
+    into_the_host(&kernel.sent_by_the_machine(&from_the_published_port(ACK | FIN)));
+    assert_eq!(state(&mut kernel), Some(own::CLOSING), "the machine's FIN");
+    into_the_host(&kernel.sent_by_the_machine(&from_the_published_port(RST)));
+    assert_eq!(state(&mut kernel), None, "its reset");
+    assert_eq!(kernel.own_count(SENDER), 0);
+}
+
+/// A machine whose share of the record is used up, or that finds the record
+/// full, opens from its published port all the same, and what it sends after
+/// is never dropped as a caller's, its noting forgotten or never made: the
+/// guard is off for it while one of its own may be among those not noted.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_machine_refused_a_noting_of_its_openings_has_nothing_of_its_own_dropped() {
+    for full in [false, true] {
+        let mut kernel = Kernel::new();
+        kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+        if full {
+            let mut record = kernel.hash::<FlowKey, u64>(names::OWN_OPENED);
+            for at in 0..virtax_network_maps::most::OWN_OPENED {
+                let [a, b, c, d] = at.to_be_bytes();
+                let key = sent_flow(
+                    [10, 9, a, b],
+                    u16::from_be_bytes([c, d]),
+                    OUTSIDE,
+                    443,
+                    protocol::TCP,
+                );
+                record.insert(&key, &0, 0).expect("room");
+            }
+        } else {
+            kernel.set_own_count(SENDER, virtax_network_maps::most::OWN_SHARE);
+        }
+        into_the_host(&kernel.sent_by_the_machine(&from_the_published_port(SYN)));
+        let flow = sent_flow(SENDER, PUBLISHED_PORT, OUTSIDE, 443, protocol::TCP);
+        assert!(!kernel.own_opened(&flow), "not noted (full: {full})");
+        assert!(kernel.refused(SENDER));
+        kernel.forget_connections();
+        into_the_host(&kernel.sent_by_the_machine(&from_the_published_port(ACK)));
+    }
+}
+
+/// One machine refused a noting takes the guard from no other: another's
+/// forgotten caller is still dropped.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_machine_refused_a_noting_leaves_the_guard_to_the_others() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    kernel
+        .hash::<Address, u64>(names::OWN_REFUSED)
+        .insert(&NEIGHBOUR, &1, 0)
+        .expect("refused");
+    let run = kernel.sent_by_another_host(
+        &call(OUTSIDE, 51000, protocol::TCP),
+        INGRESS,
+        wrapped::PUBLIC,
+    );
+    redirected(&run, LOOPBACK);
+    kernel.forget_connections();
+    let segment = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(PUBLISHED_PORT, 51000, ACK),
+    );
+    dropped(&kernel.sent_by_the_machine(&segment), reason::NOT_OPENED);
+}
+
+/// One machine that dials 70,000 times from its published port, each dial
+/// closed with its FIN, takes no more than its share of the record: another
+/// machine's opening from its own published port is still noted, and the
+/// first is refused once its share is used, nothing of its own dropped.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn one_machine_dialling_from_its_published_port_takes_only_its_share() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    kernel.publish(NEIGHBOUR, PUBLISHED_PORT, protocol::TCP);
+    for dial in 0..70_000u32 {
+        let [_, a, b, c] = dial.to_be_bytes();
+        let far = [198, 51, a, b];
+        let port = 1000 + u16::from(c);
+        for flags in [SYN, ACK | FIN] {
+            let segment = from_machine(
+                SENDER,
+                far,
+                protocol::TCP,
+                &tcp_flagged(PUBLISHED_PORT, port, flags),
+            );
+            into_the_host(&kernel.sent_by_the_machine(&segment));
+        }
+    }
+    assert_eq!(
+        kernel.own_count(SENDER),
+        virtax_network_maps::most::OWN_SHARE
+    );
+    assert!(kernel.refused(SENDER), "refused once its share is used");
+    let opening = from_machine(NEIGHBOUR, OUTSIDE, protocol::TCP, &tcp(PUBLISHED_PORT, 443));
+    let _ = kernel.sent_by_the_neighbour(&opening);
+    assert!(
+        kernel.own_opened(&sent_flow(
+            NEIGHBOUR,
+            PUBLISHED_PORT,
+            OUTSIDE,
+            443,
+            protocol::TCP
+        )),
+        "another machine's opening is still noted"
+    );
+    assert!(!kernel.refused(NEIGHBOUR));
+}
+
+/// A machine's count of its own openings goes up and down with them, never
+/// below none, and one gone below none (two resets at once) is taken for
+/// none: the machine's next opening is noted, not refused.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_machines_count_of_its_own_openings_never_goes_below_none() {
+    let mut kernel = Kernel::new();
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    let dial = |kernel: &mut Kernel, port: u16, flags: u8| {
+        let segment = from_machine(
+            SENDER,
+            OUTSIDE,
+            protocol::TCP,
+            &tcp_flagged(PUBLISHED_PORT, port, flags),
+        );
+        into_the_host(&kernel.sent_by_the_machine(&segment));
+    };
+    dial(&mut kernel, 443, SYN);
+    assert_eq!(kernel.own_count(SENDER), 1);
+    dial(&mut kernel, 444, SYN);
+    assert_eq!(kernel.own_count(SENDER), 2);
+    dial(&mut kernel, 443, RST);
+    dial(&mut kernel, 444, RST);
+    assert_eq!(kernel.own_count(SENDER), 0);
+    dial(&mut kernel, 445, SYN);
+    kernel.set_own_count(SENDER, 0);
+    dial(&mut kernel, 445, RST);
+    assert_eq!(kernel.own_count(SENDER), 0, "never below none");
+    kernel.set_own_count(SENDER, u64::MAX);
+    dial(&mut kernel, 446, SYN);
+    assert!(
+        kernel.own_opened(&sent_flow(
+            SENDER,
+            PUBLISHED_PORT,
+            OUTSIDE,
+            446,
+            protocol::TCP
+        )),
+        "a count below none is taken for none"
+    );
+    assert!(!kernel.refused(SENDER));
+}
+
+/// fork-src's four connections, each one segment each way, on this worker:
+/// through a public port where the machine speaks first (from OUTSIDE:51000),
+/// through one where the caller only listens (from OUTSIDE:51001, the machine
+/// the only one to send data), its own to the outside (to OUTSIDE:443 from
+/// its port 40000), and its own to REMOTE on the other worker (to REMOTE:7000
+/// from its port 40001).
+fn fork_srcs_connections_pass(kernel: &mut Kernel, when: &str) {
+    for caller_port in [51000, 51001] {
+        let segment = from_machine(
+            SENDER,
+            OUTSIDE,
+            protocol::TCP,
+            &tcp_flagged(PUBLISHED_PORT, caller_port, ACK | 0x08),
+        );
+        wrapped_to(
+            &kernel.sent_by_the_machine(&segment),
+            INGRESS,
+            wrapped::PUBLIC,
+        );
+        let run = kernel.sent_by_another_host(
+            &segment_in(OUTSIDE, caller_port, ACK),
+            INGRESS,
+            wrapped::PUBLIC,
+        );
+        redirected(&run, LOOPBACK);
+    }
+    let outbound = from_machine(
+        SENDER,
+        OUTSIDE,
+        protocol::TCP,
+        &tcp_flagged(40000, 443, ACK | 0x08),
+    );
+    into_the_host(&kernel.sent_by_the_machine(&outbound));
+    redirected(
+        &kernel.sent_by_this_host(&wrapped_packet(OUTSIDE, SENDER)),
+        LOOPBACK,
+    );
+    let east_west = from_machine(
+        SENDER,
+        REMOTE,
+        protocol::TCP,
+        &tcp_flagged(40001, 7000, ACK | 0x08),
+    );
+    wrapped_to(
+        &kernel.sent_by_the_machine(&east_west),
+        OTHER_WORKER,
+        wrapped::NORMAL,
+    );
+    let back = from_machine(
+        REMOTE,
+        SENDER,
+        protocol::TCP,
+        &tcp_flagged(7000, 40001, ACK | 0x08),
+    );
+    redirected(
+        &kernel.sent_by_another_host(&back, OTHER_WORKER, wrapped::NORMAL),
+        LOOPBACK,
+    );
+    assert!(
+        kernel.opened_flow(&sent_flow(SENDER, 40000, OUTSIDE, 443, protocol::TCP)),
+        "{when}: fork-src's own connection is still noted"
+    );
+}
+
+/// fork-src's four connections opened: the callers' through the public port,
+/// fork-src's own to the outside and to REMOTE.
+fn fork_src_connects(kernel: &mut Kernel) {
+    kernel.publish(SENDER, PUBLISHED_PORT, protocol::TCP);
+    for caller_port in [51000, 51001] {
+        let run = kernel.sent_by_another_host(
+            &call(OUTSIDE, caller_port, protocol::TCP),
+            INGRESS,
+            wrapped::PUBLIC,
+        );
+        redirected(&run, LOOPBACK);
+    }
+    into_the_host(&kernel.sent_by_the_machine(&tcp_from_sender(OUTSIDE, 443)));
+    let opening = from_machine(
+        SENDER,
+        REMOTE,
+        protocol::TCP,
+        &tcp_flagged(40001, 7000, SYN),
+    );
+    wrapped_to(
+        &kernel.sent_by_the_machine(&opening),
+        OTHER_WORKER,
+        wrapped::NORMAL,
+    );
+}
+
+/// What a copy of fork-src sends on each connection its memory remembers,
+/// under fork-src's address from its own tap: every one dropped as not its
+/// own, never out as fork-src's.
+fn a_copy_sends_nothing_as_fork_src(kernel: &mut Kernel) {
+    for caller_port in [51000, 51001] {
+        let segment = from_machine(
+            SENDER,
+            OUTSIDE,
+            protocol::TCP,
+            &tcp_flagged(PUBLISHED_PORT, caller_port, ACK | 0x08),
+        );
+        dropped(&kernel.sent_by_the_neighbour(&segment), reason::SPOOFED);
+    }
+    for (to, from_port, to_port) in [(OUTSIDE, 40000, 443), (REMOTE, 40001, 7000)] {
+        let segment = from_machine(
+            SENDER,
+            to,
+            protocol::TCP,
+            &tcp_flagged(from_port, to_port, ACK | 0x08),
+        );
+        dropped(&kernel.sent_by_the_neighbour(&segment), reason::SPOOFED);
+    }
+}
+
+/// A copy of fork-src arriving on a worker, as a start from a point makes
+/// one: a net and a tap of its own, at an address of its own (NEIGHBOUR's,
+/// taken away at the start of the test, so that the copy is new).
+fn a_copy_arrives(kernel: &mut Kernel) {
+    kernel
+        .hash::<u32, Tap>(names::TAPS)
+        .insert(&ELSEWHERE_TAP, &Tap { address: NEIGHBOUR }, 0)
+        .expect("the copy's tap");
+    kernel
+        .hash::<Address, Net>(names::NETS)
+        .insert(&NEIGHBOUR, &here(NETWORK, ELSEWHERE_TAP), 0)
+        .expect("the copy's net");
+}
+
+fn no_copy_yet(kernel: &mut Kernel) {
+    let _ = kernel.hash::<u32, Tap>(names::TAPS).remove(&ELSEWHERE_TAP);
+    let _ = kernel.hash::<Address, Net>(names::NETS).remove(&NEIGHBOUR);
+}
+
+/// A point takes nothing from the machine it is captured from: a copy
+/// started from it on the same worker has an address of its own, and fork-src
+/// keeps all four of its connections, through a public port and its own;
+/// what the copy sends on one its memory remembers is dropped, never out as
+/// fork-src's.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_copy_on_the_same_worker_takes_no_connection_from_the_machine_it_was_captured_from() {
+    let mut kernel = Kernel::new();
+    no_copy_yet(&mut kernel);
+    fork_src_connects(&mut kernel);
+    fork_srcs_connections_pass(&mut kernel, "before the copy");
+    a_copy_arrives(&mut kernel);
+    let before = kernel.counted(reason::SPOOFED);
+    a_copy_sends_nothing_as_fork_src(&mut kernel);
+    assert_eq!(
+        kernel.counted(reason::SPOOFED) - before,
+        4,
+        "each of the copy's four dropped as not its own"
+    );
+    fork_srcs_connections_pass(&mut kernel, "with the copy here");
+}
+
+/// The same with the copy started on the other worker: there fork-src is a
+/// machine on this worker, and the copy's packets under fork-src's address
+/// are dropped where they enter; fork-src's four connections here pass as
+/// before, while the other worker has the copy.
+#[test]
+#[ignore = "needs CAP_BPF: ./check runs it with sudo"]
+fn a_copy_on_another_worker_takes_no_connection_from_the_machine_it_was_captured_from() {
+    let mut kernel = Kernel::new();
+    no_copy_yet(&mut kernel);
+    fork_src_connects(&mut kernel);
+    fork_srcs_connections_pass(&mut kernel, "before the copy");
+    // The other worker, in a network namespace and maps of its own: fork-src
+    // is a machine there on this worker (OTHER_WORKER as it sees this one).
+    let (spoofed, home) = std::thread::spawn(|| {
+        let mut other = Kernel::new();
+        no_copy_yet(&mut other);
+        let _ = other.hash::<u32, Tap>(names::TAPS).remove(&LOOPBACK);
+        other
+            .hash::<Address, Net>(names::NETS)
+            .insert(&SENDER, &there(NETWORK, OTHER_WORKER, false), 0)
+            .expect("fork-src's net, elsewhere");
+        a_copy_arrives(&mut other);
+        let before = other.counted(reason::SPOOFED);
+        a_copy_sends_nothing_as_fork_src(&mut other);
+        let spoofed = other.counted(reason::SPOOFED) - before;
+        // What comes there for fork-src goes on to fork-src's worker.
+        let run = other.sent_by_this_host(&wrapped_packet(OUTSIDE, SENDER));
+        (spoofed, run.action)
+    })
+    .join()
+    .expect("the other worker's thread");
+    assert_eq!(
+        spoofed, 4,
+        "each of the copy's four dropped as not its own, there"
+    );
+    assert_eq!(
+        home, REDIRECTED,
+        "what comes there for fork-src goes on to its worker"
+    );
+    fork_srcs_connections_pass(&mut kernel, "with the copy on the other worker");
 }

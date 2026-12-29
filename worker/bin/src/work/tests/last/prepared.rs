@@ -91,7 +91,7 @@ async fn a_machine_whose_vmm_was_built_ahead_is_restored_into_it_from_its_last_o
     let mut coming = coming_built(Some(built())).await;
     coming.sent().await;
     prepared(&coming.processes).await;
-    let tap = crate::vmm::tap_name("vx", "m", "eth0");
+    let tap = crate::taps::first("vx", "m", "eth0");
     assert_eq!(
         vmms(&coming.processes),
         vec![(
@@ -275,7 +275,7 @@ async fn a_machine_switched_here_with_no_point_is_restored_from_its_last_and_its
     prepared(&coming.processes).await;
     coming.switched(Phase::Running);
     coming.told_to_run().await;
-    let tap = crate::vmm::tap_name("vx", "m", "eth0");
+    let tap = crate::taps::first("vx", "m", "eth0");
     assert_eq!(
         vmms(&coming.processes),
         vec![(
@@ -1277,7 +1277,7 @@ async fn a_machine_switched_here_makes_no_tap_while_it_is_held_still() {
         made,
         "no tap is made in the switch"
     );
-    let tap = crate::vmm::tap_name("vx", "m", "eth0");
+    let tap = crate::taps::first("vx", "m", "eth0");
     assert!(
         coming.processes.taps.lock().unwrap().contains(&tap),
         "its tap is there"
@@ -1416,7 +1416,7 @@ fn on_a_real_network(
                         coming_networked(Some(built()), |_| {}, Some(Arc::clone(&network))).await;
                     coming.sent().await;
                     prepared(&coming.processes).await;
-                    between(&crate::vmm::tap_name("vx", "m", "eth0"), &network, &pins);
+                    between(&crate::taps::first("vx", "m", "eth0"), &network, &pins);
                     coming.switched(Phase::Running);
                     coming.told_to_run().await;
                     coming.end().await;
@@ -1467,7 +1467,7 @@ fn as_root_a_machine_switched_here_asks_the_network_for_no_tap_in_the_switch() {
             std::sync::atomic::Ordering::SeqCst,
         );
     });
-    let tap = crate::vmm::tap_name("vx", "m", "eth0");
+    let tap = crate::taps::first("vx", "m", "eth0");
     assert!(
         at_the_expect.load(std::sync::atomic::Ordering::SeqCst),
         "the tap is the network's, its program attached, as the machine is expected: {logged}"
@@ -1499,7 +1499,7 @@ fn as_root_a_tap_removed_from_outside_after_the_expect_is_set_up_again_in_the_sw
         );
         run("ip", &["link", "del", tap]);
     });
-    let tap = crate::vmm::tap_name("vx", "m", "eth0");
+    let tap = crate::taps::first("vx", "m", "eth0");
     assert!(
         at_the_expect.load(std::sync::atomic::Ordering::SeqCst),
         "set up at the expect: the tap is the network's, its program attached: {logged}"

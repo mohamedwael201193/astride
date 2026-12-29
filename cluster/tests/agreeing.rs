@@ -1080,10 +1080,10 @@ const FROM_THE_FIFTH_RULES: &[&str] = &[
     "disks_taken",
 ];
 
-/// Kinds written only from the ninth rules, which neither this test's
-/// cluster nor the raise to the fifth reaches: apply's pin tests and the
-/// keeper's tests write their rows.
-const FROM_THE_NINTH_RULES: &[&str] = &["pins_held"];
+/// Kinds written only from the ninth rules, or the fourteenth, which neither
+/// this test's cluster nor the raise to the fifth reaches: apply's pin tests,
+/// its arriving waiting tests and the keeper's tests write their rows.
+const FROM_THE_NINTH_RULES: &[&str] = &["pins_held", "waiting_said"];
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_learner_given_the_leader_s_state_by_a_snapshot_holds_every_row_of_every_held_kind() {

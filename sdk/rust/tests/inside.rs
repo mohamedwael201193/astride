@@ -960,3 +960,81 @@ async fn a_tunnel_given_up_with_pieces_unread_says_a_cut() {
     );
     drop(send);
 }
+
+/// What is typed to a join again after an exec whose input `typed` ended, when the join says the command read `read`
+/// bytes: each piece a byte string, or "<end>".
+async fn typed_again(kept: virtax::KeptInput, typed: &[u8], read: u64) -> Vec<String> {
+    use api::join_request::Request;
+    let (fake, client) = Fake::start().await;
+    let machine = client.machine("mch_1");
+    let _ = machine
+        .exec(
+            Exec::new(["wc", "-c"]).name("count").keep(),
+            kept.keep(tokio_stream::iter([
+                Typed::Chunk(typed.to_vec()),
+                Typed::End,
+            ])),
+        )
+        .await
+        .unwrap()
+        .collect::<Vec<_>>()
+        .await;
+    fake.stream(
+        "Inside.Join",
+        &[api::Written {
+            written: Some(api::written::Written::Joined(api::Joined { read })),
+        }],
+    );
+    fake.hold_open("Inside.Join");
+    let joined = machine
+        .join_again("count", 0, &kept, tokio_stream::pending())
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    drop(joined);
+    fake.asked::<api::JoinRequest>("Inside.Join")
+        .into_iter()
+        .skip(1)
+        .filter_map(|message| match message.request {
+            Some(Request::Typed(api::Typed {
+                typed: Some(api::typed::Typed::Bytes(bytes)),
+            })) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Some(Request::Typed(api::Typed {
+                typed: Some(api::typed::Typed::End(true)),
+            })) => Some("<end>".to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An end still on its way when the call broke is lost, and the command would wait for it: a join again types it again
+/// after what the command had not read. A keeper made for an exec without a terminal does so always, for an end the
+/// command already has is let fall.
+#[tokio::test]
+async fn join_again_types_the_end_of_the_input_again_when_it_was_typed() {
+    use virtax::KeptInput;
+    let pipe = || KeptInput::for_exec(&Exec::new(["wc", "-c"]));
+    assert_eq!(typed_again(pipe(), b"12345678", 8).await, ["<end>"]);
+    assert_eq!(typed_again(pipe(), b"12345678", 5).await, ["678", "<end>"]);
+}
+
+/// On a terminal an end is a key a shell takes for exit: a keeper made for an exec with a terminal, or one made not
+/// knowing (new), types it again only when the command had not read all that was typed, so that the end cannot have
+/// reached it; never a second end when it read all.
+#[tokio::test]
+async fn on_a_terminal_join_again_types_the_end_again_only_when_something_was_not_read() {
+    use virtax::KeptInput;
+    let terminal = || KeptInput::for_exec(&Exec::new(["sh"]).terminal(Terminal::new(80, 24)));
+    assert_eq!(typed_again(terminal(), b"ls\n", 1).await, ["s\n", "<end>"]);
+    assert!(typed_again(terminal(), b"ls\n", 3).await.is_empty());
+    assert_eq!(
+        typed_again(KeptInput::new(), b"ls\n", 1).await,
+        ["s\n", "<end>"]
+    );
+    assert!(typed_again(KeptInput::new(), b"ls\n", 3).await.is_empty());
+    assert!(
+        typed_again(KeptInput::default(), b"ls\n", 3)
+            .await
+            .is_empty()
+    );
+}

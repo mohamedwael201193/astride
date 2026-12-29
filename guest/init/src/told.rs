@@ -336,6 +336,7 @@ pub fn tell(root: &Path, told: &[File], earlier: &[File]) -> io::Result<()> {
         remove(
             &top,
             &gone.path,
+            gone.size,
             |found, bytes| gone.is(found, bytes),
             &mut touched,
         )?;
@@ -344,6 +345,7 @@ pub fn tell(root: &Path, told: &[File], earlier: &[File]) -> io::Result<()> {
         remove(
             &top,
             &named(&gone.path),
+            gone.bytes.len() as u64,
             |found, bytes| regular(found) && bytes == Some(gone.bytes.as_slice()),
             &mut touched,
         )?;
@@ -589,7 +591,8 @@ fn still(top: &OwnedFd, wrote: &Wrote, bytes: Bytes) -> io::Result<bool> {
     match bytes {
         Bytes::Unread => Ok(true),
         Bytes::Read => {
-            let bytes = read_at(&directory, name).ok();
+            between(Between::Still);
+            let bytes = read_judged(&directory, name, &found).ok().flatten();
             Ok(wrote.is(&found, bytes.as_deref()))
         }
     }
@@ -622,11 +625,13 @@ fn split(path: &str) -> (&[u8], &[u8]) {
 
 /// Removes the file at `path` while `ours` says it is the one init wrote,
 /// from its status and its bytes; nothing when it is gone already, or is
-/// another's now. Its directory is touched either way, so that the staged
+/// another's now. Its bytes are read only while it is a file of the `size`
+/// init wrote: one of another size is another's by its status alone. Its directory is touched either way, so that the staged
 /// copies a stop left beside it go with it.
 fn remove(
     top: &OwnedFd,
     path: &str,
+    size: u64,
     ours: impl Fn(&FileStat, Option<&[u8]>) -> bool,
     touched: &mut Touched,
 ) -> io::Result<()> {
@@ -642,8 +647,9 @@ fn remove(
         Err(errno) => return Err(errno.into()),
     };
     if let Some(found) = found {
-        let bytes = match regular(&found) {
-            true => read_at(&directory, name).ok(),
+        between(Between::Remove);
+        let bytes = match regular(&found) && u64::try_from(found.st_size).ok() == Some(size) {
+            true => read_judged(&directory, name, &found).ok().flatten(),
             false => None,
         };
         match ours(&found, bytes.as_deref()) {
@@ -660,16 +666,75 @@ fn remove(
     touched.add(&directory, parent, name)
 }
 
-fn read_at(directory: &OwnedFd, name: &[u8]) -> io::Result<Vec<u8>> {
-    let mut opened = std::fs::File::from(nix::fcntl::openat(
+/// What a test does between a file's status and the open of its bytes.
+#[cfg(test)]
+type Hook = Box<dyn FnMut(Between)>;
+
+#[cfg(test)]
+thread_local! {
+    /// How many bytes [`read_judged`] has read on this thread.
+    static READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// What a test does between a file's status and the open of its bytes.
+    static BETWEEN: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Where a file's status is judged before its bytes are read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Between {
+    Still,
+    Remove,
+}
+
+/// The moment between a file's status and the open of its bytes, where a
+/// test may change what is at its name.
+fn between(at: Between) {
+    #[cfg(test)]
+    BETWEEN.with(|between| {
+        if let Some(between) = between.borrow_mut().as_mut() {
+            between(at);
+        }
+    });
+    #[cfg(not(test))]
+    let _ = at;
+}
+
+/// The bytes of the file `name` while it is the very file `judged` is the
+/// status of: opened once, without following a link or taking a terminal,
+/// and read from that descriptor alone. None when what was opened is not
+/// that file (another regular file, its device, inode, size or time
+/// another), or changed while it was read; its size alone is read, nothing
+/// more.
+fn read_judged(directory: &OwnedFd, name: &[u8], judged: &FileStat) -> io::Result<Option<Vec<u8>>> {
+    let opened = std::fs::File::from(nix::fcntl::openat(
         directory,
         name,
-        OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+        OFlag::O_RDONLY
+            | OFlag::O_NOFOLLOW
+            | OFlag::O_NONBLOCK
+            | OFlag::O_NOCTTY
+            | OFlag::O_CLOEXEC,
         Mode::empty(),
     )?);
-    let mut bytes = Vec::new();
-    opened.read_to_end(&mut bytes)?;
-    Ok(bytes)
+    let same = |seen: &FileStat| {
+        regular(seen)
+            && (seen.st_dev, seen.st_ino, seen.st_size)
+                == (judged.st_dev, judged.st_ino, judged.st_size)
+            && (seen.st_mtime, seen.st_mtime_nsec) == (judged.st_mtime, judged.st_mtime_nsec)
+    };
+    if !same(&nix::sys::stat::fstat(&opened)?) {
+        return Ok(None);
+    }
+    let size = usize::try_from(judged.st_size).map_err(|_| io::Error::other("a file too large"))?;
+    let mut bytes = vec![0; size];
+    if let Err(error) = (&opened).read_exact(&mut bytes) {
+        return match error.kind() {
+            io::ErrorKind::UnexpectedEof => Ok(None),
+            _ => Err(error),
+        };
+    }
+    #[cfg(test)]
+    READ.with(|read| read.set(read.get().saturating_add(bytes.len() as u64)));
+    Ok(same(&nix::sys::stat::fstat(&opened)?).then_some(bytes))
 }
 
 /// Makes what was renamed or removed in `directory` last: a stop that comes

@@ -158,6 +158,29 @@ static uint fail_reads;
 module_param(fail_reads, uint, 0600);
 MODULE_PARM_DESC(fail_reads, "for tests: the next so many reads of a page put away fail");
 
+/*
+ * For the module's tests: set to N, the N-th look for a file layer's data
+ * from then on (SEEK_DATA and SEEK_HOLE of one run) fails, as a file system
+ * that could not answer it would make it fail; the looks before it go on.
+ */
+static uint fail_look_at;
+module_param(fail_look_at, uint, 0600);
+MODULE_PARM_DESC(fail_look_at, "for tests: N fails the N-th look for a file layer's data from then on");
+
+bool virtax_fail_look(void)
+{
+	uint left = READ_ONCE(fail_look_at);
+
+	while (left) {
+		uint was = cmpxchg(&fail_look_at, left, left - 1);
+
+		if (was == left)
+			return was == 1;
+		left = was;
+	}
+	return false;
+}
+
 bool virtax_fail_read(void)
 {
 	uint left = READ_ONCE(fail_reads);
@@ -262,6 +285,11 @@ bool virtax_fail_writeback(void)
 }
 
 bool virtax_fail_read(void)
+{
+	return false;
+}
+
+bool virtax_fail_look(void)
 {
 	return false;
 }

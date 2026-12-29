@@ -135,6 +135,50 @@ fn too_many_waiting_now() -> Status {
     )
 }
 
+/// The sign-ins this node began, by caller.
+static SIGN_INS: crate::by_address::Begun = crate::by_address::Begun::new();
+
+/// The pairings this node made, by caller.
+static PAIRINGS: crate::by_address::Begun = crate::by_address::Begun::new();
+
+impl Api {
+    /// A turn for the caller of `request` to begin one more of `T`, refused
+    /// when [`crate::by_address::AT_ONCE`] of its address are in progress
+    /// that this node began. None when the caller's address is not known.
+    fn hold<T>(
+        &self,
+        request: &Request<impl Sized>,
+        begun: &'static crate::by_address::Begun,
+        until: impl Fn(&T::Row) -> Option<&prost_types::Timestamp>,
+    ) -> Result<Option<crate::by_address::Hold>, Status>
+    where
+        T: virtax_cluster::state::Held,
+        T: virtax_cluster::state::Field<Key = String>,
+    {
+        let state = self.state();
+        let common = self.cluster.common();
+        let vouch = virtax_cluster::proof::Vouch::new(&common.node_key);
+        let nodes = crate::by_address::Nodes {
+            controls: &common.controls,
+            state: &state,
+        };
+        let carried = virtax_cluster::rules::fourteenth(&state);
+        let Some(caller) = crate::by_address::caller(request, &vouch, carried, &nodes) else {
+            return Ok(None);
+        };
+        let now = SystemTime::now();
+        let held = |id: &str| {
+            state
+                .table::<T>()
+                .get(&id.to_owned())
+                .and_then(&until)
+                .and_then(|until| SystemTime::try_from(*until).ok())
+                .is_some_and(|until| until > now)
+        };
+        begun.hold(caller, held, too_many_waiting_now).map(Some)
+    }
+}
+
 /// The waits for unseen pairings in flight on this node.
 static UNSEEN_WAITING: AtomicUsize = AtomicUsize::new(0);
 
@@ -374,10 +418,7 @@ impl Service for Api {
             .ok_or_else(no_provider)
     }
 
-    async fn begin(
-        &self,
-        _request: Request<BeginRequest>,
-    ) -> Result<Response<BeginAnswer>, Status> {
+    async fn begin(&self, request: Request<BeginRequest>) -> Result<Response<BeginAnswer>, Status> {
         let provider = self
             .cluster
             .common()
@@ -392,6 +433,10 @@ impl Service for Api {
             )
         };
         waiting(&self.state())?;
+        let mut held =
+            self.hold::<virtax_cluster::state::Attempts>(&request, &SIGN_INS, |attempt| {
+                attempt.until.as_ref()
+            })?;
         let asking = DISCOVERING
             .try_acquire()
             .map_err(|_| too_many_waiting_now())?;
@@ -399,6 +444,9 @@ impl Service for Api {
         drop(asking);
         let _turn = unproven_turn().await;
         waiting(&self.state())?;
+        if let Some(held) = held.as_mut() {
+            held.proposing(&attempt);
+        }
         let _: SignInAttempt = self
             .propose(Change::BeginSignIn(BeginSignIn {
                 attempt: Some(SignInAttempt {
@@ -411,6 +459,9 @@ impl Service for Api {
                 made: Some(now()),
             }))
             .await?;
+        if let Some(held) = held {
+            held.begun(attempt.clone());
+        }
         Ok(Response::new(BeginAnswer { attempt, at }))
     }
 
@@ -448,6 +499,8 @@ impl Service for Api {
     async fn pair(&self, request: Request<PairRequest>) -> Result<Response<PairAnswer>, Status> {
         let provider = self.cluster.common().sign_in.clone();
         let console = provider.ok_or_else(no_provider)?.console;
+        let mut held =
+            self.hold::<Pairings>(&request, &PAIRINGS, |pairing| pairing.until.as_ref())?;
         let what = request.into_inner().what;
         if what.as_ref().is_some_and(|what| what.len() > WHAT_LONGEST) {
             return Err(failure::refused(&virtax_machine::proto::OverLimit {
@@ -466,6 +519,9 @@ impl Service for Api {
             tries += 1;
             let pairing = new_id(Kind::Pairing)?;
             let code = random_hex(4)?.to_uppercase();
+            if let Some(held) = held.as_mut() {
+                held.proposing(&pairing);
+            }
             let paired: Result<WaitingPairing, Status> = self
                 .propose(Change::Pair(Pair {
                     pairing: Some(WaitingPairing {
@@ -481,6 +537,9 @@ impl Service for Api {
                 .await;
             match paired {
                 Ok(_) => {
+                    if let Some(held) = held {
+                        held.begun(pairing.clone());
+                    }
                     let at = format!("{}/approve?code={code}", console.trim_end_matches('/'));
                     return Ok(Response::new(PairAnswer { pairing, code, at }));
                 }

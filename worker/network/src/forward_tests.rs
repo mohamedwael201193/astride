@@ -1,3 +1,7 @@
+use std::net::Ipv4Addr;
+
+use virtax_forward_path::Into;
+
 use super::*;
 
 fn machines() -> Block {
@@ -40,7 +44,7 @@ fn a_forward_chain_that_drops_by_default_and_names_no_block_of_the_machines_drop
         dropping(Some(&docker("")), None, machines()),
         Some(Dropping {
             chain: String::from("table ip filter, chain FORWARD"),
-            into: "DOCKER-USER",
+            into: Into::DockerUser,
         })
     );
 }
@@ -48,8 +52,8 @@ fn a_forward_chain_that_drops_by_default_and_names_no_block_of_the_machines_drop
 #[test]
 fn a_rule_that_names_the_machines_block_or_a_wider_one_lets_them_through() {
     for named in [
-        "\t\tip saddr 10.64.0.0/10 counter packets 0 bytes 0 accept\n",
-        "\t\tip saddr 10.0.0.0/8 accept\n",
+        "\t\tip saddr 10.64.0.0/10 counter packets 0 bytes 0 accept\n\t\tip daddr 10.64.0.0/10 ct state related,established counter packets 0 bytes 0 accept\n",
+        "\t\tip saddr 10.0.0.0/8 accept\n\t\tct state established,related accept\n",
     ] {
         assert_eq!(
             dropping(Some(&docker(named)), None, machines()),
@@ -57,6 +61,15 @@ fn a_rule_that_names_the_machines_block_or_a_wider_one_lets_them_through() {
             "{named}"
         );
     }
+    assert!(
+        dropping(
+            Some(&docker("\t\tip saddr 10.64.0.0/10 accept\n")),
+            None,
+            machines()
+        )
+        .is_some(),
+        "out alone, with no way back for the answers"
+    );
     assert!(
         dropping(
             Some(&docker("\t\tip saddr 10.64.0.0/16 accept\n")),
@@ -101,15 +114,17 @@ fn iptables_legacy_rules_are_read_as_well() {
         dropping(Some(""), Some(rules), machines()),
         Some(Dropping {
             chain: String::from("iptables-legacy, chain FORWARD"),
-            into: "DOCKER-USER",
+            into: Into::DockerUser,
         })
     );
-    let let_through = format!("{rules}-A DOCKER-USER -s 10.64.0.0/10 -j ACCEPT\n");
+    let let_through = format!(
+        "{rules}-A DOCKER-USER -s 10.64.0.0/10 -j ACCEPT\n-A DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT\n"
+    );
     assert_eq!(dropping(None, Some(&let_through), machines()), None);
     let ufw = "-P FORWARD DROP\n-N ufw-before-forward\n-A FORWARD -j ufw-before-forward\n";
     assert_eq!(
         dropping(None, Some(ufw), machines()).map(|dropping| dropping.into),
-        Some("FORWARD")
+        Some(Into::Forward)
     );
 }
 

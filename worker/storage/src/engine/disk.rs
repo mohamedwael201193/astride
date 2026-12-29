@@ -246,6 +246,12 @@ impl Disk {
             return Ok(());
         }
         let chain = self.chain();
+        if let Some(why) = chain.top_down().find_map(|layer| layer.lost()) {
+            return Err(DiskError::Corrupt(format!(
+                "volume {} is served here no longer: {why}",
+                self.volume
+            )));
+        }
         let _reading: Vec<_> = chain.top_down().map(|layer| layer.reading()).collect();
         let first = at / SECTOR;
         let mut holes = vec![(first, into.len() as u64 / SECTOR)];
@@ -299,17 +305,26 @@ impl Disk {
                     offset,
                     len,
                     place,
-                } => match counts {
-                    Some(counts) => {
-                        let size = layer.store.chunk_size();
-                        layer.store.read_counted(
+                } => {
+                    let pushed = layer.pushed_where_failed();
+                    match counts {
+                        Some(counts) => {
+                            let size = layer.store.chunk_size();
+                            layer.store.read_counted(
+                                place,
+                                &mut into[offset..offset + len],
+                                pushed,
+                                &mut |chunk, came| counts.came(chunk, came, size),
+                            )?
+                        }
+                        None => layer.store.read_counted(
                             place,
                             &mut into[offset..offset + len],
-                            &mut |chunk, came| counts.came(chunk, came, size),
-                        )?
+                            pushed,
+                            &mut |_, _| {},
+                        )?,
                     }
-                    None => layer.store.read(place, &mut into[offset..offset + len])?,
-                },
+                }
                 Step::Zero { offset, len } => into[offset..offset + len].fill(0),
             }
         }
@@ -328,6 +343,12 @@ impl Disk {
             let Some(live) = &chain.live else {
                 return Err(DiskError::ReadOnly(self.volume.clone()));
             };
+            if let Some(why) = chain.top_down().find_map(|layer| layer.lost()) {
+                return Err(DiskError::Corrupt(format!(
+                    "volume {} is served here no longer: {why}",
+                    self.volume
+                )));
+            }
             match live.append(&[write]) {
                 Ok(()) => {
                     if let Some((since, _)) = waiting

@@ -103,11 +103,17 @@ pub struct Shared {
     /// The identity of the local store, once the server has it: an engine
     /// made without one refuses nothing for its store.
     pub identity: std::sync::OnceLock<Arc<crate::identity::Identity>>,
+    /// Told when a layer here can go on no more ([`Shared::lost`]): the
+    /// engine refuses the volumes it serves it in and says why.
+    pub lost_hook: std::sync::OnceLock<LostHook>,
     /// What runs between an order's first look at the store's marks and its
     /// second, for a test that has a KnownStore come between them.
     #[cfg(feature = "testing")]
     pub between_store_reads: Mutex<Option<StoreReadsHook>>,
 }
+
+/// What [`Shared::lost`] tells: the layer, and why it can go on no more.
+pub type LostHook = Arc<dyn Fn(&super::cluster::LayerName, &str) + Send + Sync>;
 
 #[cfg(feature = "testing")]
 pub type StoreReadsHook = Arc<dyn Fn(&crate::identity::Identity) + Send + Sync>;
@@ -179,6 +185,7 @@ impl Shared {
             room_asks_held: AtomicBool::new(false),
             droppable: writer.droppable,
             identity: std::sync::OnceLock::new(),
+            lost_hook: std::sync::OnceLock::new(),
             given_back_later: Mutex::new(Vec::new()),
             kept_waits_most_ms: AtomicU64::new(KEPT_WAITS_MOST.as_millis() as u64),
             #[cfg(feature = "testing")]
@@ -188,6 +195,14 @@ impl Shared {
 
     /// Runs the test's hook, if any, between an order's two looks at the
     /// store's marks.
+    /// Says that layer `layer` can go on here no more, for `why`: the volumes
+    /// it serves are served here no longer, and the worker is told why.
+    pub(super) fn lost(&self, layer: &super::cluster::LayerName, why: &str) {
+        if let Some(hook) = self.lost_hook.get() {
+            hook(layer, why);
+        }
+    }
+
     pub fn between_store_reads(&self, identity: &crate::identity::Identity) {
         #[cfg(feature = "testing")]
         {
@@ -433,7 +448,14 @@ impl Shared {
 
     /// Waits `wait`, as [`Shared::pause`] does, unless room comes back from
     /// outside first: whether the engine stopped, and whether room came back.
-    pub fn pause_for_room(&self, wait: Duration) -> (bool, bool) {
+    /// How many times room came back so far: read before a try that may
+    /// fail for want of room, and given to [`Self::pause_for_room`] after,
+    /// so that room coming back between the two ends the pause at once.
+    pub fn rooms_back(&self) -> u64 {
+        self.room_back.load(Ordering::Acquire)
+    }
+
+    pub fn pause_for_room(&self, since: u64, wait: Duration) -> (bool, bool) {
         let started = Instant::now();
         // However often room comes back, a wait ends for it no sooner than
         // ROOM_ASKED_FIRST: one ask of a layer in that long at the most.
@@ -442,7 +464,7 @@ impl Shared {
         let mut held = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let back = self.room_back.load(Ordering::Acquire);
+        let back = since;
         loop {
             if self.is_stopped() {
                 return (true, false);
@@ -657,6 +679,7 @@ impl Shared {
         segments: &[Segment],
     ) -> Result<Found, EngineError> {
         let found = self.pools.find(layer, segments)?;
+        self.refuse_pushed_unread(layer, &found)?;
         self.adopt(layer, &found);
         Ok(found)
     }
@@ -669,6 +692,7 @@ impl Shared {
         segments: &[Segment],
     ) -> Result<Found, EngineError> {
         let found = self.pools.find_all(layer, segments)?;
+        self.refuse_pushed_unread(layer, &found)?;
         self.adopt(layer, &found);
         Ok(found)
     }
@@ -681,8 +705,77 @@ impl Shared {
         segments: &[Segment],
     ) -> Result<(Found, Vec<super::layer::Settled>), EngineError> {
         let (found, settled) = self.pools.find_writing(layer, segments)?;
+        self.refuse_pushed_unread(layer, &found)?;
         self.adopt(layer, &found);
         Ok((found, settled))
+    }
+
+    /// Refuses `layer`'s open where a place held here whose header reads as
+    /// never written after the pool's patience may be one this worker
+    /// pushed: a segment it has a part of, below its push marker and from
+    /// the newest checkpoint on, is not among the places found. Such a place
+    /// holds the layer's writes, whatever the store answers, and is never
+    /// taken as a stray. Where every pushed segment is found, it is taken as
+    /// before.
+    fn refuse_pushed_unread(&self, layer: &AnyLayer, found: &Found) -> Result<(), EngineError> {
+        let AnyLayer::Disk(name) = layer else {
+            return Ok(());
+        };
+        if found.unread.is_empty() {
+            return Ok(());
+        }
+        let dir = self.layers_root.join(super::store::escaped(name.as_str()));
+        let unread = |what: &str, path: &std::path::Path, source: std::io::Error| EngineError::Io {
+            what: format!("reading {what} {}", path.display()),
+            source,
+        };
+        let marker = dir.join("pushed");
+        let Some(through) = super::store::read_unless_gone(&marker)
+            .map_err(|source| unread("the push marker", &marker, source))?
+            .and_then(|record| super::format::Pushed::decode(&record).ok())
+            .filter(|pushed| pushed.tag == super::format::tag(name.as_str()))
+            .map(|pushed| pushed.through)
+        else {
+            return Ok(());
+        };
+        // Segments before the newest checkpoint may be given back since, and
+        // are not asked for; from it on, every segment this worker has a part
+        // of below where it pushed is in the pool, and is among the places
+        // found, unless it is the place that reads as never written.
+        let floor = super::layer::newest_checkpoint(
+            Some(&dir),
+            &found.checkpoint,
+            self.segment,
+            super::format::tag(name.as_str()),
+        )
+        // A checkpoint that cannot be read is said, as the open says it: a
+        // floor taken as 0 would count every old part on this worker's disk.
+        .map_err(|failure| super::layer::checkpoints_unread(name, failure))?
+        .map_or(0, |checkpoint| checkpoint.at / self.segment);
+        let entries =
+            std::fs::read_dir(&dir).map_err(|source| unread("the layer's copy", &dir, source))?;
+        for entry in entries.flatten() {
+            let Some(ordinal) = entry
+                .file_name()
+                .to_str()
+                .and_then(|file| file.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let begins = u64::from(ordinal) * self.segment + super::format::BLOCK_U64;
+            if u64::from(ordinal) >= floor && through > begins && !found.log.contains_key(&ordinal)
+            {
+                tracing::error!(layer = %name, ordinal, through, unread = ?found.unread, "a segment this worker pushed is not among the layer's places in the pool, and a place held here reads as never written: the layer is not opened, and nothing of it is given back");
+                return Err(EngineError::Corrupt(
+                    layer.clone(),
+                    format!(
+                        "its segment {ordinal} is not among its places in the pool, though this worker pushed it through {through}, and a place held for it here has no header in the pool: {:?}",
+                        found.unread
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Takes the places found as `layer`'s as its own here. One kept for a

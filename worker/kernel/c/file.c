@@ -40,19 +40,31 @@ int virtax_file_page(struct file *file, u64 index, struct page *page)
 	return read < 0 ? read : 1;
 }
 
-bool virtax_file_data(struct file *file, u64 from, u64 *data, u64 *hole)
+/*
+ * The next run of data of `file` from page `from` on: 1 with it in
+ * `*data` and `*hole` (its first page past it); 0 when the file has no data
+ * from there on (-ENXIO, the end); or the error of a look that failed, which
+ * is never taken for the end: a run left out of a layer's runs would leave
+ * its pages out of what is read of it.
+ */
+int virtax_file_data(struct file *file, u64 from, u64 *data, u64 *hole)
 {
-	loff_t start = vfs_llseek(file, (loff_t)from << PAGE_SHIFT, SEEK_DATA);
+	loff_t start;
 	loff_t end;
 
+	if (virtax_fail_look())
+		return -EIO;
+	start = vfs_llseek(file, (loff_t)from << PAGE_SHIFT, SEEK_DATA);
+	if (start == -ENXIO)
+		return 0;
 	if (start < 0)
-		return false;
+		return start;
 	end = vfs_llseek(file, start, SEEK_HOLE);
 	if (end < 0)
-		return false;
+		return end;
 	*data = start >> PAGE_SHIFT;
 	*hole = (end + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	return true;
+	return 1;
 }
 
 struct file *virtax_file_open_away(const char *path, u64 *size)

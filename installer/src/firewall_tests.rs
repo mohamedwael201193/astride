@@ -219,3 +219,23 @@ fn the_dry_run_says_what_a_forward_policy_of_drop_does_to_machines_and_the_lines
         "no worker, no machines to forward"
     );
 }
+
+#[test]
+fn a_worker_s_host_whose_rules_let_the_machines_through_is_not_told_of_forwarding() {
+    let spec = file();
+    let all = needs(&spec, &apart());
+    let let_through = format!(
+        "ufw Status: inactive\nforward -P FORWARD DROP\nforward -A FORWARD -j DOCKER-USER\ndocker-user -N DOCKER-USER\ndocker-user -A DOCKER-USER -d {MACHINES} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT\ndocker-user -A DOCKER-USER -s {MACHINES} -j ACCEPT\nfirewalld \n"
+    );
+    assert!(warnings(&let_through, &all[1], MACHINES).is_empty());
+    let not_yet = "ufw Status: inactive\nforward -P FORWARD DROP\nforward -A FORWARD -j DOCKER-USER\ndocker-user -N DOCKER-USER\ndocker-user -A DOCKER-USER -j RETURN\nfirewalld \n";
+    let said = warnings(not_yet, &all[1], MACHINES);
+    assert_eq!(said.len(), 1);
+    assert!(
+        said[0].contains(&format!(
+            "has no rule of the two below's shapes letting {MACHINES} out and back before anything that may drop them), so machines reach nothing outside; let them, in Docker's chain for the host's own rules: iptables -I DOCKER-USER -s {MACHINES} -j ACCEPT"
+        )),
+        "{}",
+        said[0]
+    );
+}

@@ -1128,6 +1128,109 @@ mod made {
         }
     }
 
+    /// A pool volume that keeps every holder put on it, over a file pool.
+    struct Holders {
+        inner: Arc<dyn engine::PoolIo>,
+        put: Mutex<Vec<virtax_storage::bucket::Holds>>,
+    }
+
+    impl engine::PoolIo for Holders {
+        fn size(&self) -> u64 {
+            self.inner.size()
+        }
+
+        fn refresh(&self) -> Result<u64, engine::PoolFailure> {
+            self.inner.refresh()
+        }
+
+        fn block(&self) -> u32 {
+            self.inner.block()
+        }
+
+        fn read(&self, at: u64, into: &mut [u8]) -> Result<(), engine::PoolFailure> {
+            self.inner.read(at, into)
+        }
+
+        fn write(&self, at: u64, data: &[u8]) -> Result<(), engine::PoolFailure> {
+            self.inner.write(at, data)
+        }
+
+        fn write_zeroes(&self, at: u64, len: u64) -> Result<(), engine::PoolFailure> {
+            self.inner.write_zeroes(at, len)
+        }
+
+        fn flush(&self) -> Result<(), engine::PoolFailure> {
+            self.inner.flush()
+        }
+
+        fn read_then(&self, at: u64, len: usize, done: engine::ReadDone) {
+            self.inner.read_then(at, len, done);
+        }
+
+        fn write_then(&self, at: u64, data: Arc<[u8]>, done: engine::WriteDone) {
+            self.inner.write_then(at, data, done);
+        }
+
+        fn held_by(&self, holds: virtax_storage::bucket::Holds) {
+            self.put.lock().expect("not poisoned").push(holds);
+        }
+    }
+
+    /// The pools a node's makes share answer, at every moment of a make,
+    /// for each layer being made on the node: a holder put on them answers
+    /// a place another make holds as held, never as one this writer does
+    /// not write.
+    #[test]
+    fn every_holder_a_make_puts_on_the_shared_pools_answers_for_each_layer_made_on_the_node() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let scratch = directory.path().join("scratch");
+        std::fs::create_dir(&scratch).expect("a scratch directory");
+        let holders = Arc::new(Holders {
+            inner: file_pool(directory.path())
+                .remove(&PoolName::from(POOL))
+                .expect("the pool"),
+            put: Mutex::default(),
+        });
+        let pools: Pools = [(
+            PoolName::from(POOL),
+            Arc::clone(&holders) as Arc<dyn engine::PoolIo>,
+        )]
+        .into();
+        // Another make, of the layer the cluster says each place is held for,
+        // goes on on this node all the while.
+        let other = crate::disk::MadeHere::begin(&LayerName::from("made"));
+        let cluster = Arc::new(Cluster::default());
+        make(
+            &Source::Url {
+                url: serve("200 OK", vec![7u8; 4 * MIB as usize]),
+            },
+            &LayerName::from("base"),
+            &Making {
+                node: NodeName::from(NODE),
+                pools: &pools,
+                scratch: &scratch,
+                public: &here(),
+                room: &Plenty,
+            },
+            cluster.clone(),
+        )
+        .expect("the layer is made");
+        let at = cluster.granted.lock().expect("not poisoned")[0].at;
+        let answers: Vec<String> = holders
+            .put
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .map(|holds| format!("{:?}", holds(at)))
+            .collect();
+        drop(other);
+        assert!(!answers.is_empty(), "a make puts a holder");
+        assert!(
+            answers.iter().all(|answer| answer == "Holds"),
+            "each holder put answers the other make's place as held: {answers:?}"
+        );
+    }
+
     const SHORT_SAID: &str = "its disk waits for room on the worker worker-1's own disk, which has 1 GiB free, under the 20 GiB it keeps for itself; asked ";
 
     fn file_pool(directory: &Path) -> Pools {
@@ -1342,6 +1445,132 @@ mod made {
             "{failed:?}"
         );
         assert!(cluster.waits.lock().expect("not poisoned").is_empty());
+    }
+
+    /// What an image's layers unpack to in all, read, decompressed and held
+    /// to their diff ids, whether written or not (what lies past a tar's
+    /// end, files whited out after), is bounded by times its disk's size:
+    /// past it the disk fails, saying so.
+    #[test]
+    fn a_disk_from_an_image_whose_layers_unpack_past_times_its_size_fails_saying_so() {
+        let size = 4 * MIB;
+        let mut layer = crate::served_tests::a_tar();
+        layer.resize(layer.len() + 80 * MIB as usize, 0);
+        let (image, digest) = crate::served_tests::served(
+            serde_json::json!({}),
+            vec![crate::served_tests::Layer::tar(layer)],
+        );
+        let Reach::Public(public) = crate::served_tests::known(&image) else {
+            unreachable!("the registry is reached as public");
+        };
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let pools = file_pool(directory.path());
+        let cluster = Arc::new(Cluster::default());
+        let failed = make(
+            &Source::Image {
+                image,
+                digest,
+                credentials: None,
+                size,
+                architecture: Architecture::of_this_host(),
+            },
+            &LayerName::from("base"),
+            &Making {
+                node: NodeName::from(NODE),
+                pools: &pools,
+                scratch: directory.path(),
+                public: &public,
+                room: &Plenty,
+            },
+            cluster.clone(),
+        );
+        assert!(
+            matches!(&failed, Err(MakeError::Image(ImageError::NoSuchImage { reason, .. }))
+                if reason.contains("unpack to more than") && reason.contains(&format!("{}", crate::disk::UNPACKED_MOST_TIMES * size))),
+            "{failed:?}"
+        );
+    }
+
+    /// A disk whose size is still being found from its image (0) unpacks its
+    /// layers in full, and says the size it needs.
+    #[test]
+    fn a_disk_from_an_image_still_being_sized_is_unpacked_and_says_what_it_needs() {
+        let (image, digest) = crate::served_tests::served(
+            serde_json::json!({ "config": { "Cmd": ["/hello"] } }),
+            vec![crate::served_tests::Layer::tar(crate::served_tests::a_tar())],
+        );
+        let Reach::Public(public) = crate::served_tests::known(&image) else {
+            unreachable!("the registry is reached as public");
+        };
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let pools = file_pool(directory.path());
+        let made = make(
+            &Source::Image {
+                image,
+                digest,
+                credentials: None,
+                size: 0,
+                architecture: Architecture::of_this_host(),
+            },
+            &LayerName::from("base"),
+            &Making {
+                node: NodeName::from(NODE),
+                pools: &pools,
+                scratch: directory.path(),
+                public: &public,
+                room: &Plenty,
+            },
+            Arc::new(Cluster::default()),
+        );
+        assert!(
+            matches!(
+                made,
+                Err(MakeError::Finish(FinishError::TooSmall { size: 0, needs })) if needs > 0
+            ),
+            "{made:?}"
+        );
+    }
+
+    /// While a disk's size is still being found, its image's layers unpack to
+    /// at most sixteen times the least disk's size, and past it the disk
+    /// fails, saying so: here with a least of 4 MiB standing in for 10 GiB.
+    #[test]
+    fn a_disk_still_being_sized_whose_layers_unpack_past_times_the_least_size_fails_saying_so() {
+        let least = 4 * MIB;
+        let mut layer = crate::served_tests::a_tar();
+        layer.resize(layer.len() + 80 * MIB as usize, 0);
+        let (image, digest) = crate::served_tests::served(
+            serde_json::json!({}),
+            vec![crate::served_tests::Layer::tar(layer)],
+        );
+        let Reach::Public(public) = crate::served_tests::known(&image) else {
+            unreachable!("the registry is reached as public");
+        };
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let pools = file_pool(directory.path());
+        let failed = crate::disk::write(
+            &Source::Image {
+                image,
+                digest,
+                credentials: None,
+                size: 0,
+                architecture: Architecture::of_this_host(),
+            },
+            &Making {
+                node: NodeName::from(NODE),
+                pools: &pools,
+                scratch: directory.path(),
+                public: &public,
+                room: &Plenty,
+            },
+            &directory.path().join("disk"),
+            least,
+        );
+        assert!(
+            matches!(&failed, Err(MakeError::Image(ImageError::NoSuchImage { reason, .. }))
+                if reason.contains("unpack to more than") && reason.contains(&format!("{} bytes", crate::disk::UNPACKED_MOST_TIMES * least))),
+            "{failed:?}"
+        );
     }
 
     #[test]

@@ -254,7 +254,14 @@ pub fn run_on(_vm: &VmFd, vcpus: &[&VcpuFd], still: &Still) -> anyhow::Result<()
     Ok(())
 }
 
-pub fn save_chips(_vm: &VmFd, irqchip: &Irqchip) -> anyhow::Result<saved::Chips> {
+/// Nothing here is read before the processors.
+pub struct Early;
+
+pub fn chips_early(_vm: &VmFd, _irqchip: &Irqchip) -> anyhow::Result<Early> {
+    Ok(Early)
+}
+
+pub fn save_chips(_vm: &VmFd, irqchip: &Irqchip, _early: Early) -> anyhow::Result<saved::Chips> {
     let gic = match irqchip {
         Irqchip::V3(chip) => {
             let cpus = *chip.cpus.get().context("the GIC was never set up")?;
@@ -318,6 +325,27 @@ pub fn shown_saved<'a>(
         .next()
         .map(shown_of)
         .context("the state holds no processor")
+}
+
+/// The helper processor that puts a machine's memory back in sight is made
+/// on x86-64 alone (`vm::refill`): there is none here to set.
+pub fn follow(_helper: &VcpuFd, _first: &VcpuFd) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// As [`follow`]: nothing to set here.
+pub fn follow_clock(_helper: &VcpuFd, _first: &VcpuFd) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// As [`follow`]: nothing to set here.
+pub fn clock_again(_vm: &VmFd, _still: &Still) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// As [`follow`]: nothing to set here.
+pub fn clock_set_again(_vm: &VmFd) -> anyhow::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]

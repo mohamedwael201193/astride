@@ -76,6 +76,7 @@ impl Root {
 
 pub fn run(root: Root) -> Ended {
     logs();
+    open_files_to_the_most();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -107,6 +108,32 @@ fn logs() {
                 .with_target(false),
         )
         .try_init();
+}
+
+/// How often init pings a connection's far end, and how long it waits for
+/// the answer before it closes it: a far end gone is let go within twice
+/// this, well within a minute.
+const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Raises init's own soft limit of open files to its hard limit: as PID 1 it
+/// starts with the kernel's 1,024, and every connection, file and command's
+/// descriptor init holds counts against it.
+fn open_files_to_the_most() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit and setrlimit read and write a struct that lives across the calls.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) == 0
+            && limit.rlim_cur < limit.rlim_max
+        {
+            limit.rlim_cur = limit.rlim_max;
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) != 0 {
+                tracing::warn!(error = %std::io::Error::last_os_error(), "init's limit of open files cannot be raised");
+            }
+        }
+    }
 }
 
 async fn serve(root: &Root) -> (Ended, Handoff) {
@@ -147,6 +174,15 @@ async fn serve(root: &Root) -> (Ended, Handoff) {
     };
     let server = tonic::transport::Server::builder()
         .max_frame_size(FRAME)
+        // A connection whose far end is gone, as the worker's is after a wake
+        // or a move (its vsock reset is never read as an end), answers no
+        // ping and is closed within a minute; a worker that is only slow
+        // answers pings while it lives. A machine held still (paused,
+        // hibernated, carried) is not taken for a far end gone, however long
+        // the hold: its processors' clocks are set back at every resume, so
+        // init's keepalive timers stand still with the guest.
+        .http2_keepalive_interval(Some(KEEPALIVE))
+        .http2_keepalive_timeout(Some(KEEPALIVE))
         .add_service(RootServer::new(swap))
         // A caller's stream it cancelled is not ended (rules/grpc `cut`): a
         // write it cancels leaves the file as it was.

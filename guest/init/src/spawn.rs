@@ -228,16 +228,21 @@ unsafe fn become_it(prepared: &Prepared, failures: RawFd) -> ! {
         if prepared.terminal {
             libc::ioctl(0, libc::TIOCSCTTY, 0);
         }
-        libc::syscall(
-            libc::SYS_close_range,
-            3,
-            libc::c_uint::MAX,
-            libc::CLOSE_RANGE_CLOEXEC,
-        );
         let failed = |failures: RawFd| -> ! {
             tell(failures, *libc::__errno_location());
             libc::_exit(127)
         };
+        // Every descriptor but the three is closed at the exec, or the
+        // command is not started: none of init's own reaches it.
+        if libc::syscall(
+            libc::SYS_close_range,
+            3,
+            libc::c_uint::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        ) < 0
+        {
+            failed(failures);
+        }
         // glibc's set*id wrappers signal every thread it knows of and wait for them; after a raw
         // clone3 it still counts the parent's threads, so the system calls are made directly.
         let groups = libc::syscall(

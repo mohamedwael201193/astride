@@ -1824,11 +1824,19 @@ async fn hear<C: Cluster>(
                     None => tracing::warn!("told how far something pinned is, without saying what"),
                 },
                 T::Behind(behind) => {
-                    tracing::error!(
-                        volume = behind.volume,
-                        live = behind.live,
-                        "told a volume is not served: its live layer is not in the storage server's store, which is new to it"
-                    );
+                    match behind.why.as_str() {
+                        "" => tracing::error!(
+                            volume = behind.volume,
+                            live = behind.live,
+                            "told a volume is not served: its live layer is not in the storage server's store, which is new to it"
+                        ),
+                        why => tracing::error!(
+                            volume = behind.volume,
+                            live = behind.live,
+                            why,
+                            "told a volume is not served, and nothing of it is written over until its machine is removed"
+                        ),
+                    }
                     heard.change(|heard| {
                         let volume = VolumeName::from(behind.volume);
                         heard.warm.remove(&volume);

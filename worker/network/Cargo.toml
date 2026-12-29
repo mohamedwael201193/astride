@@ -15,6 +15,7 @@ thiserror.workspace = true
 tracing.workspace = true
 virtax-network-maps = { workspace = true, features = ["user"] }
 virtax-fabric-maps = { workspace = true, features = ["user"] }
+virtax-forward-path.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

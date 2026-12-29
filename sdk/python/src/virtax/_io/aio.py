@@ -33,7 +33,9 @@ Answer = TypeVar("Answer")
 RpcError = grpc.aio.AioRpcError
 Metadata = tuple[tuple[str, str | bytes], ...]
 
-OPTIONS = [("grpc.max_receive_message_length", 64 << 20), ("grpc.http2.lookahead_bytes", 32 << 20)]
+# The most one answer of the control API may be, as in every client: a list of every machine is one message.
+MOST_ANSWER = 1 << 30
+OPTIONS = [("grpc.max_receive_message_length", MOST_ANSWER), ("grpc.http2.lookahead_bytes", 32 << 20)]
 
 # A control node that goes silent is called no more within about six seconds: each connection to a control node is
 # asked every 3 s whether its node is still there, idle or not, and one whose answer takes more than 3 s is ended, so

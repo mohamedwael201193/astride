@@ -163,10 +163,17 @@ impl Cluster for Answers {
                     RaiseWaitsFor {
                         node: "w-2".to_owned(),
                         applies: Some(virtax_cluster_proto::Applies { from: 1, to: 1 }),
+                        holds: Vec::new(),
                     },
                     RaiseWaitsFor {
                         node: "i-1".to_owned(),
                         applies: None,
+                        holds: Vec::new(),
+                    },
+                    RaiseWaitsFor {
+                        node: "ingress-7".to_owned(),
+                        applies: None,
+                        holds: vec!["203.0.113.9".to_owned()],
                     },
                 ],
                 due: None,

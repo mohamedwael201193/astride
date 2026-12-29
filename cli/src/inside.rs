@@ -49,22 +49,61 @@ pub fn window() -> Option<Window> {
 
 pub use crate::system::Raw;
 
-pub fn stdin() -> mpsc::Receiver<Vec<u8>> {
-    let (sender, receiver) = mpsc::channel(16);
+/// How long a read of standard input that would block waits before it is
+/// tried again: an input that would block has not ended.
+const WOULD_BLOCK_AGAIN: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Reads standard input on a thread of its own, giving `each` what it reads
+/// until `each` says no more: its pieces as they come, then its end (`None`),
+/// or what kept it from being read. A read that would block, as one of a
+/// non-blocking pipe between pieces, is waited out, never taken for the end;
+/// one cut by a signal is tried again.
+fn reading(mut each: impl FnMut(Option<std::io::Result<Vec<u8>>>) -> bool + Send + 'static) {
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin();
         let mut buffer = vec![0; CHUNK];
         loop {
             match stdin.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => {
+                    each(None);
+                    break;
+                }
                 Ok(read) => {
-                    let chunk = buffer.get(..read).unwrap_or_default().to_vec();
-                    if sender.blocking_send(chunk).is_err() {
+                    if !each(Some(Ok(buffer.get(..read).unwrap_or_default().to_vec()))) {
                         break;
                     }
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(WOULD_BLOCK_AGAIN);
+                }
+                Err(error) => {
+                    each(Some(Err(error)));
+                    break;
+                }
             }
         }
+    });
+}
+
+/// Standard input as keys and input to a command: its pieces, then its end,
+/// which an input that cannot be read is taken for.
+pub fn stdin() -> mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel(16);
+    reading(move |read| match read {
+        Some(Ok(chunk)) => sender.blocking_send(chunk).is_ok(),
+        Some(Err(_)) | None => false,
+    });
+    receiver
+}
+
+/// Standard input as the whole of what is sent: its pieces, then the channel
+/// closed at its end, or what kept it from being read, which is never its end.
+pub fn stdin_whole() -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (sender, receiver) = mpsc::channel(16);
+    reading(move |read| match read {
+        Some(read) => sender.blocking_send(read).is_ok(),
+        None => false,
     });
     receiver
 }
@@ -125,6 +164,24 @@ pub struct Exec {
         help = "without a terminal, send vx's standard input to the command; it gets none unless this is given"
     )]
     pub input: bool,
+}
+
+/// What an exec's loop has to send and the queue has no room for yet: a
+/// key read, and before it the signals and resizes, in the order they came.
+#[derive(Default)]
+struct Waiting {
+    first: std::collections::VecDeque<api::ExecRequest>,
+    input: Option<api::ExecRequest>,
+}
+
+impl Waiting {
+    fn any(&self) -> bool {
+        !self.first.is_empty() || self.input.is_some()
+    }
+
+    fn next(&mut self) -> Option<api::ExecRequest> {
+        self.first.pop_front().or_else(|| self.input.take())
+    }
 }
 
 fn typed(typed: api::typed::Typed) -> api::ExecRequest {
@@ -200,44 +257,55 @@ impl Exec {
             mpsc::channel(1).1
         };
         let mut typing = reads;
+        // What waits for room in the queue: a key read, and signals and
+        // resizes, which go first. Nothing waits in an arm's body, so what
+        // comes back and the signals are taken while what is sent waits.
+        let mut waiting = Waiting::default();
         loop {
             tokio::select! {
-                key = keys.recv(), if typing => {
-                    let sent = match key {
+                key = keys.recv(), if typing && waiting.input.is_none() => {
+                    waiting.input = Some(match key {
                         Some(bytes) => typed(api::typed::Typed::Bytes(bytes)),
                         None => {
                             typing = false;
                             typed(api::typed::Typed::End(true))
                         }
-                    };
-                    let _ = sender.send(sent).await;
+                    });
                 }
+                room = sender.reserve(), if waiting.any() => match room {
+                    Ok(room) => {
+                        if let Some(next) = waiting.next() {
+                            room.send(next);
+                        }
+                    }
+                    Err(_) => waiting = Waiting::default(),
+                },
                 signal = signals.next() => match signal {
                     Signal::Interrupt if terminal => {
                         drop(raw);
                         return Ok(INTERRUPTED);
                     }
                     Signal::Interrupt => {
-                        let _ = sender.send(sent_signal(api::Signal::Int)).await;
+                        waiting.first.push_back(sent_signal(api::Signal::Int));
                     }
                     Signal::Terminate if terminal => {
                         drop(raw);
                         return Ok(signalled("TERM"));
                     }
                     Signal::Terminate => {
-                        let _ = sender.send(sent_signal(api::Signal::Term)).await;
+                        waiting.first.push_back(sent_signal(api::Signal::Term));
                     }
                     Signal::Hangup if terminal => {
                         drop(raw);
                         return Ok(signalled("HUP"));
                     }
                     Signal::Hangup => {
-                        let _ = sender.send(sent_signal(api::Signal::Hup)).await;
+                        waiting.first.push_back(sent_signal(api::Signal::Hup));
                     }
                     Signal::Resized if terminal => {
                         if let Some(now) = self::window() {
                             let resize = api::Resize { columns: now.columns.into(), rows: now.rows.into() };
-                            let _ = sender.send(typed(api::typed::Typed::Resize(resize))).await;
+                            waiting.first.push_back(typed(api::typed::Typed::Resize(resize)));
                         }
                     }
                     Signal::Resized => {}
@@ -474,19 +542,39 @@ impl Tunnel {
         let mut sender = Some(sender);
         let mut keys = stdin();
         let mut output = Passed::to(Side::Stdout, Terminal::Kept);
+        // What was read and waits for room in the queue, and whether it is
+        // the end of what is sent. Nothing waits in an arm's body, so what
+        // comes back and Ctrl-C are taken while what is sent waits.
+        let mut waiting: Option<(api::TunnelRequest, bool)> = None;
+        let mut read_all = false;
         loop {
+            let room_for = sender.clone().filter(|_| waiting.is_some());
+            let wants_room = room_for.is_some();
             tokio::select! {
-                key = keys.recv(), if sender.is_some() => match (key, &sender) {
-                    (Some(bytes), Some(open)) => {
-                        let _ = open.send(tunnel_chunk(bytes)).await;
+                key = keys.recv(), if sender.is_some() && waiting.is_none() && !read_all => {
+                    waiting = Some(match key {
+                        Some(bytes) => (tunnel_chunk(bytes), false),
+                        // Standard input has ended: so does what is sent, and
+                        // what the machine's end sends goes on arriving.
+                        None => {
+                            read_all = true;
+                            (tunnel_ended(), true)
+                        }
+                    });
+                }
+                room = async move { room_for.expect("a sender while something waits").reserve_owned().await }, if wants_room => match room {
+                    Ok(room) => {
+                        if let Some((next, last)) = waiting.take() {
+                            room.send(next);
+                            if last {
+                                sender = None;
+                            }
+                        }
                     }
-                    // Standard input has ended: so does what is sent, and
-                    // what the machine's end sends goes on arriving.
-                    (None, Some(open)) => {
-                        let _ = open.send(tunnel_ended()).await;
+                    Err(_) => {
+                        waiting = None;
                         sender = None;
                     }
-                    _ => sender = None,
                 },
                 answer = answers.message() => match answer? {
                     Some(chunk) if cx.out.json => {

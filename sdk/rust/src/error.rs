@@ -253,6 +253,19 @@ words! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Invalid {
+    /// A node's name is longer than a name in DNS may be: a join under it is refused before anything is proposed.
+    NodeNameTooLong {
+        /// How long the name given is, in bytes.
+        length: u64,
+        /// The most a node's name may be, in bytes: 253.
+        most: u64,
+    },
+    /// A worker joins at an IPv4 address, as the packet path to its machines is IPv4: a join of a worker at a host
+    /// name or an IPv6 address is refused before anything is proposed.
+    WorkerNotAtAnIpv4Address {
+        /// The address the worker was given to join at.
+        at: String,
+    },
     /// Two devices of a machine have the same name: give each its own.
     NameTwice {
         /// The name given twice.
@@ -518,6 +531,10 @@ impl Invalid {
     #[must_use]
     pub fn reason(&self) -> &str {
         match self {
+            Self::NodeNameTooLong { .. } => "a node's name is at most 253 bytes",
+            Self::WorkerNotAtAnIpv4Address { .. } => {
+                "a worker joins at an IPv4 address, as the packet path to its machines is IPv4: neither a host name nor an IPv6 address will do (a control node's may be either)"
+            }
             Self::NameTwice { .. } => "two devices of a machine have the same name",
             Self::NothingToRun { .. } => {
                 "no command was given, and the boot disk was not made from an image that says what to run"
@@ -625,6 +642,10 @@ pub enum AskedPort {
 impl fmt::Display for Invalid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NodeNameTooLong { length, most } => Said::new(self.reason())
+                .field("length", length)
+                .field("most", most),
+            Self::WorkerNotAtAnIpv4Address { at } => Said::new(self.reason()).field("at", at),
             Self::NameTwice { name } => Said::new(self.reason()).field("name", name),
             Self::NothingToRun { disk } => Said::new(self.reason()).field("disk", disk),
             Self::NotSmaller { size } => Said::new(self.reason()).field("size", size),
@@ -1105,10 +1126,20 @@ pub enum Conflict {
         /// The block.
         block: String,
     },
-    /// The worker still has machines on it.
+    /// The worker still has machines on it, or, from the cluster's
+    /// fourteenth rules, still holds disks it has not let go. Its reason's
+    /// words stay "the worker still has machines on it" in both cases:
+    /// `disks` not empty means it is the disks that keep it.
+    ///
+    /// More fields may come: match it with `..`.
+    #[non_exhaustive]
     NotDrained {
         /// The worker.
         node: NodeName,
+        /// The disks it still holds, when they are what keeps it from
+        /// leaving; empty before the fourteenth rules, and while machines
+        /// alone keep it.
+        disks: Vec<String>,
     },
     /// The machine is not between two workers: it runs, or is paused, where the cluster has it, or it was never
     /// moved, so there is nothing to bring back.
@@ -1415,7 +1446,9 @@ impl fmt::Display for Conflict {
             Self::NoEndpointThere { node } => Said::new(self.reason()).field("node", node),
             Self::NoInit { machine } => Said::new(self.reason()).field("machine", machine),
             Self::BootBlockStays { block } => Said::new(self.reason()).field("block", block),
-            Self::NotDrained { node } => Said::new(self.reason()).field("node", node),
+            Self::NotDrained { node, disks } => Said::new(self.reason())
+                .field("node", node)
+                .maybe("disks", (!disks.is_empty()).then(|| disks.join(", "))),
             Self::NotArriving { machine } => Said::new(self.reason()).field("machine", machine),
             Self::RunsThere { machine, on } | Self::NotHeard { machine, on } => {
                 Said::new(self.reason())
@@ -2036,6 +2069,17 @@ fn known(name: &str, bytes: &[u8], sentence: &str) -> Option<Error> {
             let it: api::fs::NotFound = decoded(bytes)?;
             Error::Missing(Missing::NotFound { path: it.path })
         }
+        "virtax.cluster.NodeNameTooLong" => {
+            let it: cluster::NodeNameTooLong = decoded(bytes)?;
+            Error::Invalid(Invalid::NodeNameTooLong {
+                length: it.length,
+                most: it.most,
+            })
+        }
+        "virtax.cluster.WorkerNotAtAnIpv4Address" => {
+            let it: cluster::WorkerNotAtAnIpv4Address = decoded(bytes)?;
+            Error::Invalid(Invalid::WorkerNotAtAnIpv4Address { at: it.at })
+        }
         "virtax.machine.NameTwice" => {
             let it: model::NameTwice = decoded(bytes)?;
             Error::Invalid(Invalid::NameTwice { name: it.name })
@@ -2292,12 +2336,14 @@ fn known(name: &str, bytes: &[u8], sentence: &str) -> Option<Error> {
             let it: cluster::NotDrained = decoded(bytes)?;
             Error::Conflict(Conflict::NotDrained {
                 node: it.node.into(),
+                disks: it.disks,
             })
         }
         "virtax.control.cluster.NotDrained" => {
             let it: api::cluster::NotDrained = decoded(bytes)?;
             Error::Conflict(Conflict::NotDrained {
                 node: it.node.into(),
+                disks: it.disks,
             })
         }
         "virtax.machine.NoRoom" => {
@@ -2743,10 +2789,12 @@ fn other(class: Class, name: String, reason: String) -> Error {
 impl From<tonic::Status> for Error {
     fn from(status: tonic::Status) -> Self {
         let class = match status.code() {
-            Code::InvalidArgument | Code::OutOfRange => Class::Invalid,
+            Code::InvalidArgument => Class::Invalid,
             Code::NotFound => Class::Missing,
             Code::FailedPrecondition | Code::AlreadyExists | Code::Aborted => Class::Conflict,
-            Code::ResourceExhausted => Class::Exhausted,
+            // OutOfRange is the library's own status for a message past what one side reads, whichever side: a
+            // request past what control reads, or an answer past `virtax_client::MOST_ANSWER` (rules/grpc `tooLong`).
+            Code::ResourceExhausted | Code::OutOfRange => Class::Exhausted,
             Code::PermissionDenied | Code::Unauthenticated => Class::Forbidden,
             Code::Unimplemented => return Self::Unavailable(Unavailable::NotInApi),
             Code::Ok

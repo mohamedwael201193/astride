@@ -528,7 +528,7 @@ fn a_thousand_machines_waiting_for_room_cost_the_pass_one_reckoning_a_size() {
         let cost = cost_of(|| settle_unplaced(&mut state));
         (cost.read, cost.walks, cost.walked, cost.written)
     };
-    let (twelfth, thirteenth, fourteenth) = (counted(12), counted(13), counted(14));
+    let (twelfth, thirteenth, fifteenth) = (counted(12), counted(13), counted(15));
     assert_eq!(
         twelfth,
         (207_207, 1_003, 50_051, 0),
@@ -542,8 +542,8 @@ fn a_thousand_machines_waiting_for_room_cost_the_pass_one_reckoning_a_size() {
     // One that no worker takes may be one that two take: each that waits is
     // held against the processors of every worker once more.
     assert_eq!(
-        fourteenth,
+        fifteenth,
         (thirteenth.0 + 1_001 * 101, thirteenth.1, thirteenth.2, 0),
-        "at the fourteenth: two reads more for each worker and each that waits"
+        "at the fifteenth: two reads more for each worker and each that waits"
     );
 }

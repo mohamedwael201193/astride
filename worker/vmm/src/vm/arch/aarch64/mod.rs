@@ -45,8 +45,9 @@ mod machine {
     pub use super::psci::Psci;
     pub use super::shown::{NotShown, Shown};
     pub use super::state::{
-        Host, Still, msrs_carried, msrs_here, processor_as, restore_chips, restore_processor,
-        run_on, save_chips, save_processor, shown_here, shown_saved, still,
+        Host, Still, chips_early, clock_again, clock_set_again, follow, follow_clock, msrs_carried,
+        msrs_here, processor_as, restore_chips, restore_processor, run_on, save_chips,
+        save_processor, shown_here, shown_saved, still,
     };
     use super::{boot as loading, cpu, gic, gic_v2, layout, psci, v2m};
     use crate::fitting::{Boot, InterruptController};
@@ -275,19 +276,29 @@ mod machine {
         Ok(irqchip)
     }
 
-    /// Writes the processors the machine is given into the comeback page at
-    /// once, and tells it of each change: a machine carried on in the middle
+    /// Writes the processors the machine is given into the comeback page,
+    /// at once unless the build is deferred (a vmm built ahead writes nothing
+    /// into the machine's memory before its state comes: `given` writes it
+    /// then), and tells it of each change: a machine carried on in the middle
     /// of a resize is told the set this vmm holds, and ends at it.
     pub fn watch(
         presence: &crate::vm::processors::Presence,
         memory: &GuestMemoryMmap,
         vm: &Arc<VmFd>,
+        now: bool,
     ) {
-        if let Err(error) = psci::write(memory, &presence.given_all()) {
-            tracing::warn!(%error, "cannot tell the machine which processors it has");
+        if now {
+            given(presence, memory);
         }
         let (memory, vm) = (memory.clone(), vm.clone());
         presence.watch(Box::new(move |given| psci::tell(&memory, &vm, given)));
+    }
+
+    /// Writes the processors the machine is given into the comeback page.
+    pub fn given(presence: &crate::vm::processors::Presence, memory: &GuestMemoryMmap) {
+        if let Err(error) = psci::write(memory, &presence.given_all()) {
+            tracing::warn!(%error, "cannot tell the machine which processors it has");
+        }
     }
 
     pub fn ready(vm: &VmFd, irqchip: &Irqchip, vcpus: &[VcpuFd]) -> anyhow::Result<()> {

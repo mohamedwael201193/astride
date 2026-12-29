@@ -1372,6 +1372,10 @@ impl Objects for Zonal {
         true
     }
 
+    fn appends_to(&self, etag: &ETag) -> bool {
+        Tag::of(etag).is_none_or(|tag| !tag.finalized)
+    }
+
     fn rewrites_apart(&self) -> Option<Duration> {
         Some(REWRITES_APART)
     }
