@@ -674,6 +674,12 @@ pub fn was_in_kernel(saved: &saved::Processor) -> anyhow::Result<bool> {
     Ok(sregs.cs.dpl != 3 && !slept(saved)?)
 }
 
+/// Whether the processor was in a program in such a state.
+pub fn was_in_program(saved: &saved::Processor) -> anyhow::Result<bool> {
+    let sregs: kvm_bindings::kvm_sregs = read(&saved.sregs, "special registers")?;
+    Ok(sregs.cs.dpl == 3)
+}
+
 /// Whether the processor was asleep in such a state.
 pub fn slept(saved: &saved::Processor) -> anyhow::Result<bool> {
     let state: kvm_bindings::kvm_mp_state = read(&saved.mp_state, "processor state")?;
@@ -897,6 +903,29 @@ pub fn runs_in(vcpu: &VcpuFd) -> anyhow::Result<(u64, u64)> {
     let sregs = vcpu.get_sregs()?;
     let kept = read_msrs(vcpu, &[KERNEL_GS])?.first().map(|msr| msr.data);
     Ok((sregs.cr3, kernel_gs(&sregs, kept).unwrap_or(0)))
+}
+
+/// What a processor says in its registers as a thread leaves it (`says_goes` of the
+/// guest module): where the tables of its memory begin and how many levels they have, and
+/// where its kernel keeps the thread, its memory's own, its stack and what its program's
+/// threads have in common, each with how many pages that is at the most.
+pub fn goes(vcpu: &VcpuFd) -> anyhow::Result<Goes> {
+    const LEVELS_5: u64 = 1 << 12;
+    let (sregs, regs) = (vcpu.get_sregs()?, vcpu.get_regs()?);
+    let own = vec![(regs.rsi, 4), (regs.rbx, 3), (regs.rcx, 1), (regs.rdi, 1)];
+    let levels = if sregs.cr4 & LEVELS_5 != 0 { 5 } else { 4 };
+    Ok(Goes {
+        top: sregs.cr3,
+        levels,
+        own,
+    })
+}
+
+/// See [`goes`].
+pub struct Goes {
+    pub top: u64,
+    pub levels: u8,
+    pub own: Vec<(u64, u64)>,
 }
 
 /// Where a processor's page tables begin, and how many levels they have.

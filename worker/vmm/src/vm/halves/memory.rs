@@ -221,7 +221,7 @@ impl Half {
                         more: to.heard_made,
                         ..Head::new(Kind::Want)
                     };
-                    to.say(head, &[]);
+                    to.asks(head);
                 }
                 // It is said before the page may be written here: this step
                 // ends before anything else can be said.
@@ -292,6 +292,16 @@ impl Half {
         }
         let mut patient = patient;
         if patient
+            && self.side == Side::Far
+            && kept.has == Has::Write
+            && talk.quiet.is_some_and(|until| Instant::now() < until)
+            // One that is as home was told goes with no lot, and holds up nobody here.
+            // Most are that home gives out anew after a program here let go of them.
+            && !(talk.is_kept && self.is_as_told(talk, page)?)
+        {
+            return Ok(Answer::Fresh);
+        }
+        if patient
             && kept.has != Has::Nothing
             && talk.held.is_some_and(|until| Instant::now() < until)
         {
@@ -326,6 +336,9 @@ impl Half {
                 }
             }
             self.gives(talk, page, way, need, lent, room)?;
+            if lent == Lent::Zeros && self.side == Side::Far {
+                self.gives_those_around(talk, page)?;
+            }
             return Ok(Answer::Given);
         }
         let says = talk.pages.change(page, way, Page::answer)??;
@@ -578,7 +591,11 @@ impl Half {
         {
             match self.answer(talk, page, way, true, &mut room.goes)? {
                 Answer::Fresh if left.has(page, way) => {}
-                Answer::Fresh => left.0.push((page, way, Instant::now() + LEFT_FOR)),
+                Answer::Fresh => {
+                    let until = Instant::now() + LEFT_FOR;
+                    let until = talk.quiet.map_or(until, |quiet| quiet.max(until));
+                    left.0.push((page, way, until));
+                }
                 Answer::Given | Answer::Held => {}
             }
             if talk.pages.with(page, way)?.owes.is_some() {
@@ -606,8 +623,34 @@ impl Half {
         left: &mut Left,
         room: &mut Room,
     ) -> anyhow::Result<()> {
+        self.hear_one(talk, way, head, from, left, room)?;
+        if self.side == Side::Far {
+            return Ok(());
+        }
+        // The asks that came by their own line before this.
+        for ask in talk.ways[way].heeds.hears(head) {
+            self.hear_one(talk, way, &ask, &mut std::io::empty(), left, room)?;
+        }
+        Ok(())
+    }
+
+    fn hear_one(
+        &self,
+        talk: &mut Talk,
+        way: usize,
+        head: &Head,
+        from: &mut impl Read,
+        left: &mut Left,
+        room: &mut Room,
+    ) -> anyhow::Result<()> {
         let page = head.at;
         let home = self.side == Side::Home;
+        if head.kind == Kind::Want && home && !talk.ways[way].heeds.is_in_turn(head) {
+            return Ok(());
+        }
+        if home && matches!(head.kind, Kind::Give | Kind::Back) {
+            talk.ways[way].at_hand.leaves(page);
+        }
         match head.kind {
             Kind::Want => {
                 let made = &mut talk.ways[way].made;
@@ -663,6 +706,9 @@ impl Half {
                     return self.owes(talk, page, left, room);
                 }
                 anyhow::ensure!(does.came, "page {page:#x} came and is not had ({had:?})");
+                if head.kind == Kind::Along && head.cpu != 0 {
+                    self.came_after(head.cpu, page);
+                }
                 // What this half may do with it now is not all that this one
                 // gave, when others have it to read as well.
                 let has = talk.pages.has(page)?;
@@ -675,6 +721,11 @@ impl Half {
                     self.memory
                         .come(page, holds, &what)
                         .with_context(|| format!("page {page:#x} cannot be laid"))?;
+                    // Whoever waits for it maps it, and of a guess it is to show whether
+                    // anything uses it.
+                    if !talk.mine.contains(&page) && !talk.chains.is_guess(page) {
+                        self.sight.came(page);
+                    }
                 }
                 if had == Has::Nothing {
                     self.lodges(talk, page);
@@ -770,21 +821,38 @@ impl Half {
                 self.owes(talk, page, left, room)
             }
             Kind::Kept => {
+                anyhow::ensure!(home, "home keeps nothing on the far side");
                 let holds = match head.bytes as usize {
-                    0 => Came::Zeros,
+                    0 => {
+                        room.came.0.fill(0);
+                        Came::Zeros
+                    }
                     wire::PAGE => {
                         from.read_exact(&mut room.came.0)?;
                         Came::Bytes(&room.came)
                     }
                     other => anyhow::bail!("a page of {other} bytes"),
                 };
-                anyhow::ensure!(home, "home keeps nothing on the far side");
+                talk.ways[way].at_hand.is_whole(page, head.how, &room.came);
                 if talk.pages.with(page, way)?.has != Has::Nothing {
                     // A table that both let go of: it is home's.
                     return Ok(());
                 }
                 self.memory
                     .keep(page, &holds)
+                    .with_context(|| format!("page {page:#x} cannot be kept"))?;
+                Ok(())
+            }
+            Kind::Part => {
+                let body = wire::body(from, head)?;
+                anyhow::ensure!(home, "home keeps nothing on the far side");
+                let holds = talk.ways[way].at_hand.changes(page, &body)?;
+                room.came.0.copy_from_slice(&holds.0);
+                if talk.pages.with(page, way)?.has != Has::Nothing {
+                    return Ok(());
+                }
+                self.memory
+                    .keep(page, &Came::Bytes(&room.came))
                     .with_context(|| format!("page {page:#x} cannot be kept"))?;
                 Ok(())
             }

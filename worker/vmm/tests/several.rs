@@ -193,7 +193,11 @@ impl Program {
     }
 
     async fn ends(self) -> Ran {
-        tokio::time::timeout(PATIENCE, self.runs)
+        self.ends_within(PATIENCE).await
+    }
+
+    async fn ends_within(self, within: Duration) -> Ran {
+        tokio::time::timeout(within, self.runs)
             .await
             .expect("the program ends")
             .expect("its end is heard of")
@@ -962,11 +966,17 @@ async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
 }
 
 /// `asks` on the last processor, whose half is killed so many `times` while it waits
-/// for its answers: what it says at its end.
-async fn asks_as_halves_are_killed(words: &[&str], times: u64) -> String {
+/// for its answers: what it says at its end. It asks for `seconds`, for longer than the
+/// last loss takes to come: one that was through before would have been in no danger.
+async fn asks_as_halves_are_killed(kind: &str, seconds: u64, more: &[&str], times: u64) -> String {
+    let long = seconds.to_string();
+    let words: Vec<&str> = ["/asks", kind, &long]
+        .into_iter()
+        .chain(more.iter().copied())
+        .collect();
     let mut machine = Machine::new(SMALL).await;
     machine.sends(&[2, 3]).await;
-    let asks = machine.runs(words);
+    let asks = machine.runs(&words);
     for time in 0..times {
         if time > 0 {
             machine.is_on_others_again(SMALL).await;
@@ -976,7 +986,13 @@ async fn asks_as_halves_are_killed(words: &[&str], times: u64) -> String {
         kill(&mut machine, &[1]);
         assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
     }
-    let ran = asks.ends().await;
+    assert!(
+        !asks.runs.is_finished(),
+        "it was through before the last loss"
+    );
+    let ran = asks
+        .ends_within(PATIENCE + Duration::from_secs(seconds))
+        .await;
     is_right(&ran);
     ran.output.trim().to_owned()
 }
@@ -985,7 +1001,7 @@ async fn asks_as_halves_are_killed(words: &[&str], times: u64) -> String {
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn halves_are_killed_with_a_processor_in_the_middle_of_a_device() {
     // At each it is about one time in three that a number is on its way.
-    let said = asks_as_halves_are_killed(&["/asks", "ports", "80", "3"], 10).await;
+    let said = asks_as_halves_are_killed("ports", 80, &["3"], 10).await;
     did(
         "a half is killed ten times over while a program there writes to a device and reads from it, each number once",
         &said,
@@ -995,7 +1011,7 @@ async fn halves_are_killed_with_a_processor_in_the_middle_of_a_device() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn halves_are_killed_with_others_waiting_for_an_answer_from_there() {
-    let said = asks_as_halves_are_killed(&["/asks", "flushes", "40", "3", "0"], 4).await;
+    let said = asks_as_halves_are_killed("flushes", 40, &["3", "0"], 4).await;
     did(
         "a half is killed four times over while a processor at home waits for the answer to an interrupt from there",
         &said,

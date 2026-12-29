@@ -136,6 +136,18 @@ enum Due {
     WithTheRest,
 }
 
+/// Which tick a processor needs whose kernel set the next one to `at`, 0 for none, and
+/// whose machine `said` when there is something to do, 0 for never. One that `sleeps`,
+/// or did since the last look, needs that one alone. To go by the kernel's own whenever
+/// it was found awake kept idle processors ticking: a tick there waits for pages, so the
+/// longer it took the more often it was found in the middle of one, and got another.
+fn needs(at: u64, said: Option<u64>, sleeps: bool) -> u64 {
+    match said {
+        Some(said) if sleeps && at != 0 => said,
+        _ => at,
+    }
+}
+
 /// `sleeps`: the processor does, or did since the last look.
 ///
 /// In a round one that computes ticks before its time too. Linux puts its next
@@ -194,13 +206,13 @@ impl Timer {
             self.drops,
         );
         // One that sleeps needs no tick: it is woken for a timer. A kernel that
-        // ticks on in its sleep (nohz=off) says so by its timers alone.
+        // ticks on in its sleep (nohz=off) says so by its timers alone. One that has
+        // slept since and is awake now is most often at the end of such a tick.
         let said = *lock(&clock.said);
         let looks_round = clock.looks_round.swap(false, Ordering::AcqRel);
-        let at = match said {
-            Some(_) if asleep && at != 0 && looks_round => now,
-            Some(said) if asleep && at != 0 => said,
-            _ => at,
+        let at = match looks_round && asleep && at != 0 && said.is_some() {
+            true => now,
+            false => needs(at, said, sleeps),
         };
         let due = due(at, now, asleep, sleeps, round == TICK, self.per_ms);
         *lock(&clock.next) = match due {
@@ -564,6 +576,23 @@ mod tests {
         );
         assert_eq!(due(now + 2 * ms, false, false), Due::WithTheRest);
         assert_eq!(due(0, true, true), Due::WithTheRest, "the timer is stopped");
+    }
+
+    #[test]
+    fn one_with_nothing_to_do_ticks_when_the_machine_says_and_not_when_its_kernel_would() {
+        let (now, ms) = (5_000_000_000, 1_000_000);
+        let kernels = now + 4 * ms;
+        // It is at the end of a tick, and will sleep: `asleep` is false still.
+        let next = |said| due(needs(kernels, said, true), now, false, true, false, ms);
+        assert_eq!(next(Some(0)), Due::WithTheRest, "there is nothing to do");
+        assert_eq!(
+            next(Some(now + 90 * ms)),
+            Due::In(Duration::from_millis(90))
+        );
+        assert_eq!(next(Some(now)), Due::Now);
+        assert_eq!(next(None), Due::In(Duration::from_millis(4)), "nobody says");
+        assert_eq!(needs(0, Some(now), true), 0, "the timer is stopped");
+        assert_eq!(needs(kernels, Some(now), false), kernels, "it computes");
     }
 
     /// With the local APIC done by the processor itself, KVM takes a masked

@@ -90,6 +90,17 @@ impl Map {
             .map(|stretch| offset - stretch.offset + stretch.at)
     }
 
+    /// Where the machine has the page of the memory, and where this vmm does.
+    pub fn both(&self, page: u64) -> Option<(u64, usize)> {
+        let offset = page << 12;
+        let stretch = self
+            .0
+            .iter()
+            .find(|stretch| offset >= stretch.offset && offset - stretch.offset < stretch.size)?;
+        let within = offset - stretch.offset;
+        Some((stretch.at + within, stretch.here + within as usize))
+    }
+
     /// The words of 32 bits of a page, which the machine's kernel reads and
     /// writes too.
     pub fn halves(&self, page: u64) -> Option<&[std::sync::atomic::AtomicU32; 2 * ENTRIES]> {
@@ -300,8 +311,8 @@ pub struct Twins {
 /// meanwhile: what they do while this looks is found at the next look.
 pub fn is_same(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
-        // SAFETY: the processor has AVX2.
+    if std::arch::is_x86_feature_detected!("avx2") && entries.as_ptr().addr().is_multiple_of(32) {
+        // SAFETY: the processor has AVX2, and the entries are aligned to four of them.
         return unsafe { is_same_by_fours(entries, agreed) };
     }
     entries
@@ -317,7 +328,7 @@ pub fn is_same(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool 
 /// that anything is said, and most of that time went into it.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-fn is_same_by_fours(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool {
+unsafe fn is_same_by_fours(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> bool {
     use std::arch::x86_64::{
         __m256i, _mm256_load_si256, _mm256_loadu_si256, _mm256_or_si256, _mm256_setzero_si256,
         _mm256_testz_si256, _mm256_xor_si256,
@@ -329,7 +340,7 @@ fn is_same_by_fours(entries: &[AtomicU64; ENTRIES], agreed: &[u64; ENTRIES]) -> 
         .iter()
         .zip(agreed.as_chunks::<4>().0)
     {
-        // SAFETY: both are four words, and a table lies on a page of its own, so the first are aligned. These are the
+        // SAFETY: both are four words, and the first are aligned, as whoever calls this has seen. These are the
         // machine's words, which its processors write: a load of aligned words finds each of them whole.
         differ = unsafe {
             let now = _mm256_load_si256(some.as_ptr().cast::<__m256i>());

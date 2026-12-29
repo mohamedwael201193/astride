@@ -207,10 +207,17 @@ impl Half {
         self.step(|talk| {
             let head = Head {
                 more: talk.ways[HOME].heard_olds,
-                at: talk.ways[HOME].heard_made,
                 ..Head::new(Kind::Beat)
             };
             talk.ways[HOME].say(head, &body);
+            // An ask that is on its way still may be of one that was heard of since: so
+            // this goes behind it.
+            let head = Head {
+                at: u64::MAX,
+                more: talk.ways[HOME].heard_made,
+                ..Head::new(Kind::Made)
+            };
+            talk.ways[HOME].asks(head);
             Ok(())
         })
     }
@@ -375,11 +382,14 @@ impl Half {
             }
         }
         if places {
-            let back = match self.is_larger {
-                true => judge.gain_nothing(since.elapsed(), &home, &away),
-                false => Vec::new(),
-            };
-            let free = judge.have_room_for_more(&home, &away);
+            let (now, mut back) = (since.elapsed(), Vec::new());
+            let mut free = judge.have_room_for_more(&home, &away);
+            if self.is_larger {
+                back = judge.gain_nothing(now, &home, &away);
+                if let Some(all) = judge.is_better_alone(now, self.cpus, &home, &away) {
+                    (free, back) = (Vec::new(), all);
+                }
+            }
             self.tells_module(&free, &back);
         }
         // What each did, in hundredths: ran, waited for a processor, waited for

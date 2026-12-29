@@ -177,6 +177,7 @@ impl Half {
                 for page in some {
                     talk.pages.change(*page, way, |page| *page = Page::home())?;
                     if talk.pages.has(*page)? == Has::Write {
+                        self.sight.came(*page);
                         all.put(page - from);
                     }
                 }

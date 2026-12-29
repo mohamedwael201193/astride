@@ -31,6 +31,8 @@ const PAGE: u64 = wire::PAGE as u64;
 /// time it is at home, which is to wait for nothing.
 pub(super) const PAGES: &str = "pages";
 pub(super) const TIME: &str = "time";
+/// And the line on which a far half asks for pages.
+pub(super) const ASKS: &str = "asks";
 
 /// What the layer of a region of the host module with such a half in it is named
 /// by, before the vmm that made it.
@@ -299,7 +301,8 @@ pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
     let made = introduced(&mut line, guest).and_then(|setup| {
         let assets = assets(&mut line, &setup)?;
         let time = comes(listener, guest, TIME, until)?;
-        make(setup, assets, time)
+        let asks = comes(listener, guest, ASKS, until)?;
+        make(setup, assets, time, asks)
     });
     match made {
         Ok(made) => made.runs(line),
@@ -319,6 +322,7 @@ pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
 fn introduced(line: &mut Sealed, guest: &Guest) -> anyhow::Result<proto::HalvesSetup> {
     let head = wire::receive(line)?;
     anyhow::ensure!(head.kind == Kind::Machine, "{:?} for a machine", head.kind);
+    head.is_understood()?;
     let setup = proto::HalvesSetup::decode(wire::body(line, &head)?.as_slice())?;
     fits(&setup, guest.memory)?;
     if guest.room > 0 {
@@ -437,12 +441,16 @@ struct Made {
     time: clock::Asks,
     offset: u64,
     rooms: Option<Rooms>,
+    /// Maps what comes before it is touched ([`super::sight`]).
+    helper: Option<VcpuFd>,
+    asks: Sealed,
 }
 
 fn make(
     setup: proto::HalvesSetup,
     assets: Option<MmapRegion>,
     time: Sealed,
+    asks: Sealed,
 ) -> anyhow::Result<Made> {
     let kvm = Kvm::new().context("cannot open KVM")?;
     let vm = Arc::new(kvm.create_vm()?);
@@ -518,13 +526,32 @@ fn make(
             .context("a processor past the machine's most")? = true;
         vcpus.push((*id as usize, vcpu));
     }
+    // One more, that the machine is never told of: it counts time as the others do.
+    let helper = vcpus
+        .first()
+        .filter(|_| crate::vm::refill::possible(&vm))
+        .and_then(|(_, first)| {
+            let helper = vm.create_vcpu(u64::from(setup.possible)).ok()?;
+            match arch::follow(&helper, first) {
+                Ok(()) => Some(helper),
+                Err(error) => {
+                    tracing::info!("what comes here is mapped as it is touched: {error:#}");
+                    None
+                }
+            }
+        });
     let mut time = clock::Asks::new(time);
     let (offset, way) = time.first()?;
     for (_, vcpu) in &vcpus {
         arch::set_time_offset(vcpu, offset)?;
     }
+    if let Some(helper) = &helper {
+        arch::set_time_offset(helper, offset)?;
+    }
     tracing::info!(way_and_back = way, "the machine's time is known here");
     Ok(Made {
+        helper,
+        asks,
         vm,
         held,
         memory,
@@ -559,17 +586,22 @@ impl Made {
             time,
             offset,
             rooms,
+            helper,
+            asks,
         } = self;
         let (fell, falls) = mpsc::channel::<String>();
         let fell = Mutex::new(fell);
         let stream = line.stream().try_clone()?;
         let (seals, heard) = line.parts();
+        let mut home = Way::new(stream, seals);
+        let stream = asks.stream().try_clone()?;
+        home.asks = Some(super::talk::Asks::new(stream, asks.parts().0));
         let begun = Begun {
             side: Side::Far,
             vm: vm.clone(),
             memory: memory.clone(),
             present: &present,
-            ways: vec![Way::new(stream, seals)],
+            ways: vec![home],
             twins,
             map,
             mapped: Box::new(kept),
@@ -581,6 +613,9 @@ impl Made {
             let _ = crate::vm::bus::lock(&fell).send(why.to_owned());
         });
         let half = Arc::new(Half::new(begun, fallen)?);
+        if let Some(helper) = helper {
+            half.maps_with(helper);
+        }
         let mut again: Vec<Option<VcpuFd>> = present.iter().map(|_| None).collect();
         for (id, vcpu) in &vcpus {
             arch::see_breakpoints(vcpu, true)?;
@@ -589,7 +624,7 @@ impl Made {
                 *again = Some(once_more(&vm, vcpu)?);
             }
         }
-        half.say(memory::HOME, Head::new(Kind::Welcome), &[]);
+        half.say(memory::HOME, Head::first(Kind::Welcome), &[]);
         if !half.is_housed() {
             let _ = half.keeper.set(held.keeper(again)?);
             half.line.lock().is_kept = true;
@@ -621,7 +656,7 @@ impl Made {
                     .spawn(move || run(id, vcpu, &half, timer))?,
             );
         }
-        half.start(vec![heard])?;
+        half.start(vec![heard], Vec::new())?;
         half.runs("virtax-ticks", move |half| half.keep_time(per_us))?;
         half.runs("virtax-time", move |half| half.asks_time(time))?;
         while !half.is_over() && half.fallen().is_none() {
@@ -650,7 +685,7 @@ impl Made {
 }
 
 /// The same processor on another descriptor, for another thread.
-fn once_more(vm: &VmFd, vcpu: &VcpuFd) -> anyhow::Result<VcpuFd> {
+pub fn once_more(vm: &VmFd, vcpu: &VcpuFd) -> anyhow::Result<VcpuFd> {
     use std::os::fd::{AsFd, IntoRawFd};
     let again = vcpu_descriptor(vcpu).as_fd().try_clone_to_owned()?;
     // SAFETY: the descriptor is a processor's of this VM, and nothing else owns it.
@@ -827,7 +862,7 @@ mod tests {
             memory: MEMORY * 4,
             ..setup()
         };
-        wire::send(&mut line, Head::new(Kind::Machine), &said.encode_to_vec()).expect("said");
+        wire::send(&mut line, Head::first(Kind::Machine), &said.encode_to_vec()).expect("said");
         let head = wire::receive(&mut line).expect("an answer");
         assert_eq!(head.kind, Kind::End);
         let why = String::from_utf8(wire::body(&mut line, &head).expect("why")).expect("words");

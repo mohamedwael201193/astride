@@ -37,6 +37,15 @@ impl Whose {
     }
 }
 
+/// What two halves speak on, and the line for asks: home's ends and the far one's.
+fn both_lines() -> (
+    (sealed::Sealed, sealed::Sealed),
+    (sealed::Sealed, sealed::Sealed),
+) {
+    let ((home, far), (asked, asks)) = (sealed::pair(), sealed::pair());
+    ((home, asked), (far, asks))
+}
+
 /// A memory of `pages` pages at home, all of it at first, and in so many far
 /// halves.
 fn halves(pages: usize, far: usize) -> Vec<Whose> {
@@ -51,7 +60,7 @@ fn housed(pages: usize, far: usize, others: Option<usize>) -> Vec<Whose> {
         true => part * at as u64..pages as u64,
         false => part * at as u64..part * (at as u64 + 1),
     };
-    let (homes, fars): (Vec<_>, Vec<_>) = (0..far).map(|_| sealed::pair()).unzip();
+    let (homes, fars): (Vec<_>, Vec<_>) = (0..far).map(|_| both_lines()).unzip();
     std::iter::once((Side::Home, homes))
         .chain(fars.into_iter().map(|line| (Side::Far, vec![line])))
         .enumerate()
@@ -72,7 +81,7 @@ fn housed(pages: usize, far: usize, others: Option<usize>) -> Vec<Whose> {
 
 fn half(
     side: Side,
-    lines: Vec<sealed::Sealed>,
+    lines: Vec<(sealed::Sealed, sealed::Sealed)>,
     pages: usize,
     rooms: Option<rooms::Rooms>,
 ) -> Whose {
@@ -83,7 +92,7 @@ fn half(
 fn half_in(
     held: Held,
     side: Side,
-    lines: Vec<sealed::Sealed>,
+    lines: Vec<(sealed::Sealed, sealed::Sealed)>,
     pages: usize,
     rooms: Option<rooms::Rooms>,
 ) -> Whose {
@@ -111,13 +120,22 @@ fn half_in(
         above: None,
         program: false,
     };
+    let mut asked = Vec::new();
     let (ways, heard): (Vec<_>, Vec<_>) = lines
         .into_iter()
-        .map(|line| {
+        .map(|(line, asks)| {
             watch(line.stream()).expect("watched");
+            watch(asks.stream()).expect("watched");
             let stream = line.stream().try_clone().expect("its other end");
             let (seals, heard) = line.parts();
-            (Way::new(stream, seals), heard)
+            let mut way = Way::new(stream, seals);
+            let stream = asks.stream().try_clone().expect("its other end");
+            let (seals, asks) = asks.parts();
+            match side {
+                Side::Home => asked.push(asks),
+                Side::Far => way.asks = Some(talk::Asks::new(stream, seals)),
+            }
+            (way, heard)
         })
         .unzip();
     let others = rooms.as_ref().is_some_and(|rooms| !rooms.whole);
@@ -153,7 +171,7 @@ fn half_in(
         }
         .expect("parted");
     }
-    made.half.start(heard).expect("begun");
+    made.half.start(heard, asked).expect("begun");
     made
 }
 
@@ -659,7 +677,7 @@ fn over_older(pages: usize, at: usize) -> Vec<Whose> {
 fn parted_with(home_held: Held, pages: usize) -> Vec<Whose> {
     let size = (pages * wire::PAGE) as u64;
     let part = pages as u64 / 2;
-    let (home, far) = sealed::pair();
+    let (home, far) = both_lines();
     let rooms = |own, theirs| rooms::Rooms {
         own,
         theirs,

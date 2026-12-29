@@ -23,11 +23,11 @@ pub use layout::{COMEBACK, GENERATION, Stretch, ram};
 pub use legacy::{AcpiTimer as Timer, Clock};
 pub use shown::{NotShown, Shown};
 pub use state::{
-    Breakpoint, LatePages, WrittenFor, arrive_processor, blocks_interrupts, change, changed,
-    deadline, forgets_breakpoint, go_on_processor, hold_late_pages, hush_timer, is_at,
+    Breakpoint, Goes, LatePages, WrittenFor, arrive_processor, blocks_interrupts, change, changed,
+    deadline, forgets_breakpoint, go_on_processor, goes, hold_late_pages, hush_timer, is_at,
     is_breakpoint, is_busy, is_started, leave_processor, let_timer, meets_breakpoint, own_area,
     page_tables, pending, quiet_processor, runs_in, seat_processor, see_breakpoints, set_deadline,
-    set_time_offset, slept, tell_late_pages, time_here, time_offset, was_in_kernel,
+    set_time_offset, slept, tell_late_pages, time_here, time_offset, was_in_kernel, was_in_program,
     watch_processor,
 };
 pub use state::{
@@ -416,9 +416,16 @@ const ON_SEVERAL: &str = "nohz=off transparent_hugepage=always relax_domain_leve
 /// each has to say so in a tick, and those that are away tick so seldom that such
 /// a wait took ten seconds. The kernel's own threads, timers and callbacks that
 /// belong to no processor stay with those of home as well.
+///
+/// `rcu_nocb_gp_stride`: each of them leads itself in that. As the kernel has it, the
+/// first of every few leads the others, and each looks at its leader whenever it goes
+/// back to its program: the leader would be on another worker.
 fn on_several(home: u32, cpus: u32) -> String {
     match home < cpus {
-        true => format!("{ON_SEVERAL}nohz_full={home}-{} ", cpus - 1),
+        true => format!(
+            "{ON_SEVERAL}nohz_full={home}-{} rcutree.rcu_nocb_gp_stride=1 ",
+            cpus - 1
+        ),
         false => ON_SEVERAL.to_owned(),
     }
 }

@@ -495,6 +495,16 @@ fn step(
                 half.said(id, port, data.first().copied().unwrap_or(0));
             }
         }
+        // A program goes from here to a processor that is away, and its memory with it.
+        #[cfg(target_arch = "x86_64")]
+        Ok(VcpuExit::IoOut(super::halves::GOES, data)) if halves.is_some() => {
+            let says = data.first_chunk().map(|says| u32::from_le_bytes(*says));
+            if let Some((half, says)) = halves.zip(says)
+                && let Err(error) = half.goes(vcpu, says)
+            {
+                tracing::debug!("what a program uses does not go ahead of it: {error:#}");
+            }
+        }
         Ok(VcpuExit::IoIn(port, data)) => {
             if !again(true, u64::from(port), data) {
                 buses.ports.read(u64::from(port), data);

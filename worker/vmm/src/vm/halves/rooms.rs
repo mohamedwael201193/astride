@@ -252,7 +252,7 @@ impl Half {
                     self.need(talk, page, Need::Write)?;
                 }
                 if talk.ways[house].has_room(follows::ON_ITS_WAY) {
-                    self.sends(talk, house, page, Need::Write, &mut room.goes)?;
+                    self.sends(talk, house, page, Need::Write, 0, &mut room.goes)?;
                 }
             }
             (Side::Home, None) => {}
@@ -342,7 +342,7 @@ impl Half {
                 break;
             }
             let some: Vec<(u64, Need)> = some.iter().map(|page| (*page, Need::Write)).collect();
-            self.send_all(way, &some)?;
+            self.send_all(way, &some, 0)?;
         }
         Ok(())
     }
@@ -353,34 +353,58 @@ impl Half {
         let own = self.rooms.as_ref().map_or(0..0, |rooms| rooms.own.clone());
         let mut from = own.start;
         while from < own.end && !self.is_done() {
-            let many = Untouched::MANY.min(own.end - from);
-            self.step(|talk| {
-                let mut some = Untouched::none();
-                for at in 0..many {
-                    let page = from + at;
-                    if talk.pages.with(page, HOME)? == Page::home() && !talk.twins.is_twin(page) {
-                        some.put(at);
-                    }
-                }
-                self.memory.pass_untouched(from, &mut some, true)?;
-                for page in (0..many).filter(|at| some.has(*at)).map(|at| from + at) {
-                    let says = talk.pages.change(page, HOME, Page::put_back)?;
-                    anyhow::ensure!(says.is_some(), "a page went that could not go");
-                    talk.told.leaves(page);
-                    talk.kept.remove(&page);
-                }
-                let head = Head {
-                    at: from,
-                    ..Head::new(Kind::Untouched)
-                };
-                let body: Vec<u8> = some.0.iter().flat_map(|word| word.to_le_bytes()).collect();
-                talk.ways[HOME].tell(head, &body);
-                Ok(())
-            })?;
-            from += many;
+            from = self.step(|talk| self.gives_untouched(talk, from, own.end))?;
         }
         self.say(HOME, Head::new(Kind::MovedOut), &[]);
         Ok(())
+    }
+
+    /// On the far side: home needs this page, which nothing has written, as its own part
+    /// is full. It gets all such pages around it, with a bit for each: one after the
+    /// other they would come at a fraction of the speed at which a program there takes
+    /// new memory.
+    pub(super) fn gives_those_around(&self, talk: &mut Talk, page: u64) -> anyhow::Result<()> {
+        // One that has no room for all takes no more than it uses.
+        let rooms = self.rooms.as_ref().filter(|rooms| rooms.whole);
+        let Some(rooms) = rooms.filter(|rooms| rooms.own.contains(&page)) else {
+            return Ok(());
+        };
+        let own = rooms.own.clone();
+        let from = (page - page % Untouched::MANY).max(own.start);
+        self.gives_untouched(talk, from, own.end).map(drop)
+    }
+
+    /// What nothing has written of the pages from `from` on, up to where a stretch that
+    /// goes as one ends or to `end`: where that is.
+    fn gives_untouched(&self, talk: &mut Talk, from: u64, end: u64) -> anyhow::Result<u64> {
+        let many = (Untouched::MANY - from % Untouched::MANY).min(end - from);
+        let mut some = Untouched::none();
+        for at in 0..many {
+            let page = from + at;
+            if talk.pages.with(page, HOME)? == Page::home() && !talk.twins.is_twin(page) {
+                some.put(at);
+            }
+        }
+        if some.many() > 0 {
+            self.memory.pass_untouched(from, &mut some, true)?;
+        }
+        if some.many() == 0 {
+            return Ok(from + many);
+        }
+        for page in (0..many).filter(|at| some.has(*at)).map(|at| from + at) {
+            let says = talk.pages.change(page, HOME, Page::put_back)?;
+            anyhow::ensure!(says.is_some(), "a page went that could not go");
+            talk.told.leaves(page);
+            talk.kept.remove(&page);
+        }
+        let head = Head {
+            at: from,
+            ..Head::new(Kind::Untouched)
+        };
+        let body: Vec<u8> = some.0.iter().flat_map(|word| word.to_le_bytes()).collect();
+        // They are zeros to home as well: this shows nothing of what was done here.
+        talk.ways[HOME].tells_again(head, &body);
+        Ok(from + many)
     }
 
     /// The other half gave these pages, which nothing has written.

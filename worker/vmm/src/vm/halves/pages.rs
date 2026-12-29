@@ -839,6 +839,13 @@ mod tests {
         pages: [[Page; 2]; 2],
         holds: [[u8; 2]; 2],
         wires: [VecDeque<(usize, Option<Says>, u8)>; 2],
+        /// What far asked for on the line that is for that alone, each with how much it
+        /// had said of the page before; and how much home has heard of each.
+        asks: VecDeque<(usize, Need, u8)>,
+        before: [u8; 2],
+        turn: [u8; 2],
+        /// It waits for that: were it not to, an ask could overtake its own page.
+        heeds: bool,
         olds: [u8; 2],
         heard: [u8; 2],
         /// How many times a page may still go over unasked: each is one more
@@ -856,7 +863,35 @@ mod tests {
     impl Two {
         fn say(&mut self, side: usize, page: usize, says: Says) {
             self.olds[page] += u8::from(says == Says::Old);
-            self.wires[side].push_back((page, Some(says), self.holds[page][side]));
+            match says {
+                Says::Ask(need) if side == 1 => {
+                    self.asks.push_back((page, need, self.before[page]));
+                }
+                _ => {
+                    self.before[page] += u8::from(side == 1);
+                    self.wires[side].push_back((page, Some(says), self.holds[page][side]));
+                }
+            }
+        }
+
+        /// Home hears one of the asks: the first, or one that was early and is in turn now.
+        fn is_asked(&self) -> Vec<Self> {
+            let in_turn =
+                |(page, _, before): &(usize, Need, u8)| !self.heeds || *before <= self.turn[*page];
+            // Those that are early wait on their own; those behind them do not.
+            let at = (0..self.asks.len()).filter(|at| in_turn(&self.asks[*at]));
+            at.map(|at| {
+                let mut world = self.clone();
+                let (page, need, _) = world.asks.remove(at).expect("an ask");
+                let does = world.pages[page][0]
+                    .hears(Says::Ask(need), true)
+                    .expect("by the rules");
+                if let Some(says) = does.says {
+                    world.say(0, page, says);
+                }
+                world
+            })
+            .collect()
         }
 
         fn next(&self, programs: [&[Op]; 2]) -> Vec<Self> {
@@ -918,6 +953,7 @@ mod tests {
                         continue;
                     };
                     world.heard[page] += u8::from(says == Says::Old);
+                    world.turn[page] += u8::from(side == 0);
                     let does = world.pages[page][side]
                         .hears(says, side == 0)
                         .expect("by the rules");
@@ -935,7 +971,19 @@ mod tests {
                     all.push(world);
                 }
             }
+            all.extend(self.is_asked());
             all.retain(|world| world.olds.iter().all(|olds| *olds <= OLDS));
+            // What was heard of each page is all that counts, not how much it was.
+            for world in &mut all {
+                for page in 0..2 {
+                    let least = world.turn[page];
+                    world.turn[page] -= least;
+                    world.before[page] -= least;
+                    for ask in world.asks.iter_mut().filter(|ask| ask.0 == page) {
+                        ask.2 = ask.2.saturating_sub(least);
+                    }
+                }
+            }
             all
         }
 
@@ -1003,6 +1051,10 @@ mod tests {
     /// what they find is what they could in one memory, and nothing that they
     /// could there is out of reach.
     fn are_one_memory(length: usize, unasked: u8, some: impl Fn(usize) -> bool) -> usize {
+        are_as_one(length, unasked, some, true)
+    }
+
+    fn are_as_one(length: usize, unasked: u8, some: impl Fn(usize) -> bool, heeds: bool) -> usize {
         let at_first = [
             [Has::Write, Has::Nothing],
             [Has::Read, Has::Read],
@@ -1024,6 +1076,10 @@ mod tests {
                     pages: [page(lies % at_first.len()), page(lies / at_first.len())],
                     holds: [[0; 2]; 2],
                     wires: [VecDeque::new(), VecDeque::new()],
+                    asks: VecDeque::new(),
+                    before: [0; 2],
+                    turn: [0; 2],
+                    heeds,
                     olds: [0; 2],
                     heard: [0; 2],
                     unasked,
@@ -1047,6 +1103,14 @@ mod tests {
         let two = are_one_memory(2, 1, |number| number % 3 == 0);
         let three = are_one_memory(3, 0, |number| number % 40 == 0);
         println!("{two} pairs of two steps, {three} of three, every order of each");
+    }
+
+    /// An ask that is acted on before what its half had said of the page is no rule's: a
+    /// half is given what it has, or asked for what it gave.
+    #[test]
+    fn were_an_ask_to_overtake_what_was_said_of_its_page_the_rules_would_break() {
+        let goes = || are_as_one(2, 1, |number| number % 3 == 0, false);
+        assert!(std::panic::catch_unwind(goes).is_err());
     }
 
     /// The same check sees it when the rule is broken: were far to write what

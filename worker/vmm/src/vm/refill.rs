@@ -375,6 +375,37 @@ fn slice(shared: &Shared, pagemap: &File, gpa: u64, host: u64, size: u64) -> Res
     Ok(filled)
 }
 
+/// Puts these `bytes` at `gpa`, which are at `here` in the vmm, in the sight of the
+/// machine's processors through `helper`: to be read, or with `writes` to be written.
+/// All of them are this host's by then. False if this host cannot, or not now: nothing is
+/// lost by that but the time of a fault for each.
+pub fn puts_in_sight(helper: &VcpuFd, gpa: u64, here: usize, bytes: usize, writes: bool) -> bool {
+    let how = match writes {
+        true => libc::MADV_POPULATE_WRITE,
+        false => libc::MADV_POPULATE_READ,
+    };
+    // SAFETY: the range is the machine's memory as this vmm maps it, and stays mapped; the
+    // call writes nothing into it.
+    if unsafe { libc::madvise(here as *mut libc::c_void, bytes, how) } != 0 {
+        return false;
+    }
+    let mut range = PreFault {
+        gpa,
+        size: bytes as u64,
+        ..PreFault::default()
+    };
+    while range.size > 0 {
+        let before = range.size;
+        // SAFETY: a vcpu's fd and a struct of the ioctl's own layout, which KVM reads and
+        // writes and which outlives the call.
+        let done = unsafe { libc::ioctl(helper.as_raw_fd(), PRE_FAULT_MEMORY, &raw mut range) };
+        if done < 0 && range.size == before {
+            return false;
+        }
+    }
+    true
+}
+
 /// How a slice ended short.
 enum SliceEnd {
     /// Kicked: whether the machine still runs is looked at again.

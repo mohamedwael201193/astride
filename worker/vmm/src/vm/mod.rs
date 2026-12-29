@@ -2365,6 +2365,15 @@ impl Vm {
                 )));
             }),
         )?;
+        if let Some(refill) = &self.refill {
+            let helper = halves::far::once_more(&self.vm, &refill.helper());
+            match helper {
+                Ok(helper) => half.maps_with(helper),
+                Err(error) => {
+                    tracing::info!("what comes home is mapped as it is touched: {error:#}");
+                }
+            }
+        }
         *self
             .buses
             .halves

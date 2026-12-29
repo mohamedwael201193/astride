@@ -14,10 +14,12 @@
 //!   halves; [`memory`]: both with real pages.
 //! - [`twins`]: the page tables, which both halves keep.
 //! - [`talk`], [`wire`]: what is said, and in which order; [`sealed`]: how it
-//!   goes over the line, for nobody else to read; [`hears`]: how it is heard; [`still`]: how a half's processors are held out of the machine
-//!   while many pages leave at once.
+//!   goes over the line, for nobody else to read; [`hears`]: how it is heard;
+//!   [`still`]: how a half's processors are held out of the machine while many
+//!   pages leave at once.
 //! - [`processors`]: how one goes over, and who gets its interrupts;
-//!   [`along`]: the pages it takes with it; [`follows`]: those that come after.
+//!   [`along`]: the pages it takes with it; [`follows`]: those of a program that
+//!   goes there; [`sight`]: how what came is mapped before it is touched.
 //! - [`clock`], [`rounds`], [`ahead`]: time, the timers and the ticks of
 //!   processors that are away, and what is fetched before it is needed;
 //!   [`chains`]: what followed each page the last times.
@@ -25,7 +27,9 @@
 //! - [`rooms`]: where each part of the memory has its place, and a machine with
 //!   more of it than any of its workers.
 //! - [`kept`]: nobody sees anything of a far half that home could not go on from
-//!   without it; [`lost`]: how it goes on once a worker is lost.
+//!   without it; [`marks`]: which pages are looked at for that and which are
+//!   protected; [`parts`]: only what changed in them is said; [`lost`]: how it
+//!   goes on once a worker is lost.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
@@ -48,13 +52,16 @@ mod kept;
 #[cfg(test)]
 mod kept_model;
 mod lost;
+mod marks;
 mod memory;
 pub mod need;
 pub mod pages;
+mod parts;
 mod processors;
 mod rooms;
 mod rounds;
 mod sealed;
+mod sight;
 mod standin;
 pub mod star;
 #[cfg(test)]
@@ -83,6 +90,7 @@ use crate::proto::saved;
 use crate::vm::arch;
 use crate::vm::bus::lock;
 pub use devices::Access;
+pub use follows::GOES;
 pub use home::{Home, Lender};
 pub(super) use processors::message;
 pub(super) use standin::NMI;
@@ -400,6 +408,7 @@ pub struct Half {
     /// needs to tell home at any time how to go on without it.
     keeper: std::sync::OnceLock<kept::Keeper>,
     follows: follows::Follows,
+    sight: sight::Sight,
     /// How far ahead of this host's count of time the machine's is.
     time: clock::Time,
     usage: Mutex<usage::Usage>,
@@ -503,6 +512,7 @@ impl Half {
             accounts: kept::Accounts::default(),
             keeper: std::sync::OnceLock::new(),
             follows: follows::Follows::default(),
+            sight: sight::Sight::default(),
             time: clock::Time::new(time_offset),
             usage: Mutex::default(),
             own: AtomicU64::new(0),
@@ -523,10 +533,24 @@ impl Half {
     }
 
     /// `heard`: what comes by each way.
-    fn start(self: &Arc<Self>, heard: Vec<sealed::Heard>) -> std::io::Result<()> {
+    /// `asks`: at home, what each asks for.
+    fn start(
+        self: &Arc<Self>,
+        heard: Vec<sealed::Heard>,
+        asks: Vec<sealed::Heard>,
+    ) -> std::io::Result<()> {
+        for (way, asks) in asks.into_iter().enumerate() {
+            self.runs("virtax-is-asked", move |half| {
+                if let Err(error) = half.hear_asks(way, asks) {
+                    half.loses(way, &error);
+                }
+                Ok(())
+            })?;
+        }
         self.runs("virtax-calls", |half| half.call())?;
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-follows", |half| half.follow())?;
+        self.runs("virtax-sight", |half| half.puts_in_sight())?;
         if self.rooms.is_some() {
             self.runs("virtax-rooms", |half| half.keeps_room())?;
         }

@@ -24,6 +24,8 @@ use std::os::fd::AsRawFd;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use virtax_host_module::Untouched;
+
 use super::pages::Pages;
 use super::sealed::Seals;
 use super::twins::{News, Twins};
@@ -37,8 +39,138 @@ const TAKES_WITHIN: Duration = Duration::from_secs(5);
 /// So much is given to the connection at a time.
 const TAKES: usize = 1 << 20;
 
+/// A line of its own for what a far half asks for. An ask shows nothing of what the
+/// machine did there, so it need not wait for the lot that is on its way: with one of ten
+/// megabytes ahead of it a page took five milliseconds to come that takes a tenth of one.
+///
+/// What is said of one page is heard in order all the same. Each ask says how much was
+/// said of its page before it, and home acts on it once it has heard all of that.
+pub struct Asks {
+    stream: TcpStream,
+    seals: Seals,
+    said: Vec<u8>,
+    sealed: Vec<u8>,
+    /// How much was said of each page on the other line.
+    before: Counts,
+}
+
+/// How much was said or heard of each page: by itself, and with those around it that
+/// nothing had written, which go as one.
+#[derive(Default)]
+struct Counts {
+    pages: Vec<u32>,
+    around: Vec<u32>,
+}
+
+impl Counts {
+    fn adds(&mut self, head: &Head) {
+        let (counts, at) = match head.kind {
+            Kind::Untouched => (&mut self.around, head.at / Untouched::MANY),
+            _ if head.kind.is_counted() => (&mut self.pages, head.at),
+            _ => return,
+        };
+        let at = at as usize;
+        if counts.len() <= at {
+            counts.resize(at + 1, 0);
+        }
+        counts[at] += 1;
+    }
+
+    fn of(&self, page: u64) -> u32 {
+        let known = |counts: &[u32], at: u64| {
+            let at = usize::try_from(at).ok();
+            at.and_then(|at| counts.get(at)).copied().unwrap_or(0)
+        };
+        known(&self.pages, page) + known(&self.around, page / Untouched::MANY)
+    }
+}
+
+impl Asks {
+    pub fn new(stream: TcpStream, seals: Seals) -> Self {
+        Self {
+            stream,
+            seals,
+            said: Vec::new(),
+            sealed: Vec::new(),
+            before: Counts::default(),
+        }
+    }
+
+    /// What the connection does not take now goes with the next: it takes thousands of
+    /// asks, and home does nothing with this line but read it.
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.said.is_empty() {
+            self.seals.seal(&self.said, &mut self.sealed)?;
+            self.said.clear();
+        }
+        while !self.sealed.is_empty() {
+            match at_once(&self.stream, &self.sealed) {
+                Ok(sent) => drop(self.sealed.drain(..sent)),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// At home: how much was heard of each page, and the asks that came before all that had
+/// been said of theirs.
+#[derive(Default)]
+pub struct Heeds {
+    heard: Counts,
+    early: HashMap<u64, Vec<Head>>,
+}
+
+impl Heeds {
+    /// An ask on the line for asks: whether it is to be acted on now.
+    pub fn is_in_turn(&mut self, ask: &Head) -> bool {
+        // What was said of the page after the ask may have come before it: it took the
+        // other line.
+        if ask.cpu <= self.heard.of(ask.at) {
+            return true;
+        }
+        self.early.entry(ask.at).or_default().push(*ask);
+        false
+    }
+
+    /// This was heard of its page, which is one of the machine's, or of those around it:
+    /// the asks that are to be acted on after it.
+    pub fn hears(&mut self, head: &Head) -> Vec<Head> {
+        self.heard.adds(head);
+        if self.early.is_empty() {
+            return Vec::new();
+        }
+        let pages: Vec<u64> = match head.kind {
+            Kind::Untouched => {
+                let is_there = |page: &&u64| **page / Untouched::MANY == head.at / Untouched::MANY;
+                self.early.keys().filter(is_there).copied().collect()
+            }
+            _ => vec![head.at],
+        };
+        let mut all = Vec::new();
+        for page in pages {
+            let heard = self.heard.of(page);
+            let Some(early) = self.early.get_mut(&page) else {
+                continue;
+            };
+            let (now, later): (Vec<_>, _) = early.iter().partition(|ask| ask.cpu <= heard);
+            *early = later;
+            if early.is_empty() {
+                self.early.remove(&page);
+            }
+            all.extend(now);
+        }
+        all
+    }
+}
+
 /// What is said to one other half, and what it is known to have heard.
 pub struct Way {
+    /// On the far side.
+    pub asks: Option<Asks>,
+    pub heeds: Heeds,
     /// At home, the pages that far may put back still while its copy is old;
     /// on the far side, how many such words it heard.
     pub olds: super::pages::Olds,
@@ -49,6 +181,8 @@ pub struct Way {
     pub heard_made: u64,
     /// At home, what the machine goes on from without it.
     pub known: super::kept::Known,
+    /// At home: the pages of that half that are said by what changed in them.
+    pub at_hand: super::parts::AtHand,
     /// Said in this step so far.
     said: Vec<u8>,
     /// What was said in this step may tell of a change in the twins.
@@ -115,16 +249,21 @@ pub struct Talk {
     pub told: super::kept::Told,
     /// Home is to have what it needs to go on without this half.
     pub is_kept: bool,
+    /// On the far side: until when what home asks for is left, as a lot has just gone.
+    pub quiet: Option<Instant>,
 }
 
 impl Way {
     pub fn new(stream: TcpStream, seals: Seals) -> Self {
         Self {
+            asks: None,
+            heeds: Heeds::default(),
             olds: super::pages::Olds::default(),
             heard_olds: 0,
             made: super::pages::Olds::default(),
             heard_made: 0,
             known: super::kept::Known::default(),
+            at_hand: super::parts::AtHand::default(),
             said: Vec::new(),
             tells: false,
             queue: Vec::new(),
@@ -143,9 +282,33 @@ impl Way {
 
     /// Says something the other half learns nothing of the machine by.
     pub fn say(&mut self, head: Head, body: &[u8]) {
+        self.counts(&head);
         if self.is_there() {
             wire::put(&mut self.said, head, body);
         }
+    }
+
+    fn counts(&mut self, head: &Head) {
+        if let Some(asks) = &mut self.asks {
+            asks.before.adds(head);
+        }
+    }
+
+    /// Asks for a page, or says how many tables were heard of: on the line for that if
+    /// there is one.
+    pub fn asks(&mut self, head: Head) {
+        let Some(asks) = &mut self.asks else {
+            return self.say(head, &[]);
+        };
+        let before = asks.before.of(head.at);
+        wire::put(
+            &mut asks.said,
+            Head {
+                cpu: before,
+                ..head
+            },
+            &[],
+        );
     }
 
     /// Says something the other half may learn of a change by.
@@ -209,6 +372,7 @@ impl Way {
                 at: page,
                 ..Head::new(kind)
             };
+            self.counts(&head);
             wire::put(&mut self.queue, head, &body);
         }
         self.tells = false;
@@ -306,6 +470,9 @@ impl Way {
         if let Some(stream) = self.stream.take() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+        if let Some(asks) = self.asks.take() {
+            let _ = asks.stream.shutdown(std::net::Shutdown::Both);
+        }
         self.said.clear();
         self.queue.clear();
         self.sealed.clear();
@@ -342,6 +509,7 @@ impl Talk {
             untold: std::collections::HashSet::new(),
             told: super::kept::Told::default(),
             is_kept: false,
+            quiet: None,
         }
     }
 
@@ -376,6 +544,13 @@ impl Talk {
             self.twins.look();
         }
         let mut left = false;
+        for way in &mut self.ways {
+            if let Some(asks) = &mut way.asks
+                && let Err(error) = asks.flush()
+            {
+                way.is_lost(&format!("it is not asked: {error}"));
+            }
+        }
         for at in 0..self.ways.len() {
             let news = match self.ways[at].tells {
                 true => self.news(at),
@@ -496,6 +671,58 @@ mod tests {
 
     use super::*;
     use crate::vm::halves::pages::Page;
+
+    #[test]
+    fn an_ask_waits_for_what_was_said_of_its_page_and_for_nothing_else() {
+        let (_one, other) = crate::vm::halves::sealed::pair();
+        let (asks, hears) = crate::vm::halves::sealed::pair();
+        let line = |line: crate::vm::halves::sealed::Sealed| {
+            let stream = line.stream().try_clone().expect("the same");
+            (stream, line.parts().0)
+        };
+        let ((stream, seals), (asked, its)) = (line(other), line(asks));
+        let mut far = Way {
+            asks: Some(Asks::new(asked, its)),
+            ..Way::new(stream, seals)
+        };
+        let of = |kind, at| Head {
+            at,
+            ..Head::new(kind)
+        };
+        far.asks(of(Kind::Want, 7));
+        far.say(of(Kind::Back, 7), &[]);
+        far.say(of(Kind::Part, 7), &[]);
+        far.say(of(Kind::Give, 8), &[]);
+        far.asks(of(Kind::Want, 7));
+        far.compose(vec![News::Untwinned(7)]);
+        far.asks(of(Kind::Want, 7));
+        far.asks(of(Kind::Want, 9));
+        far.asks.as_mut().expect("its line").flush().expect("sent");
+        let mut from = hears.parts().1;
+        let mut home = Heeds::default();
+        let asks: Vec<Head> = (0..4)
+            .map(|_| wire::receive(&mut from).expect("an ask"))
+            .collect();
+        let now: Vec<bool> = asks.iter().map(|ask| home.is_in_turn(ask)).collect();
+        assert_eq!(now, [true, false, false, true]);
+        let mut then = |kind, at| home.hears(&of(kind, at)).len();
+        assert_eq!(then(Kind::Give, 8), 0);
+        assert_eq!(then(Kind::Part, 7), 0, "it says not who has the page");
+        assert_eq!(then(Kind::Back, 7), 1);
+        assert_eq!(then(Kind::Untwin, 7), 1);
+        assert_eq!(then(Kind::Give, 7), 0);
+        // What was said after an ask, and came before it.
+        assert!(home.is_in_turn(&asks[0]));
+        // What went with all those around it is said of each.
+        far.tells_again(of(Kind::Untouched, Untouched::MANY), &[]);
+        far.asks(of(Kind::Want, Untouched::MANY + 5));
+        far.asks(of(Kind::Want, 5));
+        far.asks.as_mut().expect("its line").flush().expect("sent");
+        let mut next = || wire::receive(&mut from).expect("an ask");
+        assert!(!home.is_in_turn(&next()));
+        assert!(home.is_in_turn(&next()), "it is of others");
+        assert_eq!(home.hears(&of(Kind::Untouched, Untouched::MANY)).len(), 1);
+    }
 
     #[test]
     fn a_half_that_does_not_read_holds_up_no_step_and_reads_all_in_order() {

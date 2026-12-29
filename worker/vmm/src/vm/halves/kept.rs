@@ -57,12 +57,27 @@ const CALLS_EVERY: Duration = Duration::from_micros(200);
 /// How long nothing need be said before a lot goes out all the same: as much
 /// of what programs compute is done once more when the half is lost.
 const EVERY: Duration = Duration::from_millis(50);
+/// A lot that takes long is not followed as soon by another that nobody asked for: this
+/// many times as long after it, and after so long at the latest. What the programs there
+/// did since the last is done once more if the half is lost, and that is all it costs.
+const SELDOMER: u32 = 30;
+const SELDOM: Duration = Duration::from_millis(500);
+/// After a lot, for so many times as long as it took, what home asks for is left: it is
+/// answered with the next one then, and the processors here have the most of the time to
+/// themselves whatever a lot costs. One that costs next to nothing is followed at once.
+const QUIET: u32 = 2;
+const LONGEST_QUIET: Duration = Duration::from_millis(10);
 /// How soon after one that home cannot go on from another is tried.
 const SOON: Duration = Duration::from_millis(1);
-/// How many pages are looked at for each lot rather than protected.
-const LOOKED_AT: usize = 4096;
-/// What the next write to a page costs that is protected: a fault of the
-/// machine's and of this worker's.
+/// How many pages are looked at for each lot rather than protected: 128 MiB. The processors
+/// wait for it, and so does whoever asked for a page: with twice as many a lot took 80 ms.
+/// The lender has a second copy of each, as home was told it. With more than that all are
+/// protected.
+const LOOKED_AT: usize = 32_768;
+/// So many pages are worth a thread of their own to compare them.
+const WORTH_A_THREAD: usize = 2048;
+/// What the next write to a page costs that is protected, a fault of the machine's and of
+/// this worker's, while that has not been measured here ([`super::faults`]).
 const FAULT: Duration = Duration::from_micros(30);
 /// How the host module says that nothing has used a page yet since it came.
 const UNUSED: u32 = 8;
@@ -75,7 +90,11 @@ const MUCH: usize = 256;
 /// How soon one that is slowed looks again.
 const PAYS_FOR: Duration = Duration::from_micros(300);
 /// Of how many pages it is remembered what home was told.
-const REMEMBERED: usize = 2 * LOOKED_AT;
+const REMEMBERED: usize = if cfg!(test) {
+    40
+} else {
+    LOOKED_AT + LOOKED_AT / 4
+};
 /// With this much on its way none here goes in, whoever wrote it and whoever waits
 /// for it: the line takes that without any of them.
 const TOO_MUCH: usize = 64 << 20;
@@ -98,8 +117,11 @@ pub(super) struct Keeper {
     /// What home was told of each that the last account named.
     told: Mutex<Vec<Option<saved::Processor>>>,
     last: Mutex<Last>,
-    /// How long it took to look at pages that were as home was told, since all
-    /// were protected last.
+    /// Which of the pages that were written stay open ([`marks`]); and whether the host
+    /// module is one that cannot protect some of them alone. Then this is how long it
+    /// took to look at pages in vain, since all were protected last.
+    marks: Mutex<marks::Marks>,
+    all_or_none: AtomicBool,
     in_vain: Mutex<Duration>,
     /// The processors that wrote the most of the last lot, if that was much.
     writers: Mutex<Vec<usize>>,
@@ -113,6 +135,8 @@ pub(super) struct Keeper {
 
 struct Last {
     at: Instant,
+    /// How long the processors here were held out for it.
+    took: Duration,
     /// Home could go on from it.
     good: bool,
     /// How often each processor had slept by then, and whether it did.
@@ -133,10 +157,13 @@ impl Keeper {
             told: Mutex::new(vcpus.iter().map(|_| None).collect()),
             last: Mutex::new(Last {
                 at: Instant::now(),
+                took: Duration::ZERO,
                 good: true,
                 slept: Vec::new(),
             }),
             vcpus,
+            marks: Mutex::default(),
+            all_or_none: AtomicBool::new(false),
             in_vain: Mutex::default(),
             writers: Mutex::default(),
             looked: Mutex::new(Instant::now()),
@@ -163,6 +190,30 @@ impl Keeper {
         })
     }
 
+    /// The pages `written` were looked at and those `alone` differed, while no processor
+    /// here is in the machine: those that did not for long are protected.
+    fn protects_some(&self, written: &[u64], alone: &[u64], fault: Duration) -> anyhow::Result<()> {
+        if self.all_or_none.load(Ordering::Relaxed) || self.marked.load(Ordering::Relaxed) == 0 {
+            return Ok(());
+        }
+        let mut differ = alone.iter().copied().peekable();
+        let pages = written
+            .iter()
+            .map(|page| (*page, differ.next_if_eq(page).is_some()));
+        let cold = lock(&self.marks).looked(pages, fault);
+        for pages in cold {
+            let done = self
+                .control
+                .protects(&self.region, pages.start, pages.end)?
+                .map_err(|failed| anyhow::anyhow!("{failed:?}"))?;
+            if !done {
+                self.all_or_none.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// The pages that may have been written since the last lot.
     ///
     /// To be told of the next write to a page costs a protect now and a fault
@@ -172,7 +223,7 @@ impl Keeper {
     /// taken as long in vain as the faults would, all are protected, and it
     /// begins anew. That is done before they are named here, so that a write
     /// after it is told of the next time.
-    fn written(&self) -> anyhow::Result<Vec<u64>> {
+    fn written(&self, fault: Duration) -> anyhow::Result<Vec<u64>> {
         const PAGE: u64 = wire::PAGE as u64;
         let failed = |error| anyhow::anyhow!("{error:?}");
         let few = self
@@ -180,7 +231,8 @@ impl Keeper {
             .looks_written(&self.region, LOOKED_AT)?
             .map_err(failed)?;
         let many: u64 = few.runs.iter().map(|run| run.size.0 / PAGE).sum();
-        let is_worth_it = *lock(&self.in_vain) < FAULT.mul_f64(many as f64);
+        let is_worth_it = !self.all_or_none.load(Ordering::Relaxed)
+            || *lock(&self.in_vain) < fault.mul_f64(many as f64);
         let runs = match is_worth_it && few.next.is_none() && many <= LOOKED_AT as u64 {
             true => {
                 self.marked.store(many, Ordering::Relaxed);
@@ -205,11 +257,19 @@ impl Keeper {
 /// those that were here alone ever since.
 #[derive(Default)]
 pub struct Told {
-    pages: HashMap<u64, Box<[u64; twins::ENTRIES]>>,
+    pages: HashMap<u64, Box<Knows>>,
+    /// All of them were forgotten since home was told of one.
+    forgot: bool,
     /// Those that came since the last lot. A fault may wait for such a page
     /// still, and it is lent to nobody before that has used it: so it is not to
     /// be touched here before.
     came: std::collections::HashSet<u64>,
+}
+
+struct Knows {
+    holds: parts::Words,
+    /// Home has it at hand, as these words are.
+    at_hand: bool,
 }
 
 impl Told {
@@ -229,7 +289,9 @@ impl Told {
             .iter()
             .map(|word| u64::from_ne_bytes(*word));
         let told = self.of(page);
-        told.iter_mut()
+        told.at_hand = false;
+        told.holds
+            .iter_mut()
             .zip(words)
             .for_each(|(told, word)| *told = word);
     }
@@ -243,31 +305,98 @@ impl Told {
             .iter()
             .map(|word| u64::from_ne_bytes(*word));
         let told = self.pages.get(&page);
-        told.is_some_and(|told| told.iter().copied().eq(words))
+        told.is_some_and(|told| told.holds.iter().copied().eq(words))
+    }
+
+    /// Those of the pages that do not hold what home was told, in their order: found by
+    /// as many threads as this host has processors, for those of the machine wait for it
+    /// and most of the time goes into reading the memory.
+    fn differ(&self, pages: &[(u64, &parts::Shared)], cpus: usize) -> Vec<u64> {
+        let of = |some: &[(u64, &parts::Shared)]| -> Vec<u64> {
+            some.iter()
+                .filter(|(page, holds)| !self.is_so(*page, holds))
+                .map(|(page, _)| *page)
+                .collect()
+        };
+        let each = pages.len().div_ceil(cpus.max(1)).max(WORTH_A_THREAD);
+        let mut chunks = pages.chunks(each);
+        let first = chunks.next().unwrap_or(&[]);
+        std::thread::scope(|threads| {
+            let others: Vec<_> = chunks
+                .map(|some| (some, threads.spawn(move || of(some))))
+                .collect();
+            let mut all = of(first);
+            for (some, other) in others {
+                match other.join() {
+                    Ok(differ) => all.extend(differ),
+                    // It is not known of any: all are said.
+                    Err(_) => all.extend(some.iter().map(|(page, _)| *page)),
+                }
+            }
+            all
+        })
     }
 
     /// Whether the page holds what home was told.
     fn is_so(&self, page: u64, holds: &[AtomicU64; twins::ENTRIES]) -> bool {
         let told = self.pages.get(&page);
-        told.is_some_and(|told| twins::is_same(holds, told))
+        told.is_some_and(|told| twins::is_same(holds, &told.holds))
     }
 
-    fn of(&mut self, page: u64) -> &mut [u64; twins::ENTRIES] {
+    fn of(&mut self, page: u64) -> &mut Knows {
         if self.pages.len() >= REMEMBERED && !self.pages.contains_key(&page) {
             self.pages.clear();
+            self.forgot = true;
         }
-        self.pages
-            .entry(page)
-            .or_insert_with(|| Box::new([0; twins::ENTRIES]))
+        self.pages.entry(page).or_insert_with(|| {
+            Box::new(Knows {
+                holds: [0; parts::WORDS],
+                at_hand: false,
+            })
+        })
     }
 
-    /// Home is told now.
-    fn now(&mut self, page: u64, holds: &[AtomicU64; twins::ENTRIES]) -> &[u64; twins::ENTRIES] {
+    /// Home is told now, behind what is in the lot: of what changed, if it has the page at
+    /// hand, or of all of it, and is to have it at hand then.
+    fn now(&mut self, page: u64, holds: &[AtomicU64; twins::ENTRIES], lot: &mut Vec<u8>) {
+        let _ = self.of(page);
+        // None is at hand since they were forgotten, so this one is said whole then.
+        let how = match std::mem::take(&mut self.forgot) {
+            true => parts::AT_HAND_ALONE,
+            false => parts::AT_HAND,
+        };
         let told = self.of(page);
-        for (told, holds) in told.iter_mut().zip(holds) {
-            *told = holds.load(Ordering::Relaxed);
+        let from = lot.len();
+        let head = Head {
+            at: page,
+            ..Head::new(Kind::Part)
+        };
+        if told.at_hand {
+            wire::put(lot, head, &[]);
+            let begins = lot.len();
+            if parts::differ(&mut told.holds, holds, lot) {
+                let bytes = u32::try_from(lot.len() - begins).unwrap_or(u32::MAX);
+                lot.splice(from..begins, Head { bytes, ..head }.encode());
+                return;
+            }
+            lot.truncate(from);
+        } else {
+            for (told, holds) in told.holds.iter_mut().zip(holds) {
+                *told = holds.load(Ordering::Relaxed);
+            }
         }
-        told
+        told.at_hand = true;
+        let body: &[u8] = match told.holds.iter().all(|word| *word == 0) {
+            true => &[],
+            // SAFETY: the words are whole bytes of a page, and live through the call.
+            false => unsafe { std::slice::from_raw_parts(told.holds.as_ptr().cast(), wire::PAGE) },
+        };
+        let head = Head {
+            how,
+            kind: Kind::Kept,
+            ..head
+        };
+        wire::put(lot, head, body);
     }
 }
 
@@ -287,6 +416,13 @@ pub(super) struct Own {
 }
 
 impl Half {
+    /// Whether the page holds what home was told of it, as far as a look can tell while
+    /// it may be written.
+    pub(super) fn is_as_told(&self, talk: &Talk, page: u64) -> anyhow::Result<bool> {
+        let holds = self.map.table(page).context("a page of no memory")?;
+        Ok(talk.told.is_so(page, holds))
+    }
+
     /// One step: whatever `step` gives up and says, together, and with what
     /// home needs to go on without this half.
     pub(super) fn step<R>(
@@ -340,6 +476,7 @@ impl Half {
             talk.ways[HOME].shows = false;
             *lock(&keeper.last) = Last {
                 at: Instant::now(),
+                took: began.elapsed(),
                 good,
                 slept,
             };
@@ -371,9 +508,11 @@ impl Half {
         talk.ways[HOME].has_lot(lot);
         *lock(&keeper.last) = Last {
             at: Instant::now(),
+            took: began.elapsed(),
             good,
             slept,
         };
+        talk.quiet = Some(Instant::now() + (began.elapsed() * QUIET).min(LONGEST_QUIET));
         self.counts.lots.fetch_add(1, Ordering::Relaxed);
         self.counts
             .bad_lots
@@ -501,7 +640,10 @@ impl Half {
             return Ok(());
         };
         let last = lock(&keeper.last);
-        let mut every = if last.good { EVERY } else { SOON };
+        let mut every = match last.good {
+            true => (last.took * SELDOMER).clamp(EVERY, SELDOM),
+            false => SOON,
+        };
         if last.runs() && last.at.elapsed() < every && keeper.is_much() {
             every = Duration::ZERO;
         }
@@ -543,6 +685,9 @@ impl Half {
                     };
                     self.gives_timer_back(seat, &mut state);
                     lock(&seat.written_for).given(&mut state);
+                    if !arch::slept(&state)? {
+                        self.is_run(arch::page_tables(&state)?.0 & twins::FRAME);
+                    }
                     state
                 }
             };
@@ -612,7 +757,11 @@ impl Half {
         lot: &mut Vec<u8>,
     ) -> anyhow::Result<()> {
         let began = Instant::now();
-        let mut written = keeper.written()?;
+        let fault = match self.fault_ns.load(Ordering::Relaxed) {
+            0 => FAULT,
+            measured => Duration::from_nanos(measured),
+        };
+        let mut written = keeper.written(fault)?;
         let (many, asked) = (written.len(), began.elapsed());
         // What a page holds that was a table until now was never told of.
         written.extend(std::mem::take(&mut talk.untold));
@@ -622,8 +771,9 @@ impl Half {
             Ok(talk.pages.has(page)? == Has::Write && !talk.twins.is_twin(page))
         };
         let mut looked = PageBuffer([0; wire::PAGE]);
-        let mut alone = Vec::with_capacity(written.len());
-        for page in written.drain(..) {
+        let mut own = Vec::with_capacity(written.len());
+        for page in &written {
+            let page = *page;
             if !is_alone(talk, page)? {
                 continue;
             }
@@ -634,10 +784,10 @@ impl Half {
                 talk.told.came.remove(&page);
             }
             let holds = self.map.table(page).context("a page of no memory")?;
-            if !talk.told.is_so(page, holds) {
-                alone.push(page);
-            }
+            own.push((page, holds));
         }
+        let alone = talk.told.differ(&own, self.cpus);
+        keeper.protects_some(&written, &alone, fault)?;
         let differ = alone.len();
         let in_vain = (many - differ) as f64 / many.max(1) as f64;
         *lock(&keeper.in_vain) += (began.elapsed() - asked).mul_f64(in_vain);
@@ -646,17 +796,7 @@ impl Half {
         }
         for page in &alone {
             let holds = self.map.table(*page).context("a page of no memory")?;
-            let holds = talk.told.now(*page, holds);
-            let head = Head {
-                at: *page,
-                ..Head::new(Kind::Kept)
-            };
-            let body: &[u8] = match holds.iter().all(|word| *word == 0) {
-                true => &[],
-                // SAFETY: the words are whole bytes of a page, and live through the call.
-                false => unsafe { std::slice::from_raw_parts(holds.as_ptr().cast(), wire::PAGE) },
-            };
-            wire::put(lot, head, body);
+            talk.told.now(*page, holds, lot);
         }
         if differ > MUCH {
             tracing::debug!(
@@ -822,6 +962,21 @@ impl Known {
             .retain(|(number, cpu, _)| *number > account.interrupts || !ran(cpu));
     }
 
+    /// What the processors there run, by the last account.
+    pub fn runs(&self) -> Vec<Runs> {
+        let of = |left: &proto::HalvesLeft| {
+            let state = left.state.as_ref().filter(|_| !left.leaves)?;
+            let (top, levels) = arch::page_tables(state).ok()?;
+            Some(Runs {
+                cpu: left.cpu as usize,
+                top: top & super::twins::FRAME,
+                levels,
+                in_program: arch::was_in_program(state).unwrap_or(false),
+            })
+        };
+        self.left.values().filter_map(of).collect()
+    }
+
     /// Why home cannot go on without that half, whose are these processors.
     pub fn cannot(&self, there: &[usize]) -> Option<String> {
         if self.unknown {
@@ -867,6 +1022,17 @@ impl Known {
             .map(|(_, cpu, vector)| (cpu, vector))
             .collect()
     }
+}
+
+/// What a processor of another half was last known to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Runs {
+    pub cpu: usize,
+    /// Where the tables of its memory begin.
+    pub top: u64,
+    pub levels: u8,
+    /// It was in the program itself, not in the kernel.
+    pub in_program: bool,
 }
 
 /// Reads a lot to its end.
@@ -1014,6 +1180,71 @@ mod tests {
         known.sends(2, 51);
         known.hears(account(vec![left(2, 0)], 1));
         assert_eq!(known.interrupts(), [(2, 51)]);
+    }
+
+    /// A far half's pages are written and told of over and over, and more of them than it
+    /// remembers; and some go away and come back with something else in them. Whatever is
+    /// said of them, in whole or in part, home has each as it is.
+    #[test]
+    fn what_is_said_of_changed_pages_has_home_know_them_as_they_are() {
+        const PAGES: usize = 64;
+        let mut state = 7u64;
+        let mut some = |of: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % of
+        };
+        let pages: Vec<[AtomicU64; parts::WORDS]> = (0..PAGES)
+            .map(|_| std::array::from_fn(|_| AtomicU64::new(0)))
+            .collect();
+        let mut home = vec![[0; wire::PAGE]; PAGES];
+        let (mut told, mut at_hand) = (Told::default(), parts::AtHand::default());
+        let (mut parts_said, mut wholes) = (0, 0);
+        for round in 0..3000 {
+            // For a while some few are written, and then any.
+            let of = if round / 100 % 2 == 0 { 20 } else { PAGES };
+            let page = some(of);
+            let many = [1, 3, 40, parts::WORDS][some(4)];
+            for _ in 0..many {
+                pages[page][some(parts::WORDS)].store(some(5) as u64, Ordering::Relaxed);
+            }
+            if some(30) == 0 {
+                told.leaves(page as u64);
+                at_hand.leaves(page as u64);
+            }
+            if told.is_so(page as u64, &pages[page]) {
+                continue;
+            }
+            let mut lot = Vec::new();
+            told.now(page as u64, &pages[page], &mut lot);
+            let mut from = lot.as_slice();
+            let head = wire::receive(&mut from).expect("a word");
+            let body = wire::body(&mut from, &head).expect("its body");
+            assert!(from.is_empty() && head.at == page as u64);
+            if head.kind == Kind::Part {
+                parts_said += 1;
+                home[page] = at_hand.changes(head.at, &body).expect("at hand").0;
+            } else {
+                wholes += 1;
+                home[page].fill(0);
+                home[page][..body.len()].copy_from_slice(&body);
+                at_hand.is_whole(head.at, head.how, &PageBuffer(home[page]));
+            }
+            let is: Vec<u8> = pages[page]
+                .iter()
+                .flat_map(|word| word.load(Ordering::Relaxed).to_ne_bytes())
+                .collect();
+            assert!(home[page][..] == is[..], "round {round}, page {page}");
+            assert!(
+                at_hand.many() <= REMEMBERED,
+                "home keeps no more than was said"
+            );
+        }
+        assert!(
+            parts_said > 500 && wholes > 500,
+            "{parts_said} and {wholes}"
+        );
     }
 
     #[test]

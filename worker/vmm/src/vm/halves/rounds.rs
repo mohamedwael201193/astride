@@ -48,11 +48,16 @@ const WOKEN: Duration = Duration::from_millis(10);
 const GIVES_WAY: Duration = Duration::from_millis(5);
 /// The vectors by which Linux has another processor run something new.
 const WAKES: [u8; 2] = [0xfb, 0xfd];
-/// How long no processor is here before the pages go home as well; and how
-/// many are looked at, and given back at the most, in one step.
+/// How long no processor is here, or none that is has anything to do, before the pages go
+/// home as well; and how many are looked at, and given back at the most, in one step.
 const EMPTY_FOR: Duration = Duration::from_millis(300);
+/// How long until what both have to read goes as well: home has to ask before it writes
+/// such a page, and a program that is back there writes most of its own.
+const EMPTY_FOR_LONG: Duration = Duration::from_secs(1);
 const LOOKED_AT: u64 = 16_384;
-const GIVEN: u32 = 64;
+const GIVEN: u32 = 256;
+/// And of how many it is read whether there is anything in them.
+const READ: u32 = 1024;
 /// How often a processor that sleeps here ticks: a kernel has one with nothing
 /// to do take over what waits for another, and it looks for that as it ticks.
 /// At first, and at the most while none of them falls asleep or wakes. Not in a
@@ -89,6 +94,7 @@ struct Pace {
     wakes: bool,
     /// How much before its time it ticks along with others.
     early: Duration,
+    ticked: Instant,
 }
 
 impl Pace {
@@ -98,6 +104,7 @@ impl Pace {
             next: now + OFTEN,
             wakes: false,
             early: OFTEN / 4,
+            ticked: now,
         }
     }
 
@@ -126,14 +133,22 @@ impl Pace {
             false => self.every / 4,
         };
         self.next = now + self.every;
+        self.ticked = now;
         if std::mem::take(&mut self.wakes) {
             self.next = self.next.min(now + GIVES_WAY);
         }
     }
 
     /// The machine says that a tick is due then, for a timer or for one that
-    /// waits for its turn. If that wakes another, it says so again.
-    fn said(&mut self, at: Instant) {
+    /// waits for its turn. If that wakes another, it says so again. One that `computes`
+    /// ticks no more often than that is worth: threads that sleep for ten milliseconds at
+    /// a time beside it had it tick a hundred and fifty times a second, and wait for the
+    /// pages of a tick for half of its time.
+    fn said(&mut self, at: Instant, computes: bool) {
+        let at = match computes {
+            true => at.max(self.ticked + OFTEN),
+            false => at,
+        };
         self.next = self.next.min(at);
     }
 
@@ -164,7 +179,7 @@ impl Half {
         let mut paces: Vec<Option<Pace>> = vec![None; self.seats.len()];
         let mut halted = vec![0; self.seats.len()];
         let mut room = Room::new();
-        let (mut empty, mut next) = (None, 0);
+        let (mut empty, mut next, mut all): (Option<Instant>, _, _) = (None, 0, false);
         let mut told = vec![0; self.seats.len()];
         let (mut looked_round, mut looks_every) = (Instant::now(), LOOKS_ROUND);
         let mut slept_then = Vec::new();
@@ -220,7 +235,7 @@ impl Half {
                 // waited for again.
                 if let Some(at) = said.filter(|at| *at != 0 && *at != told[id]) {
                     let ahead = at.saturating_sub(count) / per_us.max(1);
-                    pace.said(now + Duration::from_micros(ahead));
+                    pace.said(now + Duration::from_micros(ahead), !seat.clock.is_asleep());
                     if ahead == 0 {
                         told[id] = at;
                     }
@@ -250,10 +265,22 @@ impl Half {
                     wake = wake.min(next);
                 }
             }
-            match paces.iter().any(Option::is_some) {
-                true => (empty, next) = (None, 0),
+            // Of a machine larger than its worker all are here all the time. What a program
+            // leaves behind that ran on them is what home gives to the next one: that
+            // would fetch it a page at a time.
+            let runs = |seat: &Seat| seat.here.load(Ordering::Acquire) && !seat.clock.is_asleep();
+            match self.seats.iter().flatten().any(runs) {
+                true => (empty, next, all) = (None, 0, false),
                 false if empty.get_or_insert(now).elapsed() > EMPTY_FOR => {
-                    next = self.give_all_back(next, &mut room)?;
+                    let long = empty.is_some_and(|since| since.elapsed() > EMPTY_FOR_LONG);
+                    if long && !std::mem::replace(&mut all, true) {
+                        next = 0;
+                    }
+                    let was = next;
+                    next = self.give_all_back(was, all, &mut room)?;
+                    if was != next && !due {
+                        continue;
+                    }
                 }
                 false => {}
             }
@@ -301,25 +328,41 @@ impl Half {
         Ok(Some(said.filter(|at| *at != 0).min().unwrap_or(0)))
     }
 
-    /// No processor is here: what this half alone has of the memory goes home
-    /// before it is asked for, some of it at a time. What both have to read
-    /// stays, for the next processor that comes. From page `next` on; returns
-    /// where to go on, and stays at the end.
-    fn give_all_back(&self, next: u64, room: &mut Room) -> anyhow::Result<u64> {
+    /// No processor here has anything to do: what this half alone has of the memory goes home
+    /// before it is asked for, some of it at a time; and what both have to read
+    /// with `all`. From page `next` on; returns where to go on, and stays at the end.
+    fn give_all_back(&self, next: u64, all: bool, room: &mut Room) -> anyhow::Result<u64> {
         let many = self.memory.size().0 >> 12;
         if next >= many {
             return Ok(next);
         }
         self.step(|talk| {
-            let mut given = 0;
+            let (mut given, mut read) = (0, 0);
             for page in next..(next + LOOKED_AT).min(many) {
-                // What has its house here stays.
-                let is_own = self
+                let has = talk.pages.has(page)?;
+                if !(has == Has::Write || all && has == Has::Read) {
+                    continue;
+                }
+                // What has its house here stays where home has no room for it, and where it
+                // has what nothing was written to: the next program here takes that.
+                match self
                     .rooms
                     .as_ref()
-                    .is_some_and(|rooms| rooms.own.contains(&page));
-                if is_own || talk.pages.has(page)? != Has::Write {
-                    continue;
+                    .filter(|rooms| rooms.own.contains(&page))
+                {
+                    Some(rooms) if !rooms.whole => continue,
+                    Some(_) => {
+                        read += 1;
+                        self.memory.look(page, &mut room.goes)?;
+                        let is_empty = room.goes.0.iter().all(|byte| *byte == 0);
+                        if read == READ {
+                            return Ok(page + u64::from(is_empty));
+                        }
+                        if is_empty {
+                            continue;
+                        }
+                    }
+                    None => {}
                 }
                 if self.put_back(talk, page, &mut room.goes)?.is_some() {
                     given += 1;
@@ -478,7 +521,7 @@ mod tests {
         assert_eq!([true; 2].map(ticks), [20, 20]);
         pace.ticked(now, true, true);
         assert_eq!(pace.next, now + ANYWAY, "it says when");
-        pace.said(now + 3 * TOGETHER);
+        pace.said(now + 3 * TOGETHER, false);
         assert!(!pace.is_due(now) && pace.is_due(now + 2 * TOGETHER));
     }
 
@@ -497,7 +540,10 @@ mod tests {
         assert_eq!(pace.next, after(315), "what was woken has its turn");
         pace.ticked(after(315), false, false);
         assert_eq!(pace.next, after(315) + SELDOM);
-        pace.said(after(400));
+        pace.said(after(320), true);
+        assert_eq!(pace.next, after(315) + OFTEN, "it computes");
+        pace.ticked(after(335), false, false);
+        pace.said(after(400), true);
         assert_eq!(pace.next, after(400));
         pace.ticked(after(400), false, false);
         assert_eq!(

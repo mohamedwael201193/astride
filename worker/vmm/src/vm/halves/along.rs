@@ -54,6 +54,17 @@ pub(super) fn used(
     most: usize,
     here: &dyn Fn(u64) -> bool,
 ) -> Vec<(u64, Need)> {
+    used_and_tables(map, top, levels, most, here).0
+}
+
+/// The same, and the tables that name them, from the first on.
+pub(super) fn used_and_tables(
+    map: &Map,
+    top: u64,
+    levels: u8,
+    most: usize,
+    here: &dyn Fn(u64) -> bool,
+) -> (Vec<(u64, Need)>, Vec<u64>) {
     let mut walk = Walk {
         map,
         here,
@@ -61,6 +72,7 @@ pub(super) fn used(
         tables: TABLES.max(most / PAGES_A_TABLE),
         seen: Seen::of(map),
         found: Vec::new(),
+        gone_through: Vec::new(),
     };
     walk.table(top, levels, 0..256, &|entry| {
         (entry.is_used() && entry.is_programs()).then(|| match entry.is_written() {
@@ -68,7 +80,7 @@ pub(super) fn used(
             false => Need::Read,
         })
     });
-    walk.found
+    (walk.found, walk.gone_through)
 }
 
 /// The pages of the kernel's that are never written.
@@ -80,6 +92,7 @@ fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64
         tables: TABLES,
         seen: Seen::of(map),
         found: Vec::new(),
+        gone_through: Vec::new(),
     };
     walk.table(top, levels, 256..512, &|entry| {
         (entry.is_used() && !entry.may_be_written()).then_some(Need::Read)
@@ -88,7 +101,13 @@ fn code(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Vec<(u64
 }
 
 /// The page at the kernel's address `at`, if the tables to it are here.
-fn page_at(map: &Map, top: u64, levels: u8, at: u64, here: &dyn Fn(u64) -> bool) -> Option<u64> {
+pub(super) fn page_at(
+    map: &Map,
+    top: u64,
+    levels: u8,
+    at: u64,
+    here: &dyn Fn(u64) -> bool,
+) -> Option<u64> {
     let mut table = top;
     for level in (1..=levels).rev() {
         let page = map.page(table & twins::FRAME).filter(|page| here(*page))?;
@@ -111,6 +130,7 @@ struct Walk<'a> {
     tables: usize,
     seen: Seen,
     found: Vec<(u64, Need)>,
+    gone_through: Vec<u64>,
 }
 
 /// The pages that the program whose tables begin at `top` may write, wherever each
@@ -209,6 +229,7 @@ impl Walk<'_> {
             return;
         }
         self.tables -= 1;
+        self.gone_through.push(page);
         for entry in self.map.entries(page, entries).into_iter().rev() {
             if self.found.len() >= self.most {
                 return;
@@ -306,7 +327,7 @@ impl Half {
             if self.is_done() {
                 break;
             }
-            (0..ways).try_for_each(|way| self.send_all(way, some))?;
+            (0..ways).try_for_each(|way| self.send_all(way, some, 0))?;
             std::thread::sleep(PAUSE_CODE);
         }
         Ok(!pages.is_empty())
@@ -343,18 +364,24 @@ impl Half {
             pages.extend(self.own(talk, state, top, levels));
             Ok(())
         })?;
-        self.send_all(self.seat(id)?.way(), &pages)
+        self.send_all(self.seat(id)?.way(), &pages, 0)
     }
 
-    /// Sends these pages to the half at the other end of `way`, unasked.
-    pub(super) fn send_all(&self, way: usize, pages: &[(u64, Need)]) -> anyhow::Result<()> {
+    /// Sends these pages to the half at the other end of `way`, unasked: `of` a program,
+    /// named by the page its tables begin with, or of none with 0.
+    pub(super) fn send_all(
+        &self,
+        way: usize,
+        pages: &[(u64, Need)],
+        of: u32,
+    ) -> anyhow::Result<()> {
         let mut room = Room::new();
         for some in pages.chunks(STEP) {
             self.step(|talk| {
                 let _held = (some.len() >= still::MANY).then(|| self.hold_still());
                 for (page, need) in some {
                     match self.side {
-                        Side::Home => self.sends(talk, way, *page, *need, &mut room.goes)?,
+                        Side::Home => self.sends(talk, way, *page, *need, of, &mut room.goes)?,
                         Side::Far if talk.pages.has(*page)? == Has::Write => {
                             self.put_back(talk, *page, &mut room.goes)?;
                         }
@@ -374,6 +401,7 @@ impl Half {
         way: usize,
         page: u64,
         need: Need,
+        of: u32,
         room: &mut PageBuffer,
     ) -> anyhow::Result<()> {
         let to = &talk.ways[way];
@@ -407,6 +435,7 @@ impl Half {
         let head = Head {
             how: Holds::from(need).code(),
             at: page,
+            cpu: of,
             ..Head::new(Kind::Along)
         };
         talk.ways[way].tell(head, body);

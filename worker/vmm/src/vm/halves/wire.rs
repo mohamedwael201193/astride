@@ -51,9 +51,28 @@ pub enum Kind {
     MoveOut,
     /// It has.
     MovedOut,
+    /// What changed of such a page since it was said last ([`super::parts`]).
+    Part,
+    /// On the line for asks: how many tables the far half has been told to keep too.
+    Made,
 }
 
 impl Kind {
+    /// Whether an ask for a page may not overtake it, if it is about the same page: it says
+    /// who has the page from then on.
+    pub fn is_counted(self) -> bool {
+        matches!(
+            self,
+            Self::Give
+                | Self::Gone
+                | Self::Back
+                | Self::Old
+                | Self::Twin
+                | Self::Untwin
+                | Self::Alone
+        )
+    }
+
     /// Whether it is about one page of the machine's.
     pub fn is_of_a_page(self) -> bool {
         matches!(
@@ -70,6 +89,7 @@ impl Kind {
                 | Self::Along
                 | Self::Untouched
                 | Self::Kept
+                | Self::Part
         )
     }
 
@@ -104,10 +124,19 @@ impl Kind {
             27 => Self::Kept,
             28 => Self::MoveOut,
             29 => Self::MovedOut,
+            30 => Self::Part,
+            31 => Self::Made,
             _ => return None,
         })
     }
 }
+
+/// Which language this half speaks: another number with every change to what is said
+/// here, or to what it means. Two workers may run different builds for a while, and a
+/// word that one does not know would end the machine later on. So both say this first,
+/// in what the machine is made of and in the welcome, and halves of two languages never
+/// begin: the machine stays where it is, and is lent processors once both are the same.
+pub const SPEAKS: u32 = 2;
 
 /// The head of a message; `bytes` of body follow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,7 +161,28 @@ impl Head {
         }
     }
 
-    fn encode(&self) -> [u8; HEAD] {
+    /// One of the two messages with which halves begin.
+    pub fn first(kind: Kind) -> Self {
+        Self {
+            how: SPEAKS,
+            ..Self::new(kind)
+        }
+    }
+
+    /// Whether whoever said such a message speaks as this half does.
+    pub fn is_understood(&self) -> io::Result<()> {
+        match self.how {
+            SPEAKS => Ok(()),
+            other => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "it runs another build: its halves speak the language {other}, and these {SPEAKS}"
+                ),
+            )),
+        }
+    }
+
+    pub fn encode(&self) -> [u8; HEAD] {
         let mut head = [0; HEAD];
         head[0..4].copy_from_slice(&(self.kind as u32).to_le_bytes());
         head[4..8].copy_from_slice(&self.cpu.to_le_bytes());
@@ -203,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_head_reads_back_as_it_was_written() {
-        for code in 1..=29 {
+        for code in 1..=31 {
             let head = Head {
                 kind: Kind::of(code).expect("a kind"),
                 cpu: 7,
@@ -214,7 +264,7 @@ mod tests {
             };
             assert_eq!(Head::decode(&head.encode()).expect("a head"), head);
         }
-        assert!(Kind::of(0).is_none() && Kind::of(31).is_none());
+        assert!(Kind::of(0).is_none() && Kind::of(32).is_none());
     }
 
     #[test]
@@ -235,5 +285,16 @@ mod tests {
         };
         let why = body(&mut [].as_slice(), &head).expect_err("too large");
         assert_eq!(why.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn halves_of_two_builds_do_not_begin() {
+        for kind in [Kind::Machine, Kind::Welcome] {
+            assert!(Head::first(kind).is_understood().is_ok());
+            // A build from before there was a number says none.
+            let before = Head::new(kind).is_understood();
+            let why = before.expect_err("another language").to_string();
+            assert!(why.contains("another build"), "{why}");
+        }
     }
 }

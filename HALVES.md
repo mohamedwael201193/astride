@@ -103,8 +103,14 @@ as long as it runs. It is slowed, and it alone. The next lot goes once 8 MiB wer
 most of a lot stay out of the machine until the line has taken it. The machine gains nothing by having such a program there, so
 the vmm brings it home like any other that does not, and there it has its full speed again (`worker/try/halves/floods.c`).
 
-A program that writes all over a large memory loses in another way. After each lot the pages in it are protected, so that the
-next one has what is written since, and such a program meets a protected page at almost every write. The host counts that as time
+What is written again and again is said again in part only. Home keeps such a page at hand as it was told it, and the lot
+has the words that changed and where they are (`halves/parts.rs`). To find them the lender compares: it can leave a page
+writable and look at it for each lot, or protect it and be told of the next write by a fault. Neither is right for every page,
+so each run of 64 pays for its own: what was looked at in vain for as long as a fault would have cost is protected, and is left open
+again once it is written (`halves/marks.rs`). That costs at most twice what the better of the two would have, whatever the
+program does next.
+
+A program that writes all over a large memory loses in another way. It meets a protected page at almost every write. The host counts that as time
 in which the machine ran. So each lender measures once what such a fault costs there, which differs many times over between a
 server and one that is a virtual machine itself, and counts the faults of each processor (`halves/faults.rs`). What goes into
 them is no work done. Where home has a processor for it, such a program comes home. Before that eight of them had not done one
@@ -123,6 +129,19 @@ and this once, X25519 for the connection, AES-256-GCM for each record. Who liste
 workers speak to each other, which is not sealed itself: against somebody who sits between them and changes what they say, this
 line is as safe as that one.
 
+An ask for a page shows nothing of what a processor did, so it need not wait for the lot that is being sent. It has a
+connection of its own (`Asks` in `halves/talk.rs`), and says how much was said of that page before it on the other one: home acts on
+it once it has heard all of that. A small model of two pages goes through every order in which the two connections can deliver, and
+finds the fault when home does not wait.
+
+## What a thread takes with it
+
+A thread that is sent to another server would find nothing of its program there and ask for page after page. So its memory
+goes ahead of it. The guest module says which thread goes where before it runs there, and home sends along the tables of its
+memory, its stack and what it used last, for as long as nobody waits for anything else (`halves/follows.rs`, `along.rs`). What a processor waits for always goes
+first. The lender maps all that came at once (`halves/sight.rs`), so that the first touch of each page is no fault. When the
+program ends or goes home, what came for it goes back.
+
 ## Which threads go away
 
 A thread that computes gains by a processor of its own on another server. One that keeps the kernel busy loses there: the
@@ -133,8 +152,18 @@ So the machine's guest module places them (`guest/kernel/c/split.c`). Each takes
 program. A thread stays at home until it has computed for a tenth of a second and has to take turns with another that
 computes. Then it is sent to a processor that has nothing to do, one at a time, and none while those at home wait for pages a
 lot. Two that share a lent processor part in the same way. One that sleeps away without computing much wakes at home.
+One that takes memory from the kernel all the time, thousands of new pages a second, stays at home: each of them is
+an entry in lists that all processors share. A thread that only helps another of its program wakes where that one runs.
 And ten times a second home reckons what the machine gains by each: what it gets done there, less what the processors at
 home wait on its account (`halves/need.rs`). If that is nothing, it comes home, for longer each time.
+
+Each can seem to gain while all of them together lose. So home also reckons what the whole machine gets done against what
+its own processors would alone. If that is not a tenth more for two seconds, everything comes home, and nothing is sent for eight
+seconds, then sixteen, up to two minutes. A lender with nothing to do gives back what programs wrote there, in the
+background, so that home is then as fast as a server by itself. What such a machine can lose is the tries.
+
+A program with much memory has more to move. It goes once it has computed for a tenth of a millisecond for each of its
+pages: a program of 100 MB after two and a half seconds.
 
 A Linux kernel also shares memory between its processors on every tick, 250 times a second. A processor that is away
 ticks when the module says that something is due there: a timer, or the end of a turn. The pages that ticks are known to use

@@ -114,15 +114,24 @@ fn reaches(lender: &Lender, what: &str) -> anyhow::Result<Sealed> {
 
 /// Has the half that waits at a lender make its part of the machine, of what
 /// `setup` says and with these assets.
-fn meets(lender: &Lender, setup: &[u8], assets: &[u8], time_offset: u64) -> anyhow::Result<Sealed> {
+fn meets(
+    lender: &Lender,
+    setup: &[u8],
+    assets: &[u8],
+    time_offset: u64,
+) -> anyhow::Result<(Sealed, Sealed)> {
     use std::io::Write;
     let mut line = reaches(lender, far::PAGES)?;
-    wire::send(&mut line, Head::new(Kind::Machine), setup)?;
+    wire::send(&mut line, Head::first(Kind::Machine), setup)?;
     line.write_all(assets)?;
     clock::says_time(reaches(lender, far::TIME)?, time_offset)?;
+    let asks = reaches(lender, far::ASKS)?;
     let head = wire::receive(&mut line)?;
     match head.kind {
-        Kind::Welcome => Ok(line),
+        Kind::Welcome => {
+            head.is_understood()?;
+            Ok((line, asks))
+        }
         Kind::End => {
             let why = wire::body(&mut line, &head)?;
             anyhow::bail!("it refuses: {}", String::from_utf8_lossy(&why));
@@ -208,7 +217,7 @@ impl Half {
         // All of them at once: each makes a machine for it, and finds out what
         // time it is here.
         let assets = home.assets.map_or(&[][..], |(_, bytes)| bytes);
-        let lines: Vec<Sealed> = std::thread::scope(|threads| {
+        let lines: Vec<(Sealed, Sealed)> = std::thread::scope(|threads| {
             let met: Vec<_> = lenders
                 .iter()
                 .enumerate()
@@ -230,8 +239,9 @@ impl Half {
                 })
                 .collect::<anyhow::Result<_>>()
         })?;
-        let (mut ways, mut heard) = (Vec::new(), Vec::new());
-        for line in lines {
+        let (mut ways, mut heard, mut asked) = (Vec::new(), Vec::new(), Vec::new());
+        for (line, asks) in lines {
+            asked.push(asks.parts().1);
             let stream = line.stream().try_clone()?;
             let (seals, hears) = line.parts();
             ways.push(Way::new(stream, seals));
@@ -259,7 +269,7 @@ impl Half {
             false => home.memory.part_and_keep(),
         }
         .context("this worker's host module cannot keep a memory in halves")?;
-        half.start(heard)?;
+        half.start(heard, asked)?;
         half.runs("virtax-code", |half| {
             // The machine's kernel may be starting still.
             while !half.is_done() && !half.sends_code()? {

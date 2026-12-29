@@ -94,6 +94,55 @@ impl Half {
         }
     }
 
+    /// At home: hears what the half at the other end of `way` asks for, on the line that
+    /// is for that alone, until the machine is whole. That it is gone is for the other line
+    /// to find.
+    pub(super) fn hear_asks(&self, way: usize, mut from: Heard) -> anyhow::Result<()> {
+        from.stream().set_read_timeout(None)?;
+        let quick = from.stream().try_clone()?;
+        let mut room = Room::new();
+        let mut left = Left::default();
+        loop {
+            while !has_next(&from)? {
+                // What was left for a moment is seen to meanwhile.
+                while !left.is_empty() && !readable(&quick, Duration::from_micros(25))? {
+                    self.step(|talk| self.answer_left(talk, &mut left, &mut room))?;
+                }
+                if left.is_empty() && !readable(&quick, LOOKS_FOR_IT)? {
+                    if self.is_done() {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                if from.fill().is_err() {
+                    return Ok(());
+                }
+            }
+            // All that came together is answered together.
+            let mut asks = Vec::new();
+            while has_next(&from)? {
+                let head = wire::receive(&mut from)?;
+                anyhow::ensure!(head.bytes == 0, "{:?} with a body, for an ask", head.kind);
+                asks.push(head);
+            }
+            let many = asks.iter().filter(|head| head.kind == Kind::Want).count();
+            self.step(|talk| {
+                let _held = (many >= still::MANY).then(|| self.hold_still());
+                for head in &asks {
+                    match head.kind {
+                        Kind::Want => {
+                            let none = &mut std::io::empty();
+                            self.hear_of_page(talk, way, head, none, &mut left, &mut room)?;
+                        }
+                        Kind::Made => talk.ways[way].made.heard(head.more),
+                        other => anyhow::bail!("{other:?} for an ask"),
+                    }
+                }
+                Ok(())
+            })?;
+        }
+    }
+
     /// Acts on what a far half says together, all of which is here: false when the
     /// machine is whole again.
     fn hear_lot(
@@ -145,8 +194,13 @@ impl Half {
     ) -> anyhow::Result<bool> {
         let silent = Instant::now();
         while !left.is_empty() {
-            self.step(|talk| self.answer_left(talk, left, room))?;
-            if readable(quick, Duration::from_micros(25))? {
+            let mut quiet = false;
+            self.step(|talk| {
+                quiet = talk.quiet.is_some_and(|until| Instant::now() < until);
+                self.answer_left(talk, left, room)
+            })?;
+            // What is left until the next lot is not looked at all the time.
+            if readable(quick, Duration::from_micros(if quiet { 200 } else { 25 }))? {
                 return Ok(true);
             }
         }
@@ -188,7 +242,6 @@ impl Half {
                 let said = wire::body(from, head)?;
                 let mut talk = self.line.lock();
                 talk.ways[way].olds.heard(head.more);
-                talk.ways[way].made.heard(head.at);
                 drop(talk);
                 self.hear_did(way, &said);
             }
@@ -198,7 +251,12 @@ impl Half {
             }
             Kind::Account => {
                 let account = proto::HalvesAccount::decode(wire::body(from, head)?.as_slice())?;
-                self.line.lock().ways[way].known.hears(account);
+                let runs = {
+                    let known = &mut self.line.lock().ways[way].known;
+                    known.hears(account);
+                    known.runs()
+                };
+                self.follow_programs(way, &runs);
             }
             Kind::MoveOut => {
                 anyhow::ensure!(self.side == Side::Far, "home's memory has its place there");

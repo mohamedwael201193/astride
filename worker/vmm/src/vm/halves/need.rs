@@ -116,6 +116,20 @@ const LARGER_AVOIDED_FOR: Duration = Duration::from_secs(10);
 const GAINS: f64 = 0.1;
 const GAINS_NOT_FOR: Duration = Duration::from_millis(300);
 const TO_AND_FRO: f64 = 0.05;
+/// And all of it is brought home while such a machine does not get this much more done than
+/// its worker's processors would alone, for so long. By itself
+/// each thread may seem to gain, and what they lose together is seen in none of them:
+/// so nothing that is sent can have a machine do less than its own worker would, but for
+/// a try of this length now and then.
+const ALL_GAIN: f64 = 1.1;
+const ALL_GAIN_NOT_FOR: Duration = Duration::from_secs(2);
+const MOST_OF_IT: f64 = 0.7;
+const ALONE_AFTER: Duration = Duration::from_secs(1);
+/// How long it is left alone then: twice as long each time, and at the most.
+const ALONE_FOR: Duration = Duration::from_secs(8);
+const ALONE_AT_MOST: Duration = Duration::from_secs(120);
+/// How long what has come to a processor is left there whatever it waits for.
+const SETTLES: Duration = Duration::from_millis(700);
 /// How much of what is known of it by then a look is.
 const EACH_LOOK: f64 = 0.25;
 /// None is sent anything more to run while those at home wait for pages for this
@@ -196,6 +210,8 @@ struct Away {
     since: Duration,
     sleeps: So,
     loses: So,
+    /// Since when it has something to run.
+    runs: So,
     /// What the machine gains by what it runs, and since when that is nothing.
     gains: Option<f64>,
     shares: So,
@@ -204,7 +220,76 @@ struct Away {
     looked: Duration,
 }
 
+/// What a machine larger than its worker gets done with what it has sent, against what
+/// it would without.
+#[derive(Debug, Default)]
+struct Together {
+    /// How much more all processors get done together than those at home would alone.
+    more: Mean,
+    loses: So,
+    gains: So,
+    idle: So,
+    /// For how long nothing has run away.
+    quiet: So,
+    /// Nothing is sent before then; and for how long the next time.
+    until: Duration,
+    rest: Duration,
+}
+
+impl Together {
+    /// Whether anything may run away `now`, of a machine whose worker has so many `cpus`.
+    fn may(
+        &mut self,
+        now: Duration,
+        cpus: usize,
+        home: &[(usize, Did)],
+        away: &[(usize, Did)],
+    ) -> bool {
+        let all = |of: fn(Did) -> f64, side: &[(usize, Did)]| -> f64 {
+            side.iter().map(|(_, did)| of(*did)).sum()
+        };
+        let wants = all(Did::wants, home) + all(Did::wants, away);
+        let runs = away.iter().any(|(_, did)| did.wants() >= 0.1);
+        let cpus = cpus.min(home.len()) as f64;
+        if self.idle.for_how_long(now, wants < 0.9 * cpus && !runs) > OVER_AFTER {
+            // What comes next is another program.
+            let idle = self.idle;
+            *self = Self {
+                idle,
+                ..Self::default()
+            };
+            return true;
+        }
+        if now < self.until || self.quiet.for_how_long(now, !runs) >= ALONE_AFTER {
+            self.more = Mean::default();
+            (self.loses, self.gains) = (So::default(), So::default());
+            return now >= self.until;
+        }
+        // At home as much of their time would go to programs as goes to those there now,
+        // and none to waiting for pages. With less to do than there are processors it is
+        // much if most of it is not done.
+        let done = all(Did::gets_done, home);
+        let ran = all(|did| did.ran, home);
+        let share = if ran < 0.1 * cpus { 1.0 } else { done / ran };
+        let could = (cpus * share * ALL_GAIN).min(wants * MOST_OF_IT);
+        let Some(more) = self.more.with(done + all(Did::gets_done, away) - could) else {
+            return true;
+        };
+        if self.gains.for_how_long(now, more >= 0.0) >= GAINS_AFTER {
+            self.rest = Duration::ZERO;
+        }
+        if self.loses.for_how_long(now, more < 0.0) < ALL_GAIN_NOT_FOR {
+            return true;
+        }
+        self.rest = (self.rest * 2).clamp(ALONE_FOR, ALONE_AT_MOST);
+        self.until = now + self.rest;
+        tracing::debug!(more, could, rest = ?self.rest, "it gets no more done with some away");
+        false
+    }
+}
+
 pub struct Judge {
+    together: Together,
     away: Vec<Away>,
     /// Those that lost, and until when they are not sent again.
     avoided: Vec<(usize, Duration)>,
@@ -228,6 +313,7 @@ pub struct Judge {
 impl Default for Judge {
     fn default() -> Self {
         Self {
+            together: Together::default(),
             away: Vec::new(),
             avoided: Vec::new(),
             roomy: So::default(),
@@ -390,7 +476,8 @@ impl Judge {
             let Some(kept) = self.away.iter_mut().find(|kept| kept.cpu == *cpu) else {
                 continue;
             };
-            if did.wants() < 0.1 {
+            // What came a moment ago has its memory come after it, and its other threads.
+            if kept.runs.for_how_long(now, did.wants() >= 0.1) < SETTLES {
                 (kept.gains, kept.shares) = (None, So::default());
                 continue;
             }
@@ -408,6 +495,20 @@ impl Judge {
             }
         }
         found
+    }
+
+    /// Whether the machine gains by what it sends away, all of it together: where it does
+    /// not, those that are to come home now, and nothing is to be sent.
+    pub fn is_better_alone(
+        &mut self,
+        now: Duration,
+        cpus: usize,
+        home: &[(usize, Did)],
+        away: &[(usize, Did)],
+    ) -> Option<Vec<usize>> {
+        let runs = |(_, did): &&(usize, Did)| did.wants() >= 0.1;
+        let back = || away.iter().filter(runs).map(|(cpu, _)| *cpu).collect();
+        (!self.together.may(now, cpus, home, away)).then(back)
     }
 
     /// Those of the ones away that lose by it, how many of them were not worth
@@ -1068,7 +1169,7 @@ mod tests {
             })
         };
         let chatty = paged(0.4, 0.4, 0.95);
-        assert_eq!(found(COMPUTES, chatty), Some(4), "it is in the kernel");
+        assert_eq!(found(COMPUTES, chatty), Some(11), "it is in the kernel");
         assert_eq!(
             found(COMPUTES, paged(0.95, 0.0, 0.0)),
             None,
@@ -1079,7 +1180,7 @@ mod tests {
         let waits = paged(0.2, 0.0, 0.5);
         assert_eq!(found(waits, writes), None, "more than those at home lose");
         let waits = paged(0.5, 0.0, 0.5);
-        assert_eq!(found(waits, writes), Some(4), "they lose more");
+        assert_eq!(found(waits, writes), Some(11), "they lose more");
         assert_eq!(found(waits, COMPUTES), None, "not on its account");
     }
 
@@ -1107,6 +1208,80 @@ mod tests {
         };
         assert_eq!(looks(0.1, 20), 0, "those at home have it busy");
         assert_eq!(looks(1.7, 5), 2, "as many as there is room for");
+    }
+
+    /// Looks ten times a second for so many seconds: at how many of them the machine was
+    /// left alone, and after how many that was so first.
+    fn alone(judge: &mut Judge, from: u64, seconds: u64, home: Did, away: Did) -> (u64, u64) {
+        let (mut first, mut many) = (None, 0);
+        for at in 0..seconds * 10 {
+            let now = Duration::from_millis((from * 10 + at) * 100);
+            // What was told to come home is there at the next look.
+            let away = if first.is_some() { SLEEPS } else { away };
+            let (home, away) = ([(0, home), (1, home)], [(2, away), (3, away)]);
+            if judge.is_better_alone(now, 2, &home, &away).is_some() {
+                many += 1;
+                first.get_or_insert(at);
+            }
+        }
+        (many, first.unwrap_or(u64::MAX))
+    }
+
+    #[test]
+    fn a_machine_that_gets_less_done_with_some_away_is_left_alone_for_longer_each_time() {
+        // At home each waits for pages a third of the time, and those away most of it.
+        let held_up = Did {
+            ran: 0.6,
+            paged: 0.4,
+            ..COMPUTES
+        };
+        let waits = Did {
+            ran: 0.2,
+            paged: 0.8,
+            ..COMPUTES
+        };
+        let mut judge = Judge::default();
+        let (many, first) = alone(&mut judge, 0, 10, held_up, waits);
+        assert!(
+            (28..=30).contains(&first),
+            "a second to tell and two to be sure: {first}"
+        );
+        assert_eq!(many, 81 - 10, "it has its rest until then");
+        // It is given another try.
+        let (many, first) = alone(&mut judge, 11, 20, held_up, waits);
+        assert!(
+            (28..=30).contains(&first) && many >= 160,
+            "twice as long: {many}"
+        );
+        // Another program begins anew.
+        assert_eq!(alone(&mut judge, 60, 2, SLEEPS, SLEEPS).0, 0);
+        assert!((79..=82).contains(&alone(&mut judge, 62, 20, held_up, waits).0));
+    }
+
+    #[test]
+    fn a_machine_that_gains_or_has_little_to_do_is_not_left_alone() {
+        let is_left = |home, away| alone(&mut Judge::default(), 0, 30, home, away).0 > 0;
+        // It gains little by each, and something by all.
+        let some = Did {
+            ran: 0.5,
+            paged: 0.5,
+            ..COMPUTES
+        };
+        assert!(!is_left(COMPUTES, some));
+        // One thread is all there is, and it is away.
+        let half = Did {
+            ran: 0.5,
+            kernel: 0.02,
+            ..SLEEPS
+        };
+        assert!(!is_left(SLEEPS, half));
+        // Those at home are the kernel's for half of the time, as they would be alone.
+        let serves = Did {
+            kernel: 0.5,
+            ..COMPUTES
+        };
+        assert!(!is_left(serves, some));
+        assert!(is_left(COMPUTES, Did { ran: 0.05, ..some }));
     }
 
     #[test]
