@@ -65,12 +65,30 @@ def programs():
     return "\n".join([*lines, ""])
 
 
-def lost(kind, by="lost"):
-    one = {name.removeprefix(f"{kind} "): number_ for name, number_ in numbers(by).items() if name.startswith(f"{kind} ")}
-    if not one:
-        raise Missing(f"results/{by}.txt has no losses while programs {kind}")
-    said = f"{one['losses']} losses: {one['cost nothing']} cost nothing, {one['cost programs']} the programs that ran there, {one['cost the machine']} the machine"
-    return said + (f", and {one['not known']} LEFT IT NOT KNOWN" if one["not known"] != "0" else "")
+def lost(name):
+    """What the losses of one result cost, all kinds of programs together."""
+    every = numbers(name)
+    kinds = [one.removesuffix(" losses") for one in every if one.endswith(" losses")]
+    if not kinds:
+        raise Missing(f"results/{name}.txt has no losses")
+    total = lambda what: sum(int(every[f"{kind} {what}"]) for kind in kinds)
+    said = [f"{total('losses')} losses: {total('cost nothing')} cost nothing"]
+    said += [f"{total(f'cost {what}')} {words}" for what, words in (("connections", "a connection"), ("programs", "programs that wrote more than the line carries"), ("the machine", "the machine")) if total(f"cost {what}")]
+    said += [f"{total('not known')} LEFT IT NOT KNOWN"] if total("not known") else []
+    other = every["programs that said other than without a loss"]
+    return ", ".join(said) + (f"; {other} PROGRAMS SAID OTHER THAN WITHOUT A LOSS" if other != "0" else "")
+
+
+def daily():
+    """The table of what is done every day, on one server and on all."""
+    every, lines = numbers("daily"), ["", "| | One server | On all | |", "|---|---|---|---|"]
+    names = {"exec": "an `exec`", "processes": "200 processes, one after another", "file": "64 MiB written, read and summed", "lines": "400 lines of output"}
+    for found in (re.fullmatch(r"(\w+) (\d+) on one ms", name) for name in every):
+        if found:
+            thing, loads = found.groups()
+            one, all_ = float(every[f"{thing} {loads} on one ms"]), float(every[f"{thing} {loads} on all ms"])
+            lines.append(f"| {names[thing]}{f', while {loads} programs compute' if loads != '0' else ''} | {one:,.0f} ms | {all_:,.0f} ms | {all_ / one:.1f}× as long |")
+    return "\n".join([*lines, ""])
 
 
 def rounds():
@@ -91,10 +109,9 @@ def trips():
 
 NUMBERS = {
     "programs": programs, "rounds": rounds, "servers": servers, "ping": trips,
-    **{f"lost-{kind}": lambda kind=kind: lost(kind) for kind in ("compute", "counts", "mixed", "kernel", "flood")},
-    "reset-compute": lambda: lost("compute", "reset"), "reset-kernel": lambda: lost("kernel", "reset"),
-    "silence": lambda: f"{number('lost', 'counts longest silence s')} s",
-    "safe": lambda: f"{number('safe', 'compute percent')}% of the time while programs compute, {number('safe', 'mixed percent')}% while they write files now and then, {number('safe', 'kernel percent')}% while they do so all the time",
+    **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "reset")},
+    "daily": daily,
+    "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": lambda: f"{int(number('memory', 'machine mib')) / 1024:.1f} GiB on servers of {int(number('memory', 'largest server mib')) / 1024:.1f}, {number('memory', 'wrong')} words wrong",
     "asked": lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be",
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
@@ -106,8 +123,11 @@ NUMBERS = {
     "soak": lambda: f"{number('soak', 'machines')} machines, {number('soak', 'jobs')} jobs, {number('soak', 'stood still')} stood still",
     "mistakes": lambda: f"{number('mistakes', 'found')} of {number('mistakes', 'planted')} are found by a test",
     "secret": lambda: f"{many(number('secret', 'packets'))} packets, the word in {number('secret', 'word seen')} of them",
-    **{f"speed-{seconds}": lambda seconds=seconds: f"{number('speed', f'on {servers()} for {seconds} s times')} times" for seconds in (3, 10, 20)},
-    **{f"share-{seconds}": lambda seconds=seconds: f"{number('speed', f'on {servers()} for {seconds} s percent')}%" for seconds in (3, 10, 20)},
+    "speed": lambda: f"{number('speed', f'on {servers()} times')} times",
+    "speed-after-the-ramp": lambda: f"{number('speed', f'on {servers()} times after the ramp')} times",
+    "speed-first": lambda: f"{number('speed', f'on {servers()} times in the first 3 s')} times",
+    "share": lambda: f"{number('speed', f'on {servers()} percent')}%",
+    "ramp": lambda: f"{number('speed', f'on {servers()} ramp s')} s",
 }
 
 

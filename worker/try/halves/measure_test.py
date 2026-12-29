@@ -203,6 +203,17 @@ class Told(unittest.TestCase):
         self.assertIn("soak.txt says control: NOT FOUND", str(says.exception))
         self.assertIn(">0<", self.now())
 
+    def test_what_all_losses_of_a_result_cost_is_said_and_the_worst_loudest(self):
+        kind = lambda name, *many: "; ".join(f"{name} {what}: {number}" for what, number in zip(("losses", "cost nothing", "cost connections", "cost programs", "cost the machine", "not known"), many))
+        self.result("lost", f"{kind('counts', 9, 9, 0, 0, 0, 0)}; {kind('holds', 8, 7, 1, 0, 0, 0)}; programs that said other than without a loss: 0")
+        self.assertEqual(self.told.lost("lost"), "17 losses: 16 cost nothing, 1 a connection")
+        self.result("reset", f"{kind('counts', 2, 1, 0, 0, 1, 0)}; programs that said other than without a loss: 1")
+        self.assertEqual(self.told.lost("reset"), "2 losses: 1 cost nothing, 1 the machine; 1 PROGRAMS SAID OTHER THAN WITHOUT A LOSS")
+
+    def test_what_is_slower_every_day_is_in_the_table(self):
+        self.result("daily", "exec 0 on one ms: 20; exec 0 on all ms: 30; exec 0 on all longest ms: 90; lines 8 on one ms: 50; lines 8 on all ms: 400; slower on all: 2")
+        self.assertIn("| an `exec` | 20 ms | 30 ms | 1.5× as long |\n| 400 lines of output, while 8 programs compute | 50 ms | 400 ms | 8.0× as long |", self.told.daily())
+
     def test_every_program_is_in_the_table_the_losers_too(self):
         self.result("programs", "programs: 2; rounds: 3", "openssl           worker-0 10.0, worker-1 9.0, all 3.0: 3.00 times, gains; expected: gains\n"
                     "redis             worker-0 5.0, worker-1 6.0, all 50.0: 0.10 times, LOSES; expected: loses")
