@@ -133,6 +133,45 @@ def losses():
     return rows or None
 
 
+def marathons():
+    """The hours in which servers were lost while customers placed orders, by where
+    and how: the sums of all runs, counted from what was written as it happened,
+    and one of them drawn: orders in each part of it, and when a server was lost."""
+    kinds = {}
+    for about in sorted((RESULTS / "marathon").glob("*/about.json")):
+        run, said = about.parent, json.loads(about.read_text(encoding="utf-8"))
+        if not (run / "end.json").exists():
+            continue
+        seconds = [json.loads(line) for line in (run / "customers.jsonl").read_text(encoding="utf-8").splitlines()]
+        lost = [json.loads(line)["unix"] for line in (run / "losses.jsonl").read_text(encoding="utf-8").splitlines()]
+        end, last = json.loads((run / "end.json").read_text(encoding="utf-8")), seconds[-1]
+        journals = end.get("journals")
+        whole = bool(last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"] and end["nothing_lost"])
+        one = "one server" if said["where"].startswith("one server") else "real servers"
+        all_ = kinds.setdefault((one, said["how"]), {"where": said["where"], "real": one == "real servers", "how": said["how"], "day": said["began_utc"][:10], "tree": said["tree"][:12], "runs": 0, "failed": 0,
+                                                     "losses": 0, "orders": 0, "connections": 0, "broken": 0, "wrong": 0, "hours": 0, "line": [], "lost_at": []})
+        all_["runs"] += 1
+        all_["failed"] += not whole
+        all_["losses"] += len(lost)
+        all_["orders"] += last["confirmed"]
+        all_["connections"] += last.get("connections", last.get("open", 0) + last["broken"])
+        all_["broken"] += last["broken"]
+        all_["wrong"] += last["wrong"]
+        all_["hours"] += last.get("seconds", last.get("s", 0)) / 3600
+        each = [one for one in seconds if "in_it" in one]
+        if len(each) > 60 and len(each) > all_.get("drawn", 0):
+            # Five minutes from the middle, as they were: each second, and each loss.
+            begin = max(0, len(each) // 2 - 150)
+            some = each[begin : begin + 300]
+            all_["drawn"] = len(each)
+            all_["line"] = [one["in_it"] for one in some]
+            all_["lost_at"] = [round(at - some[0]["unix"], 1) for at in lost if 0 <= at - some[0]["unix"] <= len(some)]
+    for all_ in kinds.values():
+        all_.pop("drawn", None)
+        all_["hours"] = round(all_["hours"], 1)
+    return sorted(kinds.values(), key=lambda one: (not one["real"], one["how"] != "reset")) or None
+
+
 def programs():
     every, first = [], text("programs")
     if first and numbers("programs"):
@@ -195,7 +234,7 @@ def main():
     # What the machine did before it was as it is now is shown only while there is nothing newer.
     runs = [run for run in runs if not run["build"]["earlier"]] or runs
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
-    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
+    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "marathons": marathons(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
     stale = []
     for name, what in (("runs", runs), ("measured", measured)):
         path = HERE / f"src/data/{name}.json"

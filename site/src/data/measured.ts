@@ -35,7 +35,27 @@ export type Speed = {
 };
 export type EarlierSpeed = { build: Build; earlier: { seconds: number; times: number; share: number }[] };
 
+export type Marathon = {
+  where: string;
+  real: boolean;
+  how: 'reset' | 'killed';
+  day: string;
+  tree: string;
+  runs: number;
+  failed: number;
+  losses: number;
+  orders: number;
+  connections: number;
+  broken: number;
+  wrong: number;
+  hours: number;
+  /** Five minutes of the longest run: orders confirmed in each second, and when a server was lost. */
+  line: number[];
+  lost_at: number[];
+};
+
 type Measured = {
+  marathons: Marathon[] | null;
   speed: Speed | EarlierSpeed | null;
   daily: { build: Build; rounds: number; rows: { what: string; beside: number; one: number; all: number }[] } | null;
   losses: Loss[] | null;

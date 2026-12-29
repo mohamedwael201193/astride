@@ -5,6 +5,7 @@ import { Asked } from '../parts/Asked';
 import { Close, Costs } from '../parts/Costs';
 import { Gains } from '../parts/Gains';
 import { Losses } from '../parts/Losses';
+import { Hours } from '../parts/Hours';
 import { Nav } from '../parts/Nav';
 import '../parts/parts.css';
 import { Rules } from '../rules/Rules';
@@ -35,6 +36,7 @@ export default function Landing() {
         <Asked />
         <Run />
         <Rules />
+        <Hours />
         <Losses />
         <Gains />
         <Costs />

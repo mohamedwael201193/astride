@@ -507,3 +507,64 @@
     white-space: pre-wrap;
   }
 }
+
+/* The hours in which servers were lost while customers placed orders. */
+.hours {
+  background: var(--night);
+  color: var(--night-text);
+  padding: clamp(84px, 9vw, 140px) 0;
+}
+.hours .gains__head p,
+.hours figcaption p,
+.hours__key {
+  color: var(--night-grey);
+}
+.hours__run {
+  margin: 56px 0 0;
+}
+.hours__run h3 {
+  font-size: 30px;
+}
+.hours__run figcaption p {
+  max-width: 76ch;
+  margin: 6px 0 22px;
+}
+.hours__run svg {
+  display: block;
+  width: 100%;
+  height: clamp(130px, 17vw, 210px);
+}
+.hours__area {
+  fill: rgb(140 207 242 / 16%);
+}
+.hours__line {
+  fill: none;
+  stroke: var(--key);
+  stroke-width: 1.5;
+}
+.hours__loss {
+  stroke: var(--other);
+  stroke-width: 2;
+}
+.hours__key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 12px;
+  font-size: 15px;
+}
+.hours__key i {
+  width: 16px;
+  height: 3px;
+  background: var(--key);
+}
+.hours__key [data-is='loss'] {
+  width: 3px;
+  height: 14px;
+  margin-left: 14px;
+  background: var(--other);
+}
+.hours__key span {
+  margin-left: auto;
+}
