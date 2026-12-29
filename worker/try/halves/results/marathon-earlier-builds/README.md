@@ -8,3 +8,8 @@ none with it, and the model of a loss finds it as one of its planted mistakes.
 - `resets-1`: four AMD servers, 120 of them reset, 9,364,188 orders.
 - `intel-killed-1`: two Intel servers, 281 vmms killed, 43,464,384 orders. One customer waited for 19 seconds at the very beginning: the shop let in one of 1,000 that stood at its
   door each time it wrote its journal. It lets in all of them since.
+
+Two more were ended by hand on the same day, for two rare faults that were found by reading and that these runs could not have met: they ended whole, with every journal read.
+
+- `lab-killed-1`: one server with 16 processors, all four halves in it, 2,304 vmms killed, 122,616,224 orders.
+- `intel-killed-2`: two Intel servers, 443 vmms killed, 64,987,712 orders.
