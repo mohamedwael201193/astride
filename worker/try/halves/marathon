@@ -4,8 +4,9 @@ after another, for hours, while customers outside place orders in it.
 
 Every order has to be confirmed once, in its place, over a connection that never
 breaks, with a sum that comes of all the orders before it (orders.c); a program on
-all processors adds to the same words under a lock (check.c); and the machine's own
-kernel has to log no fault. The first thing that is not so ends the run, with the
+all processors adds to the same words under a lock (check.c); each processor has to
+say what time it is as a clock out here does; and the machine's own kernel has to log
+no fault. The first thing that is not so ends the run, with the
 machine left as it is.
 
 What is written as it happens, a line of JSON for each, is the receipt:
@@ -35,6 +36,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FAULTS = ("BUG", "Oops", "EXT4-fs error", "WARNING: CPU", "blocked for more", "detected stall")
+# How far the machine's clock may be from ours before that is a fault, in seconds.
+CLOCK_OFF = 0.5
 
 
 def sh(line, within=30, check=True):
@@ -54,6 +57,7 @@ class Marathon:
         about = {"began_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "where": asked.where, "how": asked.how, "tree": asked.tree, "servers_lost_at_most_at_once": asked.each}
         (self.into / "about.json").write_text(json.dumps(about) + "\n")
         self.took, self.again, self.asked_for, self.silent = [], [], 0.0, 0
+        self.ahead, self.clocks, self.clock_off = None, 0, 0.0
 
     def inside(self, *words, within=20):
         words = " ".join(shlex.quote(str(word)) for word in words)
@@ -154,6 +158,27 @@ class Marathon:
         (self.into / "kernel.log").write_text(log)
         return found[0] if found else None
 
+    def clock_says(self):
+        """What time it is in the machine, asked on each of its processors, against ours:
+        none while they go on together, as they did at the first look."""
+        cpus = self.asked.home + sum(int(far[2]) for far in self.asked.far)
+        asks = f"for cpu in $(seq 0 {cpus - 1}); do taskset -c $cpu date +%s.%N; done"
+        before = time.time()
+        try:
+            says = [float(one) for one in self.inside("sh", "-c", asks, within=60).split()]
+        except (RuntimeError, subprocess.TimeoutExpired):
+            return "the machine does not say what time it is within 60 s"
+        after = time.time()
+        if len(says) != cpus:
+            return f"{len(says)} of {cpus} processors say what time it is"
+        if self.ahead is None:
+            self.ahead = (says[0] - before, says[-1] - after)
+        least, most = min(self.ahead) - CLOCK_OFF, max(self.ahead) + CLOCK_OFF
+        off = [round(one, 3) for one in says if not before + least <= one <= after + most]
+        self.clocks += 1
+        self.clock_off = max(self.clock_off, *(max(before + min(self.ahead) - one, one - after - max(self.ahead), 0) for one in says))
+        return f"the machine's clock says {off} between {before:.3f} and {after:.3f}" if off else None
+
     def loses(self, far, there):
         """That one, now: how long until the machine is on without it. `there` are to
         be there before: with fewer, home has taken one for lost that only said
@@ -185,15 +210,15 @@ class Marathon:
                 return "the customers are gone"
             time.sleep(0.2)
         end = time.time() + self.asked.hours * 3600 - 30
-        why = None
-        while time.time() < end and self.lost < self.asked.losses:
+        why = self.clock_says()
+        while not why and time.time() < end and self.lost < self.asked.losses:
             self.rounds += 1
             fars = random.sample(self.asked.far, len(self.asked.far))
             time.sleep(random.uniform(0.2, self.asked.rest))
             for gone, far in enumerate(fars[: self.asked.each]):
                 self.loses(far, len(fars) - gone)
                 time.sleep(random.uniform(0.0, self.asked.rest))
-            why = self.is_well() or (self.log_says() if self.rounds % 5 == 0 else None)
+            why = self.is_well() or (self.clock_says() or self.log_says() if self.rounds % 5 == 0 else None)
             if why:
                 break
             begin = [threading.Thread(target=sh, args=(far[4], 240, False)) for far in fars[: self.asked.each]]
@@ -215,6 +240,7 @@ class Marathon:
 
     def ends(self, why):
         said = {"why_it_ended": why or "as it was asked", "losses": self.lost, "taken_for_lost_when_silent": self.silent, "rounds": self.rounds, "machine_kernel": self.log_says(), "longest_exec_s": round(self.asked_for, 2)}
+        said |= {"clock_asked": self.clocks, "clock_off_by_s": round(self.clock_off, 3)}
         if self.took:
             took = sorted(self.took)
             said |= {"seen_after_median_s": round(took[len(took) // 2], 3), "seen_after_longest_s": round(took[-1], 3)}
