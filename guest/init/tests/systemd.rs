@@ -274,6 +274,7 @@ async fn a_system_manager_runs_as_the_command() {
         }),
         fittings: Some(Fittings {
             interrupt_controller: virtax_vmm::proto::saved::InterruptController::GicV3.into(),
+            nodes: Vec::new(),
             seen: None,
             boot: Some(fittings::Boot::Kernel(KernelBoot {
                 kernel: wanted("VIRTAX_TRY_KERNEL"),
