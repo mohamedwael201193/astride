@@ -21,6 +21,7 @@ The other halves are named with how each is lost and begun again:
 `marathon told DIRECTORY...` reads such directories and says their sums."""
 
 import argparse
+import gzip
 import json
 import random
 import shlex
@@ -238,18 +239,25 @@ class Marathon:
         return 0 if said["nothing_lost"] else 1
 
 
+def lines_of(directory, name):
+    """What was written there line by line; of a long run it is kept packed."""
+    packed = directory / f"{name}.gz"
+    text = gzip.decompress(packed.read_bytes()).decode() if packed.exists() else (directory / name).read_text()
+    return [json.loads(line) for line in text.splitlines()]
+
+
 def told(directories):
     """The sums of runs, counted anew from what was written as it happened: what
     end.json says of itself is not believed."""
     all_ = {"runs": 0, "failed runs": 0, "losses": 0, "orders": 0, "connections": 0, "broken": 0, "wrong": 0, "unanswered": 0, "hours": 0.0, "longest silence s": 0.0}
     for directory in map(Path, directories):
-        lines = [json.loads(line) for line in (directory / "customers.jsonl").read_text().splitlines()]
+        lines = lines_of(directory, "customers.jsonl")
         last, end = lines[-1], json.loads((directory / "end.json").read_text())
         journals = end.get("journals")
         is_whole = last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"]
         all_["runs"] += 1
         all_["failed runs"] += not (is_whole and end["nothing_lost"])
-        all_["losses"] += sum("loss" in json.loads(line) for line in (directory / "losses.jsonl").read_text().splitlines())
+        all_["losses"] += sum("loss" in line for line in lines_of(directory, "losses.jsonl"))
         all_["orders"] += last["confirmed"]
         all_["connections"] += last.get("connections", last.get("open", 0) + last["broken"])
         for what in ("broken", "wrong", "unanswered"):
