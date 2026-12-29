@@ -1,16 +1,19 @@
 import { motion, useReducedMotion } from 'framer-motion';
+import type { ReactNode } from 'react';
+import { Code } from '../ui/Code';
 
-import { brand } from '../brand';
-import data from '../data/programs.json';
+import { type EarlierSpeed, type Gain, measured, type Row, type Speed as SpeedOf } from '../data/measured';
+import { day, many, on, which } from '../lib/build';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
+import { Checked } from './Losses';
 
-type Row = { name: string; what: string; home: number; other: number; both: number; expected: string; queue: boolean };
+const EASE = [0.16, 1, 0.3, 1] as const;
 
-/** How many times as fast on both servers as on worker-0 alone. The middle line is "no difference". */
+/** How many times as fast on several servers as on one alone. The middle line is "no difference". */
 export function Gains() {
-  const rows = [...(data.rows as Row[])].map((row) => ({ ...row, times: row.home / row.both })).sort((a, b) => b.times - a.times);
-  const most = Math.max(2, ...rows.map((row) => row.times));
+  const { programs, speed, daily } = measured;
+  if (!programs && !speed) return null;
   return (
     <section className="gains" id="gains" aria-labelledby="gains-title">
       <div className="wrap">
@@ -19,29 +22,217 @@ export function Gains() {
             <Rise text={'What gains,\nand what loses.'} />
           </div>
           <Reveal>
-            <p>
-              {rows.length} runs of real programs, each on the largest machine one server holds and on one of twice as many processors. They were <a href={`${brand.source}/commits/main/worker/try/halves/programs`}>named in the repository first</a>, and none was left out after.
-            </p>
+            <p>A program gains when it computes on memory of its own. It gains nothing, or loses, when its threads write the same memory, or when it starts processes all the time.</p>
           </Reveal>
         </div>
-        <ul className="bars">
-          {rows.map((row, i) => (
-            <Bar key={`${row.name} ${row.queue}`} row={row} most={most} at={i} />
-          ))}
-        </ul>
-        <p className="gains__note">
-          Seconds are the middle of {data.rounds} rounds. Two servers are not worth two: the best a program can do here is about twice.
-        </p>
+        {speed && ('earlier' in speed ? <Before speed={speed} /> : <Speed speed={speed} />)}
+        {daily && <Daily daily={daily} />}
+        {programs && <Programs programs={programs} />}
+        <Checked />
       </div>
     </section>
   );
 }
 
-function Bar({ row, most, at }: { row: Row & { times: number }; most: number; at: number }) {
+const times = (n: number) => `${n.toFixed(2)}×`;
+
+function Speed({ speed }: { speed: SpeedOf }) {
+  const largest = speed.on.at(-1)!;
+  const processors = speed.build.each && speed.build.each * largest.servers;
+  const most = Math.max(largest.servers, ...speed.on.map((one) => one.after), ...speed.programs.map((one) => one.after));
+  return (
+    <div className="speed">
+      <h3>Programs that only compute</h3>
+      <p>
+        They begin at home and go to the other servers one at a time, once each has computed for a tenth of a second. 1× is the best server alone.
+      </p>
+      <Ramp speed={speed} />
+      <Group title="As many programs as processors">
+        {speed.on.map((one) => (
+          <Bars key={one.servers} name={`${many(one.servers)} servers`} of={one} most={most} seconds={speed.seconds} />
+        ))}
+      </Group>
+      {speed.programs.length > 0 && (
+        <Group title={processors ? `More and fewer, on its ${processors} processors` : 'More and fewer programs'}>
+          {speed.programs.map((one) => (
+            <Bars key={one.programs} name={`${one.programs} programs`} of={one} most={most} seconds={speed.seconds} />
+          ))}
+        </Group>
+      )}
+      <p className="gains__note">
+        The middle of {many(speed.rounds)} rounds. Measured on {day(speed.build.day)}, on {on(speed.build)}, with {which(speed.build)}.
+      </p>
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="speed__size">
+      <h4>{title}</h4>
+      <ul>{children}</ul>
+    </div>
+  );
+}
+
+function Lane({ width, one, faint }: { width: number; one: number; faint?: boolean }) {
   const still = useReducedMotion();
-  // The line of 1 stands at 40%: there is more room for what gains.
-  const width = row.times >= 1 ? ((row.times - 1) / (most - 1)) * 60 : (1 - row.times) * 40;
-  const left = row.times >= 1 ? 40 : 40 - width;
+  return (
+    <span className="speed__lane" data-faint={faint || undefined} style={{ '--one': `${one}%` } as never} aria-hidden>
+      <motion.i style={{ width: `${width}%`, originX: 0 }} initial={still ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, ease: EASE }} />
+    </span>
+  );
+}
+
+function Bars({ name, of, most, seconds }: { name: string; of: Gain; most: number; seconds: number }) {
+  return (
+    <>
+      <li className={of.after < 1 ? 'is-less' : ''}>
+        <span>{name}</span>
+        <Lane width={(100 * of.after) / most} one={100 / most} />
+        <b className="num">{times(of.after)}</b>
+        <small className="num">once they are spread{typeof of.ramp === 'number' && `, after ${of.ramp} s`}</small>
+      </li>
+      <li className={of.times < 1 ? 'is-less' : ''}>
+        <span />
+        <Lane width={(100 * of.times) / most} one={100 / most} faint />
+        <b className="num">{times(of.times)}</b>
+        <small className="num">over the whole run of {seconds} s</small>
+      </li>
+    </>
+  );
+}
+
+/** Second by second from the start: the ramp is what the first seconds cost. */
+function Ramp({ speed }: { speed: SpeedOf }) {
+  const [w, h] = [1000, 260];
+  const longest = Math.max(...speed.curves.map((one) => one.times.length));
+  const most = Math.max(...speed.curves.flatMap((one) => one.times)) * 1.06;
+  const at = (i: number, value: number) => `${((i + 0.5) / longest) * w} ${h - (value / most) * h}`;
+  return (
+    <figure className="ramp">
+      <div className="ramp__plot">
+        <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={`Work in each second. ${speed.on.map((one) => `${many(one.servers)} servers reach ${times(one.after)}`).join(', ')}`}>
+          {speed.curves.map((one) => (
+            <polyline key={one.servers} points={one.times.map((value, i) => at(i, value)).join(' ')} className={one.servers === 1 ? 'is-one' : ''} style={{ opacity: one.servers === 1 ? 1 : 0.4 + (0.6 * one.servers) / speed.curves.length }} vectorEffect="non-scaling-stroke" />
+          ))}
+        </svg>
+        {speed.curves.map((one) => (
+          <span key={one.servers} style={{ top: `${100 - (100 * one.times.at(-1)!) / most}%` }}>
+            {one.servers === 1 ? 'one alone' : `${one.servers} servers`}
+          </span>
+        ))}
+      </div>
+      <figcaption className="num">
+        <span>start</span>
+        <span>{longest} s</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+function Before({ speed }: { speed: EarlierSpeed }) {
+  return (
+    <div className="speed">
+      <h3>Programs that only compute</h3>
+      <p>From a standing start, so the time in which everything moves over counts. 1× is home alone.</p>
+      <Group title="On two servers">
+        {speed.earlier.map((row) => (
+          <li key={row.seconds}>
+            <span className="num">for {row.seconds} s</span>
+            <Lane width={(100 * row.times) / 2} one={50} />
+            <b className="num">{times(row.times)}</b>
+            <small className="num">{row.share}% of what they do side by side</small>
+          </li>
+        ))}
+      </Group>
+      <p className="gains__note">
+        Measured on {day(speed.build.day)}, on {on(speed.build)}, with {which(speed.build)}.
+      </p>
+    </div>
+  );
+}
+
+function Daily({ daily }: { daily: NonNullable<typeof measured.daily> }) {
+  const slower = daily.rows.filter((row) => row.all > row.one).length;
+  const things = [...new Set(daily.rows.map((row) => row.what))];
+  const time = (ms: number) => (ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`);
+  return (
+    <div className="daily">
+      <h3>What one does with it all day</h3>
+      <p className="gains__what">
+        {slower === daily.rows.length ? 'All of this' : `${slower} of these ${daily.rows.length}`} took longer than on a machine of one server. From the order to its end, the middle of all tries.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">What</th>
+            <th scope="col">Beside it</th>
+            <th scope="col">One server</th>
+            <th scope="col">All {many(daily.build.servers)}</th>
+            <th scope="col">Takes</th>
+          </tr>
+        </thead>
+        {things.map((thing) => (
+          <tbody key={thing}>
+            {daily.rows
+              .filter((row) => row.what === thing)
+              .map((row, i, rows) => (
+                <tr key={row.beside}>
+                  {!i && (
+                    <th scope="rowgroup" rowSpan={rows.length}>
+                      {thing.replace(/`/g, '')}
+                    </th>
+                  )}
+                  <td>{row.beside ? `${row.beside} programs compute` : 'nothing'}</td>
+                  <td className="num">{time(row.one)}</td>
+                  <td className="num">{time(row.all)}</td>
+                  <td className={`num ${row.all > row.one ? 'is-less' : ''}`}>
+                    <b>{(row.all / row.one).toFixed(1)}×</b> as long
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        ))}
+      </table>
+      <p className="gains__note">
+        Measured on {day(daily.build.day)}, on {on(daily.build)}, with {which(daily.build)}.
+      </p>
+    </div>
+  );
+}
+
+function Programs({ programs }: { programs: NonNullable<typeof measured.programs> }) {
+  const rows = [...programs.rows].sort((a, b) => b.times - a.times);
+  // By ratio: twice as slow is drawn as long as twice as fast.
+  const [best, worst] = [Math.max(1.5, rows[0]!.times), Math.min(1 / 1.5, rows.at(-1)!.times)].map(Math.log) as [number, number];
+  const scale = { one: (100 * -worst) / (best - worst), of: 100 / (best - worst) };
+  const loses = rows.filter((row) => row.times < 1).length;
+  return (
+    <>
+      <h3>Real programs</h3>
+      <p className="gains__what">
+        Each ran on a machine of one server&rsquo;s size and on one with the processors of {programs.build.servers === 2 ? 'both' : `all ${many(programs.build.servers)}`}. {loses} of the {rows.length} ran slower for it. They were{' '}
+        <Code at="/commits/main/worker/try/halves/programs">named in the repository first</Code>, and none was left out after.
+      </p>
+      <ul className="bars" style={{ '--one': `${scale.one}%` } as never}>
+        {rows.map((row, i) => (
+          <Bar key={`${row.name} ${row.queue}`} row={row} scale={scale} at={i} />
+        ))}
+      </ul>
+      <p className="gains__note">
+        Against {programs.of} alone. {programs.rounds > 1 ? `Seconds are the middle of ${many(programs.rounds)} rounds.` : 'One round each: a small difference may be chance.'}{' '}
+        {programs.failed > 0 && `${programs.failed} more did not run to their end somewhere. `}
+        Measured on {day(programs.build.day)}, on {on(programs.build)}, with {which(programs.build)}.
+      </p>
+    </>
+  );
+}
+
+function Bar({ row, scale, at }: { row: Row; scale: { one: number; of: number }; at: number }) {
+  const still = useReducedMotion();
+  const width = Math.abs(Math.log(row.times)) * scale.of;
+  const left = row.times >= 1 ? scale.one : scale.one - width;
   return (
     <li className={row.times >= 1 ? '' : 'is-less'}>
       <span className="bars__name">
@@ -49,11 +240,11 @@ function Bar({ row, most, at }: { row: Row & { times: number }; most: number; at
         <small>{row.what}</small>
       </span>
       <span className="bars__lane" aria-hidden>
-        <motion.i style={{ left: `${left}%`, width: `${Math.max(width, 0.4)}%`, originX: row.times >= 1 ? 0 : 1 }} initial={still ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, delay: (at % 12) * 0.03, ease: [0.16, 1, 0.3, 1] }} />
+        <motion.i style={{ left: `${left}%`, width: `${Math.max(width, 0.4)}%`, originX: row.times >= 1 ? 0 : 1 }} initial={still ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, delay: (at % 12) * 0.03, ease: EASE }} />
       </span>
       <b className="num">{row.times.toFixed(2)}×</b>
       <small className="bars__secs num">
-        {row.home.toFixed(0)} s to {row.both.toFixed(0)} s
+        {row.alone.toFixed(0)} s to {row.many.toFixed(0)} s
       </small>
     </li>
   );

@@ -273,6 +273,9 @@ struct Untold {
     changed: BTreeMap<u64, [u64; ENTRIES / 64]>,
 }
 
+/// So many tables are kept that changed since somebody asked which did.
+const MOVED: usize = 4096;
+
 #[derive(Default)]
 pub struct Twins {
     map: Map,
@@ -285,6 +288,9 @@ pub struct Twins {
     places: HashMap<u64, usize>,
     asks: HashMap<u64, (u32, Instant)>,
     untold: Vec<Untold>,
+    /// The tables of which an entry changed since this was asked last, whoever
+    /// changed it, and those that became twins or are none any more.
+    moved: HashSet<u64>,
     /// Entries that two halves had changed: the kernel's own locks keep that
     /// from happening, so any is worth a look.
     pub crossed: u64,
@@ -496,6 +502,7 @@ impl Twins {
     }
 
     fn put(&mut self, page: u64, table: Table, agreed: Box<[u64; ENTRIES]>, way: usize) {
+        self.has_moved(page);
         self.places.insert(page, self.twins.len());
         self.twins.push(Twin {
             page,
@@ -505,7 +512,23 @@ impl Twins {
         });
     }
 
+    /// Nobody asks on a half that tells home nothing: then it is enough to know
+    /// that there were many.
+    fn has_moved(&mut self, page: u64) {
+        if self.moved.len() < MOVED {
+            self.moved.insert(page);
+        }
+    }
+
+    /// The tables that changed since this was asked last: none if they were too
+    /// many to keep, and any may have.
+    pub fn moved(&mut self) -> Option<HashSet<u64>> {
+        let moved = std::mem::take(&mut self.moved);
+        (moved.len() < MOVED).then_some(moved)
+    }
+
     fn take(&mut self, page: u64) {
+        self.has_moved(page);
         let Some(at) = self.places.remove(&page) else {
             return;
         };
@@ -774,6 +797,7 @@ impl Twins {
     /// These entries of the twin are as they are from now on, and all who keep
     /// it are to be told.
     fn notes(&mut self, page: u64, table: &Table, changes: &[(usize, u64)]) {
+        self.has_moved(page);
         let (Some(at), Some(entries)) = (self.at(page), self.map.table(page)) else {
             return;
         };
@@ -848,6 +872,7 @@ impl Twins {
         let at = self
             .at(page)
             .ok_or_else(|| anyhow::anyhow!("page {page:#x} is no twin"))?;
+        self.has_moved(page);
         let twin = &mut self.twins[at];
         let known = twin.table;
         let table = self
@@ -1023,6 +1048,32 @@ mod tests {
         }
         twin(&mut ta, &mut tb, 2);
         assert!(ta.is_hot(3, 0));
+    }
+
+    #[test]
+    fn whoever_changes_a_table_it_is_known_which_did() {
+        let (a, mut ta, _, mut tb) = halves();
+        twin(&mut ta, &mut tb, 2);
+        let moved = |twins: &mut Twins| {
+            let moved = twins.moved().expect("few did");
+            let mut moved: Vec<u64> = moved.into_iter().collect();
+            moved.sort_unstable();
+            moved
+        };
+        assert_eq!(
+            (moved(&mut ta), moved(&mut tb)),
+            (vec![2], vec![2]),
+            "twins now"
+        );
+        set(&a, 2, 0, get(&a, 2, 0) | MARKS);
+        pass(&mut ta, &mut tb);
+        assert!(moved(&mut ta).is_empty() && moved(&mut tb).is_empty());
+        set(&a, 2, 9, 6 << 12 | 3);
+        pass(&mut ta, &mut tb);
+        assert_eq!((moved(&mut ta), moved(&mut tb)), (vec![2], vec![2]));
+        (0..MOVED as u64).for_each(|page| ta.has_moved(page));
+        assert_eq!(ta.moved(), None, "any may have");
+        assert!(moved(&mut ta).is_empty());
     }
 
     #[test]

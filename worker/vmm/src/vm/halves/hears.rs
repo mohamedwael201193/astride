@@ -22,7 +22,11 @@ impl Half {
     pub(super) fn hear(self: &Arc<Self>, way: usize, mut from: Heard) -> anyhow::Result<()> {
         // A half that goes silent in the middle of a message is as gone as
         // one that does between two.
-        from.stream().set_read_timeout(Some(GONE_AFTER))?;
+        let silent = match self.side == Side::Home && !self.is_housed() {
+            true => SILENT_AFTER,
+            false => GONE_AFTER,
+        };
+        from.stream().set_read_timeout(Some(silent))?;
         let quick = from.stream().try_clone()?;
         let mut room = Room::new();
         let mut left = Left::default();
@@ -39,7 +43,9 @@ impl Half {
                 if more_came {
                     self.waits_for_room();
                 }
-                if from.buffer().is_empty() && !self.wait_to_hear(&quick, &mut left, &mut room)? {
+                if from.buffer().is_empty()
+                    && !self.wait_to_hear(&quick, silent, &mut left, &mut room)?
+                {
                     return Ok(());
                 }
                 while !has_next(&from)? {
@@ -133,6 +139,7 @@ impl Half {
     fn wait_to_hear(
         &self,
         quick: &TcpStream,
+        gone_after: Duration,
         left: &mut Left,
         room: &mut Room,
     ) -> anyhow::Result<bool> {
@@ -154,8 +161,8 @@ impl Half {
                 return Ok(false);
             }
             anyhow::ensure!(
-                silent.elapsed() < GONE_AFTER,
-                "nothing was heard of it for {GONE_AFTER:?}"
+                silent.elapsed() < gone_after,
+                "nothing was heard of it for {gone_after:?}"
             );
         }
         Ok(true)

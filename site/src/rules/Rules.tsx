@@ -1,25 +1,29 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { Code } from '../ui/Code';
 
-import { brand } from '../brand';
 import { thousands, useFrames, useSeen } from '../lib/use';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
 import './rules.css';
-import { meaning, type Mistake, openRules, place, READ, type Side, World, WRITE } from './world';
+import { type Mistake, openRules, place, READ, says, World, WRITE } from './world';
 
-const HAS = ['has nothing', 'may read', 'may read and write'];
+const HAS = ['Has nothing', 'May read', 'May read and write'];
+const FAR = [1, 2, 3];
 const MISTAKES: [Mistake, string][] = [
-  ['none', 'The rules as they are'],
-  ['deaf', 'worker-1 ignores “old”'],
+  ['none', 'None'],
+  ['early', 'It is printed before home is told'],
+  ['forgets', 'Home forgets the other servers'],
+  ['deaf', 'worker-2 ignores “old”'],
   ['empty', 'A page is sent without its bytes'],
   ['overtakes', 'A word overtakes another'],
 ];
+const MOST = 2_000_000;
 
 export function Rules() {
   const world = useRef<World>();
   const [, look] = useReducer((n: number) => n + 1, 0);
-  const [lost, setLost] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [storm, setStorm] = useState(false);
   const [box, seen] = useSeen<HTMLDivElement>('200px');
   const still = useReducedMotion();
@@ -28,38 +32,27 @@ export function Rules() {
     if (!seen || world.current) return;
     openRules()
       .then((rules) => {
-        world.current = new World(rules);
+        world.current = new World(rules, FAR.length);
         look();
       })
-      .catch(() => setLost(true));
+      .catch(() => setFailed(true));
   }, [seen]);
 
   useFrames(storm && seen, () => {
     const w = world.current!;
     w.storm(4000);
-    if (w.wrong || w.uses > 2_000_000) setStorm(false);
+    if (w.over || w.uses > MOST) setStorm(false);
     look();
   });
 
-  const act = (run: (w: World) => void) => () => {
+  /** By hand: a storm stops for it, unless it is what one does to a storm. */
+  const act = (run: (w: World) => void, stops = true) => () => {
     if (!world.current) return;
-    setStorm(false);
+    if (stops) setStorm(false);
     run(world.current);
     look();
   };
   const w = world.current;
-  const onItsWay = w ? w.wires[0].length + w.wires[1].length : 0;
-  const says = !w
-    ? 'Loading the rules…'
-    : w.wrong
-      ? w.wrong
-      : storm
-        ? 'Reads, writes and deliveries by chance, as fast as this browser can.'
-        : w.waits[0] !== null || w.waits[1] !== null
-          ? 'A program waits. Let a word through.'
-          : onItsWay
-            ? 'Words are on their way. You are the network: let them through when you like.'
-            : 'Quiet. Have a program read or write.';
 
   return (
     <section className="rules" id="rules" data-dark aria-labelledby="rules-title">
@@ -70,26 +63,29 @@ export function Rules() {
           </div>
           <Reveal>
             <p>
-              Both servers use the same page of the machine&rsquo;s memory, and you are the network between them. Hold a word back as long as you like. Every decision below is made by{' '}
-              <a href={`${brand.source}/blob/main/worker/vmm/src/vm/halves/pages.rs`}>the file the vmm runs</a>, compiled for your browser.
+              Four servers use one page of the machine&rsquo;s memory, and you are the network between them. Hold a word back, or pull a plug. Who may have the page is decided by{' '}
+              <Code at="/blob/main/worker/vmm/src/vm/halves/star.rs">the files the vmm runs</Code>, compiled for your browser. What is done after a loss follows{' '}
+              <Code at="/blob/main/worker/vmm/src/vm/halves/kept.rs">its other rule</Code>: nobody sees what could still be undone.
             </p>
           </Reveal>
         </div>
 
         <div className={`bench${w?.wrong ? ' is-wrong' : ''}`} ref={box}>
-          {([0, 1] as const).map((side) => (
-            <Half key={side} side={side} world={w} act={act} busy={storm} />
+          <Card side={0} world={w} act={act} busy={storm} />
+          {FAR.map((far) => (
+            <div className="lane" key={far} data-lost={(w && !w.sides[far]!.lives) || undefined}>
+              <div className="wires">
+                <Wire far={far} way="to" world={w} still={!!still || storm} through={act((one) => one.through(far, 'to'))} />
+                <Wire far={far} way="from" world={w} still={!!still || storm} through={act((one) => one.through(far, 'from'))} />
+              </div>
+              <Card side={far} world={w} act={act} busy={storm} />
+            </div>
           ))}
-          <div className="wires">
-            {([0, 1] as const).map((from) => (
-              <Wire key={from} from={from} world={w} still={!!still || storm} through={act((one) => one.through(from))} />
-            ))}
-          </div>
         </div>
 
         <div className="rules__foot">
           <p className="rules__says" role="status" data-wrong={!!w?.wrong || undefined}>
-            {lost ? 'This browser cannot run WebAssembly, so the rules cannot be tried here.' : says}
+            {failed ? 'This browser cannot run WebAssembly, so the rules cannot be tried here.' : tells(w, storm)}
           </p>
           <dl className="rules__count num">
             <div>
@@ -100,38 +96,45 @@ export function Rules() {
               <dt>Words heard</dt>
               <dd>{thousands(w?.heard ?? 0)}</dd>
             </div>
+            <div>
+              <dt>Servers lost</dt>
+              <dd>{thousands(w?.losses ?? 0)}</dd>
+            </div>
             <div data-wrong={!!w?.wrong || undefined}>
-              <dt>Old pages read</dt>
+              <dt>Rules broken</dt>
               <dd>{w?.wrong ? 1 : 0}</dd>
             </div>
           </dl>
         </div>
 
         <div className="rules__do">
-          <button
-            className="btn btn--key"
-            disabled={!w}
-            onClick={() => {
-              if (!w) return;
-              if (w.wrong || w.uses > 2_000_000) w.begin();
-              setStorm(!storm);
-              look();
-            }}
-          >
-            {storm ? 'Stop the storm' : 'Start a storm'}
-          </button>
-          <fieldset>
-            <legend>Break a rule first</legend>
-            {MISTAKES.map(([name, label]) => (
-              <label key={name} className="pick">
-                <input type="radio" name="mistake" checked={(w?.mistake ?? 'none') === name} onChange={act((one) => one.begin(name))} />
-                <span>{label}</span>
-              </label>
-            ))}
-          </fieldset>
+          <div className="rules__go">
+            <button
+              className="btn btn--key"
+              disabled={!w}
+              onClick={() => {
+                if (!w) return;
+                if (w.over || w.uses > MOST) w.begin();
+                setStorm(!storm);
+                look();
+              }}
+            >
+              {storm ? 'Stop the storm' : 'Start a storm'}
+            </button>
+            {w?.over ? (
+              <button className="btn btn--night" onClick={act((one) => one.begin())}>
+                A new page
+              </button>
+            ) : (
+              <button className="btn btn--night" disabled={!w || storm || !w.onTheWay} onClick={act(quiet)}>
+                Let every word through
+              </button>
+            )}
+          </div>
+          <Choice name="mistake" legend="Plant a mistake" of={MISTAKES} is={w?.mistake ?? 'none'} pick={(to) => act((one) => one.begin(to))()} />
         </div>
         {w?.wrong && (
-          <ol className="rules__steps num">
+          <ol className="rules__steps num" aria-label="The last steps before it">
             {w.steps.slice(-6).map((step, i) => (
               <li key={i}>{step}</li>
             ))}
@@ -143,60 +146,122 @@ export function Rules() {
   );
 }
 
-type Act = (run: (w: World) => void) => () => void;
+function quiet(w: World) {
+  for (let i = 0; i < 200 && w.onTheWay && !w.over; i++)
+    for (const far of FAR) {
+      w.through(far, 'from');
+      w.through(far, 'to');
+    }
+}
 
-function Half({ side, world: w, act, busy }: { side: Side; world?: World; act: Act; busy: boolean }) {
+function tells(w: World | undefined, storm: boolean) {
+  if (!w) return 'Loading the rules…';
+  if (w.wrong) return `${w.mistake === 'none' ? '' : 'Caught. '}${w.wrong}`;
+  if (storm) return 'Reads, writes, prints and lost servers by chance, as fast as this browser can.';
+  if (w.loss) return w.loss;
+  if (w.sides.some((one) => one.waits !== null)) return 'A program waits. Let a word through.';
+  if (w.onTheWay) return 'Words are on their way. Let them through when you like.';
+  if (w.mistake === 'early' && !w.uses) return 'Have a server write and print, let the first word through, and pull its plug.';
+  return 'Quiet. Have a program read, write or print.';
+}
+
+type Act = (run: (w: World) => void, stops?: boolean) => () => void;
+
+function Card({ side, world: w, act, busy }: { side: number; world?: World; act: Act; busy: boolean }) {
+  const one = w?.sides[side];
   const has = w?.has(side) ?? 0;
-  const waits = w?.waits[side] ?? null;
-  const old = !!w && !!has && w.written[side] !== w.latest;
+  const waits = one?.waits ?? null;
+  const lives = one?.lives ?? true;
+  const old = !!w && !!has && one!.written !== w.latest;
+  const under = !lives ? 'What ran here goes on at home.' : !has ? 'Its bytes are not here.' : !old ? 'The last writing.' : w!.isTold(side) ? 'Old. The word that says so is on its way.' : 'Old, and nothing says so.';
+  const name = place(side);
   return (
-    <div className="half" data-side={side}>
-      <h3>{place[side]}</h3>
-      <div className="page" data-has={has} data-old={old || undefined}>
-        <span className="page__tab">{HAS[has]}</span>
+    <div className="half" data-home={!side || undefined} role="group" aria-label={side ? name : `${name}, home`}>
+      <h3>
+        {name}
+        {!side && <small>the machine&rsquo;s home</small>}
+      </h3>
+      <div className="page" data-has={lives ? has : 'lost'} data-old={old || undefined} data-wrong={(old && !w!.isTold(side)) || undefined}>
+        <span className="page__tab">{lives ? HAS[has] : 'Gone'}</span>
         <AnimatePresence mode="popLayout" initial={false}>
           {has ? (
-            <motion.b key={busy ? 'busy' : w!.written[side]} className="num" initial={busy ? false : { y: 26, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
-              {thousands(w!.written[side])}
+            <motion.b key={busy ? 'busy' : one!.written} className="num" initial={busy ? false : { y: 26, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
+              {thousands(one!.written)}
             </motion.b>
           ) : (
             <motion.b key="none" className="page__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              away
+              {lives ? 'away' : 'lost'}
             </motion.b>
           )}
         </AnimatePresence>
-        <small>{!has ? 'Its bytes are not here.' : !old ? 'The last writing.' : w.wrong ? 'Old, and nothing says so any more.' : 'Old, and the word that says so is on its way.'}</small>
+        <small>{under}</small>
       </div>
+      {!side && (
+        <p className="half__printed num">
+          Printed on its console: <b>{w?.printed === null || !w ? 'nothing' : `writing ${thousands(w.printed)}`}</b>
+        </p>
+      )}
       <div className="half__do">
-        <button onClick={act((one) => one.program(side, READ))} disabled={waits !== null || !w || !!w.wrong}>
-          {waits === READ ? 'Waits to read' : 'Read'}
-        </button>
-        <button onClick={act((one) => one.program(side, WRITE))} disabled={waits !== null || !w || !!w.wrong}>
-          {waits === WRITE ? 'Waits to write' : 'Write'}
-        </button>
+        {lives ? (
+          <>
+            {([READ, WRITE] as const).map((what) => (
+              <button key={what} onClick={act((all) => all.program(side, what))} disabled={waits !== null || !w || w.over || busy} aria-label={`A program on ${name} ${what ? 'writes' : 'reads'} the page`}>
+                {waits === what ? 'Waits' : what ? 'Write' : 'Read'}
+              </button>
+            ))}
+            <button onClick={act((all) => all.prints(side))} disabled={!has || waits !== null || w!.over || busy} aria-label={`A program on ${name} prints what it has`}>
+              Print
+            </button>
+            {side > 0 && (
+              <button className="half__pull" onClick={act((all) => all.loses(side), false)} disabled={!w || w.over} aria-label={`Pull the plug on ${name}`}>
+                Pull the plug
+              </button>
+            )}
+          </>
+        ) : (
+          <button className="half__join" onClick={act((all) => all.joins(side), false)} disabled={!w || w.over}>
+            A new server
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
-function Wire({ from, world: w, still, through }: { from: Side; world?: World; still: boolean; through: () => void }) {
-  const words = w?.wires[from] ?? [];
+function Wire({ far, way, world: w, still, through }: { far: number; way: 'to' | 'from'; world?: World; still: boolean; through: () => void }) {
+  const words = w?.sides[far]![way] ?? [];
+  const lives = w?.sides[far]!.lives ?? true;
+  const sign = way === 'to' ? -1 : 1;
   return (
-    <div className="wire" data-from={from}>
+    <div className="wire" data-way={way}>
       <span className="wire__line" aria-hidden />
-      <ul aria-label={`On their way from ${place[from]}`}>
+      <ul aria-label={way === 'to' ? `On their way to ${place(far)}` : `On their way from ${place(far)}`}>
         <AnimatePresence initial={false}>
-          {words.slice(0, 4).map((one, i) => (
-            <motion.li key={one.id} layout={!still} initial={still ? false : { x: from ? 160 : -160, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={still ? { opacity: 0, transition: { duration: 0 } } : { x: from ? -140 : 140, opacity: 0, transition: { duration: 0.22 } }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}>
-              <button onClick={through} disabled={i > 0 || !!w?.wrong} title={i ? 'Words arrive in the order they were sent' : 'Let it through'}>
-                {meaning[one.word]}
+          {words.slice(0, 3).map((one, i) => (
+            <motion.li key={one.id} layout={!still} initial={still ? false : { x: sign * 90, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={still ? { opacity: 0, transition: { duration: 0 } } : { x: -sign * 90, opacity: 0, transition: { duration: 0.2 } }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}>
+              <button onClick={through} disabled={i > 0 || w?.over} title={i ? 'Words arrive in the order they were sent' : 'Let it through'}>
+                {says(one)}
               </button>
             </motion.li>
           ))}
         </AnimatePresence>
-        {words.length > 4 && <li className="wire__more num">and {words.length - 4} more</li>}
-        {!words.length && <li className="wire__none">nothing on its way</li>}
+        {words.length > 3 && <li className="wire__more num">and {words.length - 3} more</li>}
+        {!words.length && way === 'to' && !w?.sides[far]!.from.length && <li className="wire__none">{lives ? 'nothing on its way' : 'no line'}</li>}
       </ul>
     </div>
+  );
+}
+
+function Choice<T extends string>({ name, legend, of, is, pick }: { name: string; legend: string; of: [T, string][]; is: T; pick: (to: T) => void }) {
+  return (
+    <fieldset>
+      <legend>{legend}</legend>
+      {of.map(([value, label]) => (
+        <label key={value} className="pick">
+          <input type="radio" name={name} checked={is === value} onChange={() => pick(value)} />
+          <span>{label}</span>
+        </label>
+      ))}
+    </fieldset>
   );
 }

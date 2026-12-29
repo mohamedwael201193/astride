@@ -1,8 +1,9 @@
 /*
- * large MIB THREADS [ROUNDS]: threads, one on each processor, fill so many MiB
+ * large MIB THREADS [ROUNDS [wrong]]: threads, one on each processor, fill so many MiB
  * of memory, each its own part, and read it back; then each reads the part of
  * the next one. Every word is known by its place and the round, so one that is
- * lost, old or of another page is counted. Ends with 1 if there was any.
+ * lost, old or of another page is counted. Ends with 1 if there was any. With
+ * `wrong` each thread leaves one word out in each round, which has to be found.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -18,7 +19,7 @@
 #define MOST 256
 
 static uint64_t *memory, words, rounds;
-static int threads;
+static int threads, wrongly;
 static pthread_barrier_t together;
 static _Atomic uint64_t wrong;
 
@@ -72,6 +73,8 @@ static void *run(void *which)
 
 		for (uint64_t at = id * part; at < (id + 1) * part; at++)
 			memory[at] = word(at, round);
+		if (wrongly)
+			memory[id * part + part / 2] = 0;
 		said(id, "each writes its own", round, since);
 		since = now();
 		reads(id * part, (id + 1) * part, round);
@@ -90,8 +93,9 @@ int main(int count, char **given)
 
 	threads = count > 2 ? atoi(given[2]) : 0;
 	rounds = count > 3 ? strtoull(given[3], NULL, 10) : 1;
+	wrongly = count > 4;
 	if (!mib || threads < 1 || threads > MOST) {
-		fprintf(stderr, "usage: large MIB THREADS [ROUNDS]\n");
+		fprintf(stderr, "usage: large MIB THREADS [ROUNDS [wrong]]\n");
 		return 2;
 	}
 	words = (mib << 20) / 8 / threads * threads;

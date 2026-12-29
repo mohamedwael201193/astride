@@ -62,6 +62,10 @@ export fn virtax_guest_know_lost(page: *volatile Page) callconv(.c) void {
     page.knows |= knows_lost;
 }
 
+export fn virtax_guest_forget_lost(page: *volatile Page) callconv(.c) void {
+    page.knows &= ~knows_lost;
+}
+
 export fn virtax_guest_take(page: *volatile Page, taken: *Taken) callconv(.c) void {
     taken.sequence = page.sequence;
     taken.time = page.time;
@@ -136,7 +140,8 @@ export fn virtax_guest_timers_at(page: *volatile Page, frame: u64) callconv(.c) 
 // Where the vmm finds what the kernel keeps of each page of its memory: the
 // kernel's address of that of page 0, how large each is, where in it stand its
 // mapping, its head, its type and, for free ones that lie together, how many
-// they are, and the type of these: a byte each.
+// they are, the type of these, how many have it, and how often some that go
+// together are mapped: a byte each.
 const pages_at = 520;
 
 export fn virtax_guest_pages_at(page: *volatile Page, first: u64, how: u64) callconv(.c) void {

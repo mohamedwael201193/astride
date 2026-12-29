@@ -1432,101 +1432,113 @@ impl vmm_server::Vmm for Orders {
             .into_inner()
             .order
             .ok_or_else(|| Status::invalid_argument("no order for the machine's halves"))?;
-        self.blocking(move |shared| {
-            let holding = lock(&shared.holding);
-            let Holding::Busy(held) = &*holding else {
-                return Err(unoccupied());
-            };
-            if held.ending {
-                return Err(ending());
-            }
-            let (Phase::Running, Some(vm)) = (held.phase, &held.vm) else {
-                return Err(wrong_phase(held.phase));
-            };
-            let began = std::time::Instant::now();
-            let refused = |error: anyhow::Error| Status::failed_precondition(format!("{error:#}"));
-            let half = || {
-                vm.half()
-                    .ok_or_else(|| Status::failed_precondition("the machine is on one worker"))
-            };
-            let looks = matches!(order, Order::Look(_));
-            let mut took = None;
-            match order {
-                Order::Part(part) => {
-                    let most: Vec<_> = part.lenders.iter().map(|one| one.most as usize).collect();
-                    let lenders: Vec<_> = part
-                        .lenders
-                        .into_iter()
-                        .map(|lender| crate::vm::halves::Lender {
-                            with: lender.with,
-                            key: lender.key,
-                            room: lender.room,
-                        })
-                        .collect();
-                    vm.part(&lenders, part.room).map_err(refused)?;
-                    if let Some(half) = vm.half() {
-                        half.may_lend(&most);
-                        tokio::runtime::Handle::current().spawn(lent::keeps(
-                            shared.clone(),
-                            held.run,
-                            half,
-                        ));
+        let gathers = matches!(order, Order::Gather(_));
+        let (answer, run) = self
+            .blocking(move |shared| {
+                let holding = lock(&shared.holding);
+                let Holding::Busy(held) = &*holding else {
+                    return Err(unoccupied());
+                };
+                if held.ending {
+                    return Err(ending());
+                }
+                let (Phase::Running, Some(vm)) = (held.phase, &held.vm) else {
+                    return Err(wrong_phase(held.phase));
+                };
+                let began = std::time::Instant::now();
+                let refused =
+                    |error: anyhow::Error| Status::failed_precondition(format!("{error:#}"));
+                let half = || {
+                    vm.half()
+                        .ok_or_else(|| Status::failed_precondition("the machine is on one worker"))
+                };
+                let looks = matches!(order, Order::Look(_));
+                let mut took = None;
+                match order {
+                    Order::Part(part) => {
+                        let most: Vec<_> =
+                            part.lenders.iter().map(|one| one.most as usize).collect();
+                        let lenders: Vec<_> = part
+                            .lenders
+                            .into_iter()
+                            .map(|lender| crate::vm::halves::Lender {
+                                with: lender.with,
+                                key: lender.key,
+                                room: lender.room,
+                            })
+                            .collect();
+                        vm.part(&lenders, part.room).map_err(refused)?;
+                        if let Some(half) = vm.half() {
+                            half.may_lend(&most);
+                            tokio::runtime::Handle::current().spawn(lent::keeps(
+                                shared.clone(),
+                                held.run,
+                                half,
+                            ));
+                        }
                     }
-                }
-                Order::Most(most) => {
-                    let each: Vec<_> = most.each.iter().map(|most| *most as usize).collect();
-                    half()?.may_lend(&each);
-                }
-                Order::Moves(moves) => {
-                    use crate::vm::halves::need::Move;
-                    let half = half()?;
-                    half.is_ordered();
-                    let send = moves.send.iter().map(|cpu| Move::Send(*cpu as usize));
-                    let fetch = moves.fetch.iter().map(|cpu| Move::Fetch(*cpu as usize));
-                    let moves: Vec<Move> = send.chain(fetch).collect();
-                    for (_, made) in half.moves(&moves) {
-                        took = took.max(Some(made.map_err(refused)?));
+                    Order::Most(most) => {
+                        let each: Vec<_> = most.each.iter().map(|most| *most as usize).collect();
+                        half()?.may_lend(&each);
                     }
+                    Order::Moves(moves) => {
+                        use crate::vm::halves::need::Move;
+                        let half = half()?;
+                        half.is_ordered();
+                        let send = moves.send.iter().map(|cpu| Move::Send(*cpu as usize));
+                        let fetch = moves.fetch.iter().map(|cpu| Move::Fetch(*cpu as usize));
+                        let moves: Vec<Move> = send.chain(fetch).collect();
+                        for (_, made) in half.moves(&moves) {
+                            took = took.max(Some(made.map_err(refused)?));
+                        }
+                    }
+                    Order::Gather(_) if vm.half().is_some() => {
+                        let pages = vm.gather().map_err(refused)?;
+                        tracing::info!(pages, "the machine is on one worker again");
+                    }
+                    // Whole already, as is asked.
+                    Order::Gather(_) => {}
+                    Order::Look(_) => {}
                 }
-                Order::Gather(_) if vm.half().is_some() => {
-                    let pages = vm.gather().map_err(refused)?;
-                    tracing::info!(pages, "the machine is on one worker again");
-                }
-                // Whole already, as is asked.
-                Order::Gather(_) => {}
-                Order::Look(_) => {}
-            }
-            let took = took.unwrap_or_else(|| began.elapsed());
-            let count =
-                |of: &std::sync::atomic::AtomicU64| of.load(std::sync::atomic::Ordering::Relaxed);
-            let half = vm.half();
-            // One that is on two has started them all.
-            let starting = half.is_none() && !vm.is_started().map_err(refused)?;
-            let looked = half.as_ref().filter(|_| looks);
-            let if_lost = looked.map_or_else(Vec::new, |half| half.if_lost());
-            Ok(Response::new(proto::HalvesAnswer {
-                starting,
-                if_lost: if_lost
-                    .into_iter()
-                    .map(|loses| proto::HalvesIfLost {
-                        programs: loses.as_ref().map_or(0, |programs| *programs as u32),
-                        ends: loses.err().unwrap_or_default(),
-                    })
-                    .collect(),
-                lenders: half.as_ref().map_or(0, |half| half.lenders() as u32),
-                parted: half.is_some(),
-                took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
-                away: half.as_ref().map_or_else(Vec::new, |half| half.away()),
-                asked: half.as_ref().map_or(0, |half| count(&half.counts.asked)),
-                lent: half.as_ref().map_or(0, |half| count(&half.counts.lent)),
-                interrupts: half
-                    .as_ref()
-                    .map_or(0, |half| count(&half.counts.interrupts)),
-                accesses: half.as_ref().map_or(0, |half| count(&half.counts.accesses)),
-                twins: half.as_ref().map_or(0, |half| count(&half.counts.twins)),
-            }))
-        })
-        .await
+                let took = took.unwrap_or_else(|| began.elapsed());
+                let count = |of: &std::sync::atomic::AtomicU64| {
+                    of.load(std::sync::atomic::Ordering::Relaxed)
+                };
+                let half = vm.half();
+                // One that is on two has started them all.
+                let starting = half.is_none() && !vm.is_started().map_err(refused)?;
+                let looked = half.as_ref().filter(|_| looks);
+                let if_lost = looked.map_or_else(Vec::new, |half| half.if_lost());
+                Ok((
+                    proto::HalvesAnswer {
+                        starting,
+                        if_lost: if_lost
+                            .into_iter()
+                            .map(|loses| proto::HalvesIfLost {
+                                programs: loses.as_ref().map_or(0, |programs| *programs as u32),
+                                ends: loses.err().unwrap_or_default(),
+                            })
+                            .collect(),
+                        lenders: half.as_ref().map_or(0, |half| half.lenders() as u32),
+                        parted: half.is_some(),
+                        took_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
+                        away: half.as_ref().map_or_else(Vec::new, |half| half.away()),
+                        asked: half.as_ref().map_or(0, |half| count(&half.counts.asked)),
+                        lent: half.as_ref().map_or(0, |half| count(&half.counts.lent)),
+                        interrupts: half
+                            .as_ref()
+                            .map_or(0, |half| count(&half.counts.interrupts)),
+                        accesses: half.as_ref().map_or(0, |half| count(&half.counts.accesses)),
+                        twins: half.as_ref().map_or(0, |half| count(&half.counts.twins)),
+                    },
+                    held.run,
+                ))
+            })
+            .await?;
+        if gathers {
+            lent::is_whole(&self.shared, run).await;
+        }
+        Ok(Response::new(answer))
     }
 
     #[cfg(not(target_arch = "x86_64"))]

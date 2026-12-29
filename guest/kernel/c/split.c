@@ -576,6 +576,7 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 {
 	unsigned int cpu = smp_processor_id();
 
+	virtax_lost_runs(after);
 	if (!cpumask_test_cpu(cpu, &lent)) {
 		virtax_guest_switched(page, cpu);
 		return;
@@ -734,7 +735,9 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 			      sizeof(struct page) | offsetof(struct page, mapping) << 8 |
 				      offsetof(struct page, compound_head) << 16 |
 				      offsetof(struct page, page_type) << 24 |
-				      (u64)offsetof(struct page, private) << 32 | (u64)PGTY_buddy << 40);
+				      (u64)offsetof(struct page, private) << 32 | (u64)PGTY_buddy << 40 |
+				      (u64)offsetof(struct page, _refcount) << 48 |
+				      (u64)offsetof(struct folio, _large_mapcount) << 56);
 	virtax_guest_places(page, true);
 	return 0;
 }

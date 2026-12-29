@@ -2,8 +2,10 @@
  * litmus SECONDS CPU CPU CPU CPU: whether four processors of a machine see each
  * other's writes in an order that x86 allows, wherever each of them is.
  *
- * In each turn the four take the parts of one small program, all at once, on
- * words of two different pages, and what each has read is held against what the
+ * The four meet, and then take the parts of a small program 32 times without
+ * meeting again, each time on other words of the same two pages: to meet takes
+ * them far longer than the program, and pages go to and fro meanwhile. Each of
+ * these is a turn: all at once, on words of two different pages, and what each has read is held against what the
  * architecture forbids (Intel SDM 3A 9.2, AMD APM 2 7.2). The parts go round,
  * so that each processor takes each. A word goes up by one a turn: "new" is this
  * turn's, "old" any before.
@@ -11,9 +13,14 @@
  * After that a word goes to and fro between the first and the last of them, each
  * writing it once the other has: how long that takes, there and back.
  *
- * Ends with 1 if anything forbidden was seen. That the last shape is seen both
- * ways is no fault: x86 lets a processor read before its own write is out, and
- * a run that never sees it tried nothing.
+ * How often each outcome came is said for each shape, those x86 allows too: an
+ * outcome that is allowed and never came says how little was tried. Ends with 1
+ * if anything forbidden was seen.
+ *
+ * One shape is the control: message passing by a program that writes the two
+ * words the wrong way round. What is forbidden in the first shape is then only
+ * what the program asked for, and a run that never sees it could not have seen
+ * it in the first shape either.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -29,6 +36,7 @@
 #define PAGES 24
 #define WORDS 512
 #define CPUS 4
+#define AT_ONCE 32
 
 enum shape {
 	MESSAGE, /* one writes a, then b: who finds b new finds a new */
@@ -37,18 +45,20 @@ enum shape {
 	APART,	 /* two write one each, two read both, each its own way: they agree */
 	ADDS,	 /* all four add to a: each finds another number */
 	UNFENCED,
+	WRONGLY, /* one writes b, then a */
 	SHAPES
 };
 
 static const char *const names[SHAPES] = {
 	"message passing", "store buffering, fenced", "load buffering",
 	"independent reads of independent writes", "atomic additions", "store buffering, unfenced",
+	"control: message passing, written wrong",
 };
 
 static _Atomic uint64_t (*memory)[WORDS];
 static int cpus[CPUS];
-static uint64_t found[CPUS][2];
-static uint64_t turns[SHAPES], forbidden[SHAPES], both_old;
+static uint64_t all_found[AT_ONCE][CPUS][2];
+static uint64_t turns[SHAPES], forbidden[SHAPES], outcomes[SHAPES][16];
 static _Atomic int over;
 static double until;
 
@@ -78,35 +88,56 @@ static uint64_t roll(uint64_t *dice, uint64_t sides)
 	return (*dice >> 33) % sides;
 }
 
-static void judge(enum shape shape, uint64_t turn)
+/* Of the outcomes, as they are counted, the one that x86 forbids. */
+static const int never[SHAPES] = { 2, 0, 3, 10, 0, 0, 2 };
+
+static const char *outcome(enum shape shape, int which)
+{
+	static const char *const by_two[4] = { "both old", "first old, second new", "first new, second old", "both new" };
+	static const char *const passed[4] = { "neither is new", "only what was written first", "only what was written second", "both are new" };
+	static char said[64];
+
+	if (shape == MESSAGE || shape == WRONGLY)
+		return passed[which];
+	if (shape == ADDS)
+		return which ? "four different numbers" : "a number twice";
+	if (shape != APART)
+		return by_two[which];
+	snprintf(said, sizeof(said), "one reader %s %s, the other %s %s", which & 8 ? "new" : "old", which & 4 ? "new" : "old",
+		 which & 2 ? "new" : "old", which & 1 ? "new" : "old");
+	return said;
+}
+
+static void judge(enum shape shape, uint64_t turn, uint64_t found[CPUS][2])
 {
 	int bad = 0;
 
 	switch (shape) {
 	case MESSAGE:
+	case WRONGLY:
 		for (int part = 1; part < CPUS; part++)
-			bad |= found[part][0] && !found[part][1];
+			outcomes[shape][found[part][0] * 2 + found[part][1]]++;
 		break;
 	case FENCED:
-		bad = !found[0][0] && !found[1][0];
-		break;
 	case UNFENCED:
-		both_old += !found[0][0] && !found[1][0];
-		break;
 	case LOADS:
-		bad = found[0][0] && found[1][0];
+		outcomes[shape][found[0][0] * 2 + found[1][0]]++;
 		break;
 	case APART:
-		bad = found[2][0] && !found[2][1] && found[3][0] && !found[3][1];
+		outcomes[shape][found[2][0] * 8 + found[2][1] * 4 + found[3][0] * 2 + found[3][1]]++;
 		break;
 	default:
 		for (int one = 0; one < CPUS; one++)
 			for (int other = 0; other < one; other++)
 				bad |= found[one][0] == found[other][0];
+		outcomes[shape][!bad]++;
 	}
 	turns[shape]++;
-	if (bad && !forbidden[shape]++)
-		printf("turn %lu: %s, forbidden\n", (unsigned long)turn, names[shape]);
+	if (outcomes[shape][never[shape]] != forbidden[shape] && shape < UNFENCED) {
+		if (!forbidden[shape])
+			printf("turn %lu: %s, forbidden\n", (unsigned long)turn, names[shape]);
+		forbidden[shape] = outcomes[shape][never[shape]];
+	}
 }
 
 static void *run(void *which)
@@ -125,66 +156,72 @@ static void *run(void *which)
 		/* All of them roll the same here. */
 		enum shape shape = roll(&same, SHAPES);
 		uint64_t one = roll(&same, PAGES), other = (one + 1 + roll(&same, PAGES - 1)) % PAGES;
-		uint64_t at = roll(&same, WORDS);
+		uint64_t first = roll(&same, WORDS);
 		int part = (id + roll(&same, CPUS)) % CPUS;
-		_Atomic uint64_t *a = &memory[one][at], *b = &memory[other][at];
-		_Atomic uint64_t *mine = part ? b : a, *others = part ? a : b;
-		uint64_t saw[2] = { 0, 0 };
 
 #define NEW(word) (atomic_load_explicit(word, memory_order_relaxed) == turn << 8)
 #define WRITE(word) atomic_store_explicit(word, turn << 8, memory_order_relaxed)
 #define IN_ORDER() atomic_signal_fence(memory_order_seq_cst)
-		if (shape == ADDS && part == 0)
-			WRITE(a);
+		for (int more = 0; shape == ADDS && part == 0 && more < AT_ONCE; more++)
+			WRITE(&memory[one][(first + more) % WORDS]);
 		meet(&times);
 		for (uint64_t wait = roll(&own, 3000); wait; wait--)
 			__builtin_ia32_pause();
-		switch (shape) {
-		case MESSAGE:
-			if (part == 0) {
-				WRITE(a);
-				IN_ORDER();
-				WRITE(b);
-			} else {
-				saw[0] = NEW(b);
-				IN_ORDER();
-				saw[1] = NEW(a);
-			}
-			break;
-		case FENCED:
-		case UNFENCED:
-			if (part > 1)
+		for (int more = 0; more < AT_ONCE; more++) {
+			uint64_t at = (first + more) % WORDS;
+			_Atomic uint64_t *a = &memory[one][at], *b = &memory[other][at];
+			_Atomic uint64_t *mine = part ? b : a, *others = part ? a : b;
+			uint64_t saw[2] = { 0, 0 };
+
+			switch (shape) {
+			case MESSAGE:
+			case WRONGLY:
+				if (part == 0) {
+					WRITE(shape == WRONGLY ? b : a);
+					IN_ORDER();
+					WRITE(shape == WRONGLY ? a : b);
+				} else {
+					saw[0] = NEW(b);
+					IN_ORDER();
+					saw[1] = NEW(a);
+				}
 				break;
-			WRITE(mine);
-			IN_ORDER();
-			if (shape == FENCED)
-				__builtin_ia32_mfence();
-			saw[0] = NEW(others);
-			break;
-		case LOADS:
-			if (part > 1)
+			case FENCED:
+			case UNFENCED:
+				if (part > 1)
+					break;
+				WRITE(mine);
+				IN_ORDER();
+				if (shape == FENCED)
+					__builtin_ia32_mfence();
+				saw[0] = NEW(others);
 				break;
-			saw[0] = NEW(others);
-			IN_ORDER();
-			WRITE(mine);
-			break;
-		case APART:
-			if (part < 2) {
+			case LOADS:
+				if (part > 1)
+					break;
+				saw[0] = NEW(others);
+				IN_ORDER();
 				WRITE(mine);
 				break;
+			case APART:
+				if (part < 2) {
+					WRITE(mine);
+					break;
+				}
+				saw[0] = NEW(part == 2 ? a : b);
+				IN_ORDER();
+				saw[1] = NEW(part == 2 ? b : a);
+				break;
+			default:
+				saw[0] = atomic_fetch_add(a, 1);
 			}
-			saw[0] = NEW(part == 2 ? a : b);
-			IN_ORDER();
-			saw[1] = NEW(part == 2 ? b : a);
-			break;
-		default:
-			saw[0] = atomic_fetch_add(a, 1);
+			all_found[more][part][0] = saw[0];
+			all_found[more][part][1] = saw[1];
 		}
-		found[part][0] = saw[0];
-		found[part][1] = saw[1];
 		meet(&times);
 		if (id == 0) {
-			judge(shape, turn);
+			for (int more = 0; more < AT_ONCE; more++)
+				judge(shape, turn, all_found[more]);
 			atomic_store(&over, now() > until);
 		}
 		meet(&times);
@@ -277,11 +314,10 @@ int main(int count, char **words)
 	for (int id = 0; id < CPUS; id++)
 		pthread_join(threads[id], NULL);
 	for (int shape = 0; shape < SHAPES; shape++) {
-		printf("%-40s %8lu turns, ", names[shape], (unsigned long)turns[shape]);
-		if (shape == UNFENCED)
-			printf("%lu with both old, as x86 allows\n", (unsigned long)both_old);
-		else
-			printf("%lu forbidden\n", (unsigned long)forbidden[shape]);
+		printf("%s: %lu turns\n", names[shape], (unsigned long)turns[shape]);
+		for (int which = 0; which < (shape == APART ? 16 : shape == ADDS ? 2 : 4); which++)
+			printf("  %s: %lu%s\n", outcome(shape, which), (unsigned long)outcomes[shape][which],
+			       which != never[shape] || shape == UNFENCED ? "" : shape == WRONGLY ? " asked for" : " forbidden");
 		bad += forbidden[shape];
 	}
 	there_and_back();
