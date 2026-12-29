@@ -25,6 +25,7 @@ LIST = [
     ("lost-two", "lost --times 10 --kinds counts --at-once 2 --beside home", 60),
     ("lost-flood", "lost --times 4 --kinds flood --beside home", 40),
     ("lost-everywhere", "lost --times 4 --kinds counts --beside everywhere", 30),
+    ("lost-held", "lost --times 8 --kinds forks direct --beside home", 60),
     ("memory", "memory", 30),
     ("asked", "asked", 30),
     ("secret", "secret", 15),

@@ -30,10 +30,12 @@ KINDS = {
     "mixed": "as counts, and each writes a file in each round as well",
     "kernel": "each program writes and reads files and pipes and begins a process in each round, and is in the kernel most of the time",
     "holds": "each program writes 24 MiB, sleeps half a second and finds it as it was",
+    "forks": "each program writes 48 MiB four times over and forks, and the child looks whether it has all of it as it was then",
+    "direct": "each program writes 24 MiB all along, and the disk reads from that memory itself (O_DIRECT)",
     "flood": "each program writes all over 32 MiB again and again, more than goes over the line: such a one is lost with its server",
 }
 # How many rounds of each take some ten to thirty seconds on several servers.
-ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 60, "holds": 20, "flood": 400, "repeats": 60}
+ROUNDS = {"compute": 150, "counts": 150, "mixed": 150, "kernel": 60, "holds": 20, "flood": 400, "forks": 40, "direct": 60, "repeats": 60}
 
 
 class Lines:
@@ -210,7 +212,7 @@ def pid_there(server, ports):
     return pids.pop()
 
 
-def controls(say, machine, every, lives):
+def controls(say, machine, every, lives, kinds=()):
     """Each way in which a loss would be seen is shown something to see."""
     say("Controls: each of these has to be found, or the tries below find nothing.")
     good = True
@@ -268,6 +270,15 @@ def controls(say, machine, every, lives):
     many, missing, differ = reads_back(machine, "/var/tmp/home", confirmed(files))
     good &= not (missing or differ)
     say(f"  found: the vmm at the machine's home is killed: the machine ended {took:.1f} s after, as \"{why}\"; started again, {many} files it had confirmed: {missing} missing, {differ} differ")
+    if "direct" in kinds:
+        load = Load(machine, "direct", 1, 2)
+        load.session.ends(60)
+        before = machine.do("/direct", "check", "/var/tmp/direct-0")[0]
+        machine.do("sh", "-c", "dd if=/dev/zero of=/var/tmp/direct-0 bs=512 count=1 seek=1000 conv=notrunc 2>/dev/null; sync")
+        after = machine.do("/direct", "check", "/var/tmp/direct-0")[0]
+        found = " 0 wrong" in before and " 1 wrong" in after
+        good &= found
+        say(f"  {'found' if found else 'NOT FOUND'}: one sector of a file that the disk read from a program's memory is made zeros: {after.strip()}, and {before.strip()} before")
     machine.do("rm", "-rf", "/var/tmp/control", "/var/tmp/home")
     return good
 
@@ -529,13 +540,26 @@ class Try:
         self.closes()
         return "".join(f"\n    {line}" for line in said)
 
+    def blocks_are(self):
+        """What the disk read from the programs' own memory, looked at block by
+        block, those of programs that ended too."""
+        said = []
+        for id in range(self.machine.processors if self.kind == "direct" else 0):
+            out, _ = self.machine.do("/direct", "check", f"/var/tmp/direct-{id}", seconds=60)
+            found = re.search(r"(\d+) blocks, (\d+) wrong", out)
+            said.append((int(found[1]), int(found[2])) if found else (0, 1))
+        self.blocks, self.blocks_wrong = (sum(one) for one in zip(*said)) if said else (0, 0)
+        if self.blocks_wrong:
+            self.bad.append(f"{self.blocks_wrong} BLOCKS ON THE DISK ARE NOT WHOLE")
+        return f"; {self.blocks} blocks that the disk read from the programs' memory: {self.blocks_wrong} not whole" if said else ""
+
     def files_are(self, directory):
         self.confirmed, missing, differ = reads_back(self.machine, directory, confirmed(self.files))
         self.gone = missing + differ
         if self.gone:
             self.bad.append("files it had confirmed are gone")
         self.machine.do("rm", "-rf", directory)
-        return f"{self.confirmed} files it had confirmed: {missing} missing, {differ} differ"
+        return f"{self.confirmed} files it had confirmed: {missing} missing, {differ} differ{self.blocks_are()}"
 
     def did_end(self, ended, directory):
         why = self.machine.why()
@@ -629,7 +653,7 @@ def tries(given, say, every, resets):
     say("and no program ended; programs that ended, which is right only for so many as the vmm had foretold, and only for ones that ran on the lost server; or the machine,")
     say("which then has to say why and start again with every file it had confirmed. What the vmm at home said last is written down before each loss.")
     say()
-    files = built("lives")
+    files = built("lives", "direct")
     say("The programs, on this server itself, in no machine:")
     rights = {}
     for kind in given.kinds:
@@ -640,7 +664,7 @@ def tries(given, say, every, resets):
     machine = Machine(given.processors, given.memory, files=files)
     try:
         prepared(machine)
-        good = controls(say, machine, every, str(files[0]))
+        good = controls(say, machine, every, str(files[0]), given.kinds)
         for kind in given.kinds:
             say(f"\n{kind}: {KINDS[kind]}.")
             machine.spread(len(every) - 1, 90)
@@ -690,7 +714,7 @@ def tries(given, say, every, resets):
     whole = [one for one in done if hasattr(one, "gone")]
     say.ends(**numbers, beside_them=given.beside, servers_at_once=given.at_once, programs_that_said_other_than_without_a_loss=sum(len(getattr(one, "differs", ())) for one in done),
              words_wrong=sum(getattr(one, "misread", 0) for one in done), numbers_out_of_turn=sum(getattr(one, "out_of_turn", 0) for one in done),
-             files_confirmed=sum(one.confirmed for one in whole), files_lost=sum(one.gone for one in whole), not_as_they_should_be=sum(bool(one.bad) for one in done), controls_found="all" if good else "NOT ALL", servers=len(every))
+             files_confirmed=sum(one.confirmed for one in whole), files_lost=sum(one.gone for one in whole), blocks_not_whole=sum(one.blocks_wrong for one in whole), not_as_they_should_be=sum(bool(one.bad) for one in done), controls_found="all" if good else "NOT ALL", servers=len(every))
     return good and not any(one.bad for one in done)
 
 

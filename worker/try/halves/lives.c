@@ -20,6 +20,13 @@
  *     holds         writes 24 MiB, sleeps half a second, and finds it as it was
  *     flood         on 32 MiB, all of which it writes again and again: more than
  *                   goes over a line between servers
+ *     forks         writes 48 MiB four times over in each round and forks: the
+ *                   child looks whether it has it all as it was then, as the
+ *                   child of a database does that saves itself
+ *     direct        writes 24 MiB all along and has the disk read every seventh
+ *                   64 KiB of it, past the kernel's copies (O_DIRECT), into
+ *                   /var/tmp/direct-PROGRAM: `direct check` finds a block that
+ *                   is not whole
  *     repeats       counts with mistakes: some rounds are said twice, some not at
  *                   all, and a word of the memory is changed. A control
  * files DIRECTORY PROCESSOR SECONDS
@@ -71,6 +78,9 @@
 #define FILE_WORDS (64 * 1024 / 8)
 #define OWN_WORDS (64 * 1024 / 8)
 #define HELD_WORDS (24 * 1024 * 1024 / 8)
+#define FORK_PAGES (48 * 256)
+#define BLOCK (64 * 1024)
+#define BLOCKS (24 * 16)
 #define FLOOD_WORDS (32 * 1024 * 1024 / 8)
 
 static double now(void)
@@ -132,19 +142,52 @@ static uint64_t through_the_kernel(const uint64_t *own, int file, const int *pip
 	return wrong + !(WIFEXITED(status) && (WEXITSTATUS(status) == 7 || WEXITSTATUS(status) == 9));
 }
 
+/* Each page says in which round it was written, and which it is. */
+static uint64_t in_a_child(uint64_t *all, uint64_t round)
+{
+	uint64_t wrong = 0;
+	int status = -1;
+	pid_t child;
+
+	for (int again = 0; again < 4; again++)
+		for (uint64_t page = 0; page < FORK_PAGES; page++)
+			all[page * 512] = all[page * 512 + 511] = round << 32 | page;
+	child = fork();
+	for (uint64_t page = 0; page < FORK_PAGES; page++)
+		wrong += all[page * 512] != (round << 32 | page) || all[page * 512 + 511] != (round << 32 | page);
+	if (!child)
+		_exit(wrong != 0);
+	return wrong + (waitpid(child, &status, 0) != child || status != 0);
+}
+
+/* As direct.c has them, which looks at the file: each word says its round, its block and which it is. */
+static uint64_t past_the_kernel(uint64_t *all, int file, uint64_t round)
+{
+	uint64_t wrong = 0;
+
+	for (uint64_t at = 0; at < BLOCKS; at++)
+		for (uint64_t word = 0; word < BLOCK / 8; word++)
+			all[at * (BLOCK / 8) + word] = round << 32 | at << 16 | word;
+	for (uint64_t at = 0; at < BLOCKS; at += round == 1 ? 1 : 7)
+		wrong += pwrite(file, all + at * (BLOCK / 8), BLOCK, at * BLOCK) != BLOCK;
+	return wrong + (round == 1 && fsync(file));
+}
+
 static int one(const char *kind, int id, uint64_t rounds)
 {
 	int in_kernel = !strcmp(kind, "kernel"), mixed = !strcmp(kind, "mixed"), holds = !strcmp(kind, "holds"), repeats = !strcmp(kind, "repeats");
+	int forks = !strcmp(kind, "forks"), direct = !strcmp(kind, "direct");
 	int silent = !strcmp(kind, "compute"), pipes[2], file = -1, letters;
-	uint64_t many = !strcmp(kind, "flood") ? FLOOD_WORDS : OWN_WORDS, steps = in_kernel ? 100000 : holds ? 500000 : many == FLOOD_WORDS ? 2000000 : 10000000;
+	uint64_t many = !strcmp(kind, "flood") ? FLOOD_WORDS : OWN_WORDS, steps = in_kernel || forks || direct ? 100000 : holds ? 500000 : many == FLOOD_WORDS ? 2000000 : 10000000;
 	uint64_t *own = aligned_alloc(4096, many * 8), *held = holds ? aligned_alloc(4096, HELD_WORDS * 8) : NULL;
 	uint64_t at = 88172645463325252ull + id, sum = 0, wrong = 0;
+	uint64_t *all = forks || direct ? mmap(NULL, 48 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : NULL;
 	double last, longest = 0;
 	char line[160], name[64];
 
 	/* On a server with fewer processors than there are programs they share. */
 	only_on(id % (int)sysconf(_SC_NPROCESSORS_ONLN));
-	if (!own || (holds && !held))
+	if (!own || (holds && !held) || all == MAP_FAILED)
 		return 2;
 	if (in_kernel || mixed) {
 		snprintf(name, sizeof(name), "/var/tmp/lives-%d", id);
@@ -152,6 +195,14 @@ static int one(const char *kind, int id, uint64_t rounds)
 		unlink(name);
 		if (file < 0 || pipe(pipes)) {
 			perror("lives: kernel");
+			return 2;
+		}
+	}
+	if (direct) {
+		snprintf(name, sizeof(name), "/var/tmp/direct-%d", id);
+		file = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_DIRECT, 0600);
+		if (file < 0) {
+			perror("lives: direct");
 			return 2;
 		}
 	}
@@ -170,6 +221,10 @@ static int one(const char *kind, int id, uint64_t rounds)
 		}
 		if (in_kernel)
 			wrong += through_the_kernel(own, file, pipes);
+		if (forks)
+			wrong += in_a_child(all, round);
+		if (direct)
+			wrong += past_the_kernel(all, file, round);
 		if (mixed)
 			wrong += pwrite(file, own, 4096, 0) != 4096;
 		if (holds) {
@@ -470,7 +525,7 @@ int main(int count, char **words)
 {
 	const char *what = count > 1 ? words[1] : "";
 
-	static const char *const kinds[] = { "compute", "counts", "mixed", "kernel", "holds", "flood", "repeats" };
+	static const char *const kinds[] = { "compute", "counts", "mixed", "kernel", "holds", "flood", "forks", "direct", "repeats" };
 
 	for (size_t kind = 0; kind < sizeof(kinds) / sizeof(*kinds); kind++)
 		if ((count == 4 || count == 5) && !strcmp(what, kinds[kind]) && atoi(words[3]) > 0 && atoi(words[3]) <= MOST) {
@@ -495,6 +550,6 @@ int main(int count, char **words)
 		return counting(words[2]);
 	if (count == 5 && !strcmp(what, "secret"))
 		return secret(words[2], strtoull(words[3], NULL, 10), atof(words[4]));
-	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|holds|flood|files|read|echo|clock|device|steps|secret ...\n");
+	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|holds|flood|forks|direct|files|read|echo|clock|device|steps|secret ...\n");
 	return 2;
 }
