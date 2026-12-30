@@ -13,11 +13,29 @@ home is moved before its power goes, not after."""
 import json
 import time
 
-from killed import PORTS, Lines, Said, answers, confirmed, is_back, prepared, reads_back, without_a_loss
+from killed import PORTS, Echo, Said, confirmed, is_back, prepared, reads_back, without_a_loss
 from servers import Machine, Stops, built, faults, run, until, vx
 
 ROUNDS = 1200
 RESETS = "sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'"
+
+
+class Inside:
+    """A program that runs in the machine by itself, as a service does, and what it says there in
+    a file. `vx machine exec` holds a connection to the machine's worker: when the machine moves
+    that is closed, and virtax's init ends the command that it was for."""
+
+    def __init__(self, machine, name, *words):
+        self.machine, self.file = machine, f"/dev/shm/{name}"
+        machine.do("sh", "-c", f'setsid "$0" "$@" > {self.file} 2>&1 < /dev/null &', *words)
+
+    @property
+    def lines(self):
+        return [(0, line) for line in self.machine.do("cat", self.file)[0].splitlines()]
+
+    def is_over(self, many):
+        """Whether each of so many programs came to its end, or was ended."""
+        return sum(line.startswith("program ") for _, line in self.lines) >= many
 
 
 def looks(server, machine):
@@ -26,10 +44,13 @@ def looks(server, machine):
 
 
 def once(say, every, number, lives, right, memory):
-    here, home, lender, third = every[:4]
+    # This server looks on from outside, over the machine's network. It lends a processor for a
+    # while and is never the machine's home: a connection of a server to a machine that moves
+    # to that same server is closed by virtax, with halves or without.
+    third, home, lender, last = every[:4]
     name = lambda one: one.name
     # Told at the machine's home, which moves: over ssh, for the words and not for a moment.
-    say(f"round {number}: it begins at {name(home)} and is lent a processor by {name(lender)}; {name(third)} and {name(here)} have no part of it")
+    say(f"round {number}: it begins at {name(home)} and is lent a processor by {name(lender)}; {name(third)} and {name(last)} have no part of it")
     machine = Machine(2, memory, on=home, files=[lives], name=f"replaced-{number}")
     bad, steps = [], []
     try:
@@ -43,9 +64,12 @@ def once(say, every, number, lives, right, memory):
         lent_by(lender, home)
         boot, seconds = machine.boot(), 300
         machine.marks(f"round {number}")
-        echo = answers(machine, next(PORTS), 0, seconds)
-        files = Lines(machine.start("/lives", "files", "/var/tmp/replaced", 0, seconds))
-        load = Lines(machine.start("/lives", "counts", ROUNDS, 2))
+        port = next(PORTS)
+        listens = Inside(machine, "echo", "/lives", "echo", port, 0, seconds)
+        until(10, lambda: listens.lines, "nothing listens inside the machine")
+        echo = Echo(machine, port)
+        files = Inside(machine, "files", "/lives", "files", "/var/tmp/replaced", 0, seconds)
+        load = Inside(machine, "counts", "/lives", "counts", ROUNDS, 2)
         began = time.time()
         time.sleep(5)
 
@@ -59,22 +83,21 @@ def once(say, every, number, lives, right, memory):
             say(f"  {time.time() - began:5.0f} s  {what}: {took:.1f} s; the connection's longest silence {steps[-1][2]:.2f} s")
 
         def moves():
-            out, end = run(["vx", "machine", "move", machine.id, "--to", here.name, "--wait"], 240)
-            if end != 0 or machine.state()["on"] != here.name:
+            out, end = run(["vx", "machine", "move", machine.id, "--to", last.name, "--wait"], 240)
+            if end != 0 or machine.state()["on"] != last.name:
                 raise Stops(f"it does not move: {out.strip()[-300:]}")
 
         step(f"{name(third)} lends in the place of {name(lender)}", lambda: lent_by(third, home))
         step(f"{name(lender)}, one of the two it began on, is reset", lambda: lender.do(RESETS, 5))
-        step(f"it moves from {name(home)} to {name(here)}", moves)
-        until(90, lambda: looks(here, machine).get("lenders") == 1, "it is on one server alone after the move", 0.3)
+        step(f"it moves from {name(home)} to {name(last)}", moves)
+        until(90, lambda: looks(last, machine).get("lenders") == 1, "it is on one server alone after the move", 0.3)
         step(f"{name(home)}, the other one, is reset", lambda: home.do(RESETS, 5))
         now = {machine.state()["on"], *machine.lent()}
         old = {home.name, lender.name}
         say(f"  {time.time() - began:5.0f} s  it is on {', '.join(sorted(now))}: {'NONE' if not now & old else 'STILL ' + ', '.join(now & old)} of the servers it began on")
         if now & old:
             bad.append("an old server has a part of it")
-        until(seconds, lambda: load.process.poll() is not None, "the programs do not end", 0.5)
-        load.ends(5)
+        until(seconds, lambda: load.is_over(2), "the programs do not end", 1)
         said = Said(load.lines)
         differs, wrong = said.differs(right), echo.wrong()
         many = confirmed(files)
