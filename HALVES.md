@@ -48,7 +48,8 @@ its programs are told of nothing.
 | The guest module and init | They choose which threads go away (`guest/kernel/c/split.c`, `guest/init/src/lent.rs`) |
 
 `vx machine lend MACHINE N`, the API and the three SDKs ask for it. A machine larger than its worker is lent the rest
-without being asked.
+without being asked. `vx machine get MACHINE` says who is to lend; `sudo halves look MACHINE`, on its home, who does at this
+moment, which processors are away and what the loss of each server would cost.
 
 ## A page
 

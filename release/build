@@ -133,7 +133,8 @@ fi
 say "packaging virtax-server-linux-$arch.tar.gz"
 server_stage="$scratch/server"
 mkdir -p "$server_stage/bin" "$server_stage/systemd"
-for bin in virtax-control virtax-console virtax-worker virtax-vmm virtax-ingress; do
+# halves says what a machine has on which server, and what the loss of each would cost (`halves look MACHINE`).
+for bin in virtax-control virtax-console virtax-worker virtax-vmm virtax-ingress halves; do
     install -m 0755 "$bin_dir/$bin" "$server_stage/bin/$bin"
 done
 install -m 0755 "$repo/installer/node/install-node.sh" "$server_stage/install-node.sh"

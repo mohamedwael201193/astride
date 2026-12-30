@@ -847,6 +847,11 @@ install_server_bundle() {
         install_package_module "$package" "$source"
         install_binary "$unpack/bin/virtax-worker" virtax-worker
         install_binary "$unpack/bin/virtax-vmm" virtax-vmm
+        # A program to look with, which nothing here runs. A release of virtax has none.
+        if [ -f "$unpack/bin/halves" ]; then
+            install_binary "$unpack/bin/halves" halves
+            note_installed "$lines" "$unpack/bin/halves" /usr/local/bin/halves
+        fi
         install_unit "$unpack/systemd/virtax-storage.service" virtax-storage.service
         install_unit "$unpack/systemd/virtax-worker.service" virtax-worker.service
         # A release before the unit has none: its worker writes no table for the boot either.
