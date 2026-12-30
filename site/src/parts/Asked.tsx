@@ -1,7 +1,7 @@
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
 
-const COMMAND = 'vx machine create debian --cpus 8 --memory 2G';
+const COMMAND = 'vx machine create debian --cpus 8 --memory 1024M';
 const MORE = [
   ['A home, and up to fifteen others.', 'The machine has a home, and home speaks to each of the others. It was tried on four servers.'],
   ['Any it borrows may die.', 'What ran there goes on at home, from the last instant that anybody had seen. Then the machine is lent others.'],
@@ -36,7 +36,7 @@ export function Asked() {
                 {'\n'}       Phase: running{'\n'}      Worker: worker-0{'\n'}  Processors: 8 of at most 8{'\n'}        <mark>Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3</mark>
               </pre>
             </figure>
-            <p>Inside is an ordinary Linux with eight processors and one memory.</p>
+            <p>Inside is one Linux with eight processors and one memory.</p>
           </Reveal>
         </div>
         <ul className="asked__more">
