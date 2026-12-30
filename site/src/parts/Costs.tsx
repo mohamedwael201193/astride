@@ -80,7 +80,7 @@ export function Close() {
         </div>
         <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
         <p className="close__fork">
-          A fork of <a href={brand.virtax}>virtax</a> 0.1.27 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
+          A fork of <a href={brand.virtax}>virtax</a> 0.1.28 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
         </p>
         <a className="close__up" href="#top">
           Back to the top
