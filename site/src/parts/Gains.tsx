@@ -108,6 +108,10 @@ function Ramp({ speed }: { speed: SpeedOf }) {
   const [w, h] = [1000, 260];
   const longest = Math.max(...speed.curves.map((one) => one.times.length));
   const most = Math.max(...speed.curves.flatMap((one) => one.times)) * 1.06;
+  // Names stand beside where the curves end, and no two on one another.
+  const names = [...speed.curves]
+    .sort((a, b) => b.times.at(-1)! - a.times.at(-1)!)
+    .reduce<{ servers: number; top: number }[]>((above, one) => [...above, { servers: one.servers, top: Math.max(100 - (100 * one.times.at(-1)!) / most, above.length ? above.at(-1)!.top + 9 : 0) }], []);
   const at = (i: number, value: number) => `${((i + 0.5) / longest) * w} ${h - (value / most) * h}`;
   return (
     <figure className="ramp">
@@ -117,8 +121,8 @@ function Ramp({ speed }: { speed: SpeedOf }) {
             <polyline key={one.servers} points={one.times.map((value, i) => at(i, value)).join(' ')} className={one.servers === 1 ? 'is-one' : ''} style={{ opacity: one.servers === 1 ? 1 : 0.4 + (0.6 * one.servers) / speed.curves.length }} vectorEffect="non-scaling-stroke" />
           ))}
         </svg>
-        {speed.curves.map((one) => (
-          <span key={one.servers} style={{ top: `${100 - (100 * one.times.at(-1)!) / most}%` }}>
+        {names.map((one) => (
+          <span key={one.servers} style={{ top: `${one.top}%` }}>
             {one.servers === 1 ? 'one alone' : `${one.servers} servers`}
           </span>
         ))}

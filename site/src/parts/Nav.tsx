@@ -8,6 +8,7 @@ const LINKS = [
   ['#run', 'The run'],
   ['#rules', 'The rules'],
   ['#lot', 'A loss'],
+  ['#losses', 'What came of them'],
   ['#gains', 'What gains'],
   ['#costs', 'What it costs'],
 ] as const;

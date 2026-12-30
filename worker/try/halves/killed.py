@@ -627,7 +627,7 @@ class Try:
         # By its own clock, the longest round: what a round takes is in it.
         self.still = said.rounds
         self.silence = max((echo.silence(self.at - 0.1, to) for name, echo in self.echoes.items() if name not in self.ended), default=0)
-        calm = max(echo.silence(max(self.began - 1, echo.back[0]), self.at) for echo in self.echoes.values() if echo.back)
+        calm = max(echo.silence(max(self.began - 1, echo.back[0]), self.at) for echo in self.echoes.values() if echo.back) if any(echo.back for echo in self.echoes.values()) else 0
         kernel = machine.kernel_says(mark)
         wrong = faults(kernel)
         if wrong:

@@ -75,7 +75,6 @@ export function Printer({ of }: { of: Receipts }) {
             <span className="printer__plate">losses.jsonl</span>
             <button
               className="key"
-              aria-disabled={done}
               onClick={() => {
                 if (done) setShown((shown + 1) % n);
                 else setPrinted(printed + 1);
