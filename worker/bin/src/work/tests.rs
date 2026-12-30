@@ -1152,7 +1152,12 @@ struct FakeVmm(
     /// The vmm does not say that it holds a machine built ahead, as a vmm of
     /// a build before.
     Arc<std::sync::atomic::AtomicBool>,
+    LendsNot,
 );
+
+/// Why the stand-in vmms lend nothing, each time that they are asked: whether it is as they
+/// have a machine already.
+type LendsNot = Arc<Mutex<Option<bool>>>;
 
 /// The assets the stand-in vmms show: the ones this worker makes from its
 /// own files, which a test may change as a new build would, and for each
@@ -1396,6 +1401,22 @@ impl FakeVmm {
 
 #[tonic::async_trait]
 impl Vmm for FakeVmm {
+    async fn lend(
+        &self,
+        _: Request<vmm::LendRequest>,
+    ) -> Result<Response<vmm::LendAnswer>, Status> {
+        match *self.10.lock().unwrap() {
+            Some(true) => Err(virtax_program::failure(
+                tonic::Code::FailedPrecondition,
+                "this vmm already has a machine",
+                "virtax.vmm.Occupied",
+                &vmm::Occupied {},
+            )),
+            Some(false) => Err(Status::failed_precondition("it has no room")),
+            None => Err(Status::unimplemented("the stand-in lends nothing")),
+        }
+    }
+
     async fn halves(
         &self,
         request: Request<vmm::HalvesRequest>,
@@ -2185,6 +2206,7 @@ struct FakeProcesses {
     assets: Arc<FakeAssets>,
     /// Its vmms do not say that they hold a machine built ahead.
     prepared_unsaid: Arc<std::sync::atomic::AtomicBool>,
+    lends_not: LendsNot,
     serving: Option<tokio::runtime::Handle>,
     ended_within: Arc<Mutex<Vec<Duration>>>,
     /// The vmms the worker ended as asked, for good: their logs go.
@@ -2322,6 +2344,7 @@ impl Processes for FakeProcesses {
             self.states.clone(),
             self.assets.clone(),
             self.prepared_unsaid.clone(),
+            self.lends_not.clone(),
         );
         vmm.0.lock().unwrap().built.clone_from(&self.says_built);
         self.running

@@ -626,3 +626,32 @@ async fn a_replaced_lender_is_let_go_though_another_is_lost() {
     );
     bench.end().await;
 }
+
+/// The spare vmm that a lender asks has a machine after all, by a name that two of them came
+/// to share: it is that machine's, and is not ended for what it answers. One that refuses for
+/// another reason is of no use to anybody, and is.
+#[tokio::test]
+async fn a_vmm_that_has_a_machine_is_not_ended_as_it_lends_nothing() {
+    let (bench, _one, _two) = running("m-beside-a-lender").await;
+    bench
+        .local
+        .reaches("worker-0", bench._directory.path().join("worker-0.sock"));
+    for has_a_machine in [true, false] {
+        *bench.processes.lends_not.lock().unwrap() = Some(has_a_machine);
+        bench.processes.ended_as_asked.lock().unwrap().clear();
+        let machine = MachineId::from("m-of-another-worker");
+        let lent = bench.shared.lends(&machine, 64 * MIB, 0).await;
+        let why = lent.expect_err("it lends nothing").to_string();
+        let said = ["it has no room", "this vmm already has a machine"];
+        assert_eq!(why, said[usize::from(has_a_machine)]);
+        let ended = || bench.processes.ended_as_asked.lock().unwrap().len();
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if ended() > 0 {
+                break;
+            }
+        }
+        assert_eq!(ended() == 0, has_a_machine, "ended: {}", ended());
+    }
+    bench.end().await;
+}
