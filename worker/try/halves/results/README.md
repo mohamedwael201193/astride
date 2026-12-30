@@ -6,14 +6,18 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | File | What was asked |
 |---|---|
 | `refused`, `made` | The same machines, asked of virtax 0.1.27 as it was released and then of this fork, on the same four servers |
-| `speed`, `curve`, `programs`, `daily` | What a machine on several servers gains and loses against one server |
+| `speed`, `curve`, `programs`, `programs-science`, `daily` | What a machine on several servers gains and loses against one server |
 | `ordinary-virtax`, `ordinary` | What a machine pays that is lent nothing |
 | `flight` | What its processors did, looked at from outside every tenth of a second while one server is lost and another takes its place |
 | `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
-| `home`, `replaced` | The home is lost; the home is left |
+| `home`, `replaced`, `goes-back` | The home is lost; the home is left; the home is gone for good, and the machine goes on from its last point |
+| `beside` | Two machines on the same servers, and a server lost under both |
 | `memory` | A machine with more memory than any server |
 | `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |
 | `rules`, `mistakes` | The tests that go through every order, and the mistakes planted in the code |
+
+**Real programs** are in two files: `programs-science` has the four that were put on the list last, and more rounds. One that did not run to its end somewhere
+is named as failed at the end of its file.
 
 **The servers** are virtual ones of Google Cloud, so KVM is nested in them. What was set on them beside this fork is in
 [`as-measured`](../as-measured), and was set for the runs on one server as well. The pool is virtax's own test store, on one of them. `~/after-reset.sh`
