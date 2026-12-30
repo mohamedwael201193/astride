@@ -69,7 +69,7 @@ once, whatever becomes of its half (`halves/devices.rs`).
 
 ## When a server is lost
 
-This is the part we found no earlier system for. A server that lends can lose its power at any moment, with processors of
+We know of no earlier system that does this for a whole machine; what it is made of is older (see [below](#work-this-stands-on)). A server that lends can lose its power at any moment, with processors of
 the machine in the middle of anything, and the machine goes on with all of it: the programs that ran there too.
 
 The rule is the one by which a pair of fault tolerant machines answers its network: **nobody sees anything of a far half
@@ -207,8 +207,8 @@ else, and `halves look` says so.
 
 ## What such a machine does when asked for something else
 
-Pausing, capturing, hibernating, resizing, moving: the vmm first brings the machine together at home, does what was asked as
-virtax always did, and is lent its processors again after. So none of those paths learned about halves. One that is larger
+Pausing, capturing, hibernating, resizing, moving: the worker first has the vmm bring the machine together at home, then asks for
+it as virtax always did, and the machine is lent its processors again after. So none of those paths learned about halves. One that is larger
 than its worker runs on it whole for that moment, slowly.
 
 ## Its limits
@@ -223,7 +223,9 @@ than its worker runs on it whole for that moment, slowly.
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
 - Home is the one server that must not be lost: the disks, the network and the memory are there. So is all that the machine
   has shown to the world, and it starts again from its disks as any machine.
-- Home needs room for all of the memory for a loss to cost nothing.
+- Home needs room for all of the memory for a loss to cost nothing. Beside that it keeps up to 160 MiB for each server that
+  lends, of what it was told last, and so does each of them. No placement counts these.
+- The Linux of every machine is built for this, lent or not: `NO_HZ_FULL`, and time counted at each entry of the kernel.
 - A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
 - x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind.
 
@@ -247,9 +249,13 @@ What was printed is in [`worker/try/halves/results`](worker/try/halves/results).
 [vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) ran one machine on several
 servers on Itanium in 2009. [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) (VEE 2020) did it with QEMU and a
 changed KVM, and [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) (EuroSys 2023) moves single processors between
-servers while the machine runs. Products did it as well (ScaleMP, TidalScale). The idea is theirs. That nobody outside may
-see what could still be undone is from fault tolerant pairs of machines, and that a part of a kernel may be lost and the
-rest go on is from Hive and Cellular Disco.
+servers while the machine runs, starts such a machine again from a checkpoint when a server fails, and moves it away from one
+that is likely to. Products did it as well (ScaleMP, TidalScale). The idea is theirs. That nobody outside may see what could
+still be undone is from fault tolerant pairs of machines, such as
+[Remus](https://www.usenix.org/conference/nsdi-08/remus-high-availability-asynchronous-virtual-machine-replication) (NSDI 2008);
+that memory which several share can be saved along with the rules by which it is shared is from
+[Wu and Fuchs](https://doi.org/10.1109/12.54839) (1990); and that a part of a kernel may be lost and the rest go on is from Hive
+and Cellular Disco.
 
 What is tried here is to have it all as an ordinary part of a platform, with the hosts' KVM as it ships and plain TCP, for a
 machine that is captured, hibernated and moved like any other, and to have a server in the middle of it lose its power and
