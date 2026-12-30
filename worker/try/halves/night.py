@@ -31,6 +31,7 @@ LIST = [
     ("flight", "flight --steps '5 fetch, 15 send, 40 die'", 15),
     ("safe", "safe", 15),
     ("made", "refused", 10),
+    ("ordinary", "ordinary --rounds 8", 15),
     ("moves", "moves --minutes 10", 40),
     ("soak", "soak --minutes 10", 30),
     ("waits", "waits", 40),
@@ -40,7 +41,7 @@ LIST = [
 # Those that need this repository with cargo, and no server.
 SOURCES = [("rules", "rules", 60), ("mistakes", "mistakes", 240)]
 # What cannot be made on this build, and where it comes from.
-ELSEWHERE = {"refused": "`measure refused` on a cluster of virtax as it was released, before this fork is installed"}
+ELSEWHERE = {name: f"`measure {name.removesuffix('-virtax')}` on a cluster of virtax as it was released, before this fork is installed" for name in ("refused", "ordinary-virtax")}
 
 
 def is_whole(file):

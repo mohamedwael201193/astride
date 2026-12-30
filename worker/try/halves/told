@@ -144,6 +144,16 @@ def loss():
     return "\n".join(["", "```", "$ worker/try/halves/measure reset", *lines, "```", ""])
 
 
+def ordinary():
+    """What a machine that is lent nothing takes here, against the same on virtax as it was released."""
+    ours, theirs = numbers("ordinary"), numbers("ordinary-virtax")
+    names = {"calls": "calls of the kernel", "processes": "starting processes", "pipe": "a pipe", "sort": "sorting"}
+    longer = {what: 100 * (float(ours[name]) / float(theirs[name]) - 1) for name, what in names.items()}
+    said = [f"{what} {'as long' if abs(by) < 1.5 else f'{abs(by):.0f}% longer' if by > 0 else f'{abs(by):.0f}% less long'}" for what, by in longer.items()]
+    faster = 100 * (float(ours["compute"]) / float(theirs["compute"]) - 1)
+    return f"{', '.join(said)}, while a program that hardly enters the kernel got {abs(faster):.0f}% {'more' if faster >= 0 else 'less'} done"
+
+
 def memory():
     gib = lambda which: f"{int(number('memory', which)) / 1024:.1f}"
     wrote = re.search(r"each writes its own: ([\d.]+) GiB/s", text("memory"))
@@ -202,7 +212,7 @@ NUMBERS = {
     **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": daily, "curve": curve, "loss": loss, "home": home, "replaced": replaced,
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
-    "memory": memory,
+    "memory": memory, "ordinary": ordinary,
     "asked": lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be",
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
     "moves": lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(

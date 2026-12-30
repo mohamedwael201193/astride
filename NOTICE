@@ -11,6 +11,10 @@ files that were changed or added, and when, are those of
 what is new in them is Copyright (c) 2026 the authors of Astride, under the
 license of the part that each file is in (REUSE.toml). It is not a release of
 Virtax, and Boxd has no part in it.
+Where this file says that a source is published beside a release of Virtax, that
+of the programs in a release of Astride is beside that release, on its own page:
+https://github.com/mohamedwael201193/astride/releases. Its guest kernel is
+configured otherwise than Virtax's (guest/linux/configs/).
 
 Third-party software in Virtax releases
 =======================================

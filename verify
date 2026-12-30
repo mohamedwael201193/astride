@@ -26,8 +26,8 @@ HALVES = Path("worker/try/halves")
 sys.dont_write_bytecode = True
 
 
-# `refused` is measured on virtax as it was released.
-NO_BUILD = {"refused.txt"}
+# These are measured on virtax as it was released.
+NO_BUILD = {"refused.txt", "ordinary-virtax.txt"}
 
 
 def git(*words):
