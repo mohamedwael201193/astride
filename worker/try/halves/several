@@ -50,7 +50,7 @@ failed=0
 sudo env VIRTAX_LOG="${VIRTAX_LOG:-info}" SEVERAL_TIMES="${SEVERAL_TIMES:-1}" \
     VIRTAX_TRY_KERNEL="$kernel" VIRTAX_TRY_ASSETS="$assets" VIRTAX_TRY_LIBRARY="$library" \
     VIRTAX_TRY_DISKS="$work/disks" VIRTAX_TRY_WORK="$work" VIRTAX_TRY_TABLE="$work/table" \
-    timeout 1000 "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said" || failed=$?
+    timeout "$((1000 + 150 * ${SEVERAL_TIMES:-1}))" "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said" || failed=$?
 
 {
     echo "### One machine on several halves, some of them killed"

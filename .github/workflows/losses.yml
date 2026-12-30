@@ -1,0 +1,63 @@
+# A machine on three halves in one server loses one of them, thousands of times: begun by hand (Actions, "losses", "Run workflow"),
+# or `gh workflow run losses.yml -f times=30`. A program there writes numbers to a device and reads from it all along, and each has to
+# come once and in its turn; at every loss a processor may be in the middle of one. Whoever forks this can run it too.
+name: losses
+on:
+  workflow_dispatch:
+    inputs:
+      times:
+        description: How many times ten losses on each of the servers
+        default: "30"
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  guest:
+    name: The guest's kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: guest-kernel.tar.zst
+          key: guest-kernel-${{ hashFiles('guest/linux/**') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          guest/linux/build "$RUNNER_TEMP/guest"
+          tar -C "$RUNNER_TEMP/guest" --exclude='*.tar.xz' --exclude='*.o' --exclude='*.a' --exclude='*.cmd' --exclude='vmlinux*' \
+            --exclude='linux-*/drivers' --exclude='linux-*/sound' --exclude='linux-*/fs' --exclude='linux-*/net' \
+            --exclude='linux-*/Documentation' -cf - . | zstd -q -T0 -o guest-kernel.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: guest-kernel, path: guest-kernel.tar.zst, compression-level: 0, retention-days: 3 }
+  losses:
+    name: Server ${{ matrix.server }}
+    needs: guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./setup --release --without-go-modules
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-kernel
+          path: ${{ runner.temp }}
+      - name: The guest's init, its module, and the host module for this kernel
+        run: |
+          uname -r; grep -m1 "model name" /proc/cpuinfo
+          mkdir "$RUNNER_TEMP/guest" && tar -C "$RUNNER_TEMP/guest" -xf "$RUNNER_TEMP/guest-kernel.tar.zst"
+          guest/init/try/assets "$RUNNER_TEMP/assets" "$RUNNER_TEMP"/guest/linux-*/
+          sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null
+          VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load
+      - name: Ten losses, as many times as was asked
+        env:
+          SEVERAL_TIMES: ${{ inputs.times }}
+        run: worker/try/halves/several "$RUNNER_TEMP/guest" "$RUNNER_TEMP/assets" halves_are_killed_with_a_processor_in_the_middle_of_a_device

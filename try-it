@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# One command on one server: a real Linux runs on three halves of this fork, some of them are killed, and what came of
+# it is said, each check beside a control that has to fail. The halves are processes here and not servers.
+#
+#   ./try-it            all of it
+#   ./try-it killed     the checks that have this word in their names
+#
+# It takes x86-64 with /dev/kvm (a virtual machine that may make some of its own will do), Linux 6.17 or later with its
+# headers, sudo without a password, 4 processors, 16 GB of memory and 40 GB of disk. The first time it fetches what the
+# build needs and builds a Linux for the machine, which is most of the time; that is kept in target/try-it. It loads this
+# fork's host module and takes it out again at the end.
+set -euo pipefail
+cd "$(dirname "$0")"
+no() { echo "try-it: $*" >&2; exit 1; }
+[ "$(uname -sm)" = "Linux x86_64" ] || no "this is $(uname -sm), and it takes Linux on x86-64"
+[ -e /dev/kvm ] || no "there is no /dev/kvm: turn on virtualization, or nested virtualization, for this server"
+printf '6.17\n%s\n' "$(uname -r)" | sort -C -V || no "this is Linux $(uname -r), and the host module takes 6.17 or later"
+[ -d "/lib/modules/$(uname -r)/build" ] || no "the headers of this kernel are missing: sudo apt install linux-headers-$(uname -r)"
+sudo -n true 2>/dev/null || no "it takes sudo without a password"
+! lsmod | grep -q '^virtax_host ' || no "virtax's host module is loaded here: this is a server that virtax runs on, take another"
+kept=$PWD/target/try-it began=$SECONDS
+step() { echo "== $* ($((SECONDS - began)) s)"; }
+mkdir -p "$kept"
+command -v busybox >/dev/null || sudo apt-get install -y -qq busybox-static >/dev/null
+step "what the build needs"
+./setup --release --without-go-modules >"$kept/setup.log" 2>&1 || no "setup failed: $kept/setup.log"
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+of=$(find guest/linux -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+if [ ! -f "$kept/guest-$of/done" ]; then
+    step "a Linux for the machine"
+    guest/linux/build "$kept/guest-$of" >"$kept/guest.log" 2>&1 || no "the guest's kernel was not built: $kept/guest.log"
+    touch "$kept/guest-$of/done"
+fi
+step "its init, and the module in it"
+rm -rf "$kept/assets"
+guest/init/try/assets "$kept/assets" "$kept/guest-$of"/linux-*/ >"$kept/assets.log" 2>&1 || no "$kept/assets.log says why"
+step "the host module"
+VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load >"$kept/module.log" 2>&1 || no "$kept/module.log says why"
+trap 'sudo rmmod virtax_host 2>/dev/null || true' EXIT
+step "the machine"
+worker/try/halves/several "$kept/guest-$of" "$kept/assets" "$@" | tee "$kept/said"
+step "done"
