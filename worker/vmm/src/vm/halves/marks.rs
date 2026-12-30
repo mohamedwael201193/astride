@@ -121,7 +121,7 @@ mod tests {
         let all = 0..192;
         assert_eq!(
             looked(&|| all.clone().map(|page| (page, false)).collect()),
-            [all.clone()]
+            std::slice::from_ref(&all)
         );
         // Two more than there may be, none beside another.
         let apart = || {

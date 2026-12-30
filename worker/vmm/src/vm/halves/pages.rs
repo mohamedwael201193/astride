@@ -678,6 +678,63 @@ mod tests {
         }
     }
 
+    /// None of these can come from a half that keeps the rules: whoever says one is not gone on with.
+    #[test]
+    fn what_no_half_could_say_is_refused() {
+        let page = |has, asked| Page {
+            has,
+            asked,
+            ..Page::home()
+        };
+        let give = |need, bytes| Says::Give { need, bytes };
+        for (mut page, says, why) in [
+            (
+                page(Has::Write, Some(Need::Write)),
+                give(Need::Read, true),
+                "in two hands",
+            ),
+            (
+                page(Has::Nothing, Some(Need::Read)),
+                give(Need::Read, false),
+                "no bytes for a page that is not here",
+            ),
+            (
+                page(Has::Read, None),
+                give(Need::Write, true),
+                "an answer to nothing",
+            ),
+            (
+                page(Has::Write, None),
+                Says::Back { bytes: true },
+                "put back what was never taken",
+            ),
+            (
+                page(Has::Nothing, None),
+                Says::Back { bytes: false },
+                "put back what was never taken",
+            ),
+        ] {
+            assert_eq!(
+                page.hears(says, true).err().map(|broken| broken.0),
+                Some(why)
+            );
+        }
+        for (has, home) in [(Has::Read, false), (Has::Nothing, true)] {
+            assert!(
+                page(has, None)
+                    .hears(Says::Along(Need::Read), home)
+                    .is_err()
+            );
+        }
+        let mut read = page(Has::Read, None);
+        assert!(
+            read.hears(Says::Back { bytes: false }, true)
+                .expect("it is")
+                .came
+        );
+        assert_eq!(read.has, Has::Write);
+    }
+
     #[test]
     fn what_both_read_becomes_one_halfs_alone_and_what_is_elsewhere_does_not() {
         for (had, has) in [
