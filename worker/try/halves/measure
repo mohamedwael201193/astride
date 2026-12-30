@@ -276,7 +276,7 @@ ORDINARY = {
     "calls": ("6 million calls of the kernel that do next to nothing", ["dd", "if=/dev/zero", "of=/dev/null", "bs=1", "count=3000000"]),
     "processes": ("1,500 processes, one after another", ["sh", "-c", "i=0; while [ $i -lt 1500 ]; do /bin/true; i=$((i+1)); done"]),
     "pipe": ("300,000 blocks from one program to another by a pipe", ["sh", "-c", "dd if=/dev/zero bs=512 count=300000 2>/dev/null | dd of=/dev/null bs=512 2>/dev/null"]),
-    "file": ("512 MiB written to a file, read and summed", ["sh", "-c", "head -c 536870912 /dev/zero > /var/tmp/f; cksum /var/tmp/f; rm /var/tmp/f"]),
+    "sort": ("400,000 lines sorted, by as many threads as there are processors", ["sh", "-c", "seq 400000 | sort -R --random-source=/bin/ls | sort -n | tail -1"]),
 }
 
 
