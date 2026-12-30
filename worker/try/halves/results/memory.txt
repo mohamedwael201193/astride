@@ -1,28 +1,34 @@
-# 2026-12-30 04:33:05 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.05
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.11
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
-# there and back, ms: worker-0 worker-1 0.066, worker-0 worker-2 0.069, worker-0 worker-3 0.072, worker-1 worker-2 0.054, worker-1 worker-3 0.075, worker-2 worker-3 0.080
-# worker/vmm is the git tree 900ae61c97de9624f7ad04e50617e81ffd94b7e6; virtax-vmm has the sha256 07be61a12f8987b3, the host module the srcversion DB62491F31185CD1A7BE6E2, on every server
+# 2026-12-30 10:26:16 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.30
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# there and back, ms: worker-0 worker-1 0.075, worker-0 worker-2 0.122, worker-0 worker-3 0.090, worker-1 worker-2 0.124, worker-1 worker-3 0.081, worker-2 worker-3 0.105
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure memory --stop-others --out /home/boxd/measuring/halves/results/memory.txt
 
-A machine with 9915 MiB, and no server has more than 7932. A thread on each processor fills its part of 7932 MiB, reads it back, and reads that of
+A machine with 11898 MiB, and no server has more than 7932. A thread on each processor fills its part of 9518 MiB, reads it back, and reads that of
 the next. How much of the machine each server holds is asked of the host module there, four times a second. The control is the same program that
 leaves one word out in each part, which has to be found.
 
-as the cluster has it: [{"asked": false, "by": "worker-1", "cpus": 2, "memory": 2550136832, "room": 3187671040}, {"asked": false, "by": "worker-2", "cpus": 2, "memory": 2550136832, "room": 3187671040}, {"asked": false, "by": "worker-3", "cpus": 2, "memory": 2612002816, "room": 3265003520}], kept at home at the most 3355443200
+as the cluster has it: [{"asked": false, "by": "worker-1", "cpus": 2, "memory": 3087007744, "room": 3858759680}, {"asked": false, "by": "worker-2", "cpus": 2, "memory": 3087007744, "room": 3858759680}, {"asked": false, "by": "worker-3", "cpus": 2, "memory": 3214934016, "room": 4018667520}], kept at home at the most 3858759680
 
 control: found: 256 MiB by 8 threads, WRONG 16
-    44 s  round 1, each writes its own: 0.18 GiB/s, wrong 0
-    44 s  round 1, each reads its own: 34.83 GiB/s, wrong 0
-    71 s  round 1, each reads the next one's: 0.29 GiB/s, wrong 0
-    72 s  7932 MiB by 8 threads, WRONG 0
+    37 s  round 1, each writes its own: 0.25 GiB/s, wrong 0
+    38 s  round 1, each reads its own: 28.68 GiB/s, wrong 0
+    71 s  round 1, each reads the next one's: 0.28 GiB/s, wrong 0
+    87 s  round 2, each writes its own: 0.57 GiB/s, wrong 0
+    88 s  round 2, each reads its own: 25.12 GiB/s, wrong 0
+   118 s  round 2, each reads the next one's: 0.31 GiB/s, wrong 0
+   137 s  round 3, each writes its own: 0.47 GiB/s, wrong 0
+   138 s  round 3, each reads its own: 36.26 GiB/s, wrong 0
+   168 s  round 3, each reads the next one's: 0.31 GiB/s, wrong 0
+   168 s  9518 MiB by 8 threads, WRONG 0
 
 the most that each server held of the machine at any time:
-  worker-0: 2760 MiB of the 3200 MiB it was given room for, and the server has 7932
-  worker-1: 2368 MiB of the 3040 MiB it was given room for, and the server has 7932
-  worker-2: 2259 MiB of the 3040 MiB it was given room for, and the server has 7932
-  worker-3: 2626 MiB of the 3114 MiB it was given room for, and the server has 7932
-In numbers: machine mib: 9915; largest server mib: 7932; filled mib: 7932; rounds: 1; wrong: 0; seconds: 74; most held mib: 2760; servers over their room: 0; faults of the kernel: 0; control: found; servers: 4
+  worker-0: 3312 MiB of the 3680 MiB it was given room for, and the server has 7932
+  worker-1: 2775 MiB of the 3680 MiB it was given room for, and the server has 7932
+  worker-2: 2719 MiB of the 3680 MiB it was given room for, and the server has 7932
+  worker-3: 3230 MiB of the 3832 MiB it was given room for, and the server has 7932
+In numbers: machine mib: 11898; largest server mib: 7932; filled mib: 9518; rounds: 3; wrong: 0; seconds: 174; most held mib: 3312; servers over their room: 0; faults of the kernel: 0; control: found; servers: 4

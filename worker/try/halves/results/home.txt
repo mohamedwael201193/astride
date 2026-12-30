@@ -1,10 +1,10 @@
-# 2026-12-30 02:29:02 UTC, on 4 servers
+# 2026-12-30 10:31:52 UTC, on 4 servers
 # worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
-# there and back, ms: worker-0 worker-1 0.095, worker-0 worker-2 0.119, worker-0 worker-3 0.148, worker-1 worker-2 0.110, worker-1 worker-3 0.120, worker-2 worker-3 0.104
-# worker/vmm is the git tree 900ae61c97de9624f7ad04e50617e81ffd94b7e6; virtax-vmm has the sha256 07be61a12f8987b3, the host module the srcversion DB62491F31185CD1A7BE6E2, on every server
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.11
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.13
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.10
+# there and back, ms: worker-0 worker-1 0.072, worker-0 worker-2 0.128, worker-0 worker-3 0.095, worker-1 worker-2 0.137, worker-1 worker-3 0.082, worker-2 worker-3 0.098
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure home --stop-others --after 'bash ~/after-reset.sh' --times 20
 
@@ -18,101 +18,105 @@ power goes.
 
 cut 1:
      5.0 s  the machine is running, its home is alive
-    24.4 s  the machine is running, its home is dead
-    25.4 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    28.9 s  the machine is running, its home is alive
-  1: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 254 files that it had confirmed 0 are missing and 0 differ
+    22.2 s  the machine is running, its home is dead
+    24.2 s  the machine is running, its home is alive
+    26.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    29.2 s  the machine is running, its home is alive
+  1: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 30 s after the cut, by itself, with a new boot of its kernel. Of 393 files that it had confirmed 0 are missing and 0 differ
 cut 2:
      5.0 s  the machine is running, its home is alive
-    23.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    27.3 s  the machine is running, its home is alive
-  2: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 28 s after the cut, by itself, with a new boot of its kernel. Of 393 files that it had confirmed 0 are missing and 0 differ
+    19.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+  2: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 23 s after the cut, by itself, with a new boot of its kernel. Of 431 files that it had confirmed 0 are missing and 0 differ
 cut 3:
      5.0 s  the machine is running, its home is alive
-    23.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    26.7 s  the machine is running, its home is alive
-  3: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 27 s after the cut, by itself, with a new boot of its kernel. Of 361 files that it had confirmed 0 are missing and 0 differ
+    24.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    27.4 s  the machine is running, its home is alive
+  3: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 28 s after the cut, by itself, with a new boot of its kernel. Of 454 files that it had confirmed 0 are missing and 0 differ
 cut 4:
      5.0 s  the machine is running, its home is alive
     17.1 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    20.7 s  the machine is running, its home is alive
-  4: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 21 s after the cut, by itself, with a new boot of its kernel. Of 526 files that it had confirmed 0 are missing and 0 differ
+  4: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 21 s after the cut, by itself, with a new boot of its kernel. Of 614 files that it had confirmed 0 are missing and 0 differ
 cut 5:
      5.0 s  the machine is running, its home is alive
-    24.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    27.5 s  the machine is running, its home is alive
-  5: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 28 s after the cut, by itself, with a new boot of its kernel. Of 189 files that it had confirmed 0 are missing and 0 differ
+    21.3 s  the machine is running, its home is dead
+    23.3 s  the machine is running, its home is alive
+    25.4 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    28.1 s  the machine is running, its home is alive
+  5: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 28 s after the cut, by itself, with a new boot of its kernel. Of 232 files that it had confirmed 0 are missing and 0 differ
 cut 6:
      5.0 s  the machine is running, its home is alive
-    16.1 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-  6: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 21 s after the cut, by itself, with a new boot of its kernel. Of 353 files that it had confirmed 0 are missing and 0 differ
+    25.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    28.3 s  the machine is running, its home is alive
+  6: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 373 files that it had confirmed 0 are missing and 0 differ
 cut 7:
      5.0 s  the machine is running, its home is alive
-  7: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 337 files that it had confirmed 0 are missing and 0 differ
+    25.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+  7: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 30 s after the cut, by itself, with a new boot of its kernel. Of 507 files that it had confirmed 0 are missing and 0 differ
 cut 8:
      5.0 s  the machine is running, its home is alive
-    19.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-  8: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 24 s after the cut, by itself, with a new boot of its kernel. Of 458 files that it had confirmed 0 are missing and 0 differ
+    26.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    29.5 s  the machine is running, its home is alive
+  8: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 30 s after the cut, by itself, with a new boot of its kernel. Of 379 files that it had confirmed 0 are missing and 0 differ
 cut 9:
      5.0 s  the machine is running, its home is alive
-    25.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    28.6 s  the machine is running, its home is alive
-  9: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 388 files that it had confirmed 0 are missing and 0 differ
+    23.3 s  the machine is running, its home is dead
+    25.3 s  the machine is running, its home is alive
+    27.4 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+  9: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 31 s after the cut, by itself, with a new boot of its kernel. Of 499 files that it had confirmed 0 are missing and 0 differ
 cut 10:
      5.0 s  the machine is running, its home is alive
-    23.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    27.1 s  the machine is running, its home is alive
-  10: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 27 s after the cut, by itself, with a new boot of its kernel. Of 205 files that it had confirmed 0 are missing and 0 differ
+    21.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+  10: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 26 s after the cut, by itself, with a new boot of its kernel. Of 225 files that it had confirmed 0 are missing and 0 differ
 cut 11:
-     5.0 s  the machine is running, its home is alive
-    27.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    31.0 s  the machine is running, its home is alive
-  11: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 31 s after the cut, by itself, with a new boot of its kernel. Of 312 files that it had confirmed 0 are missing and 0 differ
-cut 12:
      5.0 s  the machine is running, its home is alive
     19.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
     22.8 s  the machine is running, its home is alive
-  12: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 23 s after the cut, by itself, with a new boot of its kernel. Of 350 files that it had confirmed 0 are missing and 0 differ
+  11: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 23 s after the cut, by itself, with a new boot of its kernel. Of 253 files that it had confirmed 0 are missing and 0 differ
+cut 12:
+     5.0 s  the machine is running, its home is alive
+    25.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    28.4 s  the machine is running, its home is alive
+  12: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 511 files that it had confirmed 0 are missing and 0 differ
 cut 13:
      5.0 s  the machine is running, its home is alive
-    17.1 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    21.2 s  the machine is running, its home is alive
-  13: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 22 s after the cut, by itself, with a new boot of its kernel. Of 454 files that it had confirmed 0 are missing and 0 differ
+    25.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    28.8 s  the machine is running, its home is alive
+  13: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 473 files that it had confirmed 0 are missing and 0 differ
 cut 14:
      5.0 s  the machine is running, its home is alive
-    17.1 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-  14: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 22 s after the cut, by itself, with a new boot of its kernel. Of 459 files that it had confirmed 0 are missing and 0 differ
+    17.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    20.4 s  the machine is running, its home is alive
+  14: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 21 s after the cut, by itself, with a new boot of its kernel. Of 509 files that it had confirmed 0 are missing and 0 differ
 cut 15:
      5.0 s  the machine is running, its home is alive
-    18.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    22.2 s  the machine is running, its home is alive
-  15: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 23 s after the cut, by itself, with a new boot of its kernel. Of 280 files that it had confirmed 0 are missing and 0 differ
+    19.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    22.6 s  the machine is running, its home is alive
+  15: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 23 s after the cut, by itself, with a new boot of its kernel. Of 287 files that it had confirmed 0 are missing and 0 differ
 cut 16:
      5.0 s  the machine is running, its home is alive
-    24.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    27.6 s  the machine is running, its home is alive
-  16: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 28 s after the cut, by itself, with a new boot of its kernel. Of 323 files that it had confirmed 0 are missing and 0 differ
+    21.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    24.3 s  the machine is running, its home is alive
+  16: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 25 s after the cut, by itself, with a new boot of its kernel. Of 356 files that it had confirmed 0 are missing and 0 differ
 cut 17:
      5.0 s  the machine is running, its home is alive
-    27.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    31.0 s  the machine is running, its home is alive
-  17: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 31 s after the cut, by itself, with a new boot of its kernel. Of 305 files that it had confirmed 0 are missing and 0 differ
+    25.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    28.3 s  the machine is running, its home is alive
+  17: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 423 files that it had confirmed 0 are missing and 0 differ
 cut 18:
      5.0 s  the machine is running, its home is alive
     25.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    28.9 s  the machine is running, its home is alive
-  18: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 427 files that it had confirmed 0 are missing and 0 differ
+  18: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.00 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 529 files that it had confirmed 0 are missing and 0 differ
 cut 19:
      5.0 s  the machine is running, its home is alive
-    19.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    22.8 s  the machine is running, its home is alive
-  19: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 23 s after the cut, by itself, with a new boot of its kernel. Of 413 files that it had confirmed 0 are missing and 0 differ
+    25.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    28.9 s  the machine is running, its home is alive
+  19: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.02 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 567 files that it had confirmed 0 are missing and 0 differ
 cut 20:
      5.0 s  the machine is running, its home is alive
-    24.3 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
-    28.3 s  the machine is running, its home is alive
-  20: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 29 s after the cut, by itself, with a new boot of its kernel. Of 206 files that it had confirmed 0 are missing and 0 differ
+    19.2 s  the machine is running, its home is alive: its kernel has not started all of its processors yet
+    22.7 s  the machine is running, its home is alive
+  20: the power of worker-1 is cut, with 4 processors of the machine at worker-0, worker-2. The last answer of a connection came 0.01 s after. THE MACHINE AND ITS 6 PROGRAMS ARE GONE; it runs again 23 s after the cut, by itself, with a new boot of its kernel. Of 254 files that it had confirmed 0 are missing and 0 differ
 
-20 cuts: the machine and what ran in it were lost 20 times. It ran again after 28 s at the middle and 31 s at the most,
-20 times by itself. Of 6993 files confirmed 0 were missing and 0 differed.
-In numbers: cuts: 20; machines lost: 20; ran again by themselves: 20; ran again after s middle: 28; ran again after s most: 31; files confirmed: 6993; files missing: 0; files differ: 0
+20 cuts: the machine and what ran in it were lost 20 times. It ran again after 29 s at the middle and 31 s at the most,
+20 times by itself. Of 8269 files confirmed 0 were missing and 0 differed.
+In numbers: cuts: 20; machines lost: 20; ran again by themselves: 20; ran again after s middle: 29; ran again after s most: 31; files confirmed: 8269; files missing: 0; files differ: 0
