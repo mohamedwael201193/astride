@@ -18,6 +18,7 @@ of itself is from there (`told` puts them into the README).
     reset      the same with the whole server reset
     home       the power of the machine's own home is cut, which it does not survive
     replaced   every server under a running machine is replaced by another
+    waits      which pages the programs wait for that lose, and what these are
     safe       in how much of the time such a loss would cost programs alone
     memory     a machine with more memory than any server is filled and read
     secret     a word in the machine's memory is looked for in every packet
@@ -62,6 +63,7 @@ import home
 import killed
 import night
 import replaced
+import waits
 from servers import HERE, Looks, Machine, Result, Stops, asked, built, faults, is_on, left_behind, named, run, servers, tried, until, vmm_of, vx, where
 
 KIB, MIB, GIB = 1 << 10, 1 << 20, 1 << 30
@@ -991,7 +993,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "daily": daily, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 
 
@@ -1005,7 +1007,7 @@ def main():
     words.add_argument("--minutes", type=float, default=10, help="order, moves, soak")
     words.add_argument("--rounds", type=int, default=3, help="speed, programs")
     words.add_argument("--seconds", type=int, default=30, help="speed: how long the programs compute")
-    words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); memory: the most minutes (20)")
+    words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); waits: how long each program is looked at (40); memory: the most minutes (20)")
     words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (1)")
     words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["counts", "compute", "holds"], help="lost, reset: what the programs do")
     words.add_argument("--beside", choices=["everywhere", "home"], default="everywhere", help="lost, reset: where the connections, the files and the serial port are used")
@@ -1022,7 +1024,7 @@ def main():
     words.add_argument("--steps", default="5 fetch, 15 send", help="flight")
     words.add_argument("--flight", type=Path, default=HERE / "results/flight.json", help="flight: its record")
     given = words.parse_args()
-    defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "secret": ("1G", 10, None), "safe": ("1G", 20, None), "memory": (None, 20, 1), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
+    defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "waits": ("4G", 40, None), "secret": ("1G", 10, None), "safe": ("1G", 20, None), "memory": (None, 20, 1), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
     memory_, each, times = defaults.get(given.what, ("1G", None, None))
     given.memory, given.each, given.times = given.memory or memory_, given.each or each, given.times or times
     if given.what == "all":
