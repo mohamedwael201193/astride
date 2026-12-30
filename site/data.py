@@ -253,19 +253,12 @@ def receipts():
 
 
 def programs():
-    every, first = [], text("programs")
-    if first and numbers("programs"):
-        for name, each, all_, times, expected in re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, .*?; expected: (\w+)", first, re.M):
-            every.append((name, min(float(one.split()[-1]) for one in each.split(", ") if " at once " not in one), float(all_), float(times), expected))
-        said, of = first, "the best server"
-        rounds, failed = numbers("programs")["rounds"], numbers("programs")["failed"]
-    else:
-        said = text("programs-one-round-home-only")
-        if not said:
-            return None
-        for name, one, two, times, expected in re.findall(r"^(\S+)\s+([\d.]+) s on one server,\s+([\d.]+) s on two: ([\d.]+) times as fast; expected: (\w+)", said, re.M):
-            every.append((name, float(one), float(two), float(times), expected))
-        rounds, failed, of = 1, 0, "home"
+    said = text("programs")
+    if not said or not numbers("programs"):
+        return None
+    every = [(name, min(float(one.split()[-1]) for one in each.split(", ") if " at once " not in one), float(all_), float(times), expected)
+             for name, each, all_, times, expected in re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, .*?; expected: (\w+)", said, re.M)]
+    rounds, failed, of = numbers("programs")["rounds"], numbers("programs")["failed"], "the best server"
     rows = []
     for name, one, many, times, expected in every:
         base = name.removesuffix("-jobs")

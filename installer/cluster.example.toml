@@ -28,12 +28,12 @@
 # Release source (optional)
 # -----------------------------------------------------------------------------
 # Where target servers download prebuilt Virtax server & guest bundles from.
-# If you omit this entire section, it defaults to the official bucket below at
-# `version = "latest"`.
+# This is Astride, a fork of Virtax, so these are its own releases. If you omit
+# this entire section, it defaults to what stands below.
 [release]
-url = "https://storage.googleapis.com/virtax-releases"
-# Use "latest" or pin a specific release tag (e.g. "0.0.1" or "20261201-abc123").
-version = "latest"
+url = "https://github.com/mohamedwael201193/astride/releases/download"
+# The release, whose files are at <url>/releases/<version>/.
+version = "0.1.27-astride.1"
 
 # -----------------------------------------------------------------------------
 # Cluster-wide settings

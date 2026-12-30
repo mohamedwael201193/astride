@@ -159,11 +159,10 @@ ssh = "ubuntu@10.0.0.1"
 at = "10.0.0.1"
 "#;
     let spec = ClusterSpec::parse(minimal).expect("minimal cluster spec should be valid");
-    assert_eq!(
-        spec.release.url,
-        "https://storage.googleapis.com/virtax-releases"
-    );
-    assert_eq!(spec.release.version, "latest");
+    // This fork's own release, never virtax's newest, whose nodes lend nothing.
+    assert_eq!(spec.release.url, crate::spec::DEFAULT_RELEASE_URL);
+    assert_eq!(spec.release.version, crate::spec::DEFAULT_RELEASE);
+    assert!(spec.release.version.contains("-astride."));
 }
 
 #[test]

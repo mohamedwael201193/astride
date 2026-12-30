@@ -9,7 +9,14 @@ use virtax_cluster::Overcommit;
 use virtax_cluster::configuration::{MoveConnections, MoveReader, MoveWay, PutAway, Size};
 use virtax_fabric_endpoint::{Block, Endpoint, Judged, Number, Said};
 
-pub const DEFAULT_RELEASE_URL: &str = "https://storage.googleapis.com/virtax-releases";
+/// Where this fork's releases are: each is a release on GitHub whose tag is
+/// `releases/<version>`, so that its files are at `<url>/releases/<version>/`.
+pub const DEFAULT_RELEASE_URL: &str =
+    "https://github.com/mohamedwael201193/astride/releases/download";
+/// The release a cluster file without a version gets. Not `latest`, which is
+/// virtax's own newest: its nodes know nothing of the rules by which this
+/// fork's lend.
+pub const DEFAULT_RELEASE: &str = "0.1.27-astride.1";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +43,7 @@ pub struct ReleaseSpec {
     #[serde(default = "default_release_url")]
     pub url: String,
     /// Release version to install, or `"latest"` to follow `releases/latest`
-    #[serde(default = "latest")]
+    #[serde(default = "default_release")]
     pub version: String,
 }
 
@@ -44,7 +51,7 @@ impl Default for ReleaseSpec {
     fn default() -> Self {
         Self {
             url: default_release_url(),
-            version: latest(),
+            version: default_release(),
         }
     }
 }
@@ -53,8 +60,8 @@ fn default_release_url() -> String {
     DEFAULT_RELEASE_URL.to_owned()
 }
 
-fn latest() -> String {
-    "latest".to_owned()
+fn default_release() -> String {
+    DEFAULT_RELEASE.to_owned()
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

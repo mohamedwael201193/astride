@@ -143,7 +143,8 @@ Requirements:
 State & Releases:
   - Generated cluster secrets (kek, node-key, default CA, operator api-key) are saved in
     .virtax-state/ next to cluster.toml, readable by you alone (keep out of git).
-  - Prebuilt server and guest bundles default to https://storage.googleapis.com/virtax-releases.";
+  - Prebuilt server and guest bundles default to those of this fork of Virtax,
+    https://github.com/mohamedwael201193/astride/releases/download.";
 
 const UP_AFTER_HELP: &str = "\
 Rollout sequence:
