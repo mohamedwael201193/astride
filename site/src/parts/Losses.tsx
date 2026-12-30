@@ -23,7 +23,7 @@ const CAME = [
 
 /** What came of servers that were lost on purpose. All of it, and nothing without its result. */
 export function Losses() {
-  const { losses } = measured;
+  const { losses, metal } = measured;
   if (!losses) return null;
   const sum = (of: (one: Loss) => number) => losses.reduce((all, one) => all + of(one), 0);
   const [all, nothing] = [sum((one) => one.losses), sum((one) => one.nothing)];
@@ -52,6 +52,19 @@ export function Losses() {
           Of {thousands(whole((one) => one.files))} files that the machine had confirmed, {thousands(whole((one) => one.files_lost))} were lost. {bad > 0 && `In ${thousands(bad)} of the losses something was not as it should be; the results say what. `}
           Measured on {day(build.day)}, on {on(build)}, with {which(build)}.
         </p>
+        {metal?.losses && (
+          <div className="homes">
+            <h3>The same on physical servers</h3>
+            <ul className="losses__kinds">
+              {metal.losses.map((one, i) => (
+                <Kind key={i} of={one} />
+              ))}
+            </ul>
+            <p className="gains__note">
+              In no sum above. Measured on {day(metal.losses[0]!.build.day)}, on {on(metal.losses[0]!.build)}, with {which(metal.losses[0]!.build)}.
+            </p>
+          </div>
+        )}
         <Homes />
       </div>
     </section>

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Counts anew what this fork states of itself, from what was written down as it was
-measured: speed, programs, memory, states, losses, homes and marathons, each from its lines. It needs Python 3.9 and this repository: no KVM, no server,
+measured: speed, programs, memory, states, losses, homes, machines side by side and marathons, each from its lines. It needs Python 3.9 and this repository: no KVM, no server,
 no network, some seconds.
 
     ./verify              says what was counted, and ends with 1 if anything differs
@@ -10,6 +10,8 @@ What it does not do: it measures nothing again. That is `worker/try/halves/measu
 on servers. It shows that the README, the page and the sums at the end of each result
 say what the lines above them say, and with which build each was made."""
 
+import calendar
+import functools
 import gzip
 import json
 import re
@@ -18,6 +20,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -32,6 +35,19 @@ RELEASED = {"refused.txt", "ordinary-virtax.txt"}
 
 def git(*words):
     return subprocess.run(["git", *words], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT).stdout
+
+
+@functools.lru_cache(maxsize=None)
+def since(tree):
+    """When this vmm was first committed, in seconds; None if git does not have that here."""
+    # In a clone without all of the history the first commit there is not the first that had it.
+    kept = ROOT / git("rev-parse", "--git-path", "shallow").strip()
+    cut = kept.read_text(encoding="utf-8").split() if kept.is_file() else []
+    commits = [line.split() for line in git("log", "--format=%H %at", "--", "worker/vmm").splitlines()]
+    asks = "".join(f"{commit}:worker/vmm\n" for commit, _ in commits)
+    trees = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], input=asks.encode(), capture_output=True, cwd=ROOT).stdout.decode().splitlines()
+    of = [(commit, int(at)) for (commit, at), its in zip(commits, trees) if its == tree]
+    return None if any(commit in cut for commit, _ in of) else min((at for _, at in of), default=None)
 
 
 def changed_since(tree, here):
@@ -78,12 +94,27 @@ class Checks:
             return {}
         return dict(one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; "))
 
+    def files(self, *names):
+        """The results of these names, those of physical servers in metal/ among them."""
+        return [path for name in names for where in (self.results, self.results / "metal") for path in sorted(where.glob(f"{name}.txt"))]
+
+    def called(self, path):
+        return path.relative_to(self.results).as_posix()
+
+    def sums(self, path, counted):
+        """What was counted from the lines is what the last line says."""
+        every = self.numbers(path)
+        for name, many in counted.items():
+            self.holds(str(many) == every.get(name), f"{self.called(path)}: {name}: {many} by its lines, and {every.get(name)} by its sum")
+
     def written(self):
         """The README and the page say what results/ say."""
         for name, words in (("the README", [HALVES / "told", "--check"]), ("the ledger", [HALVES / "ledger", "--check"]), ("the page", [Path("site/data.py"), "--check"])):
             done = subprocess.run([sys.executable, str(self.root / words[0]), *words[1:]], capture_output=True, text=True, cwd=self.root)
             why = (done.stderr or done.stdout).replace(str(self.root.resolve()), "").replace(str(self.root), "").strip().splitlines()
-            if self.holds(done.returncode == 0, f"{name}: {why[-1] if why else 'it differs'}"):
+            for line in why if done.returncode else ():
+                self.holds(False, f"{name}: {line}")
+            if self.holds(done.returncode == 0, f"{name} does not say what the results say"):
                 self.say(f"  {name} says what the results say")
 
     def names(self):
@@ -95,6 +126,7 @@ class Checks:
         for name, files in found.items():
             self.holds(files, f"{page.name} names `{name}`, and there is no such result")
         left_out = {path.name for path in self.results.glob("*.txt")} - set().union(*found.values())
+        left_out |= {"metal/"} if self.files("*")[len(list(self.results.glob("*.txt"))):] and "metal/" not in named else set()
         self.holds(not left_out, f"{page.name} does not name {', '.join(sorted(left_out))}")
         for other in sorted(self.results.rglob("README.md")):
             said = other.read_text(encoding="utf-8")
@@ -122,25 +154,35 @@ class Checks:
         tries = 0
         for kind, of in seen.items():
             tries += sum(of.values())
-            self.holds(str(sum(of.values()) + int(every.get(f"{kind} not known", 0))) == every.get(f"{kind} losses"), f"{path.name}: {sum(of.values())} losses of {kind} in its lines, and {every.get(f'{kind} losses')} in its sum")
+            self.holds(str(sum(of.values()) + int(every.get(f"{kind} not known", 0))) == every.get(f"{kind} losses"), f"{self.called(path)}: {sum(of.values())} losses of {kind} in its lines, and {every.get(f'{kind} losses')} in its sum")
             for cost in ("nothing", "connections", "programs", "the machine"):
-                self.holds(str(of.get(cost, 0)) == every.get(f"{kind} cost {cost}"), f"{path.name}: {of.get(cost, 0)} losses of {kind} cost {cost} by its lines, and {every.get(f'{kind} cost {cost}')} by its sum")
-        self.holds(str(bad) == every.get("not as they should be"), f"{path.name}: {bad} tries are not as they should be by its lines, and {every.get('not as they should be')} by its sum")
-        self.say(f"  {path.name}: {tries} losses, each with its line; {bad} not as they should be")
+                self.holds(str(of.get(cost, 0)) == every.get(f"{kind} cost {cost}"), f"{self.called(path)}: {of.get(cost, 0)} losses of {kind} cost {cost} by its lines, and {every.get(f'{kind} cost {cost}')} by its sum")
+        self.holds(str(bad) == every.get("not as they should be"), f"{self.called(path)}: {bad} tries are not as they should be by its lines, and {every.get('not as they should be')} by its sum")
+        self.say(f"  {self.called(path)}: {tries} losses, each with its line; {bad} not as they should be")
 
     def programs(self, path):
         text, took = path.read_text(encoding="utf-8"), {}
         for name, place, seconds in re.findall(r"^round \d+, (\S+), (\S+): ([\d.]+) s", text, re.M):
             took.setdefault((name, place), []).append(float(seconds))
         rows = re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, (gains|LOSES|the same)", text, re.M)
-        for name, alone, all_, times, _ in rows:
+        for name, _, all_, times, _ in rows:
             middle = {place: statistics.median(of) for (one, place), of in took.items() if one == name}
             best = min((of for place, of in middle.items() if place != "all"), default=0)
             is_so = middle.get("all") and abs(middle["all"] - float(all_)) < 0.06 and abs(best / middle["all"] - float(times)) < 0.006
-            self.holds(is_so, f"{path.name}: {name} is {times} times by its table, and {best / middle['all'] if middle.get('all') else 0:.2f} by its rounds")
+            self.holds(is_so, f"{self.called(path)}: {name} is {times} times by its table, and {best / middle['all'] if middle.get('all') else 0:.2f} by its rounds")
         every = self.numbers(path)
-        self.holds(str(len(rows)) == str(int(every.get("programs", 0)) - int(every.get("failed", 0))), f"{path.name}: {len(rows)} programs in its table, and {every.get('programs')} in its sum")
-        self.say(f"  {path.name}: {len(rows)} programs, the middle of their rounds counted anew")
+        # One that did not run to its end everywhere has no time to compare, and has to be said.
+        failed = {name for name in re.findall(r"^round \d+, (\S+), .+?: FAILED", text, re.M)}
+        said = set(re.findall(r"^(\S+)\s+FAILED somewhere", text, re.M))
+        self.holds(failed == said, f"{self.called(path)}: {', '.join(sorted(failed ^ said))}: failed by its rounds or by its table, and not by both")
+        of = {name for name, _ in took} | failed
+        table = {row[0] for row in rows} | said
+        self.holds(of == table, f"{self.called(path)}: {', '.join(sorted(of ^ table))}: in its rounds or in its table, and not in both")
+        for _, _, _, times, word in rows:
+            # The word is of the number before it was rounded.
+            self.holds({"gains": float(times) >= 1.05, "LOSES": float(times) <= 0.95, "the same": 0.95 <= float(times) <= 1.05}[word], f"{self.called(path)}: {times} times is said to be: {word}")
+        self.sums(path, {"programs": len(table), "failed": len(said), **{name: sum(row[4] == word for row in rows) for name, word in (("gain", "gains"), ("the same", "the same"), ("lose", "LOSES"))}})
+        self.say(f"  {self.called(path)}: {len(rows)} programs, the middle of their rounds counted anew{f'; {len(said)} failed: ' + ', '.join(sorted(said)) if said else ''}")
 
     def speeds(self, path):
         """The middle of the rounds, second by second as they were read, against the best server alone."""
@@ -148,11 +190,11 @@ class Checks:
         for place, whole, out_here, after, seconds in re.findall(r"^round \d+, (.+?), \d+ processors, \d+ programs: the whole run ([\d.]+), for the \d+ s of the machine were ([\d.]+) s out here, .*? after the ramp ([\d.]+), .*?; second by second: ([\d ]+)$", text, re.M):
             of = [int(one) for one in seconds.split()]
             # They are written without a fraction, and the machine was asked from out here.
-            self.holds(abs(sum(of) / float(out_here) - float(whole)) < 0.02 * float(whole), f"{path.name}: {place}: {whole} for the whole run, and {sum(of) / float(out_here):.1f} by its seconds")
+            self.holds(abs(sum(of) / float(out_here) - float(whole)) < 0.02 * float(whole), f"{self.called(path)}: {place}: {whole} for the whole run, and {sum(of) / float(out_here):.1f} by its seconds")
             made.setdefault(place, []).append((float(whole), float(after)))
         middle = {place: [statistics.median(one[at] for one in ones) for at in (0, 1)] for place, ones in made.items()}
         alone = [of for place, of in middle.items() if re.fullmatch(r"\S+", place)]
-        if not self.holds(bool(alone), f"{path.name}: no server is measured alone"):
+        if not self.holds(bool(alone), f"{self.called(path)}: no server is measured alone"):
             return
         best = [max(of[at] for of in alone) for at in (0, 1)]
         names = {place: f"on {found[1]}" for place in middle if (found := re.fullmatch(r"(\d+) servers", place))}
@@ -160,19 +202,19 @@ class Checks:
         for place, name in names.items():
             for at, what in ((0, "times"), (1, "times after the ramp")):
                 times = middle[place][at] / best[at]
-                self.holds(abs(times - float(every.get(f"{name} {what}", 0))) < 0.011, f"{path.name}: {name} {what}: {times:.2f} by its rounds, and {every.get(f'{name} {what}')} by its sum")
-        self.say(f"  {path.name}: {sum(map(len, made.values()))} runs, the middle of each place counted anew")
+                self.holds(abs(times - float(every.get(f"{name} {what}", 0))) < 0.011, f"{self.called(path)}: {name} {what}: {times:.2f} by its rounds, and {every.get(f'{name} {what}')} by its sum")
+        self.say(f"  {self.called(path)}: {sum(map(len, made.values()))} runs, the middle of each place counted anew")
 
     def memory(self, path):
         text, every = path.read_text(encoding="utf-8"), self.numbers(path)
         filled, held = re.search(r"^ .* s  (\d+) MiB by \d+ threads, WRONG (\d+)$", text, re.M), [(int(one), int(room), int(has)) for one, room, has in re.findall(r": (\d+) MiB of the (\d+) MiB it was given room for, and the server has (\d+)$", text, re.M)]
         rounds = len(re.findall(r"round \d+, each writes its own", text))
-        if not self.holds(bool(filled and held), f"{path.name}: does not say what was filled, or what each server held"):
+        if not self.holds(bool(filled and held), f"{self.called(path)}: does not say what was filled, or what each server held"):
             return
         for name, is_ in (("filled mib", filled[1]), ("wrong", filled[2]), ("rounds", rounds), ("most held mib", max(one[0] for one in held)), ("largest server mib", max(one[2] for one in held)), ("servers over their room", sum(one[0] > one[1] for one in held))):
-            self.holds(str(is_) == every.get(name), f"{path.name}: {name}: {is_} by its lines, and {every.get(name)} by its sum")
-        self.holds(int(filled[1]) > max(one[2] for one in held), f"{path.name}: {filled[1]} MiB were filled, which one server has")
-        self.say(f"  {path.name}: {filled[1]} MiB filled and read back {rounds} times, what each server held counted anew")
+            self.holds(str(is_) == every.get(name), f"{self.called(path)}: {name}: {is_} by its lines, and {every.get(name)} by its sum")
+        self.holds(int(filled[1]) > max(one[2] for one in held), f"{self.called(path)}: {filled[1]} MiB were filled, which one server has")
+        self.say(f"  {self.called(path)}: {filled[1]} MiB filled and read back {rounds} times, what each server held counted anew")
 
     def states(self, path):
         """The sum of what every model says that it went through."""
@@ -184,9 +226,9 @@ class Checks:
             some[kind] = max(some.get(kind, 0), int(many))
         states += sum(some.values())
         tests = sum(int(one) for one in re.findall(r": (\d+) tests passed, ", text))
-        self.holds(str(states) == every.get("states"), f"{path.name}: {states} states by its lines, and {every.get('states')} by its sum")
-        self.holds(str(tests) == every.get("tests"), f"{path.name}: {tests} tests by its lines, and {every.get('tests')} by its sum")
-        self.say(f"  {path.name}: {tests} tests, {states:,} states")
+        self.holds(str(states) == every.get("states"), f"{self.called(path)}: {states} states by its lines, and {every.get('states')} by its sum")
+        self.holds(str(tests) == every.get("tests"), f"{self.called(path)}: {tests} tests by its lines, and {every.get('tests')} by its sum")
+        self.say(f"  {self.called(path)}: {tests} tests, {states:,} states")
 
     def marathons(self):
         tool = SourceFileLoader("marathon", str(self.root / HALVES / "marathon")).load_module()
@@ -203,22 +245,53 @@ class Checks:
             self.say(f"  {len(runs)} runs of marathon: {all_['losses']:,} losses, {all_['orders']:,} orders, {all_['broken']} connections broken, {all_['wrong']} answers wrong, {all_['failed runs']} runs failed")
 
     def homes(self):
-        """The homes that lost their power, and the machines that left theirs before."""
-        died, left = self.results / "home.txt", self.results / "replaced.txt"
-        if died.exists():
-            every, cuts = self.numbers(died), re.findall(r"^  \d+: the power of .*? it runs again (\d+) s after the cut, (by itself|started by hand), .*? Of (\d+) files that it had confirmed (\d+) are missing and (\d+) differ$", died.read_text(encoding="utf-8"), re.M)
-            counted = {"cuts": len(cuts), "machines lost": len(cuts), "ran again by themselves": sum(how == "by itself" for _, how, *_ in cuts), "ran again after s most": max((int(one[0]) for one in cuts), default=0),
-                       **{name: sum(int(one[at]) for one in cuts) for at, name in ((2, "files confirmed"), (3, "files missing"), (4, "files differ"))}}
-            for name, many in counted.items():
-                self.holds(str(many) == every.get(name), f"{died.name}: {name}: {many} by its lines, and {every.get(name)} by its sum")
-            self.say(f"  {died.name}: {len(cuts)} cuts, each with its line")
-        if left.exists():
-            text, every = left.read_text(encoding="utf-8"), self.numbers(left)
+        """The homes that lost their power, the machines that left theirs before, and those that went on from a point."""
+        for path in self.files("home"):
+            cuts = re.findall(r"^  \d+: the power of .*? it runs again (\d+) s after the cut, (by itself|started by hand), .*? Of (\d+) files that it had confirmed (\d+) are missing and (\d+) differ$", path.read_text(encoding="utf-8"), re.M)
+            self.sums(path, {"cuts": len(cuts), "machines lost": len(cuts), "ran again by themselves": sum(how == "by itself" for _, how, *_ in cuts), "ran again after s most": max((int(one[0]) for one in cuts), default=0),
+                             **{name: sum(int(one[at]) for one in cuts) for at, name in ((2, "files confirmed"), (3, "files missing"), (4, "files differ"))}})
+            self.say(f"  {self.called(path)}: {len(cuts)} cuts, each with its line")
+        for path in self.files("replaced"):
+            text = path.read_text(encoding="utf-8")
             rounds, bad = len(re.findall(r"^round \d+: ", text, re.M)), text.count("NOT AS IT SHOULD BE: ")
             without, silences = len(re.findall(r": NONE of the servers it began on$", text, re.M)), [float(one) for one in re.findall(r"  \S+ is drained, and the machine moves .* longest silence ([\d.]+) s$", text, re.M)]
-            for name, many in (("rounds", rounds), ("whole", rounds - bad), ("not as they should be", bad), ("servers replaced", 2 * without), ("longest silence as it moves s", f"{max(silences, default=0):.2f}")):
-                self.holds(str(many) == every.get(name), f"{left.name}: {name}: {many} by its lines, and {every.get(name)} by its sum")
-            self.say(f"  {left.name}: {rounds} rounds, {without} of them with none of the servers it began on")
+            self.sums(path, {"rounds": rounds, "whole": rounds - bad, "not as they should be": bad, "servers replaced": 2 * without, "longest silence as it moves s": f"{max(silences, default=0):.2f}"})
+            self.say(f"  {self.called(path)}: {rounds} rounds, {without} of them with none of the servers it began on")
+        for path in self.files("goes-back"):
+            self.goes_back(path)
+
+    def goes_back(self, path):
+        text = path.read_text(encoding="utf-8")
+        ones = re.findall(r"^  (\d+): (\S+) is gone for good, .*? The last point was asked for ([\d.]+) s before\. The cluster said so after ([\d.]+) s, and ([\d.]+) s after the loss the machine answered on (\S+), "
+                          r"(with the same boot of its kernel|WITH ANOTHER BOOT), .*? They came to their end by themselves: (\d+) lines, (\d+) of them wrong\.", text, re.M)
+        every_s = re.search(r"^A point every (\S+) s\.$", text, re.M)
+        if not self.holds(bool(ones and every_s), f"{self.called(path)}: does not say what came of each home, or how often a point was taken"):
+            return
+        self.holds([int(one[0]) for one in ones] == list(range(1, len(ones) + 1)), f"{self.called(path)}: its homes are not numbered one after another")
+        for number, gone, *_, on, _, _, _ in ones:
+            self.holds(gone != on, f"{self.called(path)}: {number}: the machine went on at {on}, which is gone")
+        middle = lambda at: f"{sorted(float(one[at]) for one in ones)[len(ones) // 2]:.1f}"
+        most = lambda at: f"{max(float(one[at]) for one in ones):.1f}"
+        self.sums(path, {"homes lost": len(ones), "went on from a point": sum(one[6].startswith("with the same") for one in ones), "lines wrong": sum(int(one[8]) for one in ones), "a point every s": every_s[1],
+                         "went back s middle": middle(2), "went back s most": most(2), "said dead after s": middle(3), "ran again after s middle": middle(4), "ran again after s most": most(4)})
+        self.say(f"  {self.called(path)}: {len(ones)} homes gone for good, {sum(int(one[7]) for one in ones):,} lines of programs that went on from a point, each home with its line")
+
+    def besides(self, path):
+        """Two machines on the same servers: each round has a line."""
+        text, every = path.read_text(encoding="utf-8"), self.numbers(path)
+        ones = re.findall(r"^  (\d+): one machine by itself wrote (\d+) lines a second; two side by side (\d+) and (\d+), together ([\d.]+) times that\. \S+, which lent to both, was reset: both answered [\d.]+ s after, "
+                          r"(neither started again|ONE STARTED AGAIN), and of (\d+) lines (\d+) are wrong$", text, re.M)
+        if not self.holds(bool(ones), f"{self.called(path)}: does not say what came of any round"):
+            return
+        self.holds([int(one[0]) for one in ones] == list(range(1, len(ones) + 1)), f"{self.called(path)}: its rounds are not numbered one after another")
+        for number, alone, first, second, times, *_ in ones:
+            # The lines a second are written without a fraction.
+            is_so = int(alone) and abs((int(first) + int(second)) / int(alone) - float(times)) < 0.006 + (1 + float(times)) / int(alone)
+            self.holds(is_so, f"{self.called(path)}: round {number}: {first} and {second} are not {times} times {alone}")
+        middle = sorted(int(one[2]) + int(one[3]) for one in ones)[len(ones) // 2]
+        self.holds(abs(middle - float(every.get("two together", 0))) <= 1.5, f"{self.called(path)}: two together: {middle} by its lines, and {every.get('two together')} by its sum")
+        self.sums(path, {"rounds": len(ones), "one by itself": sorted(int(one[1]) for one in ones)[len(ones) // 2], "started again": sum(one[5].startswith("ONE") for one in ones), "lines wrong": sum(int(one[7]) for one in ones)})
+        self.say(f"  {self.called(path)}: {len(ones)} rounds of two machines side by side, each with its line")
 
     def builds(self):
         """With which build each result was made, and whether that is the one here."""
@@ -226,29 +299,40 @@ class Checks:
         if not here:
             self.say("  not looked at: this is no clone, so it is not known which sources these are")
             return
-        with_ = {}
-        for path in sorted(self.results.glob("*.txt")):
-            found = re.search(r"worker/vmm is the git tree ([\w.-]+)", path.read_text(encoding="utf-8"))
-            with_.setdefault(found[1] if found else None, []).append(path.name)
+        with_, began, dated = {}, {}, 0
+        for path in self.files("*"):
+            said = path.read_text(encoding="utf-8")
+            found, at = re.search(r"worker/vmm is the git tree ([\w.-]+)", said), re.search(r"^# (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC", said, re.M)
+            with_.setdefault(found[1] if found else None, []).append(self.called(path))
+            began[self.called(path)] = at and at[1]
         for path in sorted((self.results / "marathon").glob("*/about.json")):
-            with_.setdefault(json.loads(path.read_text(encoding="utf-8"))["tree"], []).append(f"marathon/{path.parent.name}")
+            said = json.loads(path.read_text(encoding="utf-8"))
+            with_.setdefault(said["tree"], []).append(f"marathon/{path.parent.name}")
+            began[f"marathon/{path.parent.name}"] = said["began_utc"]
         for tree, names in with_.items():
             if tree is None:
                 self.holds(False, f"{', '.join(names)}: no build is named")
                 continue
             if tree.startswith("virtax-"):
                 self.say(f"  with {tree.replace('-', ' ')} as it was released: {', '.join(names)}")
-                self.holds(set(names) == RELEASED, f"{', '.join(sorted(set(names) ^ RELEASED))}: these and no others are measured on virtax as it was released")
+                self.holds({Path(name).name for name in names} == RELEASED, f"{', '.join(sorted({Path(name).name for name in names} ^ RELEASED))}: these and no others are measured on virtax as it was released")
                 continue
+            # Nothing can have been measured with a vmm before there was one.
+            made = since(tree)
+            for name in names if made else ():
+                at = began[name] and calendar.timegm(time.strptime(began[name], "%Y-%m-%d %H:%M:%S"))
+                dated += 1
+                self.holds(at and at >= made, f"{name}: was begun {began[name] or 'at a time that it does not say'}, and the vmm it names ({tree[:12]}) is of {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(made))} UTC")
             changed = None if tree == here else changed_since(tree, here)
             said = "that is here" if tree == here else "that is here but for tests that came after" if changed == [] else "that is not here"
             self.say(f"  with the vmm {said} ({tree[:12]}): {', '.join(names)}")
             self.holds(tree == here or changed == [], f"{', '.join(names)}: made with another vmm ({tree[:12]})" + (f", which differs in {', '.join(changed[:3])}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}" if changed else ""))
+        self.say(f"  {dated} of them name a vmm of this history, and none may have been begun before it was committed")
 
     def all(self, hours=True):
-        for what, does in (("What is written", self.written), ("What is named", self.names), ("Losses, line by line", lambda: [self.losses(path) for path in sorted(self.results.glob("*.txt")) if re.match(r"lost|reset", path.name)]),
-                           ("Speed", lambda: [self.speeds(path) for name in ("speed", "curve") for path in self.results.glob(f"{name}.txt")]), ("Real programs", lambda: [self.programs(path) for path in self.results.glob("programs.txt")]),
-                           ("Memory and states", lambda: [*map(self.memory, self.results.glob("memory.txt")), *map(self.states, self.results.glob("rules.txt"))]), ("Homes", self.homes), *([("Hours of losses", self.marathons)] if hours else []), ("Builds", self.builds)):
+        for what, does in (("What is written", self.written), ("What is named", self.names), ("Losses, line by line", lambda: [self.losses(path) for path in self.files("lost*", "reset")]),
+                           ("Speed", lambda: [self.speeds(path) for path in self.files("speed", "curve")]), ("Real programs", lambda: [self.programs(path) for path in self.files("programs", "programs-science")]), ("Two machines side by side", lambda: [self.besides(path) for path in self.files("beside")]),
+                           ("Memory and states", lambda: [*map(self.memory, self.files("memory")), *map(self.states, self.files("rules"))]), ("Homes", self.homes), *([("Hours of losses", self.marathons)] if hours else []), ("Builds", self.builds)):
             self.say(f"\n{what}:")
             does()
         return self.wrong
@@ -279,6 +363,10 @@ def controls():
         "a word wrong in a memory larger than a server": replaces("memory.txt", r"(threads, WRONG )0", r"\g<1>1"),
         "how many states a model went through": replaces("rules.txt", r"(\d) states, every one", r"\g<1>0 states, every one"),
         "how long one program took": replaces("programs.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
+        "how long a program that scientists measure with took": replaces("programs-science.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
+        "a machine that went on from a point with another boot": replaces("goes-back.txt", r"with the same boot of its kernel", "WITH ANOTHER BOOT"),
+        "a wrong line of two machines side by side": replaces("beside.txt", r"lines 0 are wrong", "lines 1 are wrong"),
+        "a result that is older than the vmm it names": replaces("lost.txt", r"^# (\d{4})-", lambda found: f"# {int(found[1]) - 1}-"),
         "a file missing after a home lost its power": replaces("home.txt", r"confirmed 0 are missing", "confirmed 1 are missing"),
         "a server that a machine began on and still has": replaces("replaced.txt", r": NONE of the servers", ": STILL worker-1 of the servers"),
         "a loss left out of a marathon": replaces("marathon/*/losses.jsonl*", r"^[^\n]*\"loss\": 3[^\n]*\n", ""),
@@ -300,6 +388,8 @@ def controls():
                 missed += 1
                 continue
             wrong = [one for one in Checks(root, loud=False).all(hours="jsonl" in where) if one not in before]
+            # That a page says other than a result which was changed is no counting of that result.
+            wrong = [one for one in wrong if what == "a number in the README" or not one.startswith(("the README", "the page"))]
             missed += not wrong
             print(f"{'found' if wrong else 'NOT FOUND':10} {what} ({where}): {wrong[0] if wrong else 'nothing is said to be wrong'}")
     return missed

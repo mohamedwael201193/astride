@@ -9,7 +9,10 @@ A name is one of those below, or RESULT:NUMBER for any number of the last line
 of results/RESULT.txt, such as lost:compute went on. --list says all there are.
 A result that was broken off has no such line, and one whose control was not
 found, or in which something was not as it should be, is said here as well: the
-README has to say so too."""
+README has to say so too.
+
+What was measured on physical servers has the same names in results/metal, and is said
+in the same places, after that of the virtual ones and never added to it."""
 
 import json
 import re
@@ -23,8 +26,14 @@ README = HERE.parent.parent.parent / "README.md"
 WHAT = {
     "openssl": "sha256, a process on each processor", "primesieve": "primes", "john": "bcrypt, OpenMP", "povray": "a picture", "x265": "a video", "7zip": "packing",
     "xz": "packing", "zstd": "packing", "openblas": "matrices", "stockfish": "chess, one shared table", "gcc": "`make -j` of a program",
-    "sysbench-threads": "threads that take turns", "redis": "a server and its clients",
+    "sysbench-threads": "threads that take turns", "redis": "a server and its clients", "smallpt": "a picture, by light followed back", "npb-ep": "random numbers, NASA's",
+    "rsbench": "cross sections, worked out", "xsbench": "cross sections, looked up in a table",
 }
+TIMES = {1: "once", 2: "twice", 3: "three times"}
+# Beside this, "metal/" while what is said is that of the physical servers.
+under = ""
+# What is not there, of what is said without it.
+without = []
 BAD = {"control": {"NOT FOUND", "REFUSED", "DOES NOT PASS"}, "controls found": {"NOT ALL"}, "failed": {"SOME"}}
 
 
@@ -33,23 +42,23 @@ class Missing(Exception):
 
 
 def text(name):
-    path = HERE / "results" / f"{name}.txt"
+    path = HERE / "results" / f"{under}{name}.txt"
     if not path.exists():
-        raise Missing(f"there is no results/{name}.txt")
-    return path.read_text()
+        raise Missing(f"there is no results/{under}{name}.txt")
+    return path.read_text(encoding="utf-8")
 
 
 def numbers(name):
     last = text(name).strip().splitlines()[-1]
     if not last.startswith("In numbers: "):
-        raise Missing(f"results/{name}.txt does not end with its numbers")
+        raise Missing(f"results/{under}{name}.txt does not end with its numbers")
     return dict(one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; "))
 
 
 def number(name, which):
     every = numbers(name)
     if which not in every:
-        raise Missing(f"results/{name}.txt has no number named {which}, but {', '.join(every)}")
+        raise Missing(f"results/{under}{name}.txt has no number named {which}, but {', '.join(every)}")
     return every[which]
 
 
@@ -57,16 +66,100 @@ def many(number_):
     return f"{int(number_):,}"
 
 
+def in_order(rows):
+    """What gains most is first and what loses most last; after it what has no time to compare."""
+    return sorted(rows, key=lambda row: (row["times"] is None, -(row["times"] or 0), row["came"]))
+
+
+def rows_of(said):
+    """The programs of one result, as its lines have them: each with how often it was run and, where it
+    did not run to its end or made something else, how often that was. None is left out."""
+    rounds = re.findall(r"^round \d+, (\S+), (.+?): (?:([\d.]+) s|FAILED)(, made \w+)?$", said, re.M)
+    rows = []
+    for name, rest in re.findall(r"^(\S+)\s+(\S+ [\d.]+, .*; expected: \w+|FAILED somewhere: see its rounds)$", said, re.M):
+        places = {}
+        for _, place, seconds, made in (one for one in rounds if one[0] == name):
+            of = places.setdefault(place, {"took": [], "failed": 0, "other": 0})
+            if seconds:
+                of["took"].append(float(seconds))
+            else:
+                # One that says what it made and has no time made something else than elsewhere.
+                of["other" if made else "failed"] += 1
+        row = {"name": name.removesuffix("-jobs"), "queue": name.endswith("-jobs"), "rounds": min((len(of["took"]) + of["failed"] + of["other"] for of in places.values()), default=0), "places": places}
+        middle = {place: statistics.median(of["took"]) for place, of in places.items() if of["took"]}
+        found = re.fullmatch(r"(.*), all ([\d.]+): ([\d.]+) times, (gains|LOSES|the same); expected: (\w+)", rest)
+        if found:
+            middle = dict(one.rsplit(" ", 1) for one in found[1].split(", ")) | {"all": found[2]}
+            row |= {"times": float(found[3]), "came": found[4], "expected": found[5]}
+        else:
+            row |= {"times": None, "came": "FAILED", "expected": None}
+        alone = [float(took) for place, took in middle.items() if place != "all" and " at once" not in place]
+        row |= {"alone": min(alone, default=None), "crowd": next((float(took) for place, took in middle.items() if " at once" in place), None), "all": float(middle["all"]) if "all" in middle else None}
+        rows.append(row)
+    for names in re.findall(r"^NOT REACHED in the .*?: (.*)$", said, re.M):
+        rows += [{"name": name.removesuffix("-jobs"), "queue": name.endswith("-jobs"), "rounds": 0, "places": {}, "times": None, "came": "NOT REACHED", "expected": None, "alone": None, "crowd": None, "all": None} for name in names.split(", ")]
+    return in_order(rows)
+
+
+def ran():
+    """The programs of both results. That only one of them is there is said."""
+    rows, not_there = [], []
+    for name in ("programs", "programs-science"):
+        try:
+            numbers(name)
+            rows += rows_of(text(name))
+        except Missing as why:
+            not_there.append(str(why))
+    if not rows:
+        raise Missing(" and ".join(not_there) or "no program is in the results of programs")
+    if not under:
+        without.extend(f"programs: {why}: they are said without it" for why in not_there)
+    return in_order(rows)
+
+
 def programs():
-    rows = re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, (gains|LOSES|the same)", text("programs"), re.M)
-    lines = ["", "| Program | One server | the same, all at once | One machine on all | |", "|---|---|---|---|---|"]
-    for name, alone, all_, times, _ in rows:
-        base = name.removesuffix("-jobs")
-        what = "a queue of jobs, one thread each" if base != name else WHAT.get(base, "")
-        best = min(float(one.split()[-1]) for one in alone.split(", ") if " at once " not in one)
-        crowd = next((f"{float(one.split()[-1]):.0f} s" for one in alone.split(", ") if " at once " in one), "")
-        lines.append(f"| {base}{f', {what}' if what else ''} | {best:.0f} s | {crowd} | {float(all_):.0f} s | {f'**{times}×**' if float(times) >= 1.2 else f'{times}×'} |")
+    rows = ran()
+    if not under and (HERE / "programs").exists():
+        named = set(re.findall(r"\b([a-z0-9-]+):(?:gains|loses)\b", (HERE / "programs").read_text(encoding="utf-8")))
+        if left_out := sorted(named - {row["name"] + "-jobs" * row["queue"] for row in rows}):
+            without.append(f"programs: named before and in no result: {', '.join(left_out)}")
+    many_ = lambda came: sum(row["came"] == came for row in rows)
+    said = [f"{many_('gains')} gain", f"{many_('the same')} stay within 5%", f"{many_('LOSES')} lose"]
+    said += [f"{many_('FAILED')} failed"] if many_("FAILED") else []
+    said += [f"{many_('NOT REACHED')} not reached in the time there was"] if many_("NOT REACHED") else []
+    lines = ["", f"Of {len(rows)}, {', '.join(said[:-1])} and {said[-1]}:", "", "| Program | One server | the same, all at once | One machine on all | Rounds | |", "|---|---|---|---|---|---|"]
+
+    def cell(row, seconds, places):
+        bad = [f"{words} {places_[what]} of {places_[what] + len(places_['took']) + places_[also]}" for places_ in places
+               for what, also, words in (("failed", "other", "failed"), ("other", "failed", "made something else")) if places_[what]]
+        return ", ".join([*([f"{seconds:.0f} s"] if seconds is not None else []), *bad])
+
+    for row in rows:
+        what = "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], "")
+        of = lambda which, row=row: [had for place, had in row["places"].items() if which == ("all" if place == "all" else "crowd" if " at once" in place else "alone")]
+        times = {"FAILED": "**failed**", "NOT REACHED": "not reached"}.get(row["came"]) or (f"**{row['times']:.2f}×**" if row["times"] >= 1.2 else f"{row['times']:.2f}×")
+        lines.append(f"| {row['name']}{f', {what}' if what else ''} | {' | '.join(cell(row, row[which], of(which)) for which in ('alone', 'crowd', 'all'))} | {row['rounds']} | {times} |")
     return "\n".join([*lines, ""])
+
+
+def goes_back():
+    """A home that is gone for good, and what goes on from the last point of the machine."""
+    every = numbers("goes-back")
+    lines = [int(one) for one in re.findall(r"They came to their end by themselves: (\d+) lines", text("goes-back"))]
+    return (f"{every['homes lost']} homes gone for good, a point of the machine taken every {every['a point every s']} s: {every['went on from a point']} went on from the last one on another server. "
+            f"They did {every['went back s middle']} s of work again at the middle and {every['went back s most']} s at the most, and answered {every['ran again after s middle']} s after the loss at the middle and {every['ran again after s most']} s at the most. "
+            f"{many(every['lines wrong'])} of {many(sum(lines))} lines that their programs wrote were wrong")
+
+
+def beside():
+    """Two machines on the same servers, against one of them by itself."""
+    every = numbers("beside")
+    lines = [int(one) for one in re.findall(r"and of (\d+) lines \d+ are wrong$", text("beside"), re.M)]
+    if not float(every["one by itself"]):
+        raise Missing(f"results/{under}beside.txt has a machine that did nothing by itself")
+    again = f"in {every['started again']} of them a machine started again" if every["started again"] != "0" else "neither machine started again"
+    return (f"together they did {float(every['two together']) / float(every['one by itself']):.2f} times the work of one by itself. A server that lent to both was reset, {every['rounds']} times over: {again}, "
+            f"and {many(every['lines wrong'])} of {many(sum(lines))} lines that their programs wrote were wrong")
 
 
 def lost(name):
@@ -74,7 +167,7 @@ def lost(name):
     every = numbers(name)
     kinds = [one.removesuffix(" losses") for one in every if one.endswith(" losses")]
     if not kinds:
-        raise Missing(f"results/{name}.txt has no losses")
+        raise Missing(f"results/{under}{name}.txt has no losses")
     total = lambda what: sum(int(every[f"{kind} {what}"]) for kind in kinds)
     said = [f"{total('losses')} losses: {total('cost nothing')} cost nothing"]
     said += [f"{total(f'cost {what}')} {words}" for what, words in (("connections", "a connection"), ("programs", "programs that wrote more than the line carries"), ("the machine", "the machine")) if total(f"cost {what}")]
@@ -162,11 +255,12 @@ def memory():
 
 
 def rounds():
-    return {"1": "once", "2": "twice", "3": "three times"}.get(number("programs", "rounds"), number("programs", "rounds") + " times")
+    often = sorted({row["rounds"] for row in ran()} - {0})
+    return " or ".join(TIMES.get(one, f"{one} times") for one in often) + (", as the table says" if len(often) > 1 else "")
 
 
 def servers():
-    return max(int(number(path.stem, "servers")) for path in (HERE / "results").glob("*.txt") if path.stem in ("speed", "lost", "programs"))
+    return max(int(number(path.stem, "servers")) for path in (HERE / "results" / under).glob("*.txt") if path.stem in ("speed", "lost", "programs"))
 
 
 def trips():
@@ -200,29 +294,49 @@ def marathon(where, how):
     return said
 
 
+def both(stem, tells, put="{0}. On {1} physical servers: {2}"):
+    """What a result says, and after it what the one of the same name from physical servers says, where there is one."""
+    def says():
+        global under
+        said = tells()
+        if not (HERE / "results/metal" / f"{stem}.txt").exists():
+            return said
+        under = "metal/"
+        try:
+            on = re.search(r"^# .* UTC, on (\d+) servers", text(stem), re.M)
+            if not on:
+                raise Missing(f"results/metal/{stem}.txt does not say on how many servers it was")
+            return put.format(said, on[1], tells())
+        finally:
+            under = ""
+    return says
+
+
+TABLE, INLINE = "{0}\nThe same on {1} physical servers:\n{2}", "{0} ({2} on {1} physical servers)"
 NUMBERS = {
     "marathon-reset": lambda: marathon("several", "reset"),
     "marathon-killed": lambda: marathon("several", "killed"),
     "marathon-intel-reset": lambda: marathon("intel", "reset"),
     "marathon-intel-killed": lambda: marathon("intel", "killed"),
     "marathon-lab": lambda: marathon("one", "killed"),
-    "programs": programs, "rounds": rounds, "servers": servers, "ping": trips,
-    **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
-    "daily": daily, "curve": curve, "loss": loss, "home": home, "replaced": replaced,
+    "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
+    **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
+    "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
+    "goes-back": both("goes-back", goes_back), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
-    "memory": memory, "ordinary": ordinary,
-    "asked": lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be",
+    "memory": both("memory", memory), "ordinary": ordinary,
+    "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
-    "moves": lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(
-        number("moves", "machines"), many(number("moves", "processors moved")), int(number("moves", "additions counted twice")) / 1e9, number("moves", "not as they should be")),
-    "order": lambda: f"{many(number('order', 'turns'))} turns, {number('order', 'forbidden')} outcomes that x86 forbids",
-    "crossing": lambda: f"{number('order', 'word there and back us')} µs",
+    "moves": both("moves", lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(
+        number("moves", "machines"), many(number("moves", "processors moved")), int(number("moves", "additions counted twice")) / 1e9, number("moves", "not as they should be"))),
+    "order": both("order", lambda: f"{many(number('order', 'turns'))} turns, {number('order', 'forbidden')} outcomes that x86 forbids"),
+    "crossing": both("order", lambda: f"{number('order', 'word there and back us')} µs", INLINE),
     "states": lambda: many(number("rules", "states")) + " states",
-    "soak": lambda: f"{number('soak', 'machines')} machines, {number('soak', 'jobs')} jobs, {number('soak', 'stood still')} stood still",
+    "soak": both("soak", lambda: f"{number('soak', 'machines')} machines, {number('soak', 'jobs')} jobs, {number('soak', 'stood still')} stood still"),
     "mistakes": lambda: f"{number('mistakes', 'found')} of {number('mistakes', 'planted')} are found by a test",
-    "secret": lambda: f"{many(number('secret', 'packets'))} packets, the word in {number('secret', 'word seen')} of them",
-    "speed": lambda: f"{number('speed', f'on {servers()} times')} times",
-    "speed-after-the-ramp": lambda: f"{number('speed', f'on {servers()} times after the ramp')} times",
+    "secret": both("secret", lambda: f"{many(number('secret', 'packets'))} packets, the word in {number('secret', 'word seen')} of them"),
+    "speed": both("speed", lambda: f"{number('speed', f'on {servers()} times')} times", INLINE),
+    "speed-after-the-ramp": both("speed", lambda: f"{number('speed', f'on {servers()} times after the ramp')} times", INLINE),
     "speed-first": lambda: f"{number('speed', f'on {servers()} times in the first 3 s')} times",
     "share": lambda: f"{number('speed', f'on {servers()} percent')}%",
     "ramp": lambda: f"{number('speed', f'on {servers()} ramp s')} s",
@@ -233,12 +347,15 @@ def main():
     if unknown := set(sys.argv[1:]) - {"--check", "--list"}:
         # Nothing is written for a word that was meant otherwise.
         sys.exit(__doc__ if unknown & {"--help", "-h"} else f"told: there is no {' '.join(sorted(unknown))}: --check or --list")
-    missing, results = [], sorted((HERE / "results").glob("*.txt"))
+    at = HERE / "results"
+    results = [path.relative_to(at).with_suffix("").as_posix() for where in (at, at / "metal") for path in sorted(where.glob("*.txt"))]
+    missing = []
+    without.clear()
     if "--list" in sys.argv:
-        for path in results:
+        for result in results:
             try:
-                for name, number_ in numbers(path.stem).items():
-                    print(f"{path.stem}:{name}  {number_}")
+                for name, number_ in numbers(result).items():
+                    print(f"{result}:{name}  {number_}")
             except Missing as why:
                 print(f"({why})")
         return
@@ -255,25 +372,29 @@ def main():
         except Missing as why:
             missing.append(f"{name}: {why}")
             return found[0]
+        except KeyError as why:
+            missing.append(f"{name}: its result has no number named {why}")
+            return found[0]
         return f"<!--{name}-->{now}<!--/-->"
 
     was = README.read_text(encoding="utf-8")
-    now = re.sub(r"<!--([a-z0-9-]+(?::[a-z0-9 ]+)?)-->.*?<!--/-->", put, was, flags=re.S)
+    now = re.sub(r"<!--([a-z0-9/-]+(?::[a-z0-9 ]+)?)-->.*?<!--/-->", put, was, flags=re.S)
     if "--check" not in sys.argv:
         README.write_text(now, encoding="utf-8", newline="\n")
     elif now != was:
         missing.append("the README's numbers are not those of results/: run worker/try/halves/told")
-    for path in results:
+    missing += dict.fromkeys(without)
+    for result in results:
         try:
-            every = numbers(path.stem)
+            every = numbers(result)
         except Missing as why:
             missing.append(str(why))
             continue
-        missing += [f"results/{path.name} says {name}: {every[name]}" for name, bad in BAD.items() if every.get(name) in bad]
+        missing += [f"results/{result}.txt says {name}: {every[name]}" for name, bad in BAD.items() if every.get(name) in bad]
         if every.get("not as they should be", "0") != "0":
             # The README may say it, in the place of that result; elsewhere it does not pass.
-            if f"<!--{path.stem}-->" not in now:
-                missing.append(f"results/{path.name}: {every['not as they should be']} not as they should be")
+            if f"<!--{result.removeprefix('metal/')}-->" not in now:
+                missing.append(f"results/{result}.txt: {every['not as they should be']} not as they should be")
     if missing:
         sys.exit("told: " + "\ntold: ".join(missing))
 
