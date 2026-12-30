@@ -1,0 +1,28 @@
+# 2026-12-29 05:03:01 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.26
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
+# there and back, ms: worker-0 worker-1 0.166, worker-0 worker-2 0.136, worker-0 worker-3 0.179, worker-1 worker-2 0.136, worker-1 worker-3 0.134, worker-2 worker-3 0.164
+# worker/vmm is the git tree 2a406a7418e28bbe72cb4b24746937cc4eb225fc; virtax-vmm has the sha256 53962694a4bcb578, the host module the srcversion 230A079CFC033D87B47CA93, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure memory --stop-others --out /home/boxd/measuring/results-e508fa6/memory.txt
+
+A machine with 9915 MiB, and no server has more than 7932. A thread on each processor fills its part of 7932 MiB, reads it back, and reads that of
+the next. How much of the machine each server holds is asked of the host module there, four times a second. The control is the same program that
+leaves one word out in each part, which has to be found.
+
+as the cluster has it: [{"asked": false, "by": "worker-1", "cpus": 2, "memory": 2550136832, "room": 3187671040}, {"asked": false, "by": "worker-2", "cpus": 2, "memory": 2550136832, "room": 3187671040}, {"asked": false, "by": "worker-3", "cpus": 2, "memory": 2612002816, "room": 3265003520}], kept at home at the most 3355443200
+
+control: found: 256 MiB by 8 threads, WRONG 16
+    61 s  round 1, each writes its own: 0.13 GiB/s, wrong 0
+    61 s  round 1, each reads its own: 17.03 GiB/s, wrong 0
+   109 s  round 1, each reads the next one's: 0.16 GiB/s, wrong 0
+   110 s  7932 MiB by 8 threads, WRONG 0
+
+the most that each server held of the machine at any time:
+  worker-0: 2746 MiB of the 3200 MiB it was given room for, and the server has 7932
+  worker-1: 2291 MiB of the 3040 MiB it was given room for, and the server has 7932
+  worker-2: 2291 MiB of the 3040 MiB it was given room for, and the server has 7932
+  worker-3: 2649 MiB of the 3114 MiB it was given room for, and the server has 7932
+In numbers: machine mib: 9915; largest server mib: 7932; filled mib: 7932; rounds: 1; wrong: 0; seconds: 116; most held mib: 2746; servers over their room: 0; faults of the kernel: 0; control: found; servers: 4

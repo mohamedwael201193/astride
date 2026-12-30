@@ -20,4 +20,6 @@ numbers at its end. `./verify` at the root of the repository counts those number
 in a file's "made by" is that script, after a check that the module loaded at boot is this fork's. "Power" in files made before 30 December means a reset
 by `echo b > /proc/sysrq-trigger`, as in `killed.py`.
 
+**Every run of every build** is in [LEDGER.md](LEDGER.md), and the files of earlier builds are in [`earlier-builds`](earlier-builds). [What went wrong](../FAULTS.md) says what each repair was for.
+
 **What failed is kept too:** [`marathon-ended-early`](marathon-ended-early) and [`marathon-earlier-builds`](marathon-earlier-builds) say why each run is in no sum.

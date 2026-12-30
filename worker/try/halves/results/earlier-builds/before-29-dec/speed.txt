@@ -1,0 +1,31 @@
+# 2026-12-28 13:44:18 UTC; two servers, each 4 processors of an AMD EPYC 9B45, Linux 7.0.0-1022-gcp, 0.197 ms there and back; worker/vmm is the tree f4f1fe6c0db2, its program 1bcf8b06766e
+round 1, home, 4 processors: 4 programs: 134.1 thousand passes a second for 3.0 s, and ended after 3.00 s
+round 1, home, 4 processors: 4 programs: 134.2 thousand passes a second for 10.0 s, and ended after 10.00 s
+round 1, home, 4 processors: 4 programs: 134.3 thousand passes a second for 20.0 s, and ended after 20.00 s
+round 1, the other server, 4 processors: 4 programs: 126.3 thousand passes a second for 3.0 s, and ended after 3.00 s
+round 1, the other server, 4 processors: 4 programs: 127.9 thousand passes a second for 10.0 s, and ended after 10.00 s
+round 1, the other server, 4 processors: 4 programs: 129.2 thousand passes a second for 20.0 s, and ended after 20.00 s
+round 1, both, 8 processors: 8 programs: 125.5 thousand passes a second for 3.0 s, and ended after 3.38 s
+round 1, both, 8 processors: 8 programs: 247.7 thousand passes a second for 10.0 s, and ended after 10.14 s
+round 1, both, 8 processors: 8 programs: 261.6 thousand passes a second for 20.0 s, and ended after 20.16 s
+round 2, home, 4 processors: 4 programs: 133.7 thousand passes a second for 3.0 s, and ended after 3.00 s
+round 2, home, 4 processors: 4 programs: 134.1 thousand passes a second for 10.0 s, and ended after 10.00 s
+round 2, home, 4 processors: 4 programs: 133.5 thousand passes a second for 20.0 s, and ended after 20.00 s
+round 2, the other server, 4 processors: 4 programs: 128.2 thousand passes a second for 3.0 s, and ended after 3.00 s
+round 2, the other server, 4 processors: 4 programs: 129.1 thousand passes a second for 10.0 s, and ended after 10.00 s
+round 2, the other server, 4 processors: 4 programs: 130.6 thousand passes a second for 20.0 s, and ended after 20.00 s
+round 2, both, 8 processors: 8 programs: 196.4 thousand passes a second for 3.0 s, and ended after 3.15 s
+round 2, both, 8 processors: 8 programs: 245.8 thousand passes a second for 10.0 s, and ended after 10.16 s
+round 2, both, 8 processors: 8 programs: 258.9 thousand passes a second for 20.0 s, and ended after 20.14 s
+round 3, home, 4 processors: 4 programs: 132.0 thousand passes a second for 3.0 s, and ended after 3.00 s
+round 3, home, 4 processors: 4 programs: 132.1 thousand passes a second for 10.0 s, and ended after 10.00 s
+round 3, home, 4 processors: 4 programs: 132.7 thousand passes a second for 20.0 s, and ended after 20.00 s
+round 3, the other server, 4 processors: 4 programs: 127.3 thousand passes a second for 3.0 s, and ended after 3.00 s
+round 3, the other server, 4 processors: 4 programs: 129.4 thousand passes a second for 10.0 s, and ended after 10.00 s
+round 3, the other server, 4 processors: 4 programs: 129.7 thousand passes a second for 20.0 s, and ended after 20.00 s
+round 3, both, 8 processors: 8 programs: 205.6 thousand passes a second for 3.0 s, and ended after 3.14 s
+round 3, both, 8 processors: 8 programs: 245.5 thousand passes a second for 10.0 s, and ended after 10.16 s
+round 3, both, 8 processors: 8 programs: 258.7 thousand passes a second for 20.0 s, and ended after 20.11 s
+3 s, thousand passes a second: home 133.7 (132.0 to 134.1), the other server 127.3 (126.3 to 128.2), one machine on both 196.4 (125.5 to 205.6): 1.47 times home alone, 75% of what both have
+10 s, thousand passes a second: home 134.1 (132.1 to 134.2), the other server 129.1 (127.9 to 129.4), one machine on both 245.8 (245.5 to 247.7): 1.83 times home alone, 93% of what both have
+20 s, thousand passes a second: home 133.5 (132.7 to 134.3), the other server 129.7 (129.2 to 130.6), one machine on both 258.9 (258.7 to 261.6): 1.94 times home alone, 98% of what both have

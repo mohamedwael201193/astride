@@ -1,0 +1,35 @@
+# 2026-12-29 02:13:45 UTC, on one Intel(R) Core(TM) i7-14700HX, Linux 6.18.58.1-microsoft-standard-WSL2; worker/vmm is the git tree ccf7f95a9448e511bba0f8d7077a40a930c3c953
+# made by: worker/try/halves/measure mistakes --only old-ignored keeps-writing bytes-left-out both-go-first sent-too-soon puts-back-asked far-writes-too one-is-not-told given-too-soon others-not-told goes-on-from-old interrupt-too-soon another-answer twin-forgets-marks twin-of-anything tables-not-forgotten not-held-still half-a-message any-key any-lender any-machine timer-dropped tick-put-off time-goes-back first-goes-too
+
+One mistake at a time is planted in the code, and the tests that go with it are run: each has to be found by one of them. The control is the
+code as it is, with which the same tests have to pass.
+
+control   halves::pages          the code as it is: every test passes [60 s]
+control   halves::star::         the code as it is: every test passes [41 s]
+control   halves::               the code as it is: every test passes [109 s]
+found     old-ignored            far goes on reading a copy that home said is old [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 8 s]
+found     keeps-writing          a half that lets the other read goes on writing [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 7 s]
+found     bytes-left-out         a page is given without its bytes though only this half has them [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 6 s]
+found     both-go-first          home answers an ask while its own is out [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 10 s]
+found     sent-too-soon          a page goes along with a processor while far may be putting it back [in_every_order_a_page_is_in_one_hand_and_never_old_and_whoever_waits_gets_it, 86 s]
+found     puts-back-asked        far puts a page back that it has asked for more of [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 7 s]
+found     far-writes-too         far writes what both read without waiting, as home does [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 7 s]
+found     one-is-not-told        home writes what several read, and tells the first of them alone [in_every_order_a_page_is_in_one_hand_among_several_and_whoever_waits_gets_it, 8 s]
+found     given-too-soon         a page is given to one while another still has it [in_every_order_a_page_is_in_one_hand_among_several_and_whoever_waits_gets_it, 18 s]
+found     others-not-told        one far half is given a page to write, and those that read it are not told [in_every_order_a_page_is_in_one_hand_among_several_and_whoever_waits_gets_it, 9 s]
+found     goes-on-from-old       home goes on without a half though it is not known what a processor there was at [a_processor_goes_on_from_the_last_account_or_as_it_was_sent, 119 s]
+found     interrupt-too-soon     an interrupt is forgotten though its processor was not there to take it [an_interrupt_is_forgotten_once_its_processor_has_it, 117 s]
+found     another-answer         a processor that reads from a device is given what it read before [a_read_is_answered_with_what_it_read_and_no_other_is, 117 s]
+found     twin-forgets-marks     a change from the other half takes away that a page was written here [a_mark_set_there_stays_when_the_entry_changes_here, 116 s]
+found     twin-of-anything       a page is kept as a table though no table names it any more [a_table_let_go_of_by_the_other_half_before_it_was_a_twin_is_none_here, 117 s]
+found     tables-not-forgotten   what is under a table that was let go of is still known as tables [a_program_that_ends_takes_its_tables_with_it_and_the_page_may_hold_anything, 119 s]
+found     not-held-still         a processor goes into the machine while its half is held still [none_is_inside_while_they_are_held_out, 121 s]
+found     half-a-message         a message is taken for whole once its head is here [a_message_is_heard_once_all_of_it_is_here, 115 s]
+found     any-key                whoever comes first is let in [whoever_comes_without_the_key_is_not_let_in_however_it_goes_on, 117 s]
+found     any-lender             home takes whoever answers for its lender [a_side_that_hears_itself_is_not_met, 115 s]
+found     any-machine            a stretch of memory past the end is taken in [a_machine_that_holds_together_is_taken_in_and_nothing_else, 119 s]
+found     timer-dropped          a timer that KVM dropped is taken for one the machine stopped [a_timer_that_kvm_dropped_is_not_taken_for_one_that_was_stopped, 119 s]
+found     tick-put-off           a tick that is due waits as long as the last one took [one_that_sleeps_is_woken_in_time_and_one_that_computes_ticks_with_the_rest, 118 s]
+found     time-goes-back         a processor sees its count of time go back [a_count_that_drifts_is_followed_and_never_seen_to_go_back, 119 s]
+found     first-goes-too         the first processor is lent, with what interrupts it alone [those_go_that_run_one_program_steadily, 119 s]
+In numbers: planted: 25; found: 25; not found: 0; control: passes

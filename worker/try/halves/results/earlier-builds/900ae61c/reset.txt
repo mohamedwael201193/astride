@@ -1,0 +1,58 @@
+# 2026-12-30 04:24:39 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.07
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.07
+# there and back, ms: worker-0 worker-1 0.074, worker-0 worker-2 0.064, worker-0 worker-3 0.061, worker-1 worker-2 0.053, worker-1 worker-3 0.067, worker-2 worker-3 0.069
+# worker/vmm is the git tree 900ae61c97de9624f7ad04e50617e81ffd94b7e6; virtax-vmm has the sha256 07be61a12f8987b3, the host module the srcversion DB62491F31185CD1A7BE6E2, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure reset --times 5 --kinds counts --beside home --after 'bash ~/after-reset.sh' --stop-others --out /home/boxd/measuring/halves/results/reset.txt
+
+One machine of 8 processors on 4 servers, a program on each processor. Beside them run a program AT HOME ALONE that sends back what a connection from
+outside says, ten times a second; one that writes files and says the number of each that is confirmed to be on the disk; and one that writes a running count to the
+serial port, a device. One other server is lost in each try: which is drawn by lot, and when: in every other try in the first second of the programs. The lots are
+those of seed 1150665654. All processors that may be away are sent there by order before.
+What runs beside the programs, runs on the processors at home, where the machine leaves programs that do not compute: it sends away by itself only threads that do.
+Whether anything was lost: every word that a program writes comes of all that it did before, and so does each line that it says. The same programs were run on this
+server itself, in no machine, and once in the machine with no loss; after a loss every line has to be the same as there, each once and in its turn.
+What a loss cost: nothing, when every program, connection, file and number is there as if there had been none; connections, when a session of vx or a connection broke
+and no program ended; programs that ended, which is right only for so many as the vmm had foretold, and only for ones that ran on the lost server; or the machine,
+which then has to say why and start again with every file it had confirmed. What the vmm at home said last is written down before each loss.
+
+The programs, on this server itself, in no machine:
+  counts, each program computes on 64 KiB of its own, and says after each round how far it is and what it has: 150 rounds, 1200 lines, the longest round 0.28 s; the last sum of program 0 is fae50f06ffaf2dc4
+
+Controls: each of these has to be found, or the tries below find nothing.
+  The connection from outside goes over the machine's net.
+  found: the machine is held still for 1.5 s: the longest silence of the connection is 1.55 s, and 0.13 s before
+  found: of 271 confirmed files one byte of one is changed and another is removed: 1 differ and 1 missing, and 0 and 0 before
+  found: of 4 programs that say some rounds twice and others not at all and change a word of their memory, 4 are found to say other than they should: line 8 is (8, '8523148cfd9d44c9') and not (8, '2cd2dde7683518cf')
+  found: 20 numbers written to the serial port come out of it, each once and in its turn; with the last one added once more that is seen
+  found: the vmm at the machine's home is killed: the machine ended 0.9 s after, as "the host ended the machine's process (SIGKILL); the host may have run out of memory"; started again, 45 files it had confirmed: 0 missing, 0 differ
+
+counts: each program computes on 64 KiB of its own, and says after each round how far it is and what it has.
+  in the machine with no loss: the same, line by line; 12 s in all, the longest round 0.28 s
+  with all that runs beside them and NO LOSS, counts: it cost NOTHING; within 39 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 0.96, 1: 1.14, 2: 0.81, 3: 0.88, 4: 0.72, 5: 0.78, 6: 0.70, 7: 0.75 (0.28 on this server alone); longest silence of the connections that went on 0.15 s (0.15 before the loss); 140 numbers out of the serial port; 213 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel
+  1, counts: worker-3 reset 0.21 s after the programs began, with processors [6, 7] there. Foretold 31 ms before: nothing is lost. It cost NOTHING; within 33 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 1.05, 1: 0.92, 2: 0.68, 3: 0.66, 4: 0.69, 5: 0.60, 6: 0.65, 7: 0.80 (0.28 on this server alone); longest silence of the connections that went on 0.66 s (0.23 before the loss); 131 numbers out of the serial port; 115 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel
+    the vmm at home: 2026-12-30T04:26:48.056387Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=32135 took=27.940972ms
+    the vmm at home: 2026-12-30T04:26:48.062346Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 400ms" last=false
+    worker-3 runs again, and the machine is on all servers 40 s after the reset
+  2, counts: worker-3 reset 8.93 s after the programs began, with processors [6, 7] there. Foretold 31 ms before: nothing is lost. It cost NOTHING; within 36 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 1.10, 1: 0.94, 2: 0.91, 3: 0.76, 4: 0.72, 5: 0.92, 6: 0.81, 7: 0.87 (0.28 on this server alone); longest silence of the connections that went on 0.57 s (0.15 before the loss); 138 numbers out of the serial port; 149 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel
+    the vmm at home: 2026-12-30T04:27:38.465273Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=6653 took=31.169325ms
+    the vmm at home: 2026-12-30T04:27:38.471246Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 400ms" last=false
+    worker-3 runs again, and the machine is on all servers 34 s after the reset
+  3, counts: worker-3 reset 0.15 s after the programs began, with processors [6, 7] there. Foretold 47 ms before: nothing is lost. It cost NOTHING; within 35 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 1.26, 1: 1.16, 2: 0.83, 3: 0.85, 4: 0.69, 5: 0.76, 6: 1.30, 7: 0.72 (0.28 on this server alone); longest silence of the connections that went on 1.00 s (0.12 before the loss); 132 numbers out of the serial port; 125 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel
+    the vmm at home: 2026-12-30T04:28:14.028170Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=6562 took=24.343795ms
+    the vmm at home: 2026-12-30T04:28:14.044291Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 400ms" last=false
+    worker-3 runs again, and the machine is on all servers 41 s after the reset
+  4, counts: worker-1 reset 2.54 s after the programs began, with processors [2, 3] there. Foretold 9 ms before: nothing is lost. It cost NOTHING; within 34 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 1.26, 1: 1.35, 2: 0.90, 3: 1.13, 4: 0.80, 5: 1.23, 6: 1.25, 7: 1.25 (0.28 on this server alone); longest silence of the connections that went on 0.63 s (0.21 before the loss); 133 numbers out of the serial port; 139 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel
+    the vmm at home: 2026-12-30T04:28:59.327191Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=49809 took=44.526379ms
+    the vmm at home: 2026-12-30T04:28:59.333996Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 400ms" last=false
+    worker-1 runs again, and the machine is on all servers 38 s after the reset
+  5, counts: worker-3 reset 0.09 s after the programs began, with processors [6, 7] there. Foretold 34 ms before: nothing is lost. It cost NOTHING; within 39 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 3.95, 1: 3.41, 2: 3.94, 3: 2.30, 4: 2.35, 5: 3.21, 6: 2.44, 7: 4.03 (0.28 on this server alone); longest silence of the connections that went on 3.73 s (0.14 before the loss); 137 numbers out of the serial port; 138 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel
+    the vmm at home: 2026-12-30T04:29:38.455875Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=6631 took=3.738337ms
+    the vmm at home: 2026-12-30T04:29:38.480555Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 400ms" last=false
+    worker-3 runs again, and the machine is on all servers 46 s after the reset
+
+counts: of 5 losses 5 cost nothing, 0 connections, 0 programs, 0 the machine
+In numbers: counts losses: 5; counts cost nothing: 5; counts cost connections: 0; counts cost programs: 0; counts cost the machine: 0; counts not known: 0; counts came as foretold: 5; counts longest round s: 4.03; counts longest silence s: 3.73; counts latest end s: 0.0; beside them: home; servers at once: 1; programs that said other than without a loss: 0; words wrong: 0; numbers out of turn: 0; files confirmed: 666; files lost: 0; blocks not whole: 0; not as they should be: 0; controls found: all; servers: 4

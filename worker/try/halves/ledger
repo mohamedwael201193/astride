@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""ledger: every run that was ever measured, by the build it was made with, counted from
+the raw files in results/ into results/LEDGER.md. `ledger --check` says whether that page
+is what the files say.
+
+Nothing is left out for having gone wrong: such runs are in their own columns. Losses in
+one server and between separate servers are never added up, and what is said of the build
+that is here is never taken from another."""
+
+import gzip
+import json
+import re
+import sys
+from pathlib import Path
+
+RESULTS = Path(__file__).resolve().parent / "results"
+# In the order they were built, and what each was given up for.
+BUILDS = {
+    "before-29-dec": ("28 December", "A server that lent processors took the machine with it when it was lost, as `deaths` shows. From here on nothing is seen of a lender that home could not go on from."),
+    "ccf7f95a": ("29 December, 01:24 UTC", "The rules and the first planted mistakes only."),
+    "7299b638": ("29 December", "A half whose port was taken did not begin again: a fault of the tool."),
+    "2a406a74": ("29 December, 03:02 UTC", "A program that wrote more than the line carries was lost with its server; since then it is slowed and brought home."),
+    "bd49d46c": ("29 December", "A page that came back as zeros could undo one write."),
+    "6b9eb651": ("29 December", "A server that died while its part of the memory was on its way ended the machine."),
+    "2645b72f": ("29 December", "The tool waited for a loss that had been already."),
+    "40f1c566": ("29 December", "A page that came back as zeros could undo one write."),
+    "38570874": ("29 December", "Two rare faults found by reading the code."),
+    "eeb23a73": ("29 December, 08:13 UTC", "On one server the store that stands in for a bucket ran out of memory. Real programs hardly gained."),
+    "2f1e8cc2": ("29 December, 10:47 UTC", "A processor's clock could jump by the time its server had been up."),
+    "0db154c3": ("29 December", "The planted mistakes only."),
+    "a58e5280": ("29 December", "The model only."),
+    "bc53f8e6": ("29 December, 23:52 UTC", "The home's disk had less room than virtax keeps free."),
+    "900ae61c": ("30 December, 02:19 UTC", "Nothing was lost on it. Virtax 0.1.27 came out, and three hostile reviews of the merged code found faults that no run had met."),
+    "37d4e41a": ("30 December, 06:34 UTC", "The merge of virtax 0.1.27, before those reviews."),
+    "429626d3": ("30 December, 08:31 UTC", "**The build that is here.**"),
+}
+
+
+def lines(path):
+    opened = gzip.open if path.suffix == ".gz" else open
+    with opened(path, "rt", encoding="utf-8") as all_:
+        return [line for line in all_ if line.strip()]
+
+
+def last(path):
+    said = path.read_text(encoding="utf-8").strip().splitlines()[-1]
+    return dict(one.split(": ", 1) for one in said.removeprefix("In numbers: ").split("; ") if ": " in one) if said.startswith("In numbers: ") else {}
+
+
+def marathons():
+    for about in sorted(RESULTS.glob("marathon*/*/about.json")):
+        run, said = about.parent, json.loads(about.read_text(encoding="utf-8"))
+        file = lambda name, run=run: next(path for path in (run / name, run / f"{name}.gz") if path.exists())
+        end = json.loads((run / "end.json").read_text(encoding="utf-8"))
+        customers = json.loads(lines(file("customers.jsonl"))[-1])
+        yield {"tree": said["tree"][:8], "run": run, "began": said["began_utc"], "one": said.get("where", "").startswith("one server"), "reset": said["how"] == "reset", "losses": len(lines(file("losses.jsonl"))),
+               "orders": customers["confirmed"], "open": customers.get("connections", customers.get("open", 0)), "broken": customers["broken"], "wrong": customers["wrong"],
+               "seconds": customers.get("seconds", customers.get("s", 0)), "whole": end["why_it_ended"] == "as it was asked", "sum": run.parent.name == "marathon"}
+
+
+def results():
+    """Each result file with its tree and what is at its end."""
+    for path in sorted([*RESULTS.glob("*.txt"), *RESULTS.glob("earlier-builds/*/*.txt")]):
+        text = path.read_text(encoding="utf-8")
+        found = re.search(r"worker/vmm is the git tree ([\w.-]+)", text)
+        tree = found[1][:8] if found else path.parent.name if path.parent != RESULTS else "?"
+        if not (found and found[1].startswith("virtax-")):
+            yield tree, path, last(path)
+
+
+def page():
+    said = ["# Every run, by build", "", "Made by [`ledger`](../ledger) from the raw files beside it. `ledger --check` counts them again.", "",
+            "The part of the code that makes a machine live on several servers was built many times in three days. Each time a fault was found, by a run, by a model or by somebody who read the code,",
+            "it was repaired and what counts was measured anew. **A number of an earlier build is true of that build and is no proof for this one**, so the README takes its numbers from the build that is here or",
+            "names the other. Nothing was thrown away: all of it is here, the runs that failed too.", ""]
+    long_, short = list(marathons()), list(results())
+    said += ["## The builds", "", "| Build (`worker/vmm`) | When | What came after it, and why | What was measured on it |", "|---|---|---|---|"]
+    known = {one["tree"] for one in long_} | {tree for tree, *_ in short}
+    for tree in sorted(known - set(BUILDS)):
+        raise SystemExit(f"ledger: nothing is said of the build {tree}")
+    for tree, (when, why) in BUILDS.items():
+        names = [f"[{path.stem}]({path.relative_to(RESULTS).as_posix()})" for of, path, _ in short if of == tree] + [f"[{one['run'].name}]({one['run'].relative_to(RESULTS).as_posix()})" for one in long_ if one["tree"] == tree]
+        if names:
+            said.append(f"| `{tree}` | {when} | {why} | {', '.join(names)} |")
+    said += ["", "## Hours of losses, with customers outside", "", "Every order has to be confirmed once, in its place, over a connection that never breaks.", "",
+             "| Run | Build | Servers | How lost | Losses | Orders confirmed | Wrong | Connections | Broken | Minutes | Came to its end |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for one in sorted(long_, key=lambda one: one["began"]):
+        said.append(f"| [{one['run'].name}]({one['run'].relative_to(RESULTS).as_posix()}) | `{one['tree']}` | {'halves in one server' if one['one'] else 'separate'} | {'reset' if one['reset'] else 'vmm killed'} | {one['losses']:,} | {one['orders']:,} | {one['wrong']} | {one['open']:,} | {one['broken']} | {one['seconds'] / 60:.0f} | {'yes' if one['whole'] else 'no'} |")
+    said.append("")
+    for alone, what in ((False, "Between separate servers"), (True, "Halves in one server")):
+        of = [one for one in long_ if one["one"] == alone]
+        said.append(f"{what}, all builds: {sum(one['losses'] for one in of):,} losses ({sum(one['losses'] for one in of if one['reset']):,} of them resets of a whole server), {sum(one['orders'] for one in of):,} orders confirmed, "
+                    f"{sum(one['wrong'] for one in of)} wrong, {sum(one['broken'] for one in of)} connections broken, in {len(of)} runs of which {sum(not one['whole'] for one in of)} ended before their time.")
+        said.append("")
+    said += ["Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): one was a fault of this fork, one hid another, and the rest were the tools' or the disk's.", "",
+             "## Losses one at a time, each held against a run without", "", "| Build | Losses | Cost nothing | Cost a connection | Cost a program | Cost the machine |", "|---|---|---|---|---|---|"]
+    for tree in BUILDS:
+        sums = {what: 0 for what in ("losses", "cost nothing", "cost connections", "cost programs", "cost the machine")}
+        for of, _, every in short:
+            if of == tree:
+                for key, value in every.items():
+                    for what in sums:
+                        if key.endswith(f" {what}") and value.isdigit():
+                            sums[what] += int(value)
+        if sums["losses"]:
+            said.append(f"| `{tree}` | " + " | ".join(str(one) for one in sums.values()) + " |")
+    said += ["", "## The model of all orders", "", "| Build | States gone through | Tests |", "|---|---|---|"]
+    for tree, path, every in short:
+        if "states" in every:
+            said.append(f"| `{tree}` | {int(every['states']):,} | [{every.get('tests') or 'the model alone'}]({path.relative_to(RESULTS).as_posix()}) |")
+    return "\n".join(said) + "\n"
+
+
+def main():
+    at, made = RESULTS / "LEDGER.md", page()
+    if "--check" in sys.argv:
+        if not at.exists() or at.read_text(encoding="utf-8") != made:
+            raise SystemExit("ledger: results/LEDGER.md is not what the files say: run worker/try/halves/ledger")
+        return
+    at.write_text(made, encoding="utf-8", newline="\n")
+    print(f"ledger: {at}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+== 2026-12-28T14:31:58Z virtax's own release on both servers
+NAME      KIND     ARCHITECTURE  ADDRESS       MEMBERSHIP  PLACEMENT  HEALTH  BUILD             RULES
+ctl-0     control  x86-64        192.168.99.1                                 14b855de77d891b0  5-13
+worker-0  worker   x86-64        10.164.0.2    serving     included   alive   14b855de77d891b0  5-13
+worker-1  worker   x86-64        10.164.0.3    serving     included   alive   14b855de77d891b0  5-13
+
+$ vx machine create debian --name web --cpus 8 --memory 2G --net eth0=lab -- sleep infinity
+error: no worker has room for the machine
+  why: every worker lacks processors: worker-0 has 4 processors and the machine needs 8; worker-1 has 4 processors and the machine needs 8
+exit 5
