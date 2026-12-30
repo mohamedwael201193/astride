@@ -8,7 +8,8 @@
 Results of two kinds are read: those of `measure` as it is, whose first lines
 say on which servers and with which build and whose last line says all in
 numbers, and the older ones of a machine on two servers. What has no result is
-null here, and the page says nothing of it."""
+null here, and the page says nothing of it. What physical servers did is read from
+results/metal, by the same names, and stands beside the rest, never in its sums."""
 
 import bisect
 import gzip
@@ -17,6 +18,7 @@ import re
 import statistics
 import sys
 import time
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,12 +28,18 @@ WHAT = {
     "openssl": "sha256, a process on each processor", "primesieve": "primes, a thread on each", "john": "bcrypt, OpenMP", "povray": "a picture, a thread on each",
     "x265": "a video, a thread on each", "7zip": "packing, a thread on each", "xz": "packing, a thread on each", "zstd": "packing, a thread on each",
     "openblas": "matrices, a thread on each", "stockfish": "chess, one shared table", "gcc": "make -j", "sysbench-threads": "threads that take turns",
-    "redis": "a server and its clients",
+    "redis": "a server and its clients", "smallpt": "a picture, by light followed back", "npb-ep": "random numbers, NASA’s", "rsbench": "cross sections, worked out",
+    "xsbench": "cross sections, looked up in a table",
 }
+sys.dont_write_bytecode = True
+# It reads the lines of programs for the README, and the page has the same rows.
+told = SourceFileLoader("told", str(HERE.parent / "worker/try/halves/told")).load_module()
+# Beside this, "metal/" while the results of physical servers are read.
+under = ""
 
 
 def text(name):
-    path = RESULTS / f"{name}.txt"
+    path = RESULTS / f"{under}{name}.txt"
     return path.read_text(encoding="utf-8") if path.exists() else None
 
 
@@ -42,7 +50,7 @@ def head(said):
     if servers:
         each = [int(one) for one in re.findall(r"^# \S+?(?:, the home)?: (\d+) processors of an", said, re.M)]
         tree = re.search(r"worker/vmm is the git tree (\w+)", said)
-        return {"day": day[1], "servers": int(servers[1]), "each": max(each, default=None), "tree": tree and tree[1][:12], "earlier": False}
+        return {"day": day[1], "servers": int(servers[1]), "each": max(each, default=None), "tree": tree and tree[1][:12], "earlier": False, **({"physical": True} if under else {})}
     if not day:
         return None
     if re.search(r"^# .* UTC, on one ", said):
@@ -61,7 +69,7 @@ def numbers(name):
     number = lambda one: float(one) if "." in one else int(one)
     every = dict(one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; "))
     if every.get("control") in ("NOT FOUND", "REFUSED") or every.get("controls found") == "NOT ALL":
-        print(f"data.py: {name}.txt is left out: its control was not found, so it proves nothing", file=sys.stderr)
+        print(f"data.py: {under}{name}.txt is left out: its control was not found, so it proves nothing", file=sys.stderr)
         return None
     return {"build": head(said), **{key: number(one) if re.fullmatch(r"-?\d+(\.\d+)?", one) else one for key, one in every.items()}}
 
@@ -145,6 +153,18 @@ def homes():
         return None
     steps = [{"what": what, "silence": float(silence)} for what, silence in re.findall(r"^ +\d+ s  (.*): [\d.]+ s; the connection's longest silence ([\d.]+) s$", text("replaced"), re.M)]
     return {"died": died, "left": left, "steps": steps[:4]}
+
+
+def goes_back():
+    """A home that is gone for good, and the machine that goes on from its last point."""
+    every = numbers("goes-back")
+    return every and {**every, "lines": sum(map(int, re.findall(r"They came to their end by themselves: (\d+) lines", text("goes-back"))))}
+
+
+def beside():
+    """Two machines on the same servers."""
+    every = numbers("beside")
+    return every and {**every, "lines": sum(map(int, re.findall(r"and of (\d+) lines \d+ are wrong$", text("beside"), re.M)))}
 
 
 def text_of(file):
@@ -253,17 +273,27 @@ def receipts():
 
 
 def programs():
-    said = text("programs")
-    if not said or not numbers("programs"):
+    """The programs of both results, with how often each was run, and the ones that failed or were not reached."""
+    there = [name for name in ("programs", "programs-science") if numbers(name)]
+    rows = told.in_order([row for name in there for row in told.rows_of(text(name))])
+    if not rows:
         return None
-    every = [(name, min(float(one.split()[-1]) for one in each.split(", ") if " at once " not in one), float(all_), float(times), expected)
-             for name, each, all_, times, expected in re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, .*?; expected: (\w+)", said, re.M)]
-    rounds, failed, of = numbers("programs")["rounds"], numbers("programs")["failed"], "the best server"
-    rows = []
-    for name, one, many, times, expected in every:
-        base = name.removesuffix("-jobs")
-        rows.append({"name": base, "what": "a queue of jobs, one thread each" if base != name else WHAT.get(base, ""), "queue": base != name, "alone": one, "many": many, "times": times, "expected": expected})
-    return {"build": head(said), "rounds": rounds, "failed": failed, "of": of, "rows": rows} if rows else None
+    where = lambda place: "as one machine on all servers" if place == "all" else f"on one server with {place}" if " at once" in place else f"on {place} alone"
+    return {"builds": [head(text(name)) for name in there], "of": "the best server", "rows": [
+        {"name": row["name"], "what": "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], ""), "queue": row["queue"], "rounds": row["rounds"], "alone": row["alone"], "many": row["all"], "times": row["times"], "expected": row["expected"],
+         **({"why": [{"where": where(place), "failed": of["failed"], "other": of["other"], "of": len(of["took"]) + of["failed"] + of["other"]} for place, of in row["places"].items() if of["failed"] or of["other"]]} if row["times"] is None else {})}
+        for row in rows]}
+
+
+def metal():
+    """The same from physical servers, as far as it was measured there."""
+    global under
+    under = "metal/"
+    try:
+        said = {"speed": speed(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "programs": programs(), "memory": numbers("memory")}
+    finally:
+        under = ""
+    return said if any(said.values()) else None
 
 
 def flight(path):
@@ -307,7 +337,7 @@ def main():
     # What the machine did before it was as it is now is shown only while there is nothing newer.
     runs = [run for run in runs if not run["build"]["earlier"]] or runs
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
-    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "marathons": marathons(), "receipts": receipts(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
+    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "receipts": receipts(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
     stale = []
     for name, what in (("runs", runs), ("measured", measured)):
         path = OUT / f"{name}.json"
