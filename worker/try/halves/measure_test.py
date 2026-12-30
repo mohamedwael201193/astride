@@ -1,8 +1,10 @@
 """The measuring itself, tried without a server: python3 measure_test.py"""
 
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
+import shutil
 import struct
 import sys
 import tempfile
@@ -10,10 +12,13 @@ import time
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import beside  # noqa: E402
+import goes_back  # noqa: E402
 import killed  # noqa: E402
 import night  # noqa: E402
 import servers  # noqa: E402
@@ -255,15 +260,204 @@ class Told(unittest.TestCase):
         self.assertIn("| Work done once spread | 1 | 1.90× | 2.80× |", self.told.curve())
 
     def test_what_is_slower_every_day_is_in_the_table(self):
-        self.result("daily", "exec 0 on one ms: 20; exec 0 on all ms: 30; exec 0 on all longest ms: 90; lines 8 on one ms: 50; lines 8 on all ms: 400; slower on all: 2")
-        self.assertIn("| an `exec` | 20 ms | 30 ms | 1.5× as long |\n| 400 lines of output, while 8 programs compute | 50 ms | 400 ms | 8.0× as long |", self.told.daily())
+        ms = {"exec": (20, 30, 40, 60000), "processes": (300, 500, 1000, 900), "file": (800, 200, 1300, 300), "lines": (9, 11, 50, 400)}
+        self.result("daily", "; ".join(f"{thing} {loads} on {on} ms: {of[at]}" for thing, of in ms.items() for at, (loads, on) in enumerate(((0, "one"), (0, "all"), (8, "one"), (8, "all")))) + "; bound on one ms: 45; bound on all ms: 24104")
+        table = self.told.daily()
+        self.assertIn("| | One server | On all | One server, 8 programs compute | On all, 8 compute |", table)
+        self.assertIn("| an `exec` | 20 ms | 30 ms | 40 ms | over a minute |\n", table)
+        self.assertIn("| 400 lines of output | 9 ms | 11 ms | 50 ms | 400 ms |\n", table)
+        self.assertIn("each bound to a processor | | | 45 ms | 24,104 ms |", table)
 
-    def test_every_program_is_in_the_table_the_losers_too(self):
-        self.result("programs", "programs: 2; rounds: 3", "openssl           worker-0 10.0, worker-1 9.0, all 3.0: 3.00 times, gains; expected: gains\n"
-                    "redis             worker-0 5.0, worker-1 6.0, 8 at once 4.0, all 50.0: 0.10 times, LOSES; expected: loses")
+    def test_a_result_that_lacks_a_number_is_said_and_its_place_stays(self):
+        self.result("daily", "exec 0 on one ms: 20; exec 0 on all ms: 30")
+        self.readme("<!--daily-->as it was<!--/-->")
+        with self.assertRaisesRegex(SystemExit, "daily: its result has no number named 'processes 0 on one ms'"):
+            self.told.main()
+        self.assertIn(">as it was<", self.now())
+
+    PROGRAMS = """round 1, openssl, worker-0: 9.0 s
+round 1, openssl, 8 at once: 9.5 s
+round 1, openssl, all: 3.0 s
+round 1, stockfish, worker-0: 45.0 s
+round 1, stockfish, 8 at once: 50.0 s
+round 1, stockfish, all: FAILED
+round 1, redis, worker-0: 5.0 s
+round 1, redis, 8 at once: 4.0 s
+round 1, redis, all: 50.0 s
+
+openssl           worker-0 9.0, 8 at once 9.5, all 3.0: 3.00 times, gains; expected: gains
+redis             worker-0 5.0, 8 at once 4.0, all 50.0: 0.10 times, LOSES; expected: loses
+stockfish         FAILED somewhere: see its rounds"""
+    SCIENCE = "\n".join([*(f"round {round_}, {name}, {place}: {said}" for round_ in (1, 2, 3) for name, place, said in (
+        ("smallpt", "worker-0", "40.0 s, made abc"), ("smallpt", "8 at once", "41.0 s, made abc"), ("smallpt", "all", "11.0 s, made abc"),
+        ("xsbench", "worker-0", "20.0 s, made def"), ("xsbench", "8 at once", "21.0 s, made def"), ("xsbench", "all", "FAILED, made fed" if round_ == 2 else "19.0 s, made def"))),
+        "round 2, xsbench, all: IT MADE fed AND NOT def", "", "smallpt           worker-0 40.0, 8 at once 41.0, all 11.0: 3.64 times, gains; expected: gains", "xsbench           FAILED somewhere: see its rounds"])
+
+    def test_every_program_of_both_results_is_in_the_table_the_losers_and_the_failed_too(self):
+        self.result("programs", "programs: 3; failed: 1; rounds: 1", self.PROGRAMS)
+        self.result("programs-science", "programs: 2; failed: 1; rounds: 3", self.SCIENCE)
         table = self.told.programs()
-        self.assertIn("| openssl, sha256, a process on each processor | 9 s |  | 3 s | **3.00×** |", table)
-        self.assertIn("| redis, a server and its clients | 5 s | 4 s | 50 s | 0.10× |", table)
+        self.assertIn("Of 5, 2 gain, 0 stay within 5%, 1 lose and 2 failed:", table)
+        self.assertEqual([line.split(",")[0] for line in table.splitlines()[5:]], [f"| {name}" for name in ("smallpt", "openssl", "redis", "stockfish", "xsbench")])
+        self.assertIn(" | 40 s | 41 s | 11 s | 3 | **3.64×** |", table)
+        self.assertIn("| redis, a server and its clients | 5 s | 4 s | 50 s | 1 | 0.10× |", table)
+        self.assertIn(" | 45 s | 50 s | failed 1 of 1 | 1 | **failed** |", table)
+        self.assertIn(" | 20 s | 21 s | 19 s, made something else 1 of 3 | 3 | **failed** |", table)
+        self.assertEqual((self.told.rounds(), self.told.without), ("once or three times, as the table says", []))
+
+    def test_programs_without_the_second_result_are_said_and_that_it_is_missing_too(self):
+        self.result("programs", "programs: 3; failed: 1; rounds: 1", self.PROGRAMS)
+        (self.at / "programs").write_text('all="openssl:gains redis:loses\n    stockfish:loses smallpt:gains"\n')
+        self.readme("<!--programs--><!--/-->")
+        with self.assertRaises(SystemExit) as why:
+            self.told.main()
+        self.assertIn("there is no results/programs-science.txt", str(why.exception))
+        self.assertIn("named before and in no result: smallpt", str(why.exception))
+        self.assertIn("**3.00×**", self.now())
+
+    def test_a_program_that_was_not_reached_has_a_row(self):
+        rows = self.told.rows_of(self.PROGRAMS + "\nNOT REACHED in the 4 hours: gcc-jobs, xz")
+        self.assertEqual([(row["name"], row["queue"], row["came"]) for row in rows[-2:]], [("gcc", True, "NOT REACHED"), ("xz", False, "NOT REACHED")])
+
+    def test_what_physical_servers_did_stands_beside_it_and_only_if_it_was_measured(self):
+        self.result("order", "turns: 5; forbidden: 0")
+        self.readme("<!--order--><!--/-->")
+        self.told.main()
+        self.assertNotIn("physical", self.now())
+        (self.at / "results/metal").mkdir()
+        self.result("metal/order", "turns: 7000; forbidden: 0", "# 2000-01-01 00:00:00 UTC, on 3 servers")
+        self.told.main()
+        self.assertIn(">5 turns, 0 outcomes that x86 forbids. On 3 physical servers: 7,000 turns, 0 outcomes that x86 forbids<", self.now())
+        self.assertEqual(self.told.under, "")
+
+
+class Counted(unittest.TestCase):
+    """What a script writes, with machines that are made up, is what `verify` counts and `told` says."""
+
+    def setUp(self):
+        self.verify, self.told = program("../../../verify"), program("told")
+        self.root = Path(tempfile.mkdtemp())
+        self.results = self.root / self.verify.HALVES / "results"
+        self.results.mkdir(parents=True)
+        self.told.HERE = self.results.parent
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def said(self, name, does, given, every):
+        with contextlib.redirect_stdout(None):
+            say = servers.Result(self.results / f"{name}.txt")
+            say("# 2000-01-01 00:00:00 UTC, on 4 servers")
+            good = does(given, say, every)
+        return good, self.results / f"{name}.txt"
+
+    def wrong(self, does, path, *change):
+        """What is found wrong in the result, once this was changed in it."""
+        if change:
+            was = path.read_text(encoding="utf-8")
+            self.assertIn(change[0], was)
+            path.write_text(was.replace(*change, 1), encoding="utf-8")
+        checks = self.verify.Checks(self.root, loud=False)
+        getattr(checks, does)(path)
+        if change:
+            path.write_text(was, encoding="utf-8")
+        return checks.wrong
+
+    def test_a_chain_is_what_going_through_its_steps_gives(self):
+        for steps in (1, 7, goes_back.STEPS):
+            x, lines = 3, []
+            for line in range(1, 3):
+                for _ in range(steps):
+                    x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+                lines.append(f"{line} {x}")
+            with mock.patch.object(goes_back, "STEPS", steps):
+                self.assertEqual(goes_back.chain(3, 2), lines)
+
+    def goes_back(self, boots=("a", "a", "a"), spoilt=0):
+        every = [types.SimpleNamespace(name=f"worker-{at}", at=f"at-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]
+        number = iter(range(3))
+
+        def machine(boot):
+            does = lambda *words, **_: ("\n".join(goes_back.chain(int(words[1].rsplit(".")[-1]) + (spoilt and words[1].endswith(".2")), 30)), 0) if words[0] == "cat" else ("", 0)
+            return types.SimpleNamespace(id="mch_1", processors=6, boot=lambda: boot, do=does, up=lambda _: None, lent=lambda: {"worker-2": [2, 3]}, state=lambda: {"worker": "worker-3"}, __exit__=lambda *_: None)
+
+        asked = lambda *words: {"members": [{"name": "worker-1", "health": "dead"}]} if words[0] == "node" else {"points": []}
+        points = lambda *_: types.SimpleNamespace(ready=[(time.time() - 20, "p")], took=[3.0], failed=0, ends=lambda: None)
+        clock = types.SimpleNamespace(time=time.time, sleep=lambda _: None)
+        with mock.patch.multiple(goes_back, STEPS=10, LINES=30, Machine=lambda *_, **__: machine("a"), Points=points, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
+                                 until=lambda _, what, *__, **___: what(), taken_over=lambda *_: (machine(boots[next(number)]), time.time() - 20 - 5 * boots.index("a")),
+                                 run=lambda words, *_, **__: ("\n".join(goes_back.chain(int(words[3]), 30)) if words[0] == "perl" else "", 0)):
+            return self.said("goes-back", goes_back.goes_back, types.SimpleNamespace(memory="1G", each_s=60, times=3, after=None), every)
+
+    def test_homes_that_are_gone_are_counted_from_their_lines(self):
+        good, path = self.goes_back()
+        self.assertTrue(good)
+        self.assertEqual(self.wrong("goes_back", path), [])
+        self.assertIn("3 homes gone for good, a point of the machine taken every 60 s: 3 went on from the last one on another server. They did 20.0 s of work again", self.told.goes_back())
+        self.assertIn("0 of 540 lines", self.told.goes_back())
+        for change, found in ((("with the same boot of its kernel", "WITH ANOTHER BOOT"), "went on from a point: 2 by its lines, and 3 by its sum"), (("lines, 0 of them wrong", "lines, 4 of them wrong"), "lines wrong: 4 by its lines, and 0 by its sum"),
+                              (("answered on worker-3", "answered on worker-1"), "which is gone"), (("homes lost: 3", "homes lost: 4"), "homes lost: 3 by its lines, and 4 by its sum"), (("asked for 20.0 s", "asked for 99.0 s"), "went back s most: 99.0"),
+                              (("\n  2: ", "\n  4: "), "not numbered")):
+            with self.subTest(found):
+                self.assertTrue(any(found in one for one in self.wrong("goes_back", path, *change)))
+
+    def test_a_home_after_which_not_all_went_on_is_said(self):
+        good, path = self.goes_back(boots=("a", "b", "a"), spoilt=1)
+        self.assertFalse(good)
+        self.assertEqual(self.wrong("goes_back", path), [])
+        self.assertIn("3 homes gone for good, a point of the machine taken every 60 s: 2 went on", self.told.goes_back())
+        self.assertRegex(self.told.goes_back(), r"[1-9]\d* of 540 lines that their programs wrote were wrong")
+
+    def beside(self, again=False):
+        every = [types.SimpleNamespace(name=f"worker-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]
+        boots = iter(range(99))
+
+        class Two:
+            processors = 8
+            spread = lambda self, _: None
+            lent = lambda self: {"worker-0": [], "worker-1": [], "worker-2": []}
+            boot = lambda self: next(boots) if again else "a"
+            do = lambda self, *words, **_: ("\n".join(goes_back.chain(int(words[1].rsplit(".")[-1]), 12000)), 0) if words[0] == "cat" else ("", 0)
+            __enter__ = lambda self: self
+            __exit__ = lambda self, *_: None
+
+        paces = iter([400.4, 210.4, 205.4, 410.0, 199.0, 220.0, 390.0, 200.0, 201.0])
+        with mock.patch.multiple(beside, STEPS=10, Machine=lambda *_, **__: Two(), a_second=lambda *_: next(paces), far=lambda _: [12000], is_back=lambda *_: None, until=lambda _, what, *__: what(),
+                                 time=types.SimpleNamespace(time=time.time, sleep=lambda _: None)), mock.patch.object(goes_back, "STEPS", 10):
+            return self.said("beside", beside.beside, types.SimpleNamespace(memory="1G", times=3, after=None), every)
+
+    def test_two_machines_side_by_side_are_counted_from_their_lines(self):
+        good, path = self.beside()
+        self.assertTrue(good)
+        self.assertEqual(self.wrong("besides", path), [])
+        self.assertEqual(self.told.beside(), "together they did 1.04 times the work of one by itself. A server that lent to both was reset, 3 times over: neither machine started again, and 0 of 576,000 lines that their programs wrote were wrong")
+        for change, found in ((("lines 0 are wrong", "lines 1 are wrong"), "lines wrong: 1 by its lines, and 0 by its sum"), (("neither started again", "ONE STARTED AGAIN"), "started again: 1 by its lines"), (("two together: 416", "two together: 476"), "two together"),
+                              (("side by side 210", "side by side 310"), "are not 1.04 times 400"), (("rounds: 3", "rounds: 5"), "rounds: 3 by its lines")):
+            with self.subTest(found):
+                self.assertTrue(any(found in one for one in self.wrong("besides", path, *change)))
+
+    def test_a_machine_that_started_again_beside_another_is_said(self):
+        good, path = self.beside(again=True)
+        self.assertFalse(good)
+        self.assertEqual(self.wrong("besides", path), [])
+        self.assertIn("in 3 of them a machine started again", self.told.beside())
+
+    def test_programs_that_failed_are_counted_and_none_is_left_out(self):
+        path = self.results / "programs-science.txt"
+        path.write_text(Told.SCIENCE + "\nIn numbers: programs: 2; gain: 1; the same: 0; lose: 0; failed: 1; rounds: 3\n", encoding="utf-8")
+        self.assertEqual(self.wrong("programs", path), [])
+        for change, found in ((("smallpt, all: 11.0", "smallpt, all: 911.0"), ""), (("xsbench           FAILED somewhere: see its rounds\n", ""), "xsbench: failed by its rounds or by its table"), (("failed: 1", "failed: 0"), "failed: 1 by its lines, and 0 by its sum"),
+                              (("times, gains", "times, LOSES"), "is said to be: LOSES")):
+            with self.subTest(change):
+                wrong = self.wrong("programs", path, *change)
+                self.assertTrue(any(found in one for one in wrong) or (not found and not wrong), wrong)
+
+    def test_a_result_older_than_the_vmm_it_names_is_none(self):
+        (self.results / "one.txt").write_text("# 2026-01-02 03:04:05 UTC, on 4 servers\n# worker/vmm is the git tree abc\n", encoding="utf-8")
+        made = 1767323045
+        for first, bad in ((made, 0), (made + 1, 1), (None, 0)):
+            with mock.patch.multiple(self.verify, git=lambda *_: "abc", since=lambda _, first=first: first):
+                checks = self.verify.Checks(self.root, loud=False)
+                checks.builds()
+            self.assertEqual(sum("was begun 2026-01-02 03:04:05" in one for one in checks.wrong), bad)
 
 
 class Night(unittest.TestCase):
