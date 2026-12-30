@@ -18,21 +18,23 @@ jobs:
   guest:
     name: The guest's kernel
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: kept
         with:
           path: guest-kernel.tar.zst
-          key: guest-kernel-${{ hashFiles('guest/linux/**') }}
+          key: guest-kernel-2-${{ hashFiles('guest/linux/**') }}
       - if: steps.kept.outputs.cache-hit != 'true'
         run: |
           guest/linux/build "$RUNNER_TEMP/guest"
+          # The four directories of the tree's top alone: without --anchored, include/net and include/sound go with them.
+          set -o pipefail
           tar -C "$RUNNER_TEMP/guest" --exclude='*.tar.xz' --exclude='*.o' --exclude='*.a' --exclude='*.cmd' --exclude='vmlinux*' \
-            --exclude='linux-*/drivers' --exclude='linux-*/sound' --exclude='linux-*/fs' --exclude='linux-*/net' \
-            --exclude='linux-*/Documentation' -cf - . | zstd -q -T0 -o guest-kernel.tar.zst
-      - uses: actions/upload-artifact@v4
+            --anchored --no-wildcards-match-slash --exclude='./linux-*/drivers' --exclude='./linux-*/sound' --exclude='./linux-*/fs' \
+            --exclude='./linux-*/net' --exclude='./linux-*/Documentation' -cf - . | zstd -q -T0 -o guest-kernel.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: guest-kernel, path: guest-kernel.tar.zst, compression-level: 0, retention-days: 3 }
   losses:
     name: Server ${{ matrix.server }}
@@ -44,9 +46,17 @@ jobs:
       matrix:
         server: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # GitHub promises 14 GB of disk: what the image holds for others makes room.
+      - name: Room on the disk, and what this runner is
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          uname -r; nproc; grep -m1 'model name' /proc/cpuinfo; df -h / | tail -1; ls -l /dev/kvm
+          cat /sys/devices/system/clocksource/clocksource0/current_clocksource
+          sudo dmesg | grep -i 'tsc' || true
+          [ -d "/lib/modules/$(uname -r)/build" ] || { sudo apt-get update -qq; sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null; }
       - run: ./setup --release --without-go-modules
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: guest-kernel
           path: ${{ runner.temp }}
@@ -55,9 +65,10 @@ jobs:
           uname -r; grep -m1 "model name" /proc/cpuinfo
           mkdir "$RUNNER_TEMP/guest" && tar -C "$RUNNER_TEMP/guest" -xf "$RUNNER_TEMP/guest-kernel.tar.zst"
           guest/init/try/assets "$RUNNER_TEMP/assets" "$RUNNER_TEMP"/guest/linux-*/
-          sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null
+          [ -d "/lib/modules/$(uname -r)/build" ] || sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null
           VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load
       - name: Ten losses, as many times as was asked
         env:
           SEVERAL_TIMES: ${{ inputs.times }}
+          SEVERAL_SLOW: 4
         run: worker/try/halves/several "$RUNNER_TEMP/guest" "$RUNNER_TEMP/assets" halves_are_killed_with_a_processor_in_the_middle_of_a_device

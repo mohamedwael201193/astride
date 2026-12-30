@@ -74,7 +74,8 @@ jobs:
   # python_for given it is skipped, and so is each of them (none runs whatever
   # its needs did); with python_for empty it runs as it always has.
   version:
-    if: inputs.python_for == ''
+    # In a fork nothing of this runs: it has neither virtax's runners nor its secrets.
+    if: github.repository == 'boxd-sh/virtax' && inputs.python_for == ''
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -1056,7 +1057,7 @@ jobs:
   # that is not X.Y.Z, for one that is no published release, and for one PyPI
   # has already (release/python-for).
   python-for:
-    if: inputs.python_for != ''
+    if: github.repository == 'boxd-sh/virtax' && inputs.python_for != ''
     runs-on: ubuntu-24.04
     environment: release
     permissions:

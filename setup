@@ -76,7 +76,7 @@ channel_of() {
 }
 
 verified_download() {
-    curl -fsSL --retry 3 -o "$2" "$1"
+    curl -fsSL --retry 6 --retry-all-errors --connect-timeout 20 -o "$2" "$1"
     echo "$3  $2" | sha256sum --check --quiet
 }
 

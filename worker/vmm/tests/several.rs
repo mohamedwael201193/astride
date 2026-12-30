@@ -36,7 +36,13 @@ use virtax_vmm::*;
 const CPUS: u32 = 4;
 const MIB: u64 = 1 << 20;
 /// How long anything may take that takes a moment on a server with time to spare.
-const PATIENCE: Duration = Duration::from_secs(45);
+fn patience() -> Duration {
+    // A slow server, one that is a virtual machine itself, is given so many times as long.
+    static OF: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        std::env::var("SEVERAL_SLOW").map_or(1, |many| many.parse().expect("a number"))
+    });
+    Duration::from_secs(45) * *OF
+}
 /// How soon after a loss it has to be known what comes of the machine: a half
 /// is taken for gone after 5 seconds of silence, and at once when its vmm ends.
 const KNOWN_WITHIN: Duration = Duration::from_secs(20);
@@ -97,7 +103,7 @@ impl Vmm {
         while orders.holding(HoldingRequest::default()).await.is_err() {
             let ended = child.try_wait().expect("the vmm is there");
             assert!(ended.is_none(), "{name} ended: {}", said(&log));
-            assert!(since.elapsed() < PATIENCE, "{name} takes no orders");
+            assert!(since.elapsed() < patience(), "{name} takes no orders");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         Self { child, log, orders }
@@ -187,13 +193,13 @@ impl Program {
         let since = Instant::now();
         while !held(&self.output).contains(what) {
             assert!(!self.runs.is_finished(), "a program ended too early");
-            assert!(since.elapsed() < PATIENCE, "a program does not say {what}");
+            assert!(since.elapsed() < patience(), "a program does not say {what}");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
     async fn ends(self) -> Ran {
-        self.ends_within(PATIENCE).await
+        self.ends_within(patience()).await
     }
 
     async fn ends_within(self, within: Duration) -> Ran {
@@ -305,7 +311,7 @@ impl Machine {
             match tokio::time::timeout(Duration::from_secs(10), call).await {
                 Ok(Ok(_)) => return,
                 other => assert!(
-                    since.elapsed() < PATIENCE,
+                    since.elapsed() < patience(),
                     "init does not answer: {:?}\n{}",
                     other.map(|answered| answered.map(|_| ())),
                     said(&self.home.log)
@@ -337,7 +343,7 @@ impl Machine {
         }
         let since = Instant::now();
         while self.asks(Order::Look(HalvesLook {})).await.starting {
-            assert!(since.elapsed() < PATIENCE, "the kernel is starting still");
+            assert!(since.elapsed() < patience(), "the kernel is starting still");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let many = lenders.len();
@@ -679,7 +685,7 @@ impl Work {
         {
             let waits = since.elapsed();
             assert!(
-                waits < PATIENCE,
+                waits < patience(),
                 "{:?} rounds, {before:?} before {waits:?}",
                 done()
             );
@@ -1020,7 +1026,7 @@ async fn asks_as_halves_are_killed(kind: &str, seconds: u64, more: &[&str], time
         "it was through before the last loss"
     );
     let ran = asks
-        .ends_within(PATIENCE + Duration::from_secs(seconds))
+        .ends_within(patience() + Duration::from_secs(seconds))
         .await;
     is_right(&ran);
     ran.output.trim().to_owned()

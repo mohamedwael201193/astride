@@ -38,5 +38,7 @@ step "the host module"
 VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load >"$kept/module.log" 2>&1 || no "$kept/module.log says why"
 trap 'sudo rmmod virtax_host 2>/dev/null || true' EXIT
 step "the machine"
+# A server that is a virtual machine itself may be slow at this.
+export SEVERAL_SLOW=${SEVERAL_SLOW:-4}
 worker/try/halves/several "$kept/guest-$of" "$kept/assets" "$@" | tee "$kept/said"
 step "done"

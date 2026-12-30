@@ -7,6 +7,7 @@
 # guest/init/try/assets made for it. It needs sudo with no password, KVM, and
 # this tree's host module loaded (worker/try/halves/module load). With
 # SEVERAL_TIMES set, a program that asks a device meets so many times as many losses; with
+# SEVERAL_SLOW, everything is waited for so many times as long, for a server that is slow; with
 # GITHUB_STEP_SUMMARY set, what each test did is written there as a table.
 set -euo pipefail
 
@@ -47,7 +48,7 @@ test=$(cargo test --package virtax-vmm --test several --no-run --message-format=
 
 # One after another: each has the server's processors to itself.
 failed=0
-sudo env VIRTAX_LOG="${VIRTAX_LOG:-info}" SEVERAL_TIMES="${SEVERAL_TIMES:-1}" \
+sudo env VIRTAX_LOG="${VIRTAX_LOG:-info}" SEVERAL_TIMES="${SEVERAL_TIMES:-1}" SEVERAL_SLOW="${SEVERAL_SLOW:-1}" \
     VIRTAX_TRY_KERNEL="$kernel" VIRTAX_TRY_ASSETS="$assets" VIRTAX_TRY_LIBRARY="$library" \
     VIRTAX_TRY_DISKS="$work/disks" VIRTAX_TRY_WORK="$work" VIRTAX_TRY_TABLE="$work/table" \
     timeout "$((1000 + 150 * ${SEVERAL_TIMES:-1}))" "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said" || failed=$?
