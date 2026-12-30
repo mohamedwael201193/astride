@@ -8,6 +8,7 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `refused`, `made` | The same machines, asked of virtax 0.1.27 as it was released and then of this fork, on the same four servers |
 | `speed`, `curve`, `programs`, `daily` | What a machine on several servers gains and loses against one server |
 | `ordinary-virtax`, `ordinary` | What a machine pays that is lent nothing |
+| `flight` | What its processors did, looked at from outside every tenth of a second while one server is lost and another takes its place |
 | `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
 | `home`, `replaced` | The home is lost; the home is left |
 | `memory` | A machine with more memory than any server |

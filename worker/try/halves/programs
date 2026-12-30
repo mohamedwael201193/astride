@@ -29,6 +29,34 @@ all="openssl:gains primesieve:gains john:gains povray:gains x265:gains 7zip:gain
 all="$all primesieve-jobs:gains povray-jobs:gains x265-jobs:gains 7zip-jobs:gains xz-jobs:gains zstd-jobs:gains
     openblas-jobs:gains stockfish-jobs:gains python-jobs:gains gcc-jobs:loses"
 
+# And these on 30 December at 18:00 UTC, before any of them had been run on a machine on
+# several servers: programs that scientists measure computers with. The threads of
+# smallpt and npb-ep compute on their own; those of rsbench and xsbench look things up in
+# tables that all of them read and none writes. Debian does not ship them: `programs get`,
+# in a machine with g++ and gfortran, fetches each as its authors give it, by its sum, and builds it.
+all="$all smallpt:gains npb-ep:gains rsbench:gains xsbench:gains"
+
+if [ "${1:-}" = get ]; then
+    cd "$(mktemp -d)"
+    fetch() {
+        python3 -c 'import sys, urllib.request; open(sys.argv[2], "wb").write(urllib.request.urlopen(sys.argv[1], timeout=60).read())' "$1" "$2"
+        echo "$3  $2" | sha256sum -c -
+    }
+    fetch http://www.kevinbeason.com/smallpt/smallpt.txt smallpt.cpp 43fcaca577824073f2ab384c0aa0fda5acdd57b6dee5041bdaa1d99a37f69fa1
+    fetch https://www.nas.nasa.gov/assets/npb/NPB3.4.3.tar.gz npb.tgz a97c03d7e87ab826fba79c754415a13632c5273877abad270c85201db0f86aeb
+    g++ -O3 -fopenmp smallpt.cpp -o /usr/local/bin/smallpt
+    tar xzf npb.tgz
+    (cd NPB3.4.3/NPB3.4-OMP && cp config/make.def.template config/make.def && make ep CLASS=C >/dev/null && cp bin/ep.C.x /usr/local/bin/npb-ep)
+    for each in RSBench:34b644787ea9af4fb188e1253da72e09bbed9989:703448e4a7518d6f81957174bd08e6393e66fe7c5b75f68f9d86a2e0d35b5730 \
+        XSBench:ba08e5221af6106252b866e50ea123c69d31a4e2:202aabb84ead2c3d9972456be15c71ec1394fd910d7dae3ff39d0467ebb3dcf1; do
+        name=${each%%:*} sum=${each##*:} at=${each#*:} at=${at%:*}
+        fetch "https://codeload.github.com/ANL-CESAR/$name/tar.gz/$at" "$name.tgz" "$sum"
+        tar xzf "$name.tgz"
+        (cd "$name-$at/openmp-threading" && make >/dev/null 2>&1 && cp ./*[bB]ench "/usr/local/bin/$(echo "$name" | tr '[:upper:]' '[:lower:]')")
+    done
+    exit
+fi
+
 if [ "${1:-}" = list ]; then
     for each in $all; do echo "$each"; done
     exit
@@ -179,6 +207,10 @@ stockfish) stockfish bench 256 "$threads" 20 >/dev/null 2>&1 ;;
 gcc) seq 48 | xargs -P "$threads" -I @ g++ -std=c++20 -O2 -c "$kept/sources/@.cc" -o "$kept/sources/@.o" ;;
 sysbench-threads) sysbench threads --threads="$threads" --events=1000000 --time=0 --thread-yields=100 --thread-locks=4 run >/dev/null ;;
 redis) redis-benchmark -q -n 1000000 -c 50 --threads "$threads" -t set,get >/dev/null ;;
+smallpt) (cd "$kept" && OMP_NUM_THREADS=$threads smallpt 80 2>/dev/null) ;;
+npb-ep) said=$(OMP_NUM_THREADS=$threads npb-ep | grep -E "SUCCESSFUL|^ *[0-9]+ +[0-9]+") ;;
+rsbench) said=$(cd "$kept" && rsbench -t "$threads" -s small -p 150000 | grep "Verification checksum") ;;
+xsbench) said=$(cd "$kept" && xsbench -t "$threads" -s small -p 1500000 | grep "Verification checksum") ;;
 *-jobs) seq 16 | if [ "${3:-}" = swapped ]; then sed 's/^16$/15/'; else cat; fi | xargs -P "$threads" -I @ sh "$0" job "${what%-jobs}" @ ;;
 *)
     echo "programs: no program $what" >&2
@@ -188,6 +220,8 @@ esac
 took=$((($(date +%s%N) - began) / 1000000))
 
 case $what in
+smallpt) echo "made $(digest <"$kept/image.ppm") in 1 jobs" ;;
+npb-ep | rsbench | xsbench) [ -n "$said" ] && echo "made $(echo "$said" | digest) in 1 jobs" ;;
 *-jobs) echo "made $(cat "$kept"/made.* | digest) in $(ls "$kept"/made.* | wc -l) jobs" ;;
 esac
 case $what in
