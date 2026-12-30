@@ -1342,27 +1342,51 @@ static int hang(void)
  */
 #define VIRTAX_COUNTS_APART 125
 
-static void count_apart(void)
+/* What the kernel had it be, the same for every processor: of a node, then of its zones. */
+static s8 counted[MAX_NUMNODES][1 + MAX_NR_ZONES];
+
+static void threshold(s8 __percpu *one, s8 *was, bool apart)
+{
+	unsigned int cpu;
+	s8 now = this_cpu_read(*one);
+
+	if (apart && now != VIRTAX_COUNTS_APART)
+		*was = now;
+	if (!apart && !*was)
+		return;
+	for_each_possible_cpu(cpu)
+		WRITE_ONCE(*per_cpu_ptr(one, cpu), apart ? VIRTAX_COUNTS_APART : *was);
+}
+
+/* Counts apart while processors are lent, and as the kernel had it once none is. */
+static void count_apart(bool apart)
 {
 	struct pglist_data *node;
-	unsigned int cpu;
 	int id, at;
 
 	for_each_online_node(id) {
 		node = NODE_DATA(id);
-		for_each_online_cpu(cpu) {
-			if (node->per_cpu_nodestats)
-				WRITE_ONCE(per_cpu_ptr(node->per_cpu_nodestats, cpu)->stat_threshold,
-					   VIRTAX_COUNTS_APART);
-			for (at = 0; at < MAX_NR_ZONES; at++) {
-				struct zone *zone = &node->node_zones[at];
+		if (node->per_cpu_nodestats)
+			threshold(&node->per_cpu_nodestats->stat_threshold, &counted[id][0], apart);
+		for (at = 0; at < MAX_NR_ZONES; at++) {
+			struct zone *zone = &node->node_zones[at];
 
-				if (populated_zone(zone))
-					WRITE_ONCE(per_cpu_ptr(zone->per_cpu_zonestats, cpu)->stat_threshold,
-						   VIRTAX_COUNTS_APART);
-			}
+			if (populated_zone(zone))
+				threshold(&zone->per_cpu_zonestats->stat_threshold,
+					  &counted[id][1 + at], apart);
 		}
 	}
+}
+
+/* A machine that is whole again has the kernel's own turns: no tick here takes long ones back. */
+static void all_have_short_turns(void)
+{
+	struct task_struct *program, *thread;
+
+	rcu_read_lock();
+	for_each_process_thread(program, thread)
+		has_short_turns(thread);
+	rcu_read_unlock();
 }
 
 static int set_split(bool now)
@@ -1372,10 +1396,13 @@ static int set_split(bool now)
 	mutex_lock(&splitting);
 	if (now && !split)
 		error = hang();
-	else if (!now && split)
+	else if (!now && split) {
 		unhang();
+		all_have_short_turns();
+		count_apart(false);
+	}
 	if (now && !error)
-		count_apart();
+		count_apart(true);
 	/* No tick tells any more. */
 	if (!now)
 		keep_time(raw_smp_processor_id(), false);
