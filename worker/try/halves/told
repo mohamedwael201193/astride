@@ -14,6 +14,7 @@ README has to say so too."""
 import json
 import re
 import sys
+import textwrap
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -114,6 +115,21 @@ def replaced():
     return f"{every['whole']} of {every['rounds']} machines ran on with neither of the two servers they began on{bad}; the longest silence of an open connection was {every['longest silence as it moves s']} s"
 
 
+def loss():
+    """The first of the servers that were reset, in the words of the result; what is left out is marked."""
+    found = re.search(r"^  1, \w+: .*$", text("reset"), re.M)
+    if not found:
+        raise Missing("results/reset.txt has no first loss")
+    keep, said = ("words wrong", "went on to their end", "longest silence", "files it had confirmed", "faults of its kernel", "It cost"), []
+    for part in found[0].strip().split("; "):
+        if any(what in part for what in keep):
+            said.append(part)
+        elif said[-1] != "…":
+            said.append("…")
+    lines = textwrap.wrap("; ".join(said).replace("; …; ", "; … "), 116, subsequent_indent="   ", break_long_words=False)
+    return "\n".join(["", "```", "$ worker/try/halves/measure reset", *lines, "```", ""])
+
+
 def rounds():
     return {"1": "once", "2": "twice", "3": "three times"}.get(number("programs", "rounds"), number("programs", "rounds") + " times")
 
@@ -161,7 +177,7 @@ NUMBERS = {
     "marathon-lab": lambda: marathon("one", "killed"),
     "programs": programs, "rounds": rounds, "servers": servers, "ping": trips,
     **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
-    "daily": daily, "curve": curve, "home": home, "replaced": replaced,
+    "daily": daily, "curve": curve, "loss": loss, "home": home, "replaced": replaced,
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": lambda: f"{int(number('memory', 'machine mib')) / 1024:.1f} GiB on servers of {int(number('memory', 'largest server mib')) / 1024:.1f}, {number('memory', 'wrong')} words wrong",
     "asked": lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be",
