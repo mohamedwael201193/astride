@@ -19,6 +19,7 @@ of itself is from there (`told` puts them into the README).
                compute there
     reset      the same with the whole server reset
     home       the power of the machine's own home is cut, which it does not survive
+    beside     two machines on the same servers, and a server lost under both
     goes-back  the same with points of it taken: the machine goes on from the last one, on another home
     replaced   every server under a running machine is replaced by another
     waits      which pages the programs wait for that lose, and what these are
@@ -62,6 +63,7 @@ import threading
 import time
 from pathlib import Path
 
+import beside
 import goes_back
 import home
 import killed
@@ -1061,7 +1063,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "goes-back": goes_back.goes_back, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "goes-back": goes_back.goes_back, "beside": beside.beside, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 
 
