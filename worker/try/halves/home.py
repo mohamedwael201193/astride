@@ -46,10 +46,12 @@ def once(say, every, number, lives, given):
                 said = now
             if after["unwell"] is None and health != "alive":
                 after["unwell"] = since()
-            if after["unwell"] and state["phase"] == "running" and health == "alive" and machine.do("true", seconds=3)[1] == 0:
+            # A server that is back soon was never said to be gone. The kernel of the machine knows.
+            other, code = machine.do("cat", "/proc/sys/kernel/random/boot_id", seconds=3) if state["phase"] == "running" else ("", None)
+            if code == 0 and other.strip() != boot.strip():
                 after["runs"] = since()
                 break
-            if after["unwell"] and health == "alive" and state["phase"] in ("stopped", "failed"):
+            if since() > 60 and health == "alive" and state["phase"] in ("stopped", "failed"):
                 after["stopped"] = since()
                 break
             time.sleep(1)

@@ -105,6 +105,24 @@ class Checks:
             all_ = tool.told(runs)
             self.say(f"  {len(runs)} runs of marathon: {all_['losses']:,} losses, {all_['orders']:,} orders, {all_['broken']} connections broken, {all_['wrong']} answers wrong, {all_['failed runs']} runs failed")
 
+    def homes(self):
+        """The homes that lost their power, and the machines that left theirs before."""
+        died, left = self.results / "home.txt", self.results / "replaced.txt"
+        if died.exists():
+            every, cuts = self.numbers(died), re.findall(r"^  \d+: the power of .*? it runs again (\d+) s after the cut, (by itself|started by hand), .*? Of (\d+) files that it had confirmed (\d+) are missing and (\d+) differ$", died.read_text(encoding="utf-8"), re.M)
+            counted = {"cuts": len(cuts), "machines lost": len(cuts), "ran again by themselves": sum(how == "by itself" for _, how, *_ in cuts), "ran again after s most": max((int(one[0]) for one in cuts), default=0),
+                       **{name: sum(int(one[at]) for one in cuts) for at, name in ((2, "files confirmed"), (3, "files missing"), (4, "files differ"))}}
+            for name, many in counted.items():
+                self.holds(str(many) == every.get(name), f"{died.name}: {name}: {many} by its lines, and {every.get(name)} by its sum")
+            self.say(f"  {died.name}: {len(cuts)} cuts, each with its line")
+        if left.exists():
+            text, every = left.read_text(encoding="utf-8"), self.numbers(left)
+            rounds, bad = len(re.findall(r"^round \d+: ", text, re.M)), text.count("NOT AS IT SHOULD BE: ")
+            without, silences = len(re.findall(r": NONE of the servers it began on$", text, re.M)), [float(one) for one in re.findall(r"  it moves from .* longest silence ([\d.]+) s$", text, re.M)]
+            for name, many in (("rounds", rounds), ("whole", rounds - bad), ("not as they should be", bad), ("servers replaced", 2 * without), ("longest silence as it moves s", f"{max(silences, default=0):.2f}")):
+                self.holds(str(many) == every.get(name), f"{left.name}: {name}: {many} by its lines, and {every.get(name)} by its sum")
+            self.say(f"  {left.name}: {rounds} rounds, {without} of them with none of the servers it began on")
+
     def builds(self):
         """With which build each result was made, and whether that is the one here."""
         here = subprocess.run(["git", "rev-parse", "HEAD:worker/vmm"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
@@ -118,7 +136,7 @@ class Checks:
 
     def all(self):
         for what, does in (("What is written", self.written), ("Losses, line by line", lambda: [self.losses(path) for path in sorted(self.results.glob("*.txt")) if re.match(r"lost|reset", path.name)]),
-                           ("Real programs", lambda: [self.programs(path) for path in self.results.glob("programs.txt")]), ("Hours of losses", self.marathons), ("Builds", self.builds)):
+                           ("Real programs", lambda: [self.programs(path) for path in self.results.glob("programs.txt")]), ("Homes", self.homes), ("Hours of losses", self.marathons), ("Builds", self.builds)):
             self.say(f"\n{what}:")
             does()
         return self.wrong
@@ -144,6 +162,8 @@ def controls():
         "a loss that cost nothing is said to have cost the machine": replaces("lost*.txt", r"It cost NOTHING", "It cost THE MACHINE"),
         "the sum of the losses": replaces("lost*.txt", r"(In numbers: \w+ losses: )(\d+)", lambda found: f"{found[1]}{int(found[2]) + 1}"),
         "how long one program took": replaces("programs.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
+        "a file missing after a home lost its power": replaces("home.txt", r"confirmed 0 are missing", "confirmed 1 are missing"),
+        "a server that a machine began on and still has": replaces("replaced.txt", r": NONE of the servers", ": STILL worker-1 of the servers"),
         "a loss left out of a marathon": replaces("marathon/*/losses.jsonl", r"^[^\n]*\"loss\": 3[^\n]*\n", ""),
         "orders that were confirmed and are not any more": replaces("marathon/*/customers.jsonl", r"(\"confirmed\": )(\d+)", r"\g<1>99999999999"),
     }
