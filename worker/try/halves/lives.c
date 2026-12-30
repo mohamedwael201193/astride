@@ -19,7 +19,8 @@
  *                   and a process begins and ends in each round
  *     holds         writes 24 MiB, sleeps half a second, and finds it as it was
  *     flood         on 32 MiB, all of which it writes again and again: more than
- *                   goes over a line between servers
+ *                   goes over a line between servers. Bound to no processor
+ *     bound         the same, and each is bound to its processor, wherever that is
  *     forks         writes 48 MiB four times over in each round and forks: the
  *                   child looks whether it has it all as it was then, as the
  *                   child of a database does that saves itself
@@ -178,15 +179,20 @@ static int one(const char *kind, int id, uint64_t rounds)
 	int in_kernel = !strcmp(kind, "kernel"), mixed = !strcmp(kind, "mixed"), holds = !strcmp(kind, "holds"), repeats = !strcmp(kind, "repeats");
 	int forks = !strcmp(kind, "forks"), direct = !strcmp(kind, "direct");
 	int silent = !strcmp(kind, "compute"), pipes[2], file = -1, letters;
-	uint64_t many = !strcmp(kind, "flood") ? FLOOD_WORDS : OWN_WORDS, steps = in_kernel || forks || direct ? 100000 : holds ? 500000 : many == FLOOD_WORDS ? 2000000 : 10000000;
+	int bound = !strcmp(kind, "bound"), flood = bound || !strcmp(kind, "flood");
+	uint64_t many = flood ? FLOOD_WORDS : OWN_WORDS, steps = in_kernel || forks || direct ? 100000 : holds ? 500000 : many == FLOOD_WORDS ? 2000000 : 10000000;
 	uint64_t *own = aligned_alloc(4096, many * 8), *held = holds ? aligned_alloc(4096, HELD_WORDS * 8) : NULL;
 	uint64_t at = 88172645463325252ull + id, sum = 0, wrong = 0;
 	uint64_t *all = forks || direct ? mmap(NULL, 48 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : NULL;
 	double last, longest = 0;
 	char line[160], name[64];
 
-	/* On a server with fewer processors than there are programs they share. */
-	only_on(id % (int)sysconf(_SC_NPROCESSORS_ONLN));
+	/*
+	 * On a server with fewer processors than there are programs they share. Those that write
+	 * more than the line carries are bound to none, as such a machine is to have them home.
+	 */
+	if (!flood || bound)
+		only_on(id % (int)sysconf(_SC_NPROCESSORS_ONLN));
 	if (!own || (holds && !held) || all == MAP_FAILED)
 		return 2;
 	if (in_kernel || mixed) {
@@ -525,7 +531,7 @@ int main(int count, char **words)
 {
 	const char *what = count > 1 ? words[1] : "";
 
-	static const char *const kinds[] = { "compute", "counts", "mixed", "kernel", "holds", "flood", "forks", "direct", "repeats" };
+	static const char *const kinds[] = { "compute", "counts", "mixed", "kernel", "holds", "flood", "bound", "forks", "direct", "repeats" };
 
 	for (size_t kind = 0; kind < sizeof(kinds) / sizeof(*kinds); kind++)
 		if ((count == 4 || count == 5) && !strcmp(what, kinds[kind]) && atoi(words[3]) > 0 && atoi(words[3]) <= MOST) {
@@ -550,6 +556,6 @@ int main(int count, char **words)
 		return counting(words[2]);
 	if (count == 5 && !strcmp(what, "secret"))
 		return secret(words[2], strtoull(words[3], NULL, 10), atof(words[4]));
-	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|holds|flood|forks|direct|files|read|echo|clock|device|steps|secret ...\n");
+	fprintf(stderr, "usage: lives compute|counts|mixed|kernel|holds|flood|bound|forks|direct|files|read|echo|clock|device|steps|secret ...\n");
 	return 2;
 }

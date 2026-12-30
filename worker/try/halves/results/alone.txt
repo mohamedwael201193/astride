@@ -1,4 +1,0 @@
-# 2026-12-28 12:46:09 UTC; two servers, each 4 processors of an AMD EPYC 9B45, Linux 7.0.0-1022-gcp, 0.206 ms there and back; worker/vmm is the tree f4f1fe6c0db2, its program 1bcf8b06766e
-its vmm is killed: the machine goes on; 1608368600 additions, 1608368600 found; 160836860 times under the lock, 160836860 found; 595096382 pages read back; 0 wrong; on two servers again
-its worker and its vmms are killed: the machine goes on; 1628796600 additions, 1628796600 found; 162879660 times under the lock, 162879660 found; 602654742 pages read back; 0 wrong; on two servers again
-no packet passes: the machine goes on; 1717570800 additions, 1717570800 found; 171757080 times under the lock, 171757080 found; 635501196 pages read back; 0 wrong; on two servers again

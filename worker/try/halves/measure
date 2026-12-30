@@ -194,6 +194,11 @@ def processors_of(others, each):
     return (others + 1) * each
 
 
+# What writes to more memory than a line between servers carries, and how that is said.
+WRITERS = {"flood": "write all over 32 MiB each", "bound": "do that, each bound to a processor of its own"}
+PATIENT = 60
+
+
 THINGS = {
     "exec": ("an exec of `true`, from vx to its end", 10, ["true"]),
     "processes": ("200 processes, one after another", 3, ["sh", "-c", "i=0; while [ $i -lt 200 ]; do /bin/true; i=$((i+1)); done"]),
@@ -210,7 +215,7 @@ def daily(given, say, every):
     took, places, good = {}, [("one server", each, 0), (f"{len(every)} servers", most, len(every) - 1)], True
     for round_ in range(1, given.rounds + 1):
         for place, processors, others in places if round_ % 2 else places[::-1]:
-            with Machine(processors, given.memory, files=built("rate")) as machine:
+            with Machine(processors, given.memory, files=built("rate", "lives")) as machine:
                 if others:
                     machine.spread(others)
                 for loads in (0, each, most):
@@ -224,6 +229,16 @@ def daily(given, say, every):
                     if load:
                         machine.do("sh", "-c", "for one in /proc/[0-9]*; do case $(cat $one/comm 2>/dev/null) in rate|timeout) kill -9 ${one#/proc/};; esac; done")
                         load.kill()
+                for kind in WRITERS:
+                    load = machine.start("/lives", kind, 1000000, most)
+                    time.sleep(15)
+                    for _ in range(3):
+                        began = time.time()
+                        machine.do("true", seconds=PATIENT)
+                        took.setdefault((kind, place), []).append(1000 * (time.time() - began))
+                    machine.do("sh", "-c", "for one in /proc/[0-9]*; do case $(cat $one/comm 2>/dev/null) in lives) kill -9 ${one#/proc/};; esac; done", seconds=120)
+                    load.kill()
+                    time.sleep(5)
                 began = time.time()
                 machine.do("sleep", "0.3")
                 longer = 1000 * (time.time() - began) - min(one for one in took["exec", 0, place] if one)
@@ -243,6 +258,11 @@ def daily(given, say, every):
             say(f"  {f'while {loads} compute' if loads else 'nothing else':18} one server {statistics.median(one):8.0f} (longest {max(one):.0f}), {len(every)} servers {statistics.median(all_):8.0f} (longest {max(all_):.0f}): "
                 + (f"{times:.1f} times as long: SLOWER" if times > 1.05 else f"{1 / times:.1f} times as fast" if times < 0.95 else "the same"))
             numbers |= {f"{thing}_{loads}_on_one_ms": f"{statistics.median(one):.0f}", f"{thing}_{loads}_on_all_ms": f"{statistics.median(all_):.0f}", f"{thing}_{loads}_on_all_longest_ms": f"{max(all_):.0f}"}
+    say(f"{THINGS['exec'][0]}, 15 s after {most} programs began that write all the time; after {PATIENT} s it is not waited for any longer:")
+    for kind, what in WRITERS.items():
+        one, all_ = (took[kind, place] for place, *_ in places)
+        say(f"  that {what:46} one server {statistics.median(one):8.0f} (longest {max(one):.0f}), {len(every)} servers {statistics.median(all_):8.0f} (longest {max(all_):.0f})")
+        numbers |= {f"{kind}_on_one_ms": f"{statistics.median(one):.0f}", f"{kind}_on_all_ms": f"{statistics.median(all_):.0f}", f"{kind}_on_all_longest_ms": f"{max(all_):.0f}"}
     say("")
     say.ends(**numbers, slower_on_all=slower, of=3 * len(THINGS), without_an_end=failed, rounds=given.rounds, control="found" if good else "NOT FOUND", servers=len(every))
     return good and not failed

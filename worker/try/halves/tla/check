@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Checks Halves.tla with TLC: the protocol, which has to pass, and each planted
+# mistake, which has to be found. Exits 1 if either is not so.
+#
+#   TLA_JAR=/path/to/tla2tools.jar ./check          everything (hours)
+#   TLA_JAR=/path/to/tla2tools.jar ./check quick    the smallest configuration
+#                                                   and every mistake (minutes)
+#   ... ./check mistakes                            every mistake only
+#
+# memory.cfg (two pages and two lenders) is too large to be gone through here; it
+# is used for one mistake, and for random runs.
+#
+# JAVA (default: java), WORKERS (3), MEMORY (7g), WORK (a new directory in
+# TMPDIR; what TLC printed is kept there), CONFIGS (which have to pass).
+set -u
+cd "$(dirname "$0")" || exit 1
+JAVA=${JAVA:-java}
+WORKERS=${WORKERS:-3}
+MEMORY=${MEMORY:-7g}
+if [ ! -f "${TLA_JAR:-}" ]; then echo "set TLA_JAR to tla2tools.jar" >&2; exit 1; fi
+if ! "$JAVA" -version >/dev/null 2>&1; then echo "set JAVA to a java, 11 or later" >&2; exit 1; fi
+WORK=${WORK:-$(mktemp -d)}
+mkdir -p "$WORK"
+
+case ${1:-all} in
+  all)      configs="small live cutoff device two interrupt three pages" ;;
+  quick)    configs="small" ;;
+  mistakes) configs="" ;;
+  *)        echo "usage: check [all|quick|mistakes]" >&2; exit 1 ;;
+esac
+configs=${CONFIGS-$configs}
+bad=0
+
+tlc() {  # NAME CONFIG-FILE
+  "$JAVA" "-Xmx$MEMORY" -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -nowarning \
+    -workers "$WORKERS" -metadir "$WORK/$1.states" -config "$2" Halves.tla \
+    > "$WORK/$1.out" 2>&1
+  rm -rf "$WORK/$1.states"
+}
+
+for c in $configs; do
+  tlc "$c" "$c.cfg"
+  if grep -q "No error has been found" "$WORK/$c.out"; then
+    echo "pass   $c: $(grep 'distinct states found,' "$WORK/$c.out" | tail -1)" \
+         "$(grep 'depth of the complete' "$WORK/$c.out")"
+  else
+    echo "FAIL   $c: see $WORK/$c.out"; bad=1
+  fi
+done
+
+# A run that has to end with something that does not hold.
+found() {  # NAME CONFIG-FILE
+  tlc "$1" "$2"
+  local what
+  what=$(sed -n 's/^Error: Invariant \(.*\) is violated.*/\1/p' "$WORK/$1.out" | head -1)
+  if [ -z "$what" ] && grep -q "Temporal properties were violated" "$WORK/$1.out"; then
+    what=Served
+  fi
+  if [ -n "$what" ]; then
+    echo "found  $1: $what, in $(grep -c '^State ' "$WORK/$1.out") states"
+  else
+    echo "MISSED $1: see $WORK/$1.out"; bad=1
+  fi
+}
+
+while read -r mistake base; do
+  sed "s/Mistakes = {}/Mistakes = {\"$mistake\"}/" "$base.cfg" > "$WORK/$mistake.cfg"
+  found "$mistake" "$WORK/$mistake.cfg"
+done < MISTAKES
+
+# What the check has to be able to reach.
+for w in NeverTwoAtOnce NeverUndone; do
+  sed '/^INVARIANTS/,$d' small.cfg > "$WORK/$w.cfg"
+  printf 'INVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$w" >> "$WORK/$w.cfg"
+  found "$w" "$WORK/$w.cfg"
+done
+
+echo "what TLC printed: $WORK"
+exit $bad

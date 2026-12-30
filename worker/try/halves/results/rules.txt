@@ -1,70 +1,112 @@
-# 2026-12-29 03:07:50 UTC, on one Intel(R) Core(TM) i7-14700HX, Linux 6.18.58.1-microsoft-standard-WSL2; worker/vmm is the git tree 2a406a7418e28bbe72cb4b24746937cc4eb225fc
-# made by: worker/try/halves/measure rules
+# 2026-12-30 02:26:05 UTC, on one AMD EPYC, Linux 6.18.0-boxd6; worker/vmm is the git tree 900ae61c97de9624f7ad04e50617e81ffd94b7e6
+# made by: worker/try/halves/measure rules --all --out /home/boxd/rules-all.txt
 
 The rules by which servers pass a page and a page table are run by themselves, through every order in which things can happen, and what must
 never be is looked for in every state. These are the functions the vmm runs, and not a drawing of them. The control is a mistake planted in them.
 
-pages.rs, a page between two halves: 7 tests passed, 0 failed, 0 not run; 81 s
+pages.rs, a page between two halves: 9 tests passed, 0 failed, 0 not run; 204 s
     774 pairs of two steps, 927 of three, every order of each
     18813 states, every one gone through
 
-star.rs, a page between home and several: 4 tests passed, 0 failed, 1 not run; 69 s
+star.rs, a page between home and several: 7 tests passed, 0 failed, 0 not run; 42 s
     34276 states with one far half, 750294 with two, every one gone through
+    4496457 states with two far halves and what goes unasked, 4176576 with three, every one gone through
     224 times three programs, every order of each
 
-twins.rs, the page tables, one at a time: 21 tests passed, 0 failed, 0 not run; 1 s
+twins.rs, the page tables, one at a time: 24 tests passed, 0 failed, 0 not run; 2 s
 
-star_tables.rs, a page table that several keep: 5 tests passed, 0 failed, 1 not run; 38 s
+star_tables.rs, a page table that several keep: 6 tests passed, 0 failed, 0 not run; 59 s
     42521 worlds with 2 far, one that waits: every one gone through
-    155220 worlds with 2 far, one that waits, and both may be lost: every one gone through
-    478495 worlds with 2 far, asks of all: every one gone through
+    155306 worlds with 2 far, one that waits, and both may be lost: every one gone through
+    553374 worlds with 2 far, asks of all: every one gone through
     364385 worlds with 1 far, one that waits and all that goes unasked: every one gone through
+    42206565 worlds with 2 far, asks of all and words of other pages: every one gone through
+    23139673 worlds with 2 far, one that waits among asks of all: every one gone through
+    42953710 worlds with 2 far, asks to read as well: every one gone through
+    11569436 worlds with 2 far, one that waits among asks, and both may be lost: every one gone through
     5564 orders, in each of 498 states
 
-kept_model.rs, a server lost at any moment: 3 tests passed, 0 failed, 2 not run; 49 s
-    27 scenes, 339479 states, every one gone through
-    135 times some programs, 119360 states
-    32 times some programs, 603827 states
+kept_model.rs, a server lost at any moment: 8 tests passed, 0 failed, 0 not run; 8457 s
+    3888 times some programs, 3485874 states
+    6436 times some programs, 135042541 states
+    3888 times some programs, 3485874 states
+    186624 times some programs, 3929785796 states
+    46875 times two programs with locks, 227980550 states
+    28 scenes, 364471 states, every one gone through
+    sees: 30430 states
+    reads: 97269 states
+    once: 54101 states
+    told: 46006 states
+    takes: 26408 states
+    adds: 2057 states
+    in the middle: 107892 states
+    wakes: 39963 states
+    sleeps: 49527 states
+    a table: 210357 states
+    a table of three: 10806 states
+    leaves: 185414 states
+    leaves interrupted: 410002 states
+    comes interrupted: 267457 states
+    comes again: 51458 states
+    cannot go on: 65808 states
+    cannot go on once: 182694 states
+    unasked: 413952 states
+    asks cross: 16782 states
+    two on one: 1234629 states
+    two on one take: 316423 states
+    one wakes one on another half: 17417 states
+    by way of another: 118670 states
+    wait for each other: 47308 states
+    wait and are lost: 67093 states
+    one writes: 180356 states
+    reads what is old: 11953 states
+    a lock: 399070 states
+    one goes among three: 194739 states
+    and is interrupted: 2511057 states
+    7367098 states in all, every one gone through
+    236 times two programs with locks, 1157543 states
+    135 times some programs, 120204 states
+    32 times some programs, 615260 states
     a mistake planted, AccountAfterThePages: found, for 'one memory never shows', in 323 states and after 12 events
     a mistake planted, ActsOnHalfALot: found, for 'one memory never shows', in 379 states and after 12 events
-    a mistake planted, WritesAfterTheAccount: found, for 'one memory never shows', in 766 states and after 15 events
+    a mistake planted, WritesAfterTheAccount: found, for 'one memory never shows', in 775 states and after 15 events
     a mistake planted, BytesBeforeTheAccount: found, for 'one memory never shows', in 265 states and after 9 events
-    a mistake planted, NewsWithNoLot: found, for 'one memory never shows', in 4085 states and after 11 events
-    a mistake planted, LooksAfterTheAccount: found, for 'one memory never shows', in 4204 states and after 10 events
+    a mistake planted, NewsWithNoLot: found, for 'one memory never shows', in 4155 states and after 11 events
+    a mistake planted, LooksAfterTheAccount: found, for 'one memory never shows', in 4284 states and after 10 events
     a mistake planted, ForgetsWhatItGave: found, for 'one memory never shows', in 346 states and after 13 events
     a mistake planted, KeepsNothing: found, for 'one memory never shows', in 183 states and after 10 events
     a mistake planted, LeavesOneOut: found, for 'one memory never shows', in 214 states and after 9 events
-    a mistake planted, LeavesInSilence: found, for 'nobody knows the state', in 283 states and after 4 events
-    a mistake planted, MissesOneThatCame: found, for 'accesses, not', in 2981 states and after 13 events
-    a mistake planted, DropsWhatItSent: found, for 'nobody knows the state', in 739 states and after 7 events
+    a mistake planted, LeavesInSilence: found, for 'nobody knows the state', in 282 states and after 4 events
+    a mistake planted, MissesOneThatCame: found, for 'accesses, not', in 3240 states and after 14 events
+    a mistake planted, DropsWhatItSent: found, for 'nobody knows the state', in 932 states and after 8 events
     a mistake planted, SendsAndForgets: found, for 'nobody knows the state', in 87 states and after 2 events
-    a mistake planted, GoesByAnOldAccount: found, for 'accesses, not', in 1900 states and after 10 events
+    a mistake planted, GoesByAnOldAccount: found, for 'accesses, not', in 2243 states and after 11 events
     a mistake planted, MakesItAgain: found, for 'accesses, not', in 115 states and after 7 events
     a mistake planted, DropsTheAnswer: found, for 'accesses, not', in 218 states and after 10 events
     a mistake planted, AnswersTheFirst: found, for 'accesses, not', in 338 states and after 10 events
     a mistake planted, WaitsForAWriteAgain: found, for 'accesses, not', in 96 states and after 6 events
     a mistake planted, ForgetsTheQueue: found, for 'accesses, not', in 172 states and after 8 events
     a mistake planted, SendsNothingAgain: found, for 'somebody waits for ever', in 1630 states and after 2 events
-    a mistake planted, SendsOnlyThere: found, for 'somebody waits for ever', in 49632 states and after 5 events
+    a mistake planted, SendsOnlyThere: found, for 'somebody waits for ever', in 52873 states and after 5 events
     a mistake planted, ForgetsWhatIsCounted: found, for 'somebody waits for ever', in 33280 states and after 7 events
-    a mistake planted, TakesOneThatLeftForThere: found, for 'somebody waits for ever', in 46453 states and after 6 events
+    a mistake planted, TakesOneThatLeftForThere: found, for 'somebody waits for ever', in 48883 states and after 6 events
     a mistake planted, ForgetsInTime: found, for 'somebody waits for ever', in 2212 states and after 3 events
     a mistake planted, CountsLate: found, for 'somebody waits for ever', in 1992 states and after 4 events
     a mistake planted, RunsBeforeItsHeld: found, for 'somebody waits for ever', in 42865 states and after 8 events
-    a mistake planted, LeavesThemBehind: found, for 'somebody waits for ever', in 48602 states and after 8 events
+    a mistake planted, LeavesThemBehind: found, for 'somebody waits for ever', in 51465 states and after 8 events
     a mistake planted, WakesNobody: found, for 'somebody waits for ever', in 584 states and after 14 events
     a mistake planted, TellsNotWhoReads: found, for 'in two hands', in 118 states and after 4 events
     a mistake planted, TakesBackAnOld: found, for 'one memory never shows', in 646 states and after 13 events
     a mistake planted, WaitsForWhoWaits: found, for 'somebody waits for ever', in 1323 states and after 2 events
     a mistake planted, GoneInALot: found, for 'somebody waits for ever', in 222 states and after 3 events
-    a mistake planted, DropsTheBytesOfABadLot: found, for 'one memory never shows', in 1639 states and after 14 events
+    a mistake planted, DropsTheBytesOfABadLot: found, for 'one memory never shows', in 1670 states and after 14 events
     a mistake planted, GoesBackBeforeABadLot: found, for 'one memory never shows', in 1817 states and after 12 events
+    a mistake planted, RemembersWhatWentAsZeros: found, for 'one memory never shows', in 6818 states and after 27 events
+    a mistake planted, LooksForOneThatCame: found, for 'nobody knows the state', in 282 states and after 4 events
 
-kept.rs, what home goes on from: 3 tests passed, 0 failed, 0 not run; 0 s
-
-unkept.rs, a program that writes more than the line carries: 4 tests passed, 0 failed, 0 not run; 0 s
+kept.rs, what home goes on from: 9 tests passed, 0 failed, 0 not run; 0 s
 
 The control, and the mistake:
-control   halves::pages          the code as it is: every test passes [156 s]
-found     old-ignored            far goes on reading a copy that home said is old [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 8 s]
-In numbers: tests: 47; states: 2906670; failed: none; control: found
+control   halves::pages          the code as it is: every test passes [117 s]
+found     old-ignored            far goes on reading a copy that home said is old [every_short_program_of_both_halves_finds_what_it_could_in_one_memory, 28 s]
+In numbers: tests: 63; states: 4210728504; failed: none; control: found

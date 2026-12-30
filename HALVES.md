@@ -51,7 +51,9 @@ without being asked.
 
 ## A page
 
-One half may write a page, or any number may read it. The rules for two are in `halves/pages.rs`, and what binds several
+One half may write a page, or any number may read it: of the halves, that is, that home still counts with. Home alone puts
+all asks in an order, one page at a time, and before it lets one half write it has heard from each that could read that it no longer
+does. The rules for two are in `halves/pages.rs`, and what binds several
 together is in `halves/star.rs`: no socket, no clock and no memory in either, and the vmm runs those same functions. The
 tests go through every order in which things can happen to a page, and check in each state that no half reads an old copy,
 that nobody writes what another still has, and that whoever waits can still be served. A second test runs every short
@@ -74,13 +76,15 @@ comes behind the change.
 KVM drops an interrupt for a processor it does not have. So each half has all of them, and in the place of an absent one
 runs a stand-in: a few lines of 32-bit code in a memory slot of their own, halted until something interrupts them. KVM
 delivers to it by its own rules, the handler says its vector with one `OUT`, and the other half sends the same to the real
-one (`halves/standin.rs`). The devices stay at home. What a processor that is away reads and writes of them is done there,
+one (`halves/standin.rs`), through home if both are away. The devices stay at home. What a processor that is away reads and writes of them is done there,
 once, whatever becomes of its half (`halves/devices.rs`).
 
 ## When a server is lost
 
 We know of no earlier system that does this for a whole machine; what it is made of is older (see [below](#work-this-stands-on)). A server that lends can lose its power at any moment, with processors of
-the machine in the middle of anything, and the machine goes on with all of it: the programs that ran there too.
+the machine in the middle of anything, and the machine goes on with all of it: the programs that ran there too. What these did
+in the last moments, and nobody had seen, they do once more. (A machine with more memory than home has room for is the exception:
+[below](#more-memory-than-any-server-has).)
 
 The rule is the one by which a pair of fault tolerant machines answers its network: **nobody sees anything of a far half
 that home could not go on from without it.** Whatever a far half says that shows what its processors did, a page they
@@ -99,6 +103,22 @@ What makes that hard is in the edges. A device must not be written twice, and wh
 interrupt that had been sent and not yet taken has to come again. A half that is only cut off runs on for seconds, and must
 have no way to show anybody anything. `kept_model.rs` goes through all of that in every order, with a loss at every point,
 and finds each of the mistakes that were planted in it.
+
+Exactly:
+
+- **When a lot goes.** With anything that shows what was done there; once 8 MiB were written; and otherwise every 50 ms, or every
+  half second where lots take long. That is as much as is ever done again.
+- **What is in it.** Beside the pages: for each processor the read of a device that it waits for, by its number, and what it wrote to one
+  that home has not been told of; and how many of the interrupts sent there its half had taken. What changed in a twin goes in
+  the same message, ahead of the rest.
+- **What home keeps for it.** What each processor was as it was sent, until the first lot has it; the last answer that each had from a
+  device; and every interrupt that no lot has counted yet.
+- **A page is asked back, and the half that wanted it is lost.** The next one that wants it waits all the same until the one that was
+  asked has answered. And a page that a half puts back by itself is no answer to an ask that crossed it.
+- **A second loss while the first is dealt with** waits for its turn (`measure lost --at-once 2`).
+- **Words that were on their way.** What home has not acted on when it gives a half up is dropped. That connection is not read again, and a server that lends
+  once more does so on a new one with a new key: nothing of the old half can be taken for the new one's.
+- **An interrupt that crosses its processor on the way home** is kept until that processor is back, and given to it there.
 
 A model says nothing of what is not in it. This one had been through 135 million states when someone who read the code found
 two faults that it could not know: a page that home has already is given with no bytes, and one that had been zeros in
@@ -135,7 +155,7 @@ round on the other servers in ten minutes; now all eight are through with sixty 
 
 How long the machine stands still depends on how the server goes. If its vmm is killed or its kernel ends the connection, home
 knows at once. A server that loses its power says nothing: after 0.4 seconds of silence, four words that did not come, it is
-taken for gone. If it was only held up for that long, that costs the way home and back and nothing else. Until then whoever at home needs one of its pages waits.
+taken for gone. If it was only held up for that long, that costs the way home and back and nothing else. Until then whoever needs one of its pages waits, at home or on another lender.
 
 Then the cluster lends the machine processors again.
 
@@ -146,10 +166,10 @@ and this once, X25519 for the connection, AES-256-GCM for each record. Who liste
 workers speak to each other, which is not sealed itself: against somebody who sits between them and changes what they say, this
 line is as safe as that one.
 
-An ask for a page shows nothing of what a processor did, so it need not wait for the lot that is being sent. It has a
+An ask for a page shows no more than that somebody wants it, and nothing in the machine can tell, so it need not wait for the lot that is being sent. It has a
 connection of its own (`Asks` in `halves/talk.rs`), and says how much was said of that page before it on the other one: home acts on
 it once it has heard all of that. And an ask that comes after its half has made the page a
-table of both, or let go of it, is nobody's any more. The models of two pages and of a page table go through every order in which the two
+table of both, or let go of it, is nobody's any more: home drops it as it hears it, and the half asks again if it still wants the page. The models of two pages and of a page table go through every order in which the two
 connections can deliver, and find both faults when home does not wait or does not forget.
 
 ## What a thread takes with it
@@ -244,6 +264,7 @@ than its worker runs on it whole for that moment, slowly.
 | What | Where |
 |---|---|
 | Every order of a page's life for two and for several halves, and every short program | `cargo test -p virtax-vmm --lib halves::` |
+| The same protocol written a second time, in TLA+, by a reader who had this page and not the code; 18 planted mistakes found | [`worker/try/halves/tla`](worker/try/halves/tla) |
 | A loss at every point of what home is told, 36 planted mistakes found; every three short programs with two losses with `--ignored` | `... halves::kept_model` |
 | Halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
 | A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |

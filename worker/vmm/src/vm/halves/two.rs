@@ -740,6 +740,85 @@ fn a_lender_is_lost_while_a_processor_goes_to_another() {
     lock(&home.seat(1).expect("its seat").turn).ask = None;
 }
 
+/// An interrupt that was sent to a processor of a lender and is in nothing that this one said
+/// comes once more at home, and every processor is told to look for what others want of it.
+/// They are said to be on their way here, so that what comes for them is seen to wait.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn what_was_sent_to_a_lender_that_is_lost_is_sent_again() {
+    let _in_time = InTime::new();
+    const PAGES: usize = DATA + 8;
+    let (homes, _fars) = both_lines();
+    let held = Held::make((PAGES * wire::PAGE) as u64).expect("a memory in the host module");
+    let home = half_with(held, Side::Home, vec![homes], PAGES, None, &[true, true]);
+    home.half.serve(|_| Vec::new()).expect("devices");
+    let turn = |id: usize| lock(&home.half.seat(id).expect("its seat").turn);
+    (0..2).for_each(|id| turn(id).arriving = true);
+    home.half.line.lock().ways[0].known.sends(1, 77);
+    assert!(home.half.contains(0).expect("nothing is in the way"));
+    // Calls, a new turn, and the end of a wait for a lock.
+    let look = [0xfb, 0xfc, 0xfd, standin::KICK];
+    assert_eq!(turn(0).held, look);
+    assert_eq!(turn(1).held, [&[77], look.as_slice()].concat());
+}
+
+/// A processor of a lender had written to a device, and home had been told of it and had not
+/// made it as the lender was lost: it is made, once, and before that processor goes on here.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_write_to_a_device_that_a_lost_lender_still_had_is_made_once() {
+    let _in_time = InTime::new();
+    const PAGES: usize = DATA + 8;
+    let (homes, _fars) = both_lines();
+    let held = Held::make((PAGES * wire::PAGE) as u64).expect("a memory in the host module");
+    let home = half_with(held, Side::Home, vec![homes], PAGES, None, &[true, true]);
+    let (writes, made) = std::sync::mpsc::channel();
+    let device = move |access: &Access| {
+        let said = (access.cpu, access.at, access.what.clone());
+        writes.send(said).expect("heard");
+        Vec::new()
+    };
+    home.half.serve(device).expect("devices");
+    // What this one is told to look for only waits: no KVM runs it.
+    lock(&home.half.seat(0).expect("its seat").turn).arriving = true;
+    let seat = home.half.seat(1).expect("its seat");
+    seat.here.store(false, Ordering::Release);
+    let write = proto::HalvesWrite {
+        port: true,
+        at: 0x3f8,
+        what: vec![7],
+    };
+    let account = proto::HalvesAccount {
+        left: vec![proto::HalvesLeft {
+            cpu: 1,
+            state: Some(saved::Processor::default()),
+            writes: vec![write],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    home.half.line.lock().ways[0].known.hears(account);
+    std::thread::scope(|scope| {
+        let goes_on = scope.spawn(|| home.half.contains(0));
+        // It stands for the thread of that processor, which is told to go on.
+        let since = Instant::now();
+        while lock(&seat.turn).ask.is_none() {
+            assert!(since.elapsed() < PATIENCE, "it is not told to go on");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(made.recv_timeout(PATIENCE), Ok((1, 0x3f8, Ok(vec![7]))));
+        lock(&seat.turn).ask = None;
+        seat.here.store(true, Ordering::Release);
+        assert!(
+            goes_on
+                .join()
+                .expect("no panic")
+                .expect("nothing is in the way")
+        );
+    });
+    assert!(made.try_recv().is_err(), "it is made once");
+}
+
 /// A far half gives home what nothing has written around a page, all of it in one word that
 /// names the first page of the stretch. That one it has written itself, home has it at hand
 /// as it was told it, and hears what changes in it as before.
