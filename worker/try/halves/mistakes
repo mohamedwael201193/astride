@@ -411,7 +411,7 @@ def tried(tree, environment, tests, module):
 def real_linux(tree, environment, tests):
     """The same, of a real Linux on several halves."""
     ran = subprocess.run([str(tree / "worker/try/halves/several"), os.environ["REAL_KERNEL"], os.environ["REAL_ASSETS"], *tests],
-                         cwd=tree, env=environment, capture_output=True, text=True)
+                         cwd=tree, env=dict(environment, SEVERAL_TIMES="4"), capture_output=True, text=True)
     if "test result" not in ran.stdout:
         sys.exit("mistakes: it does not run: " + (ran.stdout + ran.stderr)[-400:])
     failed = set(re.findall(r"^    ([a-z_]+)$", ran.stdout.rpartition("failures:")[2], re.M))

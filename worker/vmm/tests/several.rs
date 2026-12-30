@@ -969,6 +969,10 @@ async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
 /// for its answers: what it says at its end. It asks for `seconds`, for longer than the
 /// last loss takes to come: one that was through before would have been in no danger.
 async fn asks_as_halves_are_killed(kind: &str, seconds: u64, more: &[&str], times: u64) -> String {
+    // A fault that takes a word on its way at that instant shows at one loss of several: who
+    // looks for one has more of them.
+    let more_often = std::env::var("SEVERAL_TIMES").map_or(1, |many| many.parse().expect("a number"));
+    let (seconds, times) = (seconds * more_often, times * more_often);
     let long = seconds.to_string();
     let words: Vec<&str> = ["/asks", kind, &long]
         .into_iter()

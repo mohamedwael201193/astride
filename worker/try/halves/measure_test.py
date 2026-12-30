@@ -238,6 +238,13 @@ class Told(unittest.TestCase):
             self.told.main()
         self.assertIn("results/lost.txt: 1 not as they should be", str(why.exception))
 
+    def test_what_was_not_as_it_should_be_is_said_in_its_place(self):
+        kind = "; ".join(f"counts {what}: {many}" for what, many in (("losses", 9), ("cost nothing", 9), ("cost connections", 0), ("cost programs", 0), ("cost the machine", 0), ("not known", 0)))
+        self.result("lost", f"{kind}; programs that said other than without a loss: 0; not as they should be: 1", "    NOT AS IT SHOULD BE: it answered only after 4 s")
+        self.readme("<!--lost--><!--/-->")
+        self.told.main()
+        self.assertIn("9 losses: 9 cost nothing, 1 not as they should be: 1× it answered only after 4 s", self.now())
+
     def test_a_home_that_dies_is_said_as_it_is(self):
         self.result("home", "cuts: 20; machines lost: 20; ran again by themselves: 19; ran again after s middle: 30; ran again after s most: 95; files confirmed: 5000; files missing: 1; files differ: 0")
         self.assertIn("20 machines gone, with every program in them. 19 started again by themselves", self.told.home())

@@ -41,7 +41,7 @@ def changed_since(tree, here):
     changed = []
     for name in git("diff", "--name-only", tree, here).split():
         # These hold tests alone.
-        if re.search(r"(_|/)tests?(\.rs$|/)|/(two|kept_model|litmus)\.rs$", name):
+        if re.search(r"(^|_|/)tests?(\.rs$|/)|/(two|kept_model|litmus)\.rs$", name):
             continue
         for lines, at in re.findall(r"^@@ -(\S+) \+(\S+) @@", git("diff", "-U0", tree, here, "--", f"{name}"), re.M):
             starts = [int(one.split(",")[0]) for one in (lines, at)]

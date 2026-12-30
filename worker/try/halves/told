@@ -79,6 +79,11 @@ def lost(name):
     said += [f"{total(f'cost {what}')} {words}" for what, words in (("connections", "a connection"), ("programs", "programs that wrote more than the line carries"), ("the machine", "the machine")) if total(f"cost {what}")]
     said += [f"{total('not known')} LEFT IT NOT KNOWN"] if total("not known") else []
     other = every["programs that said other than without a loss"]
+    bad = every.get("not as they should be", "0")
+    if bad != "0":
+        # In the words of the result, and how often each.
+        why = [one for line in re.findall(r"NOT AS IT SHOULD BE: (.*)", text(name)) for one in line.split("; ")]
+        said += [f"{bad} not as they should be: " + ", ".join(f"{why.count(one)}× {one}" for one in dict.fromkeys(why))]
     return ", ".join(said) + (f"; {other} PROGRAMS SAID OTHER THAN WITHOUT A LOSS" if other != "0" else "")
 
 
@@ -238,7 +243,9 @@ def main():
             continue
         missing += [f"results/{path.name} says {name}: {every[name]}" for name, bad in BAD.items() if every.get(name) in bad]
         if every.get("not as they should be", "0") != "0":
-            missing.append(f"results/{path.name}: {every['not as they should be']} not as they should be")
+            # The README may say it, in the place of that result; elsewhere it does not pass.
+            if f"<!--{path.stem}-->" not in now:
+                missing.append(f"results/{path.name}: {every['not as they should be']} not as they should be")
     if missing:
         sys.exit("told: " + "\ntold: ".join(missing))
 
