@@ -1,28 +1,28 @@
-# 2026-12-30 06:40:45 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.26
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.11
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.13
-# there and back, ms: worker-0 worker-1 0.068, worker-0 worker-2 0.079, worker-0 worker-3 0.072, worker-1 worker-2 0.048, worker-1 worker-3 0.070, worker-2 worker-3 0.082
-# worker/vmm is the git tree virtax-0.1.27; virtax-vmm has the sha256 1a25c3547373bd1b, the host module the srcversion 6E8225171C4336700BA2A18, on every server
+# 2026-12-30 20:36:35 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.13
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.15
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.20
+# there and back, ms: worker-0 worker-1 0.117, worker-0 worker-2 0.115, worker-0 worker-3 0.120, worker-1 worker-2 0.124, worker-1 worker-3 0.119, worker-2 worker-3 0.126
+# worker/vmm is the git tree virtax-0.1.28; virtax-vmm has the sha256 cb0a300f05132309, the host module the srcversion 6E8225171C4336700BA2A18, on every server
 # no other machine of the cluster runs
-# made by: worker/try/halves/measure refused --out /home/boxd/refused27.txt
+# made by: worker/try/halves/measure refused --stop-others --out /home/boxd/refused28.txt
 
 The cluster runs these builds: worker-0 c4473dc9b62ba4b2 (rules 5 to 15), worker-1 c4473dc9b62ba4b2 (rules 5 to 15), worker-2 c4473dc9b62ba4b2 (rules 5 to 15), worker-3 c4473dc9b62ba4b2 (rules 5 to 15)
 A machine that fits is asked for as the control, one with the processors of 4 servers, one with more memory than any server has, and one with both.
 
 control, it fits:
 $ vx machine create DISK --cpus 2 --memory 1024M ...
-ID: mch_87ee169d92925bc73961
-        Name: asked-69458349
+ID: mch_25a5b92f69c7e685c97c
+        Name: asked-718616974
         Kind: oci
 Architecture: x86-64
        Phase: stopped → running
       Worker: worker-0
   Processors: 2 of at most 2
       Memory: 1 GiB of at most 1 GiB
-     Devices: boot  block  dsk_543adce7fd6e30a5396d
-              eth0  net  net_fbe41830b2cc6168a615  10.64.0.2  out: everything
+     Devices: boot  block  dsk_f97d8a325266f0744dad
+              eth0  net  net_eff53e587049bac0b24a  10.64.0.2  out: everything
      Command: sleep infinity
    Variables: PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 exit 0
@@ -36,7 +36,7 @@ exit 5
 more memory than any server:
 $ vx machine create DISK --cpus 2 --memory 9915M ...
 error: no worker has room for the machine
-  why: every worker lacks free memory: worker-0 has 6.4 GiB free of 7.7 GiB and the machine needs 9.7 GiB; worker-1 has 6.9 GiB free of 7.7 GiB and the machine needs 9.7 GiB; worker-2 has 6.9 GiB free of 7.7 GiB and the machine needs 9.7 GiB; worker-3 has 6.9 GiB free of 7.7 GiB and the machine needs 9.7 GiB
+  why: every worker lacks free memory: worker-0 has 6.6 GiB free of 7.7 GiB and the machine needs 9.7 GiB; worker-1 has 6.7 GiB free of 7.7 GiB and the machine needs 9.7 GiB; worker-2 has 6.9 GiB free of 7.7 GiB and the machine needs 9.7 GiB; worker-3 has 6.9 GiB free of 7.7 GiB and the machine needs 9.7 GiB
 exit 5
 
 more of both:

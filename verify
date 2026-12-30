@@ -259,6 +259,26 @@ class Checks:
             self.say(f"  {self.called(path)}: {rounds} rounds, {without} of them with none of the servers it began on")
         for path in self.files("goes-back"):
             self.goes_back(path)
+        for path in self.files("known"):
+            self.known(path)
+
+    def known(self, path):
+        """A number that is known, counted by a program that is not ours: each count has a line, with what it said."""
+        text = path.read_text(encoding="utf-8")
+        ones = re.findall(r"^  (\w+)(?:, (no loss|a loss))?: ([\d,]+)(?:, with (\S+) reset [\d.]+ s after it began, on which its processors \[([\d, ]*)\] ran \(lenders \d+, then \d+\))?: (right|WRONG), ([\d.]+) s, (the same boot|ANOTHER BOOT), nproc says (\d+)$", text, re.M)
+        if not self.holds(bool(ones), f"{self.called(path)}: does not say what came of any count"):
+            return
+        self.holds(len(ones) == len(re.findall(r"^  \w+(?:, (?:no|a) loss)?: ", text, re.M)), f"{self.called(path)}: a count did not come to a number")
+        for number, _, found, *_, word, _, _, _ in ones:
+            self.holds((int(found.replace(",", "")) == 37607912018) == (word == "right"), f"{self.called(path)}: {number}: {found} is said to be {word}")
+        kinds = {kind: [one for one in ones if one[1] == kind] for kind in ("", "no loss", "a loss")}
+        self.holds([int(one[0]) for one in kinds["a loss"]] == list(range(1, len(kinds["a loss"]) + 1)), f"{self.called(path)}: its losses are not numbered one after another")
+        self.holds(all(one[3] for one in kinds["a loss"]), f"{self.called(path)}: a loss does not say which server was lost")
+        middle = lambda kind: f"{statistics.median(float(one[6]) for one in kinds[kind]):.1f}"
+        whole = lambda kind: sum(one[5] == "right" and one[7] == "the same boot" for one in kinds[kind])
+        self.sums(path, {"servers lost": len(kinds["a loss"]), "processors that ran there": sum(len(one[4].split(",")) for one in kinds["a loss"] if one[4]), "right after a loss": whole("a loss"), "right without": whole("no loss"),
+                         "alone s": middle(""), "without a loss s middle": middle("no loss"), "with a loss s middle": middle("a loss"), "with a loss s most": f"{max(float(one[6]) for one in kinds['a loss']):.1f}"})
+        self.say(f"  {self.called(path)}: {len(ones)} counts of a number that is known, {len(kinds['a loss'])} of them with a server lost in it")
 
     def goes_back(self, path):
         text = path.read_text(encoding="utf-8")
@@ -366,6 +386,7 @@ def controls():
         "how long one program took": replaces("programs.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
         "how long a program that scientists measure with took": replaces("programs-science.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
         "a machine that went on from a point with another boot": replaces("goes-back.txt", r"with the same boot of its kernel", "WITH ANOTHER BOOT"),
+        "a count that did not come to the number that is known": replaces("known.txt", r"37,607,912,018, with", "37,607,912,019, with"),
         "a wrong line of two machines side by side": replaces("beside.txt", r"lines 0 are wrong", "lines 1 are wrong"),
         "a result that is older than the vmm it names": replaces("lost.txt", r"^# (\d{4})-", lambda found: f"# {int(found[1]) - 1}-"),
         "a file missing after a home lost its power": replaces("home.txt", r"confirmed 0 are missing", "confirmed 1 are missing"),

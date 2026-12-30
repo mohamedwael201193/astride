@@ -434,7 +434,10 @@ impl Half {
             return Vec::new();
         }
         let mut moves = if !stuck.is_empty() {
-            tracing::debug!(?stuck, "threads that cannot leave: these processors come home");
+            tracing::debug!(
+                ?stuck,
+                "threads that cannot leave: these processors come home"
+            );
             stuck.into_iter().map(Move::Fetch).collect()
         } else if self.is_housed() || self.is_larger && places {
             // Each is where its memory is, and stays there. Or the machine's module sees to

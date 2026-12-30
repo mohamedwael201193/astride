@@ -151,6 +151,13 @@ def goes_back():
             f"{many(every['lines wrong'])} of {many(sum(lines))} lines that their programs wrote were wrong")
 
 
+def known():
+    """A program of somebody else that counts what everybody can look up, while a server is lost."""
+    every = numbers("known")
+    return (f"primesieve counted the primes below 10^12 while a server that it ran on was reset, {every['servers lost']} times: {every['right after a loss']} times it said 37,607,912,018, which is right. "
+            f"It took {every['with a loss s middle']} s at the middle, {every['without a loss s middle']} s without a loss, and {every['alone s']} s on one server")
+
+
 def beside():
     """Two machines on the same servers, against one of them by itself."""
     every = numbers("beside")
@@ -322,7 +329,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "known": both("known", known), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),

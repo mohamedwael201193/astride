@@ -193,7 +193,10 @@ impl Program {
         let since = Instant::now();
         while !held(&self.output).contains(what) {
             assert!(!self.runs.is_finished(), "a program ended too early");
-            assert!(since.elapsed() < patience(), "a program does not say {what}");
+            assert!(
+                since.elapsed() < patience(),
+                "a program does not say {what}"
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }

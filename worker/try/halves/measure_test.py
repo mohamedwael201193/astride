@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 
 import beside  # noqa: E402
 import goes_back  # noqa: E402
+import known  # noqa: E402
 import killed  # noqa: E402
 import night  # noqa: E402
 import servers  # noqa: E402
@@ -296,6 +297,7 @@ stockfish         FAILED somewhere: see its rounds"""
     def test_every_program_of_both_results_is_in_the_table_the_losers_and_the_failed_too(self):
         self.result("programs", "programs: 3; failed: 1; rounds: 1", self.PROGRAMS)
         self.result("programs-science", "programs: 2; failed: 1; rounds: 3", self.SCIENCE)
+        self.result("programs-long", "programs: 0; failed: 0; rounds: 1", "")
         table = self.told.programs()
         self.assertIn("Of 5, 2 gain, 0 stay within 5%, 1 lose and 2 failed:", table)
         self.assertEqual([line.split(",")[0] for line in table.splitlines()[5:]], [f"| {name}" for name in ("smallpt", "openssl", "redis", "stockfish", "xsbench")])
@@ -377,7 +379,7 @@ class Counted(unittest.TestCase):
 
         def machine(boot):
             does = lambda *words, **_: ("\n".join(goes_back.chain(int(words[1].rsplit(".")[-1]) + (spoilt and words[1].endswith(".2")), 30)), 0) if words[0] == "cat" else ("", 0)
-            return types.SimpleNamespace(id="mch_1", processors=6, boot=lambda: boot, do=does, up=lambda _: None, lent=lambda: {"worker-2": [2, 3]}, state=lambda: {"worker": "worker-3"}, __exit__=lambda *_: None)
+            return types.SimpleNamespace(id="mch_1", processors=6, boot=lambda: boot, do=does, up=lambda _: None, lent=lambda: {"worker-2": [2, 3]}, state=lambda: {"on": "worker-3"}, __exit__=lambda *_: None)
 
         asked = lambda *words: {"members": [{"name": "worker-1", "health": "dead"}]} if words[0] == "node" else {"points": []}
         points = lambda *_: types.SimpleNamespace(ready=[(time.time() - 20, "p")], took=[3.0], failed=0, ends=lambda: None)
@@ -405,6 +407,36 @@ class Counted(unittest.TestCase):
         self.assertEqual(self.wrong("goes_back", path), [])
         self.assertIn("3 homes gone for good, a point of the machine taken every 60 s: 2 went on", self.told.goes_back())
         self.assertRegex(self.told.goes_back(), r"[1-9]\d* of 540 lines that their programs wrote were wrong")
+
+    def known(self, says=known.RIGHT, boots=("a",)):
+        every = [types.SimpleNamespace(name=f"worker-{at}", at=f"at-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]
+        took, boots = iter(range(99)), iter([*boots, *"a" * 99])
+
+        def machine(processors, *_, **__):
+            begun = lambda _, below, *__: types.SimpleNamespace(poll=lambda: None, communicate=lambda **_: (f"{says if below == str(known.BELOW) else known.RIGHT + 37}\n", None))
+            return types.SimpleNamespace(id="mch_1", processors=processors, start=begun, boot=lambda: next(boots), do=lambda *words, **_: (f"{processors}\n" if words[0] == "nproc" else "primesieve 12.7\n", 0), spread=lambda _: None,
+                                         lent=lambda: {f"worker-{at}": [2 * at, 2 * at + 1] for at in (1, 2, 3)}, __exit__=lambda *_: None)
+
+        clock = types.SimpleNamespace(time=lambda: 10.0 * next(took), sleep=lambda _: None)
+        with mock.patch.multiple(known, Machine=machine, named=lambda *_: "d", vx=lambda *_: "", run=lambda *_: ("", 0), is_back=lambda *_: None, looks=lambda *_: {"lenders": 3, "away": [2, 3, 4, 5]}, time=clock):
+            return self.said("known", known.known, types.SimpleNamespace(memory="2G", times=2, after=None), every)
+
+    def test_a_number_that_is_known_is_held_against_what_each_count_says(self):
+        good, path = self.known()
+        self.assertTrue(good)
+        self.assertEqual(self.wrong("known", path), [])
+        self.assertIn("while a server that it ran on was reset, 2 times: 2 times it said 37,607,912,018", self.told.known())
+        for change, found in ((("37,607,912,018, with", "37,607,912,019, with"), "37,607,912,019 is said to be right"), (("servers lost: 2", "servers lost: 3"), "servers lost: 2 by its lines, and 3 by its sum"), (("processors [2, 3] ran", "processors [2] ran"), "processors that ran there: 3"),
+                              (("2, a loss: 37,607,912,018", "2, a loss: NO NUMBER"), "did not come to a number")):
+            with self.subTest(found):
+                self.assertTrue(any(found in one for one in self.wrong("known", path, *change)), self.wrong("known", path, *change))
+
+    def test_a_number_that_came_out_wrong_is_a_failure(self):
+        for how in ({"says": known.RIGHT - 1}, {"boots": ("a",) * 5 + ("b",)}):
+            with self.subTest(how):
+                good, path = self.known(**how)
+                self.assertFalse(good)
+                self.assertEqual(self.wrong("known", path), [])
 
     def beside(self, again=False):
         every = [types.SimpleNamespace(name=f"worker-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]

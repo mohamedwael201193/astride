@@ -5,12 +5,13 @@ numbers at its end. `./verify` at the root of the repository counts those number
 
 | File | What was asked |
 |---|---|
-| `refused`, `made` | The same machines, asked of virtax 0.1.27 as it was released and then of this fork, on the same four servers |
+| `refused`, `made` | The same machines, asked of virtax 0.1.28 as it was released and then of this fork, on the same four servers |
 | `speed`, `curve`, `programs`, `programs-science`, `programs-long`, `daily` | What a machine on several servers gains and loses against one server |
 | `ordinary-virtax`, `ordinary` | What a machine pays that is lent nothing |
 | `flight` | What its processors did, looked at from outside every tenth of a second while one server is lost and another takes its place |
 | `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
 | `home`, `replaced`, `goes-back` | The home is lost; the home is left; the home is gone for good, and the machine goes on from its last point |
+| `known` | A number that everybody can look up, counted by Debian's own program while a server is reset |
 | `beside` | Two machines on the same servers, and a server lost under both |
 | `memory` | A machine with more memory than any server |
 | `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |
