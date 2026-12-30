@@ -399,6 +399,8 @@ static struct virtax_kind {
 	const struct task_struct *scout;
 	unsigned long since, until, length;
 	bool does_well;
+	/* Since when it is known that they do. */
+	unsigned long well;
 	/* How many were had home of late, of one that does well, and when the last. */
 	unsigned int homes;
 	unsigned long homed;
@@ -408,6 +410,13 @@ static struct virtax_kind {
 #define VIRTAX_SCOUTS (5 * HZ / 2)
 /* How long none of a kind goes after one was had home, at first and at the most. */
 #define VIRTAX_AVOIDS (60 * HZ)
+/*
+ * And how long after they had done well for a while: what they do changes as they go on, and
+ * a bad stretch says little of the next. How often such a try is worth it is the vmm's to say,
+ * which leaves the machine whole for longer each time.
+ */
+#define VIRTAX_WELL (10 * HZ)
+#define VIRTAX_AVOIDS_THOSE (8 * HZ)
 #define VIRTAX_AVOIDS_MOST (16 * VIRTAX_AVOIDS)
 /* Of a kind that does well one may lose for a while. So many, one soon after another, are all. */
 #define VIRTAX_HOMES 3
@@ -488,12 +497,17 @@ static void has_scouted(const struct task_struct *thread, bool goes_home)
 	if (goes_home && time_after_eq(beats(), READ_ONCE(kind->until))) {
 		length = clamp(2 * READ_ONCE(kind->length), (unsigned long)VIRTAX_AVOIDS,
 			       (unsigned long)VIRTAX_AVOIDS_MOST);
-		WRITE_ONCE(kind->length, length);
+		if (READ_ONCE(kind->does_well) &&
+		    time_after(beats(), READ_ONCE(kind->well) + VIRTAX_WELL))
+			length = VIRTAX_AVOIDS_THOSE;
+		else
+			WRITE_ONCE(kind->length, length);
 		WRITE_ONCE(kind->until, beats() + length);
 		WRITE_ONCE(kind->does_well, false);
 		WRITE_ONCE(kind->scout, NULL);
 	} else if (!goes_home && !READ_ONCE(kind->does_well) && READ_ONCE(kind->scout) == thread &&
 		   time_after(beats(), READ_ONCE(kind->since) + VIRTAX_SCOUTS)) {
+		WRITE_ONCE(kind->well, beats());
 		WRITE_ONCE(kind->does_well, true);
 		WRITE_ONCE(kind->length, 0);
 	}

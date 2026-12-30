@@ -15,6 +15,25 @@ fn set(variables: &mut Variables, pairs: impl IntoIterator<Item = (&'static str,
     );
 }
 
+/// Has C's allocator keep what a program frees, for the program's next use of it.
+///
+/// As it is, a larger piece goes back to the kernel and is asked for again a moment later.
+/// Each time the program's one map of its memory is locked, by a word that all its threads
+/// write. On one worker nobody notices. With threads on four, primesieve's took that word
+/// from each other two thousand times a second and stood still for it, and its count took
+/// more than twice as long. A program's memory so stays as large as it once was.
+const KEEPS_ITS_MEMORY: &str =
+    "glibc.malloc.trim_threshold=1073741824:glibc.malloc.mmap_threshold=1073741824";
+
+/// What programs are told besides on a machine that is on several workers. Whoever says
+/// anything of the allocator by themselves is left with that alone.
+fn on_several(variables: &mut Variables, is_so: bool) {
+    let is_said = |name: &String| name == "GLIBC_TUNABLES" || name.starts_with("MALLOC_");
+    if is_so && !variables.keys().any(is_said) {
+        set(variables, [("GLIBC_TUNABLES", KEEPS_ITS_MEMORY.into())]);
+    }
+}
+
 fn home(user: &User) -> Vec<u8> {
     user.home.as_os_str().as_bytes().to_vec()
 }
@@ -44,6 +63,7 @@ pub fn of_the_command(machine: &Variables, user: &User, host: &str) -> Variables
             [("XDG_RUNTIME_DIR", runtime_directory(user))],
         );
     }
+    on_several(&mut variables, crate::lent::is_on_several());
     variables
 }
 
@@ -93,6 +113,7 @@ pub fn of_an_exec(
     {
         set(&mut variables, [("LANG", b"C.UTF-8".to_vec())]);
     }
+    on_several(&mut variables, crate::lent::is_on_several());
     variables
 }
 
@@ -120,6 +141,32 @@ mod tests {
             .iter()
             .map(|(name, value)| ((*name).to_owned(), value.as_bytes().to_vec()))
             .collect()
+    }
+
+    #[test]
+    fn the_allocator_keeps_its_memory_on_several_workers_unless_something_is_said_of_it() {
+        let told = |given: &[(&str, &str)], is_so| {
+            let mut all = variables(given);
+            on_several(&mut all, is_so);
+            let kept = all.get("GLIBC_TUNABLES").cloned();
+            (
+                all.len(),
+                kept.map(|kept| String::from_utf8(kept).expect("it is text")),
+            )
+        };
+        let keeps = Some(KEEPS_ITS_MEMORY.to_owned());
+        assert_eq!(told(&[("A", "b")], true), (2, keeps));
+        assert_eq!(told(&[("A", "b")], false), (1, None), "on one worker");
+        for own in ["MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_"] {
+            assert_eq!(
+                told(&[(own, "2")], true),
+                (1, None),
+                "{own} is somebody's own"
+            );
+        }
+        let own = "glibc.pthread.rseq=0";
+        let said = told(&[("GLIBC_TUNABLES", own)], true);
+        assert_eq!(said, (1, Some(own.to_owned())));
     }
 
     #[test]

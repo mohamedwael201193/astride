@@ -20,7 +20,7 @@ use std::collections::HashSet;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use tokio::sync::watch;
 
@@ -236,6 +236,22 @@ static KEPT: AtomicBool = AtomicBool::new(false);
 
 pub fn is_kept() -> bool {
     KEPT.load(Ordering::SeqCst)
+}
+
+/// Whether the machine is on several workers now, or was made for it: its first program
+/// begins before anything is lent. Its kernel's command line says so, in words that the
+/// vmm gives to no other.
+pub fn is_on_several() -> bool {
+    static MADE_FOR_IT: OnceLock<bool> = OnceLock::new();
+    is_kept()
+        || *MADE_FOR_IT.get_or_init(|| {
+            std::fs::read_to_string("/proc/cmdline").is_ok_and(|line| is_made_for_it(&line))
+        })
+}
+
+fn is_made_for_it(line: &str) -> bool {
+    line.split_ascii_whitespace()
+        .any(|word| word == "relax_domain_level=2")
 }
 
 /// Has a child of init run on every processor there is, or comes to be, as
@@ -626,6 +642,16 @@ impl Kernel for Here {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_machine_made_for_several_workers_is_told_by_its_command_line() {
+        let several =
+            "console=hvc0 nohz=off transparent_hugepage=always relax_domain_level=2 quiet";
+        assert!(super::is_made_for_it(several));
+        assert!(!super::is_made_for_it(
+            "console=hvc0 relax_domain_level=20\n"
+        ));
+    }
+
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
