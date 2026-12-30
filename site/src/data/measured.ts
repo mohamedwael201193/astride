@@ -80,6 +80,8 @@ type Measured = {
   speed: Speed | EarlierSpeed | null;
   daily: { build: Build; rounds: number; rows: { what: string; beside: number; one: number; all: number }[] } | null;
   losses: Loss[] | null;
+  /** The last lines of `measure home` and `measure replaced`, and the steps of one round of the second. */
+  homes: { died: Numbers; left: Numbers; steps: { what: string; silence: number }[] } | null;
   programs: { build: Build; rounds: number; failed: number; of: string; rows: Row[] } | null;
 } & Record<'memory' | 'secret' | 'order' | 'moves' | 'asked' | 'rules', Numbers | null>;
 

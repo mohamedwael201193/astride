@@ -85,7 +85,9 @@ def speed():
     """How much more several servers get done than the best one alone: over the
     whole run and once the programs are spread, second by second, and with more
     and fewer programs than the machine has processors."""
-    said = text("speed")
+    # On more servers than the rest, where that was measured.
+    name = "curve" if numbers("curve") else "speed"
+    said = text(name)
     if not said:
         return None
     build = head(said)
@@ -93,7 +95,7 @@ def speed():
         rows = [{"seconds": int(seconds), "times": float(times), "share": int(share)}
                 for seconds, times, share in re.findall(r"^(\d+) s, thousand .*?: ([\d.]+) times home alone, (\d+)%", said, re.M)]
         return {"build": build, "earlier": rows}
-    every = numbers("speed")
+    every = numbers(name)
     if not every:
         return None
     of = lambda key: {"times": every[f"{key} times"], "after": every[f"{key} times after the ramp"], "ramp": every.get(f"{key} ramp s"), "share": every.get(f"{key} percent")}
@@ -134,6 +136,15 @@ def losses():
                          "programs": what("cost programs"), "machine": what("cost the machine"), "unknown": what("not known"), "silence": what("longest silence s"),
                          "other": every["programs that said other than without a loss"], "files": every["files confirmed"], "files_lost": every["files lost"], "bad": every["not as they should be"]})
     return rows or None
+
+
+def homes():
+    """What comes of a home that loses its power, and how one leaves a home before."""
+    died, left = numbers("home"), numbers("replaced")
+    if not died or not left:
+        return None
+    steps = [{"what": what, "silence": float(silence)} for what, silence in re.findall(r"^ +\d+ s  (.*): [\d.]+ s; the connection's longest silence ([\d.]+) s$", text("replaced"), re.M)]
+    return {"died": died, "left": left, "steps": steps[:4]}
 
 
 def text_of(file):
@@ -303,7 +314,7 @@ def main():
     # What the machine did before it was as it is now is shown only while there is nothing newer.
     runs = [run for run in runs if not run["build"]["earlier"]] or runs
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
-    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "marathons": marathons(), "receipts": receipts(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
+    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "marathons": marathons(), "receipts": receipts(), "programs": programs(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
     stale = []
     for name, what in (("runs", runs), ("measured", measured)):
         path = OUT / f"{name}.json"

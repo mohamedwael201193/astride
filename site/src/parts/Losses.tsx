@@ -3,6 +3,7 @@ import { day, many, on, which } from '../lib/build';
 import { thousands } from '../lib/use';
 import { Reveal } from '../ui/Reveal';
 import { Rise } from '../ui/Rise';
+import { Homes } from './Homes';
 
 const KINDS: { [kind: string]: string } = {
   compute: 'Programs that compute',
@@ -51,6 +52,7 @@ export function Losses() {
           Of {thousands(whole((one) => one.files))} files that the machine had confirmed, {thousands(whole((one) => one.files_lost))} were lost. {bad > 0 && `In ${thousands(bad)} of the losses something was not as it should be; the results say what. `}
           Measured on {day(build.day)}, on {on(build)}, with {which(build)}.
         </p>
+        <Homes />
       </div>
     </section>
   );

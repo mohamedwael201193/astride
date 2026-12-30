@@ -93,6 +93,27 @@ def daily():
     return "\n".join([*lines, ""])
 
 
+def curve():
+    """One machine on one server, on two, and so on: `measure speed` on more servers."""
+    every = numbers("curve")
+    on = range(2, int(every["servers"]) + 1)
+    row = lambda name, cells: f"| {name} | " + " | ".join(cells) + " |"
+    return "\n".join(["", row("Servers", ["1", *map(str, on)]), "|---" * (len(on) + 2) + "|", row("Work done once spread", ["1", *(f"{every[f'on {many} times after the ramp']}×" for many in on)]),
+                      row("Of what these servers do side by side", ["100%", *(f"{every[f'on {many} percent']}%" for many in on)]), ""])
+
+
+def home():
+    every = numbers("home")
+    said = f"{every['cuts']} cuts of its power: {every['machines lost']} machines gone, with every program in them. {every['ran again by themselves']} started again by themselves, {every['ran again after s middle']} s after the cut at the middle and {every['ran again after s most']} s at the most"
+    return f"{said}. Of {many(every['files confirmed'])} files they had confirmed to be on the disk {every['files missing']} were missing and {every['files differ']} differed"
+
+
+def replaced():
+    every = numbers("replaced")
+    bad = f", {every['not as they should be']} NOT AS IT SHOULD BE" if every["not as they should be"] != "0" else ""
+    return f"{every['whole']} of {every['rounds']} machines ran on with neither of the two servers they began on{bad}; the longest silence of an open connection was {every['longest silence as it moves s']} s"
+
+
 def rounds():
     return {"1": "once", "2": "twice", "3": "three times"}.get(number("programs", "rounds"), number("programs", "rounds") + " times")
 
@@ -140,7 +161,7 @@ NUMBERS = {
     "marathon-lab": lambda: marathon("one", "killed"),
     "programs": programs, "rounds": rounds, "servers": servers, "ping": trips,
     **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
-    "daily": daily,
+    "daily": daily, "curve": curve, "home": home, "replaced": replaced,
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": lambda: f"{int(number('memory', 'machine mib')) / 1024:.1f} GiB on servers of {int(number('memory', 'largest server mib')) / 1024:.1f}, {number('memory', 'wrong')} words wrong",
     "asked": lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be",

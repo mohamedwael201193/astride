@@ -211,6 +211,15 @@ class Told(unittest.TestCase):
         self.result("reset", f"{kind('counts', 2, 1, 0, 0, 1, 0)}; programs that said other than without a loss: 1")
         self.assertEqual(self.told.lost("reset"), "2 losses: 1 cost nothing, 1 the machine; 1 PROGRAMS SAID OTHER THAN WITHOUT A LOSS")
 
+    def test_a_home_that_dies_is_said_as_it_is(self):
+        self.result("home", "cuts: 20; machines lost: 20; ran again by themselves: 19; ran again after s middle: 30; ran again after s most: 95; files confirmed: 5000; files missing: 1; files differ: 0")
+        self.assertIn("20 machines gone, with every program in them. 19 started again by themselves", self.told.home())
+        self.assertIn("Of 5,000 files they had confirmed to be on the disk 1 were missing", self.told.home())
+
+    def test_the_curve_has_every_number_of_servers(self):
+        self.result("curve", "servers: 3; on 2 times after the ramp: 1.90; on 2 percent: 95; on 3 times after the ramp: 2.80; on 3 percent: 93")
+        self.assertIn("| Work done once spread | 1 | 1.90× | 2.80× |", self.told.curve())
+
     def test_what_is_slower_every_day_is_in_the_table(self):
         self.result("daily", "exec 0 on one ms: 20; exec 0 on all ms: 30; exec 0 on all longest ms: 90; lines 8 on one ms: 50; lines 8 on all ms: 400; slower on all: 2")
         self.assertIn("| an `exec` | 20 ms | 30 ms | 1.5× as long |\n| 400 lines of output, while 8 programs compute | 50 ms | 400 ms | 8.0× as long |", self.told.daily())
