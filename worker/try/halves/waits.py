@@ -42,8 +42,8 @@ def starts_again(server, logs):
 
 def waited(last):
     """For each page how often it was waited for there and for how many ms in all: from the
-    log of the vmm there that wrote most."""
-    out, _ = last.do("sudo sh -c 'cat $(ls -S /run/virtax/vmm/*.log | head -1)'", 120)
+    log of the vmm there that wrote most since this machine was made."""
+    out, _ = last.do("sudo find /run/virtax/vmm -name '*.log' -newer /tmp/waits-from -printf '%s %p\\n' | sort -rn | head -1 | cut -d' ' -f2 | xargs -r sudo cat", 120)
     pages = collections.defaultdict(lambda: [0, 0.0])
     for page, took in re.findall(r" came page=(\d+) need=\w+ took=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", out)):
         pages[int(page)][0] += 1
@@ -54,6 +54,7 @@ def waited(last):
 def of(program, given, say, every):
     last, most = every[-1], every[0].cpus * len(every)
     is_real = program != "control"
+    last.do("touch /tmp/waits-from")
     files = [HERE / "programs", HERE / "pages_inside.py"] if is_real else built("rate")
     with Machine(most, given.memory, on=every[0], disk=named("disk", os.environ.get("PROGRAMS_DISK", "programs")), files=files) as machine:
         machine.spread(len(every) - 1)
@@ -93,11 +94,13 @@ def waits(given, say, every):
         least, _ = of("control", given, say, every)
         say(f"control: {least / 1000 / given.each:.3f} s of waiting in a second")
         for program in programs:
+            # What the machine before had is given back a few seconds after it is gone.
+            time.sleep(15)
             all_, kinds = of(program, given, say, every)
             say(f"{program}: {all_ / 1000 / given.each:.2f} s of waiting in a second, of {last.cpus} at the most")
             for kind, ms in kinds.most_common():
-                say(f"    {100 * ms / all_:5.1f}%  {kind}{f' ({WORDS[kind]})' if kind in WORDS else ''}")
-                shares[kind] += ms / all_
+                say(f"    {100 * ms / (all_ or 1):5.1f}%  {kind}{f' ({WORDS[kind]})' if kind in WORDS else ''}")
+                shares[kind] += ms / (all_ or 1)
             numbers[f"{program}_waits_s_in_a_second"] = f"{all_ / 1000 / given.each:.2f}"
     finally:
         starts_again(last, False)

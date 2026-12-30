@@ -33,6 +33,7 @@ LIST = [
     ("made", "refused", 10),
     ("moves", "moves --minutes 10", 40),
     ("soak", "soak --minutes 10", 30),
+    ("waits", "waits", 40),
     ("order", "order --minutes {order}", None),
     ("programs", "programs --alone 1 --hours {programs}", None),
 ]
