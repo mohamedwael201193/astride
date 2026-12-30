@@ -183,17 +183,22 @@ function Card({ side, world: w, act, busy }: { side: number; world?: World; act:
       </h3>
       <div className="page" data-has={lives ? has : 'lost'} data-old={old || undefined} data-wrong={(old && !w!.isTold(side)) || undefined}>
         <span className="page__tab">{lives ? HAS[has] : 'Gone'}</span>
-        <AnimatePresence mode="popLayout" initial={false}>
-          {has ? (
-            <m.b key={busy ? 'busy' : one!.written} className="num" initial={busy ? false : { y: 26, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
-              {thousands(one!.written)}
-            </m.b>
-          ) : (
-            <m.b key="none" className="page__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              {lives ? 'away' : 'lost'}
-            </m.b>
-          )}
-        </AnimatePresence>
+        {busy ? (
+          // Many writings a second: nothing fades, or one word would lie over the next.
+          <b className={has ? 'num' : 'page__none'}>{has ? thousands(one!.written) : lives ? 'away' : 'lost'}</b>
+        ) : (
+          <AnimatePresence mode="popLayout" initial={false}>
+            {has ? (
+              <m.b key={one!.written} className="num" initial={{ y: 26, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
+                {thousands(one!.written)}
+              </m.b>
+            ) : (
+              <m.b key="none" className="page__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                {lives ? 'away' : 'lost'}
+              </m.b>
+            )}
+          </AnimatePresence>
+        )}
         <small>{under}</small>
       </div>
       {!side && (

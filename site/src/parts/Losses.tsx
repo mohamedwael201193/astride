@@ -95,7 +95,7 @@ export function Checked() {
     [order, (n) => [`${thousands(n('forbidden'))} times`, `did ${thousands(n('turns'))} small races between processors of different servers end in an order that x86 forbids.`]],
     [moves, (n) => [`${thousands(n('processors moved'))} moves`, `of processors while every write was checked: ${thousands(n('not as they should be'))} of ${thousands(n('machines'))} machines not as they should be.`]],
     [asked, (n) => [`${thousands(n('done'))} of ${thousands(n('asked'))}`, `things that any machine can be asked for were done: captured, hibernated, resized, moved and more. ${thousands(n('refused'))} were refused, ${thousands(n('not as they should be'))} were not as they should be.`]],
-    [rules, (n) => [`${thousands(n('states'))} states`, 'of a page and its tables among servers, every one gone through by the tests.']],
+    [rules, (n) => [`${thousands(n('states'))} states`, 'of a page and its tables among servers, added up over many small programs, each gone through by the tests.']],
   ];
   const there = said.filter((one): one is [Numbers, (typeof one)[1]] => !!one[0]);
   if (!there.length) return null;
