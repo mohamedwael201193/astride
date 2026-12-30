@@ -109,7 +109,7 @@ class Checks:
 
     def written(self):
         """The README and the page say what results/ say."""
-        for name, words in (("the README", [HALVES / "told", "--check"]), ("the ledger", [HALVES / "ledger", "--check"]), ("the page", [Path("site/data.py"), "--check"]), ("the pictures", [Path("docs/readme/draw"), "--check"])):
+        for name, words in (("the README", [HALVES / "told", "--check"]), ("the ledger", [HALVES / "ledger", "--check"]), ("the page", [Path("site/data.py"), "--check"]), ("every picture", [Path("docs/readme/draw"), "--check"])):
             done = subprocess.run([sys.executable, str(self.root / words[0]), *words[1:]], capture_output=True, text=True, cwd=self.root)
             why = (done.stderr or done.stdout).replace(str(self.root.resolve()), "").replace(str(self.root), "").strip().splitlines()
             for line in why if done.returncode else ():
@@ -390,7 +390,7 @@ def controls():
                 continue
             wrong = [one for one in Checks(root, loud=False).all(hours="jsonl" in where) if one not in before]
             # That a page says other than a result which was changed is no counting of that result.
-            wrong = [one for one in wrong if what in ("a number in the README", "a number in the picture of a long run") or not one.startswith(("the README", "the page", "the pictures"))]
+            wrong = [one for one in wrong if what in ("a number in the README", "a number in the picture of a long run") or not one.startswith(("the README", "the page", "every picture"))]
             missed += not wrong
             print(f"{'found' if wrong else 'NOT FOUND':10} {what} ({where}): {wrong[0] if wrong else 'nothing is said to be wrong'}")
     return missed
