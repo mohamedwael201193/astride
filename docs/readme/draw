@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Draws the pictures of the README, each a small SVG that moves by CSS alone:
+
+    docs/readme/draw            writes them
+    docs/readme/draw --check    says whether those here are what this draws
+
+engine.svg   one machine on four servers, one of which is reset
+lot.svg      what is done away is shown to nobody before home has it
+where.svg    what runs where, and what goes home
+losses.svg   a long run under resets, second by second, from results/marathon
+
+The first three are drawings and hold no number that was measured. Every number and every point of the last
+is read from the raw files of a run. Who asks for less motion is shown one still picture of each. The letters are
+outlines (letters.json), so that a picture is the same everywhere and as sharp on a phone."""
+
+import gzip
+import json
+import math
+import re
+import statistics
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RESULTS = HERE.parent.parent / "worker/try/halves/results"
+LETTERS = json.loads((HERE / "letters.json").read_text(encoding="utf-8"))
+NIGHT, SLATE, EDGE, WHITE, GREY = "#0D1520", "#17212E", "#33445A", "#F4F7FA", "#9DB0C3"
+SKY, ORANGE, INK = "#8ECDF3", "#F26A21", "#111A24"
+
+
+def n(value):
+    return f"{value:.1f}".removesuffix(".0").replace("-0", "0") if abs(value) < 0.05 else f"{value:.1f}".removesuffix(".0")
+
+
+class Picture:
+    """What is drawn, and which letters it takes."""
+
+    def __init__(self, wide, high, ground, title, says):
+        self.wide, self.high, self.ground, self.title, self.says = wide, high, ground, title, says
+        self.body, self.css, self.used = [], [], set()
+
+    def put(self, *lines):
+        self.body += lines
+
+    def text(self, x, y, size, words, fill, face="t", anchor="start", more=""):
+        """Words as outlines: display letters are "d", all others "t"."""
+        wide = sum(LETTERS[face][one][0] for one in words)
+        at, uses = {"start": 0, "middle": -wide / 2, "end": -wide}[anchor], []
+        for one in words:
+            if one != " ":
+                self.used.add((face, one))
+                uses.append(f'<use href="#{face}{ord(one)}" x="{n(at)}"/>')
+            at += LETTERS[face][one][0]
+        return f'<g fill="{fill}" transform="translate({n(x)} {n(y)}) scale({size / 100:g})"{more}>{"".join(uses)}</g>'
+
+    def moves(self, name, seconds, frames, ease="cubic-bezier(.65,0,.35,1)", late=0):
+        """A class that goes through these frames, over and over. What it is without them is the still picture."""
+        said = "".join(f"{at / seconds * 100:.4g}%{{{what}}}" for at, what in frames)
+        self.css.append(f"@keyframes {name}{{{said}}}.{name}{{animation:{name} {seconds}s {ease} {-late:g}s infinite}}")
+
+    def svg(self):
+        letters = "".join(f'<path id="{face}{ord(one)}" d="{LETTERS[face][one][1]}"/>' for face, one in sorted(self.used))
+        css = "".join(self.css) + "@media (prefers-reduced-motion:reduce){*{animation:none!important}}"
+        return "\n".join([f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.wide} {self.high}" role="img" aria-labelledby="t s">', f'<title id="t">{self.title}</title>', f'<desc id="s">{self.says}</desc>',
+                          f"<style>{css}</style>", f"<defs>{letters}</defs>", f'<rect width="{self.wide}" height="{self.high}" rx="14" fill="{self.ground}"/>', *self.body, "</svg>", ""])
+
+
+def shown(picture, name, seconds, spans, still=False):
+    """Seen in these spans of the loop alone, and in the still picture if it is said."""
+    frames = []
+    for begin, end in spans:
+        frames += ([(begin, "opacity:0"), (begin + 0.25, "opacity:1")] if begin else [(0, "opacity:1")]) + ([(end - 0.25, "opacity:1"), (end, "opacity:0")] if end < seconds else [(seconds, "opacity:1")])
+    if frames[0][0]:
+        frames.insert(0, (0, "opacity:0"))
+    if frames[-1][0] < seconds:
+        frames.append((seconds, "opacity:0"))
+    picture.moves(name, seconds, frames, "linear")
+    return f' class="{name}" opacity="{int(still)}"'
+
+
+def engine():
+    """The machine is an engine on one shaft; its processors are the pistons, and its servers the blocks. Where a
+    processor is away, a cap stands in for it at home. The loop: all run, one block is dead, home goes on with its two."""
+    loop, lost, again = 10, 3.0, 8.0
+    p = Picture(900, 470, SKY, "One machine on four servers, and one of them is reset",
+                "An engine on one shaft, in four blocks: worker-0, its home, and three that are borrowed. Worker-2 goes dark. Its two pistons go on in the first block, and the shaft and the answers to customers go on. Then it is lent again.")
+    ox, oy, high, deep, pitch = 92, 352, 96, 140, 62
+
+    def at(x, y, z):
+        return ox + 0.985 * x + 0.42 * z, oy - 0.13 * x + 0.36 * z - y
+
+    def face(*corners):
+        return "M" + "L".join(f"{n(x)} {n(y)}" for x, y in (at(*one) for one in corners)) + "Z"
+
+    def bore(x, z, name, runs, cls):
+        """One bore, with the piston that is in it, a cap where that is away, or both, each in its time."""
+        cx, cy = at(x, high, z)
+        p.put(f'<ellipse cx="{n(cx)}" cy="{n(cy)}" rx="24" ry="10.5" fill="#0D1520"/>')
+        if runs != "piston":
+            p.put(f'<g{shown(p, "cap", loop, [(0, lost + 0.5), (again + 0.3, loop)]) if runs == "both" else ""}><ellipse cx="{n(cx)}" cy="{n(cy)}" rx="22" ry="9.6" fill="#8A6414"/><ellipse cx="{n(cx)}" cy="{n(cy - 4)}" rx="22" ry="9.6" fill="#D9A62E"/><ellipse cx="{n(cx)}" cy="{n(cy - 4)}" rx="7" ry="3" fill="#8A6414"/></g>')
+        if runs != "cap":
+            clip = f"c{name}{int(cx)}"
+            late = name * 3 % 8 / 8 * 1.25
+            rises = 14 * (1 + math.sin(name * 2.4))
+            p.put(f'<clipPath id="{clip}"><path d="M{n(cx - 26)} 0H{n(cx + 26)}V{n(cy)}A26 10.5 0 0 1 {n(cx - 26)} {n(cy)}Z"/></clipPath>',
+                  f'<g clip-path="url(#{clip})"><g{cls}><g transform="translate({n(cx)} {n(cy - 24 - rises)})"><g class="pump" style="animation-delay:{-late:.2f}s">'
+                  f'<path d="M-20 0V110H20V0Z" fill="url(#steel)"/><path d="M-20 14A20 8.6 0 0 0 20 14M-20 22A20 8.6 0 0 0 20 22" fill="none" stroke="#33404D" stroke-width="2.4"/>'
+                  f'<ellipse rx="20" ry="8.6" fill="{"#F9D3A8" if name > 1 else "#FFFFFF"}" stroke="#33404D" stroke-width="1.6"/>{p.text(0, 6.4, 19, str(name), INK, "d", "middle")}</g></g></g></g>')
+
+    def shaft(begin, end):
+        (x1, y1), (x2, y2) = at(begin, 46, deep / 2), at(end, 46, deep / 2)
+        p.put(f'<path d="M{n(x1)} {n(y1)}L{n(x2)} {n(y2)}" stroke="#5B6977" stroke-width="22"/><path d="M{n(x1)} {n(y1 - 5)}L{n(x2)} {n(y2 - 5)}" stroke="#C6D0D8" stroke-width="7"/>')
+
+    def block(x, columns, colours, name, runs, dies=False):
+        wide = columns * pitch + 34
+        front, side = colours
+        p.put(f'<path d="{face((x - 6, -5, deep + 10), (x + wide + 26, -5, deep + 10), (x + wide + 26, -5, 0), (x - 6, -5, 0))}" fill="#5FA6D3" opacity=".55"/>')
+
+        def shell(front, side, deck, more=""):
+            p.put(f'<g{more}><path d="{face((x, 0, 0), (x, 0, deep), (x, high, deep), (x, high, 0))}" fill="{side}"/><path d="{face((x, 0, deep), (x + wide, 0, deep), (x + wide, high, deep), (x, high, deep))}" fill="{front}"/>'
+                  f'<path d="{face((x - 5, high, -5), (x - 5, high, deep + 5), (x + wide + 5, high, deep + 5), (x + wide + 5, high, -5))}" fill="{deck}"/><path d="{face((x - 5, high, deep + 5), (x + wide + 5, high, deep + 5), (x + wide + 5, high - 7, deep + 5), (x - 5, high - 7, deep + 5))}" fill="#7C8995"/></g>')
+
+        shell(front, side, "#C3CDD5")
+        if dies:
+            shell("#56616D", "#3E4854", "#8D98A3", shown(p, "dead", loop, [(lost, again)], still=True))
+        cx, cy = at(x + wide / 2, 40, deep)
+        plate = 45 if columns == 1 else 90
+        p.put(f'<g transform="matrix(.985 -.13 0 1 {n(cx)} {n(cy)})"><rect x="{-plate}" y="-19" width="{2 * plate}" height="36" rx="4" fill="#fff"/>{p.text(0, 8.5, 22 if columns == 1 else 27, name, INK, "d", "middle")}</g>')
+        lx, ly = at(x + wide - 12, 9, deep)
+        p.put(f'<circle cx="{n(lx)}" cy="{n(ly)}" r="4.5" fill="#22303D"/><circle cx="{n(lx)}" cy="{n(ly)}" r="4.5" fill="#7DF2A5"{shown(p, "lit", loop, [(0, lost + 0.1), (again, loop)]) if dies else ""}/>')
+        for row, z in enumerate((40, 100)):
+            for column in range(columns):
+                which, how, cls = runs[row][column]
+                bore(x + 17 + pitch / 2 + column * pitch, z, which, how, cls)
+
+    p.put('<linearGradient id="steel"><stop offset="0" stop-color="#6F7D8A"/><stop offset=".35" stop-color="#EEF3F6"/><stop offset="1" stop-color="#71808D"/></linearGradient>')
+    p.css.append("@keyframes pump{0%,100%{transform:translateY(-9px)}50%{transform:translateY(13px)}}.pump{animation:pump 1.25s ease-in-out infinite}")
+    down, up = "transform:translateY(90px)", "transform:none"
+    p.moves("gone", loop, [(0, up), (lost, up), (lost + 0.35, down), (again + 0.2, down), (again + 0.9, up), (loop, up)])
+    p.moves("came", loop, [(0, down), (lost + 0.6, down), (lost + 1.3, up), (again, up), (again + 0.5, down), (loop, down)])
+    away = ' class="gone" transform="translate(0 90)"'
+    here = ' class="came"'
+    orange, blue = ("#F26A21", "#B94A10"), ("#2C7CC4", "#1B578F")
+    gap, home = 44, 4 * pitch + 34
+    each = pitch + 34
+    left = [0, home + gap, home + 2 * gap + each, home + 3 * gap + 2 * each]
+    # What is further away first.
+    shaft(left[3] + each, left[3] + each + 22)
+    for which in (3, 2, 1):
+        front, back = 2 * which, 2 * which + 1
+        cls = away if which == 2 else ""
+        block(left[which], 1, orange, f"worker-{which}", [[(back, "piston", cls)], [(front, "piston", cls)]], dies=which == 2)
+        shaft(left[which] - gap + 5, left[which] - 5)
+        fx, fy = at(left[which] - gap / 2, 46, deep / 2)
+        p.put(f'<ellipse cx="{n(fx)}" cy="{n(fy)}" rx="9" ry="23" fill="#8A6414"/><ellipse cx="{n(fx - 5)}" cy="{n(fy + 1)}" rx="9" ry="23" fill="#D9A62E"/>')
+    block(0, 4, blue, "worker-0, home", [[(1, "piston", ""), (3, "cap", ""), (5, "both", here), (7, "cap", "")], [(0, "piston", ""), (2, "cap", ""), (4, "both", here), (6, "cap", "")]])
+    shaft(-34, -2)
+    wx, wy = at(-38, 46, deep / 2)
+    spokes = "".join(f'<circle cx="{n(38 * math.cos(one))}" cy="{n(38 * math.sin(one))}" r="9" fill="{ORANGE if not turn else "#8FA0B0"}"/>' for turn, one in enumerate(math.tau * k / 6 for k in range(6)))
+    p.css.append("@keyframes turn{to{transform:rotate(360deg)}}.turn{animation:turn 2.5s linear infinite}")
+    p.put(f'<g transform="translate({n(wx)} {n(wy)})"><g transform="matrix(.42 .36 0 1 -9 2)"><circle r="62" fill="#1B2733"/></g><g transform="matrix(.42 .36 0 1 0 0)"><circle r="62" fill="#2E3D4C"/><circle r="50" fill="#22303D"/><g class="turn">{spokes}</g><circle r="13" fill="#D9A62E"/></g></g>')
+
+    for words, name, spans, still in (("One machine on four servers.", "say1", [(0, lost)], False), ("One of them is reset.", "say2", [(lost, 4.9)], False), ("What ran there goes on at home.", "say3", [(4.9, again)], True), ("Then it is lent again.", "say4", [(again, loop)], False)):
+        p.put(f"<g{shown(p, name, loop, spans, still)}>{p.text(40, 74, 58, words, INK, 'd')}</g>")
+
+    # Answers leave home at even times, but for the silence after the loss. The row goes by at one speed, once around in a loop.
+    speed, begin, end, y = 76, 356, 862, 440
+    row = "".join(f'<circle cx="{n(-speed * k * 0.4 + shift)}" r="6.5"/>' for shift in (0, speed * loop) for k in range(int(loop / 0.4)) if not lost <= k * 0.4 < lost + 0.8)
+    p.css.append(f"@keyframes flow{{from{{transform:none}}to{{transform:translateX({speed * loop}px)}}}}.flow{{animation:flow {loop}s linear infinite}}")
+    p.put(f'<clipPath id="line"><rect x="{begin}" y="{y - 12}" width="{end - begin}" height="24"/></clipPath>', p.text(40, y + 10, 29, "Answers to customers", INK), f'<path d="M{begin} {y}H{end}" stroke="{INK}" stroke-width="2" opacity=".35"/>',
+          f'<g clip-path="url(#line)"><g transform="translate({begin} {y})" fill="{INK}"><g class="flow" transform="translate({speed * 6.6:g})">{row}</g></g></g>')
+    return p.svg()
+
+
+def lot():
+    """Pages and processors of a borrowed server go home as one lot, and only then is anybody answered."""
+    loop = 13
+    p = Picture(900, 560, NIGHT, "Nobody is shown what home does not have", "A borrowed server computes and changes three pages. They go home as one lot, with what its processors were at. Home takes it whole, and only then answers the customers. When the server is gone, home goes on from the last lot.")
+
+    def box(x, wide, colour, name, more=""):
+        return f'<g{more}><rect x="{x}" y="34" width="{wide}" height="252" rx="12" fill="{SLATE}" stroke="{colour}" stroke-width="3"/>{p.text(x + 20, 76, 28, name, colour, "d")}</g>'
+
+    def cpu(x, y, name, colour, more=""):
+        return f'<g transform="translate({x} {y})"><g{more}><circle r="25" fill="{colour}"/>{p.text(0, 10, 29, name, INK, "d", "middle")}</g></g>'
+
+    cell = lambda x, y, more: f'<rect x="{x}" y="{y}" width="44" height="44" rx="5"{more}/>'
+    places = [(0, 0), (52, 0), (104, 0), (0, 52), (52, 52), (104, 52)]
+    changed, after = (0, 2, 4), (3, 5)
+    p.put(box(28, 262, ORANGE, "worker-1, borrowed"), box(392, 236, SKY, "worker-0, home"))
+    for i, (dx, dy) in enumerate(places):
+        p.put(cell(48 + dx, 168 + dy, f' fill="#26364A" stroke="{EDGE}"'), cell(412 + dx, 168 + dy, f' fill="#26364A" stroke="{EDGE}"'))
+        if i in changed:
+            k = changed.index(i)
+            p.put(cell(48 + dx, 168 + dy, f' fill="{ORANGE}"{shown(p, f"w{k}", loop, [(0.5 + 0.5 * k, loop - 0.3)], True)}'), cell(412 + dx, 168 + dy, f' fill="{ORANGE}"{shown(p, "whole", loop, [(5.0, loop - 0.3)])}'))
+        if i in after:
+            p.put(cell(48 + dx, 168 + dy, f' fill="{ORANGE}"{shown(p, f"l{after.index(i)}", loop, [(7.6 + 0.4 * after.index(i), loop - 0.3)])}'))
+    p.put(cpu(73, 124, "2", ORANGE), cpu(129, 124, "3", ORANGE), cpu(437, 124, "0", SKY), cpu(489, 124, "1", SKY),
+          cpu(541, 124, "2", ORANGE, shown(p, "stand", loop, [(10.0, loop - 0.3)])), cpu(593, 124, "3", ORANGE, ' class="stand" opacity="0"'))
+    # The server that is gone lies in the dark.
+    p.put(f'<g{shown(p, "off", loop, [(9.0, loop - 0.3)])}><rect x="26" y="32" width="266" height="256" rx="13" fill="{NIGHT}" opacity=".82"/><rect x="28" y="34" width="262" height="252" rx="12" fill="none" stroke="#5B6B7D" stroke-width="3" stroke-dasharray="9 9"/>{p.text(159, 176, 46, "gone", WHITE, "d", "middle")}</g>')
+    # The lot on its way, with the processors' own state in it.
+    p.moves("goes", loop, [(0, "transform:translateX(-58px);opacity:0"), (2.4, "transform:translateX(-58px);opacity:0"), (2.8, "transform:translateX(-44px);opacity:1"), (4.6, "transform:translateX(52px);opacity:1"), (5.0, "transform:translateX(66px);opacity:0"), (loop, "transform:translateX(66px);opacity:0")])
+    small = "".join(f'<rect x="{-36 + 26 * k}" y="4" width="21" height="21" rx="3" fill="{ORANGE}"/>' for k in range(3))
+    p.put(f'<path d="M297 206H386" stroke="{EDGE}" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round"/>',
+          f'<g transform="translate(341 206)"><g class="goes"><rect x="-47" y="-37" width="94" height="74" rx="10" fill="{NIGHT}" stroke="{WHITE}" stroke-width="3"/><circle cx="-14" cy="-14" r="10" fill="{ORANGE}"/><circle cx="14" cy="-14" r="10" fill="{ORANGE}"/>{small}</g></g>')
+    # Who waits outside, and the answer.
+    p.put(p.text(782, 76, 28, "customers", GREY, "d", "middle"), f'<path d="M634 206H716" stroke="{EDGE}" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round"/>')
+    for k, y in enumerate((142, 206, 270)):
+        p.put(f'<circle cx="782" cy="{y - 6}" r="21" fill="none" stroke="{GREY}" stroke-width="3"/>', f'<g{shown(p, f"told{k}", loop, [(6.8, loop - 0.3)])}><circle cx="782" cy="{y - 6}" r="21" fill="{SKY}"/><path d="M772 {y - 6}l7 8 13-15" fill="none" stroke="{INK}" stroke-width="4.5"/></g>')
+    p.moves("tells", loop, [(0, "transform:none;opacity:0"), (5.8, "transform:none;opacity:0"), (6.0, "transform:none;opacity:1"), (6.8, "transform:translateX(88px);opacity:1"), (7.0, "transform:translateX(88px);opacity:0"), (loop, "transform:translateX(88px);opacity:0")])
+    p.put('<circle class="tells" cx="634" cy="206" r="12" fill="' + SKY + '" opacity="0"/>')
+    # What is said lies under it, and what happens now is bright.
+    steps = (("It computes there, and tells nobody.", 0, 2.4), ("What changed goes home as one lot.", 2.4, 5.0), ("Home takes it whole, or not at all.", 5.0, 5.9), ("Only now is anybody answered.", 5.9, 8.8), ("Server gone? Home goes on from the last lot.", 8.8, loop))
+    for k, (words, begin, end) in enumerate(steps):
+        y = 346 + 44 * k
+        frames = ([(0, "opacity:.5"), (begin, "opacity:.5")] if begin else []) + [(begin + 0.2 if begin else 0, "opacity:1"), (end - 0.1, "opacity:1"), (min(end + 0.1, loop), "opacity:.5"), (loop, "opacity:.5")]
+        p.moves(f"step{k}", loop, sorted(dict(frames).items()), "linear")
+        p.put(f'<g class="step{k}"><circle cx="58" cy="{y - 10}" r="17" fill="{ORANGE}"/>{p.text(58, y - 1, 26, str(k + 1), INK, "d", "middle")}{p.text(92, y, 32, words, WHITE)}</g>')
+    return p.svg()
+
+
+def where():
+    """Three kinds of threads: one goes and stays, one never goes, one is tried and had home."""
+    loop = 10
+    p = Picture(900, 552, NIGHT, "What runs where, and what goes home", "Three threads. One computes in memory of its own: it goes to a lent processor and stays. One keeps the kernel busy: it stays at home. One writes what others write: it is tried away, its pages go to and fro, and it is had home.")
+    p.put(f'<rect x="28" y="24" width="180" height="504" rx="12" fill="{SLATE}" stroke="{SKY}" stroke-width="3"/>', p.text(118, 66, 33, "Home", SKY, "d", "middle"),
+          f'<rect x="692" y="24" width="180" height="504" rx="12" fill="{SLATE}" stroke="{ORANGE}" stroke-width="3"/>', p.text(782, 66, 33, "Lent", ORANGE, "d", "middle"))
+    far = 664
+    p.css.append("@keyframes work{to{transform:rotate(360deg)}}.work{animation:work 1.25s linear infinite}")
+
+    def thread(y, colour, more=""):
+        # A ring that turns is a thread that gets work done.
+        return f'<g transform="translate(118 {y})"><g{more}><circle r="31" fill="{NIGHT}" stroke="{colour}" stroke-width="4"/><circle class="work" r="19" fill="none" stroke="{colour}" stroke-width="8" stroke-dasharray="80 40"/></g></g>'
+
+    lanes = ((138, "Computes in its own memory", "goes, and stays", ORANGE), (290, "Keeps the kernel busy", "stays at home", SKY), (442, "Writes what others write", "is tried, and had home", SKY))
+    for y, words, came, colour in lanes:
+        p.put(p.text(450, y - 8, 31, words, WHITE, "t", "middle"), p.text(450, y + 34, 34, came, colour, "d", "middle"), f'<path d="M222 {y + 66}H678" stroke="{EDGE}" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round"/>',
+              *(f'<circle cx="{x}" cy="{y + 10}" r="31" fill="none" stroke="{EDGE}" stroke-width="3" stroke-dasharray="6 7"/>' for x in (118, 782)))
+    stay, away = "transform:none;opacity:1", f"transform:translateX({far}px);opacity:1"
+    # A thread goes along under the words.
+    path = lambda begin, back=False: [(begin, away if back else stay), (begin + 0.3, f"transform:translate({far - 125 if back else 125}px,56px) scale(.55);opacity:1"), (begin + 1.2, f"transform:translate({125 if back else far - 125}px,56px) scale(.55);opacity:1"), (begin + 1.5, stay if back else away)]
+    p.moves("sent", loop, [(0, stay), *path(0.8), (9.0, away), (9.3, f"transform:translateX({far}px);opacity:0"), (9.35, "transform:none;opacity:0"), (9.7, stay), (loop, stay)])
+    p.moves("tried", loop, [(0, stay), *path(2.0), *path(6.4, True), (loop, stay)])
+    p.put(thread(148, ORANGE, f' class="sent" transform="translate({far})"'), thread(300, SKY), thread(452, SKY, ' class="tried"'))
+    # The page that both want.
+    p.moves("fro", loop, [(0, "transform:none;opacity:0"), (3.4, "transform:none;opacity:0"), (3.5, "transform:none;opacity:1"), *((3.5 + 0.45 * k, f"transform:translateX({410 * (k % 2)}px)") for k in range(1, 6)), (6.2, "transform:none;opacity:1"), (6.4, "transform:none;opacity:0"), (loop, "transform:none;opacity:0")])
+    p.put(f'<g transform="translate(245 508)"><rect class="fro" x="-15" y="-15" width="30" height="30" rx="4" fill="{WHITE}" transform="translate(205)"/></g>')
+    return p.svg()
+
+
+def lines_of(run, name):
+    path = next((path for path in (run / name, run / f"{name}.gz") if path.exists()), None)
+    if path is None:
+        raise SystemExit(f"draw: {run.name} has no {name}")
+    data = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
+    return [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
+
+
+def long_run():
+    """The run under resets with the most losses that came to its end."""
+    runs = []
+    for about in sorted((RESULTS / "marathon").glob("*/about.json")):
+        said = json.loads(about.read_text(encoding="utf-8"))
+        if said["how"] == "reset" and (about.parent / "end.json").exists():
+            runs.append((json.loads((about.parent / "end.json").read_text(encoding="utf-8"))["losses"], said["began_utc"], about.parent, said))
+    if not runs:
+        raise SystemExit("draw: results/marathon has no run under resets")
+    return max(runs, key=lambda run: run[:2])[2:]
+
+
+def losses():
+    """Orders confirmed in each second of a long run, and every reset under it."""
+    run, about = long_run()
+    seconds = [one for one in lines_of(run, "customers.jsonl") if "in_it" in one]
+    over = next(one for one in lines_of(run, "customers.jsonl") if one.get("over"))
+    resets = [one["unix"] for one in lines_of(run, "losses.jsonl") if "loss" in one]
+    begin, long = seconds[0]["unix"] - seconds[0]["s"], over["seconds"]
+    left, right, top, foot = 40, 860, 168, 334
+    most = max(one["in_it"] for one in seconds)
+    x = lambda s: left + (right - left) * min(1, max(0, s / long))
+    y = lambda many: foot - (foot - top) * many / most
+    parts = 410
+    bins = [[] for _ in range(parts)]
+    for one in seconds:
+        bins[min(parts - 1, int(one["s"] / long * parts))].append(one["in_it"])
+    bins = [(k, of) for k, of in enumerate(bins) if of]
+    line = lambda take: " ".join(f"{n(x((k + 0.5) * long / parts))},{n(y(take(of)))}" for k, of in bins)
+    hours = f"{long / 3600:.1f}".removesuffix(".0")
+    wrong, broken = over["wrong"], over["broken"]
+    p = Picture(900, 480, NIGHT, f"{len(resets)} resets in {hours} hours, and {over['confirmed']:,} orders",
+                f"Orders confirmed in each second of a run of {hours} hours. Each of {len(resets)} marks under it is a reset of a server that lent processors. Wrong: {wrong}. Connections broken: {broken} of {over['connections']:,}. Drawn from results/marathon/{run.name}.")
+    where_ = about["where"].replace("real ", "virtual ") if "Google" in about["where"] else about["where"]
+    kind = re.search(r"\(Google (\S+)\)", where_)
+    on = re.match(r"\w+", where_)[0].capitalize()
+    p.put(p.text(40, 72, 54, f"{len(resets)} resets in {hours} {'hour' if hours == '1' else 'hours'}.", WHITE, "d"), p.text(40, 114, 27, f"{over['confirmed']:,} orders: {wrong} wrong, {broken} of {over['connections']:,} connections broken.", SKY))
+    p.put(p.text(40, 156, 26, f"Orders in each second, {most:,} at the most", GREY), f'<path d="M{left} {foot}H{right}" stroke="{EDGE}" stroke-width="2"/>')
+    # Uncovered from left to right, as it went.
+    p.moves("sweep", 14, [(0, "transform:scaleX(0)"), (8, "transform:none"), (14, "transform:none")], "linear")
+    p.put(f'<clipPath id="so"><rect class="sweep" x="{left}" y="150" width="{right - left}" height="230" style="transform-origin:{left}px 0"/></clipPath>', '<g clip-path="url(#so)" fill="none" stroke-linejoin="round">',
+          f'<polygon points="{line(max)} {" ".join(reversed(line(min).split()))}" fill="{SKY}" opacity=".38"/>', f'<polyline points="{line(statistics.median)}" stroke="{SKY}" stroke-width="2.6"/>',
+          f'<path d="{"".join(f"M{n(x(at - begin))} 346v22" for at in resets)}" stroke="{ORANGE}" stroke-width="1.8"/>', "</g>")
+    p.put(p.text(40, 402, 27, "Each mark: a server that lends is reset", ORANGE), p.text(860, 402, 27, f"{hours} h", GREY, anchor="end"))
+    p.put(p.text(40, 452, 27, f"{on} virtual servers{f', {kind[1]}' if kind else ''}. Build {about['tree'][:8]}.", GREY))
+    return p.svg()
+
+
+PICTURES = {"engine.svg": engine, "lot.svg": lot, "where.svg": where, "losses.svg": losses}
+
+
+def main():
+    if set(sys.argv[1:]) - {"--check"}:
+        sys.exit(__doc__)
+    wrong = []
+    for name, draws in PICTURES.items():
+        path, now = HERE / name, draws()
+        if "--check" not in sys.argv:
+            path.write_text(now, encoding="utf-8", newline="\n")
+            print(f"{name}: {len(now.encode('utf-8')):,} bytes")
+        elif not path.exists() or path.read_text(encoding="utf-8") != now:
+            wrong.append(f"draw: {name} is not what the results say: run docs/readme/draw")
+    if wrong:
+        sys.exit("\n".join(wrong))
+
+
+if __name__ == "__main__":
+    main()
