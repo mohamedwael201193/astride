@@ -13,3 +13,5 @@ Two more were ended by hand on the same day, for two rare faults that were found
 
 - `lab-killed-1`: one server with 16 processors, all four halves in it, 2,304 vmms killed, 122,616,224 orders.
 - `intel-killed-2`: two Intel servers, 443 vmms killed, 64,987,712 orders.
+- `intel-killed-3`, 29 December 2026, two Intel servers, vmm killed: 732 losses in an hour and 104,603,504 confirmed orders, each once and in its place. It is here only
+  because the vmm changed since: the same hour on the build that is here is `marathon/intel-killed`.
