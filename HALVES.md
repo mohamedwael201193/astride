@@ -139,6 +139,11 @@ which is the first of 512, written, told, and written again after one beside it 
 a lender's vmm and a hundred million orders it had never come up. A queue of real programs met it within the hour. So real programs run for
 hours now as well, and the test shows it in four seconds.
 
+Then three more AI agents were each given a part of the code to read whole and to break, a day before the end. Of what they found fourteen
+things held and are repaired, each with a test. Three of them could end a machine that had what it needed to go on: a lender whose KVM
+failed a processor and said so; a second loss, if the first took more than three seconds; and a lender whose kernel kept registers that
+home's did not know. None had come up in any run.
+
 A lot costs a write of what changed, and nobody can be told anything before it has gone. So a program that writes more than the
 line takes cannot run at its full speed there and be kept whole as well: how far it is ahead of what home has would grow for
 as long as it runs. It is slowed, and it alone. The next lot goes once 8 MiB were written, and the processors that wrote the
@@ -260,6 +265,8 @@ while it runs all of these are refused, with that reason.
 - A program that writes more than the network takes is as slow as the network while it is away, for the second or two until it is
   brought home. Programs that are *bound* to processors there and write all over their memory stay slow, and hold up the rest: we saw
   the machine take more than 20 seconds to answer a command. Nothing is lost by it.
+- A lent processor that sleeps is woken for the timers that the module knows of: those that were set while it was lent, sixteen at a time. For
+  any other it looks once a second, so that one may be a second late there (`worker/try/halves/naps.c`).
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
 - Home is the one server that must not be lost: its processors, its memory, its network and the newest writes to its disks are
   there. The disks themselves are in virtax's pool, and the machine starts again from them once that server is back; virtax
@@ -293,6 +300,7 @@ Numbers on this page that have no link are from the work itself and have no rece
 | A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
 | The cluster's old states and logs still give the same state | `cargo test -p virtax-cluster` |
 | Mistakes planted in the code one at a time, each must be found | `worker/try/halves/mistakes` |
+| What virtax asks of its host module before a release: 145 tests on a kernel as Ubuntu ships it, 114 of them on the module that a server builds from the package | `worker/kernel/try/gate`, `release/module-passed` |
 | Hours in which customers place orders and servers are lost, killed or reset | `worker/try/halves/marathon` |
 | On four servers of a cloud: speed, order of memory, losses, everyday use, real programs, a machine larger than any server | `worker/try/halves/measure` |
 
