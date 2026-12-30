@@ -1197,6 +1197,55 @@ async fn a_capture_while_a_disk_in_use_leaves_is_not_taken_and_says_why() {
     trial.end().await;
 }
 
+/// A point removed while its machine is held still for it, before the
+/// cluster agreed it taken, holds up nothing: the machine's next capture is
+/// taken at once, not after the wait for an agreement that never comes.
+#[tokio::test]
+async fn a_point_removed_while_it_is_taken_holds_up_nothing_after_it() {
+    let name = "removed-while-taken";
+    let trial = running_named(name, None).await;
+    let removed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (local, removed) = (Arc::clone(&trial.local), Arc::clone(&removed));
+        super::ON_SAVE.lock().unwrap().insert(
+            name.to_owned(),
+            Box::new(move || {
+                local
+                    .change(|state| state.points.remove(&PointId::from("p-gone")))
+                    .unwrap();
+                removed.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+        );
+    }
+    captured(&trial, name, "p-gone").await;
+    tokio::time::timeout(Duration::from_secs(9), async {
+        while !removed.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the point is removed while it is taken");
+    assert!(
+        !trial
+            .local
+            .state()
+            .points
+            .contains_key(&PointId::from("p-gone"))
+    );
+    captured(&trial, name, "p-next").await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while trial.local.state().points[&PointId::from("p-next")]
+            .taken
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the next capture is taken at once, not after the 30 s wait");
+    trial.end().await;
+}
+
 /// How many times the vmm holding machine `id` was ordered to pause it.
 fn pauses_of(processes: &FakeProcesses, id: &str) -> usize {
     processes

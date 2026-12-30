@@ -5517,6 +5517,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "clap_complete",
+ "getrandom 0.4.3",
  "jiff 1.0.2",
  "nix 0.32.0",
  "prost",
@@ -5898,6 +5899,8 @@ name = "virtax-init"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "h2",
+ "http",
  "http-body",
  "hyper-util",
  "libc",
@@ -5998,6 +6001,7 @@ name = "virtax-network"
 version = "0.0.0"
 dependencies = [
  "aya",
+ "flate2",
  "libc",
  "netlink-packet-core",
  "netlink-packet-route",
@@ -6066,6 +6070,7 @@ name = "virtax-program"
 version = "0.0.0"
 dependencies = [
  "getrandom 0.4.3",
+ "h2",
  "http",
  "http-body",
  "hyper-util",

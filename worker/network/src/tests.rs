@@ -5614,6 +5614,26 @@ ip -n {0} link set vx-un-o up
 ip -n {0} route add 203.0.113.0/24 via 198.51.100.1",
         outside.0
     ));
+    // A cable carries nothing until the kernel has taken both its ends for
+    // up, which it does after a while of its own, longer under load: what is
+    // sent before is dropped, and a probe sent then would see no answer.
+    let up = |namespace: Option<&str>, card: &str| {
+        let mut ip = std::process::Command::new("ip");
+        if let Some(namespace) = namespace {
+            ip.args(["-n", namespace]);
+        }
+        ip.args(["-o", "link", "show", card])
+            .output()
+            .is_ok_and(|shown| String::from_utf8_lossy(&shown.stdout).contains("state UP"))
+    };
+    let began = std::time::Instant::now();
+    while !(up(None, "vx-un") && up(Some(&outside.0), "vx-un-o")) {
+        assert!(
+            began.elapsed() < Duration::from_secs(30),
+            "the cable to the outside never came up"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     outside
 }
 
@@ -6727,4 +6747,162 @@ fn a_kept_public_flow_s_answers_leave_under_its_port_only_while_it_points_at_it(
         assert!(network.points(&flow, first), "still its own");
         assert!(!network.points(&flow, second), "pointed elsewhere");
     });
+}
+/// What a test's own subscriber was told: each line's level, and its message
+/// and fields as written.
+#[derive(Clone, Default)]
+struct Told(std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>);
+
+impl Told {
+    fn lines(&self, level: tracing::Level) -> Vec<String> {
+        self.0
+            .lock()
+            .expect("the lines")
+            .iter()
+            .filter(|(at, _)| *at == level)
+            .map(|(_, line)| line.clone())
+            .collect()
+    }
+}
+
+impl tracing::Subscriber for Told {
+    fn register_callsite(
+        &self,
+        _: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::sometimes()
+    }
+
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Written(String);
+        impl tracing::field::Visit for Written {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!(" {}={value:?}", field.name()));
+            }
+        }
+        let mut written = Written(String::new());
+        event.record(&mut written);
+        self.0
+            .lock()
+            .expect("the lines")
+            .push((*event.metadata().level(), written.0));
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// A stand-in host whose kernel refuses its connection tracking with `errno`,
+/// with `files` (a path under its root, and what it holds) for its /proc,
+/// /boot and /lib/modules; this thread's stand-ins are put back when it is
+/// dropped.
+struct Refusing {
+    _root: tempfile::TempDir,
+}
+
+impl Refusing {
+    fn with(errno: i32, files: &[(&str, &str)]) -> Self {
+        let root = tempfile::tempdir().expect("a directory");
+        for (path, text) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("a directory")).expect("its directory");
+            std::fs::write(path, text).expect("written");
+        }
+        crate::conntrack::KERNEL.set(crate::conntrack::StandIn::Fails(errno));
+        crate::conntrack::HOST.set(Some(root.path().to_owned()));
+        Self { _root: root }
+    }
+}
+
+impl Drop for Refusing {
+    fn drop(&mut self) {
+        crate::conntrack::KERNEL.set(crate::conntrack::StandIn::Real);
+        crate::conntrack::HOST.set(None);
+    }
+}
+
+/// What a worker's start says of a host whose kernel refuses its connection
+/// tracking with `errno`, its files `files`; and that an address that goes to
+/// another machine is cut off there, as ever. `name` is the caller's own, so
+/// that two callers at once keep pins of their own.
+fn said_at_the_start(name: &str, errno: i32, files: &[(&str, &str)]) -> Vec<String> {
+    let told = Told::default();
+    isolated(name, |settings| {
+        let dispatch = tracing::Dispatch::new(told.clone());
+        tracing::dispatcher::with_default(&dispatch, || {
+            let _host = Refusing::with(errno, files);
+            let address = Ipv4Addr::new(10, 0, 5, 21);
+            let written = |network: &mut Network| {
+                read::<Address, maps::Net>(network, names::NETS)
+                    .iter()
+                    .any(|(at, _)| *at == address.octets())
+            };
+            let mut network = Network::open(as_a_worker(settings)).expect("the network opens");
+            network
+                .apply(&owned_by("machine-a", address))
+                .expect("applied");
+            network
+                .apply(&owned_by("machine-b", address))
+                .expect("applied");
+            assert!(!written(&mut network), "machine-b's net is left out");
+        });
+    });
+    told.lines(tracing::Level::ERROR)
+}
+
+/// A worker whose kernel refuses connection tracking over netlink says so at
+/// its start, with which case it is and what would give it.
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn a_worker_on_a_kernel_that_refuses_the_way_says_which_case_and_what_would_give_it() {
+    let said = said_at_the_start(
+        "tracking-said-refuses",
+        libc::EINVAL,
+        &[
+            ("proc/modules", ""),
+            ("proc/sys/kernel/osrelease", "6.1.0-test\n"),
+            ("boot/config-6.1.0-test", "CONFIG_NF_CT_NETLINK=m\n"),
+        ],
+    );
+    assert!(
+        said.iter().any(
+            |line| line.contains("refuses connection tracking over netlink")
+                && line.contains("has it as a module, which is not loaded")
+                && line.contains("modprobe nf_conntrack_netlink")
+        ),
+        "{said:?}"
+    );
+}
+
+/// A worker whose read of its kernel's connection tracking fails otherwise
+/// says that the read failed, with why, and never that the kernel lacks it.
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn a_worker_whose_read_fails_otherwise_says_why_and_not_that_the_kernel_lacks_it() {
+    let said = said_at_the_start("tracking-said-failed", libc::ENOBUFS, &[]);
+    let reason = std::io::Error::from_raw_os_error(libc::ENOBUFS).to_string();
+    assert!(
+        said.iter()
+            .any(|line| line.contains("failed") && line.contains(&reason)),
+        "{said:?}"
+    );
+    assert!(
+        said.iter().all(|line| !line.contains("refuses")
+            && !line.contains("lacks")
+            && !line.contains("needs")),
+        "{said:?}"
+    );
 }

@@ -1558,3 +1558,101 @@ fn a_copy_here_whose_hash_was_found_wrong_is_not_read_again_while_it_is_the_same
     assert_eq!(again.assets_hashed(), 1, "read whole for its hash once");
     let _ = again.stop();
 }
+
+/// Every entry under `root` whose mode gives its group or others anything:
+/// its path and mode.
+fn readable_by_others(root: &std::path::Path) -> Vec<(std::path::PathBuf, u32)> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut open = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            let mode = metadata.permissions().mode() & 0o777;
+            if mode & 0o077 != 0 {
+                open.push((entry.path(), mode));
+            }
+            if metadata.is_dir() {
+                dirs.push(entry.path());
+            }
+        }
+    }
+    open
+}
+
+/// What the storage server makes of machines on the host's disk, as its
+/// program makes it (its mask set first): a disk written and pushed, a
+/// machine's memory saved, a point's state kept, and on another worker that
+/// state fetched and the disk read from the pool, kept there: no file or
+/// directory of either worker's store gives its group or others anything.
+#[test]
+fn what_the_storage_server_makes_on_the_host_is_root_s_alone() {
+    if !super::follow::in_a_process_of_its_own(
+        "pin::what_the_storage_server_makes_on_the_host_is_root_s_alone",
+    ) {
+        return;
+    }
+    virtax_storage::private::from_now_on();
+    let place = Place::small();
+    let volume = VolumeName::from("v");
+    place
+        .record
+        .put("v", 32 * MIB, &[], Some("v-0"), Some("worker-0"));
+    let (state, _) = state_kept(&place);
+    {
+        let engine = place.worker("worker-0");
+        let disk = engine.warm(&volume).expect("warm");
+        disk.write(0, &pattern(3, (2 * MIB) as usize))
+            .expect("a write");
+        disk.flush().expect("a flush");
+        let size = 16 * MIB;
+        let saved = Source {
+            pages: vec![Pages {
+                from: Bytes(0),
+                size: Bytes(size),
+            }],
+            memory: pattern(4, size as usize),
+            fail_after: None,
+            reads: AtomicU64::new(0),
+        };
+        engine
+            .save_memory(
+                &MemoryLayerName::try_from("point-1").expect("a name"),
+                &saved,
+            )
+            .expect("the memory saved");
+        settle(&engine);
+        drop(disk);
+        let _ = engine.stop();
+    }
+    place
+        .record
+        .put("v", 32 * MIB, &[], Some("v-0"), Some("worker-1"));
+    let other = place.worker("worker-1");
+    let (fetched, _) = other
+        .fetch_state_seeing(&point(), true)
+        .expect("the state fetched");
+    assert_eq!(fetched, state);
+    let disk = other.warm(&volume).expect("warm on another worker");
+    let mut read = vec![0; (2 * MIB) as usize];
+    disk.read(0, &mut read).expect("a read from the pool");
+    drop(disk);
+    let _ = other.stop();
+    for worker in ["worker-0", "worker-1"] {
+        let store = place.dir.path().join(worker);
+        assert!(store.exists(), "{worker}'s store");
+        assert_eq!(
+            readable_by_others(&store),
+            Vec::new(),
+            "nothing of {worker}'s store open to another user"
+        );
+    }
+}

@@ -277,7 +277,40 @@ const MERGE_AGAIN: Duration = Duration::from_secs(60);
 /// has fewer: past that they are merged too, and the point goes on naming
 /// the layers it had, which stay in the pool while it names them. Another
 /// machine's region always holds its layers back.
-fn mergeable(state: &State, id: &MachineId, under: &[MemoryLayerName]) -> Vec<MemoryLayerName> {
+///
+/// A region a start would not make ([`uncertain`], judged as a start judges
+/// its place) is never merged: the merged layer is named for the machine,
+/// and would take away the names that tell.
+fn mergeable(
+    state: &State,
+    id: &MachineId,
+    (at, size): (u64, u64),
+    under: &[MemoryLayerName],
+    own: &MemoryLayerName,
+) -> Vec<MemoryLayerName> {
+    let whole = Region {
+        at,
+        size,
+        layers: under.iter().chain(std::iter::once(own)).cloned().collect(),
+    };
+    // Judged as a start judges the place: strictly only where the
+    // machine's record holds several regions there.
+    let beside = state.machines.get(id).map_or(0, |machine| {
+        machine
+            .regions
+            .iter()
+            .filter(|other| {
+                other.at < at.saturating_add(size) && at < other.at.saturating_add(other.size)
+            })
+            .count()
+    });
+    let sure = match beside > 1 {
+        true => Sure::Certain,
+        false => Sure::UnlessDisproved,
+    };
+    if uncertain(id, &whole, &Chains::of(state), sure).is_some() {
+        return Vec::new();
+    }
     let points_hold = under.len() < MOST_LAYERS / 2;
     let elsewhere: BTreeSet<&MemoryLayerName> = state
         .points
@@ -622,6 +655,10 @@ fn adopt_nets<'a>(
 #[cfg(test)]
 #[path = "work/adopt_tests.rs"]
 mod adopt_tests;
+
+#[cfg(test)]
+#[path = "work/fresh_tests.rs"]
+mod fresh_tests;
 
 /// The nets of `wanted` with their taps under `taps`, addresses and scopes:
 /// what a move, a going back and a redirect carry for each net. A net whose
@@ -3668,50 +3705,212 @@ fn its_own(id: &MachineId, region: &HeldRegion, listed: &crate::memory::Listed) 
     listed.own == region.own || listed.memory.as_deref() == Some(memory_name(id).as_str())
 }
 
-/// The machine an own layer named `layer` was made for, and when: the
-/// worker names every own layer it makes as the machine's id, a dot and the
-/// time of its making in nanoseconds, in hex ([`fresh`]). None for any other
-/// name.
-fn own_of(layer: &MemoryLayerName) -> Option<(&str, u128)> {
-    let (machine, stamp) = layer.0.rsplit_once('.')?;
-    let made = u128::from_str_radix(stamp, 16).ok()?;
-    (!machine.is_empty()).then_some((machine, made))
+/// The machine a layer of memory named `layer` was made for: the name's part
+/// before its last dot, as the worker names every layer it makes (the
+/// machine's id, a dot, a stamp: [`fresh`]); none for a name with no such
+/// part. Only workers name layers, so the name is what it was made for.
+fn made_for(layer: &MemoryLayerName) -> Option<&str> {
+    layer
+        .0
+        .rsplit_once('.')
+        .map(|(machine, _)| machine)
+        .filter(|machine| !machine.is_empty())
+}
+
+/// The chains of layers the record holds, by the machine each is of: every
+/// point's regions, and every machine's regions as the record has them now
+/// (their own layer last); and the live layers, the own layers of the
+/// regions of the machines that are on a worker, but for one a point of its
+/// own machine lists (frozen by a capture whose new row is still on its way,
+/// or lost): a hibernated or stopped machine's regions run on nothing, and a
+/// lender's live layer is never in its own points.
+#[derive(Debug, Default)]
+pub(super) struct Chains {
+    pub(super) points: Vec<(MachineId, Vec<MemoryLayerName>)>,
+    pub(super) regions: Vec<(MachineId, Vec<MemoryLayerName>)>,
+    pub(super) live: Vec<(MachineId, MemoryLayerName)>,
+}
+
+impl Chains {
+    pub(super) fn of(state: &State) -> Self {
+        Self {
+            live: state
+                .machines
+                .iter()
+                .filter(|(_, machine)| machine.on.is_some())
+                .flat_map(|(id, machine)| {
+                    machine.regions.iter().filter_map(move |region| {
+                        region.layers.last().map(|top| (id.clone(), top.clone()))
+                    })
+                })
+                // A top a point of its own machine lists is frozen: its new
+                // own layer's row is on its way, or was lost.
+                .filter(|(id, top)| {
+                    !state
+                        .points
+                        .values()
+                        .any(|point| point.of == *id && point.memory().any(|layer| layer == top))
+                })
+                .collect(),
+            points: state
+                .points
+                .values()
+                .filter_map(|point| point.taken.as_ref().map(|taken| (&point.of, taken)))
+                .flat_map(|(of, taken)| {
+                    taken
+                        .memory
+                        .iter()
+                        .map(move |region| (of.clone(), region.layers.clone()))
+                })
+                .collect(),
+            regions: state
+                .machines
+                .iter()
+                .flat_map(|(id, machine)| {
+                    machine
+                        .regions
+                        .iter()
+                        .map(move |region| (id.clone(), region.layers.clone()))
+                })
+                .collect(),
+        }
+    }
+}
+
+/// How sure a start must be of a region before it makes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sure {
+    /// Where the point shows several regions in one place, which only an
+    /// old anomaly leaves: only a region certainly the machine's own is made.
+    Certain,
+    /// Where it shows one: made unless a layer of it is one another machine
+    /// runs on, so that a copy whose sources are gone, or that an older
+    /// build merged, still starts. A borrowed region whose lender has
+    /// captured since is not seen so: the residue.
+    UnlessDisproved,
+}
+
+/// Why `region`, of a point of machine `of`, is not to be made as `of`'s
+/// own: none when it is. Every layer's name says the machine it was made for
+/// ([`made_for`]); a sound region of `of` is a base, possibly empty, under a
+/// run of `of`'s own layers, and its base is a copy's: the frozen layers of
+/// a point, never another machine's live memory. With
+/// [`Sure::UnlessDisproved`] it is disproved only when one of its layers is
+/// the live layer of a region another machine on a worker runs (the top of
+/// its chain, `chains.live`). With [`Sure::Certain`], read in the record's chains, it is
+/// disproved also when:
+/// - (i) a layer above the lowest of `of`'s is another machine's: a freeze
+///   another machine made of our memory; or no layer is `of`'s and one is
+///   another's;
+/// - (ii) a layer of its base is the live layer of a region another
+///   machine runs (the top of its chain);
+/// - (iii) one of `of`'s own layers lies over another machine's in that
+///   machine's points or regions: a freeze `of` made into its region.
+///
+/// and it asks more: every layer names a machine, and the base is
+/// the whole of a region of a point of the machine its top is named for, or
+/// lies under that machine's layers in one of its points or regions; a base
+/// no point and no region of its machine shows cannot be told.
+fn uncertain(of: &MachineId, region: &Region, chains: &Chains, sure: Sure) -> Option<String> {
+    let layers = &region.layers;
+    if sure == Sure::UnlessDisproved {
+        // The one sign older builds' merges leave sound: a merge named its
+        // layer for the merging machine, so a sound copy's chain can show
+        // its source's layers over its own, and (i) and (iii) would refuse
+        // it. A sound chain never holds a layer another machine runs on.
+        return chains
+            .live
+            .iter()
+            .find(|(machine, live)| machine != of && layers.contains(live))
+            .map(|(machine, live)| format!("its layer {live} is one machine {machine} runs on"));
+    }
+    let named: Vec<Option<&str>> = layers.iter().map(made_for).collect();
+    if sure == Sure::Certain
+        && let Some(at) = named.iter().position(Option::is_none)
+    {
+        return Some(format!("its layer {} names no machine", layers[at]));
+    }
+    let lowest = named
+        .iter()
+        .position(|machine| *machine == Some(of.0.as_str()));
+    let Some(lowest) = lowest else {
+        return match (sure, named.iter().flatten().next()) {
+            (Sure::UnlessDisproved, None) => None,
+            (_, Some(other)) => Some(format!(
+                "its layers are machine {other}'s, none the machine's own"
+            )),
+            (Sure::Certain, None) => Some(String::from("none of its layers is the machine's own")),
+        };
+    };
+    if let Some(over) = named[lowest..]
+        .iter()
+        .position(|machine| machine.is_some_and(|machine| machine != of.0))
+    {
+        return Some(format!(
+            "its layer {} lies over the machine's own",
+            layers[lowest + over]
+        ));
+    }
+    let (base, own) = layers.split_at(lowest);
+    if let Some((machine, live)) = chains
+        .live
+        .iter()
+        .find(|(machine, live)| machine != of && base.contains(live))
+    {
+        return Some(format!(
+            "the layer {live} under the machine's own is one machine {machine} runs on"
+        ));
+    }
+    for (machine, chain) in chains.points.iter().chain(&chains.regions) {
+        if machine == of {
+            continue;
+        }
+        let Some(theirs) = chain
+            .iter()
+            .position(|layer| made_for(layer) == Some(machine.0.as_str()))
+        else {
+            continue;
+        };
+        if let Some(layer) = chain[theirs..].iter().find(|layer| own.contains(layer)) {
+            return Some(format!(
+                "its layer {layer} lies over machine {machine}'s own in that machine's chain"
+            ));
+        }
+    }
+    if sure == Sure::Certain
+        && let Some(top) = base.last()
+    {
+        let source = named[lowest - 1].unwrap_or_default();
+        let shows = |chains: &[(MachineId, Vec<MemoryLayerName>)], longer: bool| {
+            chains.iter().any(|(machine, chain)| {
+                machine.0 == source
+                    && chain.starts_with(base)
+                    && (!longer || chain.len() > base.len())
+            })
+        };
+        if !shows(&chains.points, false) && !shows(&chains.regions, true) {
+            return Some(format!(
+                "the point shows more than one region there, and the layers under the machine's own, up to {top}, are of no point and no region the record has"
+            ));
+        }
+    }
+    None
 }
 
 /// The regions of a point a machine is started or woken from, one for each
-/// place: where the point lists regions that overlap (a run that ended
-/// unseen left one beside the next, before #3041), of those whose newest
-/// layer was made as the point's own machine's, `of`, the one made last. A
-/// region whose newest layer was made as another machine's is never made
-/// (public 2966's borrowed region), whatever else the point lists. A place
-/// none of whose regions is the machine's own refuses the start. Answers
-/// the regions kept, in their order, and what was left out, said for the log.
-///
-/// Why "made last" is the run that went on: a hold freezes a machine's
-/// regions in the order its record holds them, each given a new own layer
-/// stamped as it is frozen, and the record keeps that order (take_up keeps
-/// it; make pushes a new region after those it holds). A region left beside
-/// the next, or borrowed, came into the record before the region the machine
-/// runs on, so at every freeze after, the region it runs on is frozen later
-/// and its newest layer is stamped later.
+/// place: the one the point lists there that is the point's own machine's,
+/// `of` ([`uncertain`]). A place where the point shows several regions makes
+/// only what is certainly `of`'s ([`Sure::Certain`]); a place of one region
+/// makes it unless it is disproved ([`Sure::UnlessDisproved`]). A place
+/// where none is made, or where two are (a run that ended unseen, before
+/// #3041, and a borrowed run a merge renamed for the machine look alike),
+/// refuses the start, in words. Answers the regions kept, in their order, and
+/// what was left out, said for the log.
 fn one_per_place(
     of: &MachineId,
     regions: Vec<Region>,
+    chains: &Chains,
 ) -> Result<(Vec<Region>, Vec<String>), String> {
-    let theirs = |region: &Region| {
-        region
-            .layers
-            .last()
-            .and_then(own_of)
-            .is_some_and(|(machine, _)| machine != of.0.as_str())
-    };
-    let made = |region: &Region| {
-        region
-            .layers
-            .last()
-            .and_then(own_of)
-            .map_or(0, |(_, made)| made)
-    };
     let mut said = Vec::new();
     let mut kept: Vec<Region> = Vec::new();
     let mut places: Vec<Vec<Region>> = Vec::new();
@@ -3726,28 +3925,37 @@ fn one_per_place(
     }
     for place in places {
         let at = place[0].at;
-        let (others, own): (Vec<Region>, Vec<Region>) = place.into_iter().partition(theirs);
-        for other in &others {
-            said.push(format!(
-                "a region at {} whose newest layer, {}, was made as another machine's is not made",
-                other.at,
-                other.layers.last().map_or("", |layer| layer.0.as_str())
+        let mut own = Vec::new();
+        let mut why = Vec::new();
+        let sure = match place.len() {
+            1 => Sure::UnlessDisproved,
+            _ => Sure::Certain,
+        };
+        for region in place {
+            match uncertain(of, &region, chains, sure) {
+                None => own.push(region),
+                Some(uncertain) => {
+                    said.push(format!(
+                        "a region at {} is not made: {uncertain}",
+                        region.at
+                    ));
+                    why.push(uncertain);
+                }
+            }
+        }
+        if own.len() > 1 {
+            // A run that ended unseen (#3041) and a borrowed run a merge
+            // renamed for the machine look alike: neither is made.
+            return Err(format!(
+                "two regions at one place ({at}) both look like the machine's own; it is not started from this point; a stop boots it from its disks"
             ));
         }
-        let mut own = own;
-        own.sort_by_key(made);
         let Some(newest) = own.pop() else {
             return Err(format!(
-                "the point lists no region of the machine's own at {at}, only another machine's: it is not started from it"
+                "the point lists no region at {at} that is certainly the machine's own ({}): it is not started from it",
+                why.join("; ")
             ));
         };
-        for older in &own {
-            said.push(format!(
-                "a region at {} beside the one made last there, whose newest layer is {}, is not made",
-                older.at,
-                older.layers.last().map_or("", |layer| layer.0.as_str())
-            ));
-        }
         kept.push(newest);
     }
     Ok((kept, said))
@@ -3757,7 +3965,28 @@ fn fresh(of: &str) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    format!("{of}.{nanos:x}")
+    fresh_at(of, nanos)
+}
+
+/// The stamp of the last name [`fresh`] made in this process.
+static LAST_FRESH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A name of `of` made at `nanos`, the wall clock's nanoseconds: stamped
+/// with them, or one past the last stamp this process gave when the clock
+/// has not moved past it, so that no two names of one process are the same
+/// however many are made in the same nanosecond, on however many threads.
+/// The stamp runs ahead of the clock only by the names made within one of
+/// its readings, nanoseconds, so a worker started again, which reads the
+/// clock long after its last name, does not make one of them again.
+fn fresh_at(of: &str, nanos: u128) -> String {
+    let now = u64::try_from(nanos).unwrap_or(u64::MAX);
+    let last = LAST_FRESH
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |last| {
+            Some(now.max(last.saturating_add(1)))
+        })
+        .unwrap_or(now);
+    let stamp = now.max(last.saturating_add(1));
+    format!("{of}.{stamp:x}")
 }
 
 /// The index of the network device named `name` now, if there is one.
@@ -3816,6 +4045,22 @@ async fn seen_now(running: Option<&Running>) -> anyhow::Result<Option<SeenFile>>
 const NO_ASSETS: &str = "virtax.vmm.NoAssets";
 
 const OTHER_ASSETS: &str = "virtax.vmm.OtherAssets";
+const OCCUPIED: &str = "virtax.vmm.Occupied";
+
+/// A take the vmm refused because it already holds a machine: one that is
+/// not this start's, which the start's failure leaves as it is.
+#[derive(Debug, thiserror::Error)]
+#[error("the vmm refused to take the machine, as it holds another: {0}")]
+struct HoldsAnother(String);
+
+/// What a vmm's refusal of a take is: [`HoldsAnother`] when it holds a
+/// machine already, which is not this start's to end.
+fn take_refused(status: tonic::Status) -> anyhow::Error {
+    match virtax_program::failure_detail::<vmm::Occupied>(&status, OCCUPIED) {
+        Some(_) => anyhow::Error::new(HoldsAnother(status.message().to_owned())),
+        None => refused("take the machine")(status),
+    }
+}
 
 static FETCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -9205,19 +9450,31 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         }
     }
 
-    /// Orders `layer` saved to the pool, unless a save of it is under way:
-    /// ordered and not answered, or saved already. One the storage server
-    /// failed, or that a storage server started again before it answered,
-    /// is ordered again. The layer stays among those being saved meanwhile,
-    /// kept here until the pool has it.
+    /// Orders `layer` saved to the pool, unless a save of it is under way
+    /// (see [`save_under_way`]). One the storage server failed, or that a
+    /// storage server started again before it answered, is ordered again;
+    /// so is one this worker saved before whose places the cluster has
+    /// freed since. The layer stays among those being saved meanwhile, kept
+    /// here until the pool has it.
     fn order_save(&self, layer: &MemoryLayerName) {
         let first = lock(&self.saving).insert(layer.clone());
         let heard = &self.parts.link.heard;
-        let under_way = !first
-            && (heard.read(|heard| heard.saved.contains(layer))
-                || !heard
-                    .unanswered(&|order| matches!(order, Order::Save(saved) if saved == layer))
-                    .is_empty());
+        let under_way = save_under_way(
+            first,
+            !heard
+                .unanswered(&|order| matches!(order, Order::Save(saved) if saved == layer))
+                .is_empty(),
+            heard.read(|heard| heard.saved.contains(layer)),
+            self.parts
+                .cluster
+                .state()
+                .memory
+                .get(layer)
+                .is_some_and(|found| found.whole),
+            self.parts
+                .cluster
+                .own_report_pending(&crate::state::AnyLayer::Memory(layer.clone())),
+        );
         if !under_way {
             self.parts.link.order(Order::Save(layer.clone()));
         }
@@ -9239,6 +9496,18 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 )
                 .is_empty()
     }
+}
+
+/// Whether a save of a layer is under way, so that it is not ordered again:
+/// not when it is first asked of this worker (`first`); else when a save of
+/// it is ordered and not answered (`unanswered`), or when the storage server
+/// said it saved it (`saved`) and the cluster has it whole or this worker's
+/// report that it is whole is still on its way (`pending`). A layer saved
+/// before whose places the cluster has freed since (no longer `whole`, and
+/// no report of it pending) is saved again: no point waits for a layer
+/// nothing takes to the pool.
+fn save_under_way(first: bool, unanswered: bool, saved: bool, whole: bool, pending: bool) -> bool {
+    !first && (unanswered || (saved && (whole || pending)))
 }
 
 impl<C: Cluster, P: Processes> Hand<C, P> {
@@ -10557,7 +10826,18 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .regions
             .iter()
             .filter(|region| region.under.len() + 1 > self.longest)
-            .map(|region| (region, mergeable(state, id, &region.under)))
+            .map(|region| {
+                (
+                    region,
+                    mergeable(
+                        state,
+                        id,
+                        (region.at, region.size),
+                        &region.under,
+                        &region.own,
+                    ),
+                )
+            })
             .find(|(_, run)| !run.is_empty())
         else {
             return Ok(());
@@ -11538,17 +11818,18 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                         .get(point)
                         .map_or_else(|| id.clone(), |found| found.of.clone())
                 });
-                let (kept, said) = match one_per_place(&of, std::mem::take(&mut taken.memory)) {
+                let chains = Chains::of(&self.parts.cluster.state());
+                let (kept, said) = match one_per_place(
+                    &of,
+                    std::mem::take(&mut taken.memory),
+                    &chains,
+                ) {
                     Ok(kept) => kept,
                     Err(why) => {
-                        waiting::says(
-                            id,
-                            waiting::Source::Worker,
-                            format!(
-                                "its point {point} cannot be used: part of the memory it lists is another machine's, and none of it is the machine's own there, so it does not start or wake from it; a stop boots it from its disks"
-                            ),
+                        // Said as the machine's waiting by the failure itself.
+                        bail!(
+                            "its point {point} cannot be used: {why}; it is not started or woken from it, and runs from nothing else of it"
                         );
-                        bail!("{why}");
                     }
                 };
                 for said in said {
@@ -12332,7 +12613,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 }
                 (took, _) => took,
             };
-            took.map_err(refused("take the machine"))?;
+            took.map_err(take_refused)?;
             let vmm_start_at = Instant::now();
             if wanted.begin.is_some() {
                 begin_started_at = Some(vmm_start_at);
@@ -12396,6 +12677,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 restarts: restarts::Restarts::default(),
                 never_runs_on: BTreeMap::new(),
             }),
+            // A refusal for holding a machine already is that machine's
+            // vmm: a start that failed ends no vmm but the one made for it.
+            Err(error) if error.is::<HoldsAnother>() => {
+                let socket = socket.handed();
+                tracing::error!(%id, socket = %socket.display(), "{error:#}: that vmm is left as it is");
+                Err(error)
+            }
             Err(error) => {
                 socket.end().await?;
                 Err(error)
@@ -12444,6 +12732,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         // What is saved is always something its own record can build: a
         // capture's point names the devices its machine had at the ask, and
         // a hibernation and a move carry the machine as its record has it.
+        // Whether the cluster had agreed the point as its hold began: a
+        // capture's it has; a hibernation's comes to be with its taking. The
+        // agreed state, never this worker's view: its own report of a
+        // taking, still on its way, is no point the cluster had.
+        let had = self.parts.cluster.agreed().points.contains_key(point);
         let point_named = state
             .points
             .get(point)
@@ -12935,7 +13228,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             });
         }
         self.save(&taken);
-        self.keep(point, &taken, seen).await;
+        self.keep(point, &taken, seen, had).await;
         let regions = lock(&self.held)
             .0
             .get(id)
@@ -13050,30 +13343,43 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     /// Orders the storage server to keep `point`'s state, once the cluster
     /// has agreed that the point was taken, so that the worker can answer
     /// for it when the storage server asks: this worker's own report of the
-    /// taking, still on its way, is not enough.
-    async fn keep(&self, point: &PointId, taken: &Taken, seen: Option<SeenFile>) {
+    /// taking, still on its way, is not enough. A point the cluster had and
+    /// no longer has, removed before it agreed it taken, is never so: its
+    /// state is not kept, the wait ends at once, and what was frozen and
+    /// saved for it goes as for any point removed. `had` says whether the
+    /// cluster had the point as its hold began: a hibernation's point, which
+    /// the cluster has only once its taking is, is waited for until it is
+    /// seen.
+    async fn keep(&self, point: &PointId, taken: &Taken, seen: Option<SeenFile>, had: bool) {
         if taken.state.0.is_empty() {
             tracing::error!(%point, "a point's state is not kept without its bytes");
             return;
         }
         let cluster = Arc::clone(&self.parts.cluster);
+        let had = AtomicBool::new(had);
         let agreed = self
             .waiting(
                 KNOWING,
                 "the cluster to agree that its point was taken",
                 |_| false,
                 Wakes::AlsoOnTheCluster,
-                || {
-                    cluster
-                        .agreed()
-                        .points
-                        .get(point)
-                        .is_some_and(|found| found.taken.is_some())
+                || match cluster.agreed().points.get(point) {
+                    Some(found) => {
+                        had.store(true, Ordering::Relaxed);
+                        found.taken.is_some()
+                    }
+                    // A hibernation's point is in the cluster only once
+                    // its taking is: one never seen is waited for.
+                    None => had.load(Ordering::Relaxed),
                 },
             )
             .await;
         if let Err(error) = agreed {
             tracing::warn!(%point, "the point's state is not kept yet: {error:#}");
+            return;
+        }
+        if !self.parts.cluster.agreed().points.contains_key(point) {
+            tracing::info!(%point, "the point was removed before the cluster agreed that it was taken: its state is not kept, and what was saved for it goes as for any point removed");
             return;
         }
         lock(&self.sent).insert(point.clone(), taken.state.clone());
@@ -13149,7 +13455,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                         Ok(seen) => seen,
                         Err(error) => return self.call_off(state, id, &point, &error).await,
                     };
-                    self.keep(&point, &taken, seen).await;
+                    let had = self.parts.cluster.agreed().points.contains_key(&point);
+                    self.keep(&point, &taken, seen, had).await;
                 }
                 // A save cut since the state was taken (failed, or not
                 // answered by a storage server that started again) is
@@ -13617,6 +13924,26 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if deepest + 1 > MOST_LAYERS {
             let why = format!(
                 "it can only switch through a point ({}), and its memory has {deepest} layers, too many for that point's freeze",
+                through.says()
+            );
+            tracing::warn!(%id, %to, "the move is called off: {why}");
+            self.stay(id, wanted, to, &why, None).await;
+            return Ok(());
+        }
+        // The worker it moves to starts it from the point, and makes only
+        // what is certainly the machine's own: a region it would not make is
+        // found here, before anything is held, and the move called off, so
+        // that the machine runs on here.
+        let regions: Vec<Region> = lock(&self.held)
+            .0
+            .get(id)
+            .into_iter()
+            .flat_map(|held| &held.regions)
+            .map(HeldRegion::region)
+            .collect();
+        if let Err(why) = one_per_place(id, regions, &Chains::of(&self.parts.cluster.state())) {
+            let why = format!(
+                "it can only switch through a point ({}), and the worker it moves to would not start it from that point: {why}",
                 through.says()
             );
             tracing::warn!(%id, %to, "the move is called off: {why}");

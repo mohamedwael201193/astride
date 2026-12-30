@@ -439,11 +439,25 @@ impl Network {
         // cannot be asked (the kernel loads its module at the first request,
         // where it has one) would cut off every such address, so it is said
         // here, at the start, and not first at the change.
-        if settings.outside.is_some() && !crate::conntrack::answers() {
-            error!(
-                module = crate::conntrack::MODULE,
-                "the host's kernel answers no connection tracking over netlink: an address that another machine has from now on is cut off until it does (its kernel needs nf_conntrack_netlink, built in or as a module)"
-            );
+        if settings.outside.is_some()
+            && let Some(unanswered) = crate::conntrack::unanswered()
+        {
+            match unanswered {
+                crate::conntrack::Unanswered::Refuses(lacking) => error!(
+                    module = crate::conntrack::MODULE,
+                    "the host's kernel refuses connection tracking over netlink, by which an address that goes to another machine has the old machine's connections forgotten: such an address is cut off until it answers ({lacking})"
+                ),
+                crate::conntrack::Unanswered::Failed(failure) => {
+                    let reason = std::error::Error::source(&failure).map_or_else(
+                        || failure.to_string(),
+                        |source| format!("{failure}: {source}"),
+                    );
+                    error!(
+                        module = crate::conntrack::MODULE,
+                        "a read of the host's connection tracking over netlink failed ({reason}): an address that goes to another machine is cut off until one goes through"
+                    );
+                }
+            }
         }
         if settings.name_servers.len() > MOST_NAME_SERVERS {
             return Err(Error::NameServers(settings.name_servers.len()));

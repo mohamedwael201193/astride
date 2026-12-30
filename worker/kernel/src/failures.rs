@@ -68,6 +68,24 @@ pub struct InMemory {
     pub file: HostFile,
 }
 
+/// The module refuses a keep under two pages: one touch may take two (a page
+/// brought back and the copy a write makes of it), and under that no putting
+/// away ever makes room for it, so every fault would wait for ever.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the host module refuses a keep of {} bytes: one touch of a machine's memory may take two pages ({} bytes), so a keep under that would leave every fault waiting for room for ever", keep.0, 2 * crate::PAGE)]
+pub struct KeepTooSmall {
+    pub keep: Bytes,
+}
+
+/// Why the module did not take an order to put pages away.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PutAwayFailure {
+    #[error(transparent)]
+    InMemory(#[from] InMemory),
+    #[error(transparent)]
+    KeepTooSmall(#[from] KeepTooSmall),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("no such memory")]
 pub struct NoSuchMemory {

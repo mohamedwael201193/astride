@@ -99,11 +99,192 @@ pub(crate) fn tracked() -> Result<Vec<(Ipv4Addr, Ipv4Addr)>, Error> {
         .collect())
 }
 
-/// Whether the host's kernel answers its connection tracking over netlink:
-/// one without ctnetlink (nf_conntrack_netlink) refuses every request to it
-/// as invalid, as nfnetlink does for a subsystem it does not have.
+/// Whether the host's kernel answers its connection tracking over netlink.
+#[cfg(test)]
 pub(crate) fn answers() -> bool {
-    Ctnetlink::open().is_ok_and(|mut link| link.dump(|_| false).is_ok())
+    unanswered().is_none()
+}
+
+/// Why the host's kernel does not answer a read of its connection tracking.
+#[derive(Debug)]
+pub(crate) enum Unanswered {
+    /// It refuses it as a kernel without ctnetlink (nf_conntrack_netlink)
+    /// does, as nfnetlink refuses a subsystem it does not have.
+    Refuses(Lacking),
+    /// The read failed otherwise: the kernel may well have it.
+    Failed(Error),
+}
+
+/// What is known of a kernel that refuses ctnetlink, from its /proc, /boot
+/// and /lib/modules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lacking {
+    /// It takes no modules, and has it not built in.
+    TakesNoModules,
+    /// Its configuration leaves it out, and no module for it is installed.
+    BuiltWithout,
+    /// Its configuration has it as a module, not loaded.
+    BuiltAsModule,
+    /// A module for it is installed, not loaded.
+    ModuleThere,
+    /// Its configuration has it built in, and it still refuses.
+    BuiltIn,
+    /// Neither /proc/config.gz nor /boot/config-<release> reads.
+    ConfigUnread,
+    /// The running kernel's release does not read, or is no name of one.
+    ReleaseUnread,
+    /// The worker's /proc does not show whether the kernel takes modules.
+    PartialProc,
+}
+
+impl std::fmt::Display for Lacking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const BUILT: &str = "a kernel built with CONFIG_NF_CT_NETLINK gives it";
+        const LOAD: &str = "load it with `modprobe nf_conntrack_netlink`; where that fails, see whether kernel.modules_disabled is 1, the kernel is locked down or a security module refuses the load, or an upgrade removed the running kernel's modules (a reboot into the installed kernel brings them back)";
+        let (what, gives) = match self {
+            Self::TakesNoModules => ("the kernel takes no modules and has it not built in", BUILT),
+            Self::BuiltWithout => (
+                "the kernel is built without CONFIG_NF_CT_NETLINK and has no module for it",
+                "a kernel built with it, or its module installed, gives it",
+            ),
+            Self::BuiltAsModule => ("the kernel has it as a module, which is not loaded", LOAD),
+            Self::ModuleThere => ("a module for it is installed, which is not loaded", LOAD),
+            Self::BuiltIn => (
+                "the kernel's configuration has it built in, yet it refuses (the configuration may be another kernel's)",
+                LOAD,
+            ),
+            Self::ConfigUnread => (
+                "neither /proc/config.gz nor /boot/config-<release> reads, so whether the kernel has it is not known",
+                LOAD,
+            ),
+            Self::ReleaseUnread => (
+                "the running kernel's release does not read, so whether the kernel has it is not known",
+                LOAD,
+            ),
+            Self::PartialProc => (
+                "this worker's /proc does not show whether the kernel takes modules (mounted with subset=pid?)",
+                LOAD,
+            ),
+        };
+        write!(f, "{what}: {gives}")
+    }
+}
+
+/// Why the host's kernel does not answer a read of its connection tracking
+/// that keeps nothing; none when it answers.
+pub(crate) fn unanswered() -> Option<Unanswered> {
+    let read = Ctnetlink::open().and_then(|mut link| link.dump(|_| false).map_err(read_failed));
+    match read {
+        Ok(_) => None,
+        Err(Error::Netlink { source, .. }) if source.raw_os_error() == Some(libc::EINVAL) => {
+            Some(Unanswered::Refuses(lacking_at(&host_root())))
+        }
+        Err(error) => Some(Unanswered::Failed(error)),
+    }
+}
+
+/// Where the host's /proc, /boot and /lib/modules are found: `/`.
+fn host_root() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(root) = HOST.with_borrow(Clone::clone) {
+        return root;
+    }
+    std::path::PathBuf::from("/")
+}
+
+/// What is known of the kernel whose /proc, /boot and /lib/modules are under
+/// `root`, and which refuses ctnetlink.
+pub(crate) fn lacking_at(root: &std::path::Path) -> Lacking {
+    // A /proc that shows /proc/sys is whole (one mounted with subset=pid
+    // shows neither it nor /proc/modules), and there /proc/modules and
+    // /proc/sys/kernel/modprobe are both missing exactly where the kernel
+    // takes no modules.
+    let Some(release) = read_at_most(&root.join("proc/sys/kernel/osrelease")) else {
+        return Lacking::PartialProc;
+    };
+    if !root.join("proc/modules").exists() && !root.join("proc/sys/kernel/modprobe").exists() {
+        return Lacking::TakesNoModules;
+    }
+    let release = release.trim();
+    if release.is_empty() || release.contains('/') || release == "." || release == ".." {
+        return Lacking::ReleaseUnread;
+    }
+    let Some(config) = config_gz(&root.join("proc/config.gz"))
+        .or_else(|| read_at_most(&root.join("boot").join(format!("config-{release}"))))
+    else {
+        return Lacking::ConfigUnread;
+    };
+    for line in config.lines() {
+        match line.trim() {
+            "CONFIG_NF_CT_NETLINK=m" => return Lacking::BuiltAsModule,
+            "CONFIG_NF_CT_NETLINK=y" => return Lacking::BuiltIn,
+            _ => {}
+        }
+    }
+    if module_under(&root.join("lib/modules").join(release)) {
+        return Lacking::ModuleThere;
+    }
+    Lacking::BuiltWithout
+}
+
+/// The most of a kernel's file that is read: a configuration is some
+/// hundreds of KiB.
+const MOST_READ: u64 = 16 << 20;
+
+fn read_at_most(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MOST_READ)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
+fn config_gz(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(path).ok()?.take(MOST_READ))
+        .take(MOST_READ)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
+/// Whether a module for ctnetlink is under `directory`, compressed or not.
+fn module_under(directory: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => module_under(&path),
+            _ => entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("nf_conntrack_netlink.ko")),
+        }
+    })
+}
+
+/// What a stand-in for the host's kernel answers a read of its tracking with.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StandIn {
+    /// The kernel itself.
+    Real,
+    /// This errno: `EINVAL` as a kernel without nf_conntrack_netlink does.
+    Fails(i32),
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread's reads of the host's tracking are answered with.
+    pub(crate) static KERNEL: std::cell::Cell<StandIn> = const { std::cell::Cell::new(StandIn::Real) };
+    /// Where this thread's host's files are taken from, when not `/`.
+    pub(crate) static HOST: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The module by which the host's kernel answers its connection tracking.
@@ -161,6 +342,10 @@ impl Ctnetlink {
 
     /// Every connection tracked for IPv4.
     fn dump(&mut self, taken: impl Fn(&Tracked) -> bool) -> io::Result<Vec<Tracked>> {
+        #[cfg(test)]
+        if let StandIn::Fails(code) = KERNEL.get() {
+            return Err(io::Error::from_raw_os_error(code));
+        }
         let sequence = self.request(IPCTNL_MSG_CT_GET, NLM_F_DUMP, &[])?;
         let mut tracked = Vec::new();
         loop {

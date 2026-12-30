@@ -881,7 +881,18 @@ fn evict(layer: *Layer, index: u64, most: u64) error{Unwritten}!u64 {
     return evicted;
 }
 
+/// The least a keep may be, in pages: one touch may take two (a page brought
+/// back and the copy a write makes of it, `fault.needed`), and under two no
+/// putting away ever makes room for it, so that every fault would wait for
+/// ever.
+const least_keep = 2;
+
 pub fn order(argument: *abi.PutAway) c_int {
+    // Refused before anything of the put-away under way changes.
+    if (argument.keep != no_limit and argument.keep / page_size < least_keep) {
+        argument.failure = .keep_too_small;
+        return 0;
+    }
     const limit = if (argument.keep == no_limit) no_limit else argument.keep / page_size;
     const empty = argument.into[0] == 0;
     const same = !empty and file != null and std.mem.eql(u8, std.mem.sliceTo(&argument.into, 0), std.mem.sliceTo(&path, 0));

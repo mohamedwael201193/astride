@@ -7,9 +7,10 @@ use virtax_machine::{Bytes, HostFile};
 
 use crate::abi::{self, Plain};
 use crate::failures::{
-    CreateFailure, Error, ExportFailure, ForgetFailure, FreezeFailure, InMemory, LayerExists,
-    LayerInUse, LayerIncomplete, MergeFailure, NoRoom, NoSuchLayer, NoSuchRegion, NotShared,
-    NotTogether, RegionInUse, RemoveFailure, Unencodable, WriteFailure, unknown,
+    CreateFailure, Error, ExportFailure, ForgetFailure, FreezeFailure, InMemory, KeepTooSmall,
+    LayerExists, LayerInUse, LayerIncomplete, MergeFailure, NoRoom, NoSuchLayer, NoSuchRegion,
+    NotShared, NotTogether, PutAwayFailure, RegionInUse, RemoveFailure, Unencodable, WriteFailure,
+    unknown,
 };
 use crate::names::{MemoryLayerName, MemoryName, RegionName, decoded};
 use crate::pages::{Pages, counted, listed};
@@ -542,13 +543,14 @@ impl Control {
     }
 
     /// Puts pages away into `into` beyond `keep`, or turns putting away off
-    /// (no file); a file on a file system that keeps its files in memory is
-    /// refused, and the put-away is left as it was.
+    /// (no file); a file on a file system that keeps its files in memory, and
+    /// a keep under two pages, are refused, and the put-away is left as it
+    /// was.
     pub fn put_away(
         &self,
         into: Option<&HostFile>,
         keep: Option<Bytes>,
-    ) -> Result<Result<Keeping, InMemory>, Error<Unencodable>> {
+    ) -> Result<Result<Keeping, PutAwayFailure>, Error<Unencodable>> {
         let mut argument = abi::PutAway::zeroed();
         if let Some(file) = into {
             argument.into = path(file).map_err(Error::Failed)?;
@@ -561,7 +563,8 @@ impl Control {
                 keeping: (argument.keeping != u64::MAX).then_some(Bytes(argument.keeping)),
                 room: Bytes(argument.room),
             }),
-            abi::IN_MEMORY if let Some(file) = into => Err(InMemory { file: file.clone() }),
+            abi::IN_MEMORY if let Some(file) = into => Err(InMemory { file: file.clone() }.into()),
+            abi::KEEP_TOO_SMALL if let Some(keep) = keep => Err(KeepTooSmall { keep }.into()),
             other => return Err(unknown(other).into()),
         })
     }

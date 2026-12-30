@@ -1,4 +1,4 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -270,7 +270,10 @@ impl Read {
             user: None,
         };
         let mut interrupt = Interrupt::listen()?;
-        let mut answers = cx.control().await?.fs.read(request).await?.into_inner();
+        let asked = async { Ok(cx.control().await?.fs.read(request).await?.into_inner()) };
+        let Some(mut answers) = interrupt.before(asked).await? else {
+            return Ok(INTERRUPTED);
+        };
         let output = self.output.clone().unwrap_or(Here::Standard);
         let mut received = Received::default();
         let mut saving: Option<Saving> = None;
@@ -475,24 +478,61 @@ impl Read {
         self.beside(target).await.map(Some)
     }
 
-    /// A part file beside `target`, renamed over it once all has come.
+    /// A part file beside `target`, renamed over it once all has come. Its
+    /// name carries nothing of the target's, so it is never longer than the
+    /// target's may be: `.vx-` and sixteen random hex digits, twenty ASCII
+    /// characters, made new and tried again under another should one be
+    /// there.
     async fn beside(&self, target: PathBuf) -> Result<Saving, Failure> {
-        let mut part_name = OsString::from(".");
-        part_name.push(target.file_name().unwrap_or(OsStr::new("vx")));
-        part_name.push(format!(".vx-{}", std::process::id()));
-        let part = target.with_file_name(part_name);
-        let file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)
-            .await
-            .map_err(|error| unreadable_here(&target, &error))?;
-        Ok(Saving {
-            target,
-            part: Some(part),
-            file: Writing::File(file),
-        })
+        // A name the file system here cannot take is refused before anything
+        // is made beside it.
+        match tokio::fs::symlink_metadata(&target).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(unreadable_here(&target, &error));
+            }
+            _ => {}
+        }
+        let mut tries = PART_TRIES;
+        loop {
+            let part = target.with_file_name(part_name().map_err(|error| {
+                Failure::new(
+                    Class::Unavailable,
+                    format!("no name can be chosen for the file while it comes: {error}"),
+                )
+            })?);
+            match tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&part)
+                .await
+            {
+                Ok(file) => {
+                    return Ok(Saving {
+                        target,
+                        part: Some(part),
+                        file: Writing::File(file),
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && tries > 1 => {
+                    tries -= 1;
+                }
+                Err(error) => return Err(unreadable_here(&target, &error)),
+            }
+        }
     }
+}
+
+/// How many names a part file is tried under before vx gives up.
+const PART_TRIES: u32 = 8;
+
+/// A part file's name: `.vx-` and sixteen random hex digits.
+fn part_name() -> Result<OsString, getrandom::Error> {
+    let mut random = [0u8; 8];
+    getrandom::fill(&mut random)?;
+    Ok(OsString::from(format!(
+        ".vx-{:016x}",
+        u64::from_le_bytes(random)
+    )))
 }
 
 /// How often a named pipe that nobody reads yet is tried again.
@@ -580,7 +620,7 @@ fn plain_name(name: &[u8], system: System) -> Option<OsString> {
 #[cfg(unix)]
 fn local(name: &[u8]) -> Option<OsString> {
     use std::os::unix::ffi::OsStrExt;
-    Some(OsStr::from_bytes(name).to_os_string())
+    Some(std::ffi::OsStr::from_bytes(name).to_os_string())
 }
 
 #[cfg(not(unix))]
@@ -684,7 +724,10 @@ impl Write {
         let (sender, receiver) = mpsc::channel(16);
         sender.send(start).await.map_err(|_| lost())?;
         let mut interrupt = Interrupt::listen()?;
-        let mut client = cx.control().await?.fs.clone();
+        let connected = async { Ok(cx.control().await?.fs.clone()) };
+        let Some(mut client) = interrupt.before(connected).await? else {
+            return Ok(INTERRUPTED);
+        };
         let mut progress = cx.out.progress();
         let call = client.write(ReceiverStream::new(receiver));
         tokio::pin!(call);
@@ -751,7 +794,10 @@ impl Stat {
             path: self.at.into_bytes(),
             user: None,
         };
-        let entry = cx.control().await?.fs.stat(request).await?.into_inner();
+        let asked = async { Ok(cx.control().await?.fs.stat(request).await?.into_inner()) };
+        let Some(entry) = Interrupt::listen()?.before(asked).await? else {
+            return Ok(INTERRUPTED);
+        };
         cx.out.answer(json::of(&entry, ENTRY), entry_item(&entry));
         Ok(0)
     }
@@ -773,7 +819,10 @@ impl List {
             user: None,
         };
         let mut interrupt = Interrupt::listen()?;
-        let mut listed = cx.control().await?.fs.list(request).await?.into_inner();
+        let asked = async { Ok(cx.control().await?.fs.list(request).await?.into_inner()) };
+        let Some(mut listed) = interrupt.before(asked).await? else {
+            return Ok(INTERRUPTED);
+        };
         let mut entries = Vec::new();
         loop {
             tokio::select! {
@@ -812,7 +861,10 @@ impl Mkdir {
             mode: self.mode,
             user: None,
         };
-        let entry = cx.control().await?.fs.mkdir(request).await?.into_inner();
+        let asked = async { Ok(cx.control().await?.fs.mkdir(request).await?.into_inner()) };
+        let Some(entry) = Interrupt::listen()?.before(asked).await? else {
+            return Ok(INTERRUPTED);
+        };
         let view = View::Text(format!("Made {}.", written(&entry.path)));
         cx.out.answer(json::of(&entry, ENTRY), view);
         Ok(0)
@@ -837,7 +889,10 @@ impl Remove {
             recursive: self.recursive.then_some(true),
             user: None,
         };
-        let answer = cx.control().await?.fs.remove(request).await?.into_inner();
+        let asked = async { Ok(cx.control().await?.fs.remove(request).await?.into_inner()) };
+        let Some(answer) = Interrupt::listen()?.before(asked).await? else {
+            return Ok(INTERRUPTED);
+        };
         let view = View::Text(format!("Removed {}.", written(&answer.removed)));
         cx.out
             .answer(json::of(&answer, "virtax.control.fs.RemoveAnswer"), view);
@@ -869,7 +924,10 @@ impl Rename {
             overwrite: Some(!self.keep),
             user: None,
         };
-        let entry = cx.control().await?.fs.rename(request).await?.into_inner();
+        let asked = async { Ok(cx.control().await?.fs.rename(request).await?.into_inner()) };
+        let Some(entry) = Interrupt::listen()?.before(asked).await? else {
+            return Ok(INTERRUPTED);
+        };
         let view = View::Text(format!("Moved to {}.", written(&entry.path)));
         cx.out.answer(json::of(&entry, ENTRY), view);
         Ok(0)
@@ -891,7 +949,10 @@ impl Realpath {
             path: self.at.into_bytes(),
             user: None,
         };
-        let answer = cx.control().await?.fs.realpath(request).await?.into_inner();
+        let asked = async { Ok(cx.control().await?.fs.realpath(request).await?.into_inner()) };
+        let Some(answer) = Interrupt::listen()?.before(asked).await? else {
+            return Ok(INTERRUPTED);
+        };
         let view = View::Text(written(&answer.path));
         cx.out
             .answer(json::of(&answer, "virtax.control.fs.RealpathAnswer"), view);

@@ -599,27 +599,14 @@ impl ControlSession {
         }
     }
 
-    /// Waits until `name` is registered, `Health::Alive`, and has reported capacity (`cpus`).
-    pub async fn wait_for_worker_ready(&self, name: &str, timeout: Duration) -> Result<()> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let current = self.nodes().await?;
-            if let Some(member) = current
-                .members
-                .iter()
-                .find(|m| member_name_and_kind(m) == Some((name, MemberKind::Worker)))
-                && member.health() == Health::Alive
-                && member.cpus.is_some()
-            {
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                bail!(
-                    "timed out waiting for worker '{name}' to report healthy capacity to cluster"
-                );
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
+    /// Whether the worker `name` is a member, alive, that has said its capacity.
+    pub async fn worker_ready_now(&self, name: &str) -> Result<bool> {
+        let current = self.nodes().await?;
+        Ok(current
+            .members
+            .iter()
+            .find(|m| member_name_and_kind(m) == Some((name, MemberKind::Worker)))
+            .is_some_and(|member| member.health() == Health::Alive && member.cpus.is_some()))
     }
 
     /// Installs the license `text` in place of the cluster's: whose it is and

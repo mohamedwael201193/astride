@@ -110,6 +110,12 @@ static ANSWERED_LATE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// When a fake worker-1 was asked each Pushed, by every test, in order.
 static PUSHED_AT: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
+/// What a test has done once, as the vmm of the machine of that id saves
+/// its state, before it answers: taken away as it is done.
+#[allow(clippy::type_complexity)]
+pub(super) static ON_SAVE: Mutex<BTreeMap<String, Box<dyn FnOnce() + Send>>> =
+    Mutex::new(BTreeMap::new());
+
 /// The blocks and nets a fake vmm held when it saved the state of a machine
 /// named `…as-held…`, by machine: a fake vmm that takes such a state holds
 /// what the state had, as a vmm carries on a state kept with other devices
@@ -1485,8 +1491,11 @@ impl Vmm for FakeVmm {
         {
             let mut held = self.0.lock().unwrap();
             if held.holding.is_some() {
-                return Err(Status::failed_precondition(
+                return Err(virtax_program::failure(
+                    tonic::Code::FailedPrecondition,
                     "this vmm already has a machine",
+                    "virtax.vmm.Occupied",
+                    &vmm::Occupied {},
                 ));
             }
             held.taken_with_state = request
@@ -1844,6 +1853,16 @@ impl Vmm for FakeVmm {
     }
 
     async fn save(&self, _: Request<vmm::SaveRequest>) -> Result<Response<vmm::Saved>, Status> {
+        let holding = self
+            .0
+            .lock()
+            .unwrap()
+            .holding
+            .as_ref()
+            .map(|(machine, _)| machine.id.clone());
+        if let Some(hook) = holding.and_then(|id| ON_SAVE.lock().unwrap().remove(&id)) {
+            hook();
+        }
         {
             let mut held = self.0.lock().unwrap();
             held.saves += 1;

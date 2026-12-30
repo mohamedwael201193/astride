@@ -12,6 +12,9 @@ use crate::common::{
 use crate::mapping::{Address, Mapping};
 
 const MIB: u64 = 1 << 20;
+/// The least keep the module takes (two pages): under the away thread's
+/// margin of 2,048 pages, it puts every page away as a keep of nothing would.
+const LEAST_KEEP: u64 = 2 * PAGE;
 
 fn word_of(tag: u64, index: u64, word: u64) -> u64 {
     (tag << 48) ^ (index << 12) ^ word
@@ -788,7 +791,7 @@ fn a_put_away_file_on_a_file_system_in_memory_is_refused_and_what_was_under_way_
             .expect("the module answers");
         assert_eq!(
             answer,
-            Err(virtax_host_module::InMemory { file: host }),
+            Err(virtax_host_module::InMemory { file: host }.into()),
             "{} is refused: its pages would never leave memory",
             path.display()
         );
@@ -2341,7 +2344,7 @@ fn the_put_away_file_is_let_go_of_only_once_no_read_of_it_is_on_its_way() {
     }
     let region = freeze(&control, &region);
     let frozen = frozen_layer(&region);
-    let away = put_away(&control, &file, 1);
+    let away = put_away(&control, &file, LEAST_KEEP);
     let deadline = Instant::now() + Duration::from_secs(20);
     while held(&control).put_away.0 < PAGES * PAGE && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -3355,7 +3358,7 @@ fn pages_written_back_stay_put_away_while_the_hosts_cache_still_holds_them() {
     }
     let region = freeze(&control, &region);
     let frozen = frozen_layer(&region);
-    let away = put_away(&control, &file, 1);
+    let away = put_away(&control, &file, LEAST_KEEP);
     let reached = waited(&control, Asked::PutAway(PAGES * PAGE));
     // Every page back before anything is judged: nothing put away is left.
     ordered(&control, Some(&file.host()), Some(Bytes(u64::MAX)))
@@ -3678,7 +3681,7 @@ fn a_page_brought_back_by_another_machine_while_one_looks_for_it_is_found() {
     let machines: Vec<_> = (0..2)
         .map(|nth| mapped(&control, PAGES, &layers, &format!("looked-{run}-{nth}")))
         .collect();
-    let away = put_away(&control, &file, 0);
+    let away = put_away(&control, &file, LEAST_KEEP);
     settled(&control, Asked::PutAway(2 * PAGES * PAGE));
     ordered(&control, Some(&file.host()), Some(Bytes(256 * MIB)))
         .expect("the test machine can do this");
@@ -4002,4 +4005,45 @@ fn a_failed_write_back_is_learned_by_its_batch_whatever_a_bring_reads_meanwhile(
         "no page of B lost: {b_as_a} read as the removed machine's"
     );
     assert!(failed > 0, "the batch whose write-back failed is told");
+}
+
+/// A keep under two pages is refused by the module itself, with a failure
+/// that says so, and the put-away is left as it was: one touch may take two
+/// pages, and under that every fault would wait for room for ever. Two pages
+/// are taken, and a machine's faults are served beyond them.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_keep_under_two_pages_is_refused_and_two_pages_serve_every_fault() {
+    const PAGES: u64 = 64;
+    let run = std::process::id();
+    let control = crate::common::open().unwrap();
+    let file = File::made("least-keep", 64 * MIB);
+    let before = held(&control);
+    for keep in [0, PAGE, 2 * PAGE - 1] {
+        let answer = control
+            .put_away(Some(&file.host()), Some(Bytes(keep)))
+            .expect("the module answers");
+        assert_eq!(
+            answer,
+            Err(virtax_host_module::KeepTooSmall { keep: Bytes(keep) }.into()),
+            "a keep of {keep} bytes is refused"
+        );
+        let now = held(&control);
+        assert_eq!(
+            (now.room, now.put_away),
+            (before.room, before.put_away),
+            "the put-away is left as it was"
+        );
+    }
+    let _away = put_away(&control, &file, 2 * PAGE);
+    let (region, mapping) = mapped(&control, PAGES, &[], &format!("least-keep-{run}"));
+    for index in 0..PAGES {
+        fill(&mapping, 50, index);
+    }
+    let wrong = whole(&mapping, 50, PAGES);
+    removed(&control, vec![(region, mapping)]);
+    assert_eq!(
+        wrong, 0,
+        "every page written beyond a keep of two pages reads as written"
+    );
 }

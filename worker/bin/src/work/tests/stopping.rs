@@ -1484,10 +1484,12 @@ async fn a_machine_started_again_after_its_vmm_ended_unseen_keeps_no_region_of_t
 }
 
 /// A machine hibernated whose point lists two regions of its own at 0 (a
-/// run that ended unseen left one beside the next) wakes: one region is
-/// made, the one made last, and it runs.
+/// run that ended unseen left one beside the next) is not woken from it
+/// (#3045 woke it on the one made last): two regions at one place that both
+/// look like the machine's own cannot be told from a borrowed run a merge
+/// renamed; no region is made, and it says why.
 #[tokio::test]
-async fn a_wake_from_a_point_with_two_own_regions_at_one_place_makes_the_newer_and_runs() {
+async fn a_wake_from_a_point_with_two_own_regions_at_one_place_is_refused_and_says_why() {
     let machine = "two-at-zero";
     let worker = Restartable::new().await;
     worker.create_on(machine, eth0("10.64.0.9")).await;
@@ -1530,22 +1532,23 @@ async fn a_wake_from_a_point_with_two_own_regions_at_one_place_makes_the_newer_a
         },
     )
     .await;
-    eventually("the machine runs again", || {
-        worker.in_vmm(machine) == Some(i32::from(machine::Phase::Running))
+    let id = MachineId::from(machine);
+    eventually("the wake is refused, in words", || {
+        crate::waiting::reason(&id, crate::waiting::Source::Worker).is_some_and(|why| {
+            why.contains("two regions at one place (0) both look like the machine's own")
+        })
     })
     .await;
-    let (count, older_made) = {
-        let module = worker.memory.0.lock().unwrap();
-        (
-            module.regions.len(),
-            module
-                .regions
-                .values()
-                .any(|(under, _)| under.contains(&older)),
-        )
-    };
-    assert_eq!(count, before + 1, "one region is made for the place");
-    assert!(!older_made, "the older region of the place is not made");
+    assert_ne!(
+        worker.in_vmm(machine),
+        Some(i32::from(machine::Phase::Running)),
+        "it does not run"
+    );
+    assert_eq!(
+        worker.memory.0.lock().unwrap().regions.len(),
+        before,
+        "no region is made for the place"
+    );
     worker.end().await;
 }
 
