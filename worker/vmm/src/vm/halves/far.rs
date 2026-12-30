@@ -322,6 +322,8 @@ pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
         let asks = comes(listener, guest, ASKS, until, &mut silent)?;
         make(setup, assets, time, asks)
     });
+    // Whoever else came is kept no longer: the machine may be here for days.
+    drop(silent);
     match made {
         Ok(made) => made.runs(line),
         Err(error) => {

@@ -224,6 +224,8 @@ struct Away {
     /// What the machine gains by what it runs, and since when that is nothing.
     gains: Option<f64>,
     shares: So,
+    /// Since when it runs something that was asked to come home.
+    stuck: So,
     /// For how long, in all, it computed and waited for hardly any page.
     gained: Duration,
     looked: Duration,
@@ -320,8 +322,6 @@ pub struct Judge {
     away: Vec<Away>,
     /// Those that lost, and until when they are not sent again.
     avoided: Vec<(usize, Duration)>,
-    /// Something runs away still that was asked to come home.
-    cannot_leave: So,
     /// The worker has room for one more, and the machine is short of
     /// processors.
     roomy: So,
@@ -345,7 +345,6 @@ impl Default for Judge {
             together: Together::default(),
             away: Vec::new(),
             avoided: Vec::new(),
-            cannot_leave: So::default(),
             roomy: So::default(),
             short: So::default(),
             at_ease: So::default(),
@@ -502,15 +501,7 @@ impl Judge {
         let home_waits: f64 = home.iter().map(|(_, did)| did.paged).sum();
         let all: f64 = away.iter().map(|(_, did)| did.again).sum();
         let mut found = Vec::new();
-        for (cpu, _) in away {
-            if !self.away.iter().any(|kept| kept.cpu == *cpu) {
-                self.away.push(Away {
-                    cpu: *cpu,
-                    since: now,
-                    ..Away::default()
-                });
-            }
-        }
+        self.knows(now, away);
         for (cpu, did) in away {
             let Some(kept) = self.away.iter_mut().find(|kept| kept.cpu == *cpu) else {
                 continue;
@@ -559,12 +550,31 @@ impl Judge {
         is_better_alone: bool,
         away: &[(usize, Did)],
     ) -> Vec<usize> {
-        let runs = away.iter().filter(|(_, did)| did.wants() >= 0.1);
-        let runs: Vec<usize> = runs.map(|(cpu, _)| *cpu).collect();
-        let is_so = is_better_alone && !runs.is_empty();
-        match self.cannot_leave.for_how_long(now, is_so) >= LEAVES_IN {
-            true => runs,
-            false => Vec::new(),
+        self.knows(now, away);
+        let is_stuck = |(cpu, did): &&(usize, Did)| {
+            // Each by itself: one that runs something for a moment is not held by it.
+            let is_so = is_better_alone && did.wants() >= 0.1;
+            let mut kept = self.away.iter_mut();
+            kept.find(|kept| kept.cpu == *cpu)
+                .is_some_and(|kept| kept.stuck.for_how_long(now, is_so) >= LEAVES_IN)
+        };
+        let stuck = away.iter().filter(is_stuck);
+        stuck.map(|(cpu, _)| *cpu).collect()
+    }
+
+    /// Those that are away are known, each from when it went, and no other: one that was at
+    /// home meanwhile begins anew.
+    fn knows(&mut self, now: Duration, away: &[(usize, Did)]) {
+        self.away
+            .retain(|kept| away.iter().any(|(cpu, _)| *cpu == kept.cpu));
+        for (cpu, _) in away {
+            if !self.away.iter().any(|kept| kept.cpu == *cpu) {
+                self.away.push(Away {
+                    cpu: *cpu,
+                    since: now,
+                    ..Away::default()
+                });
+            }
         }
     }
 
@@ -1374,6 +1384,45 @@ mod tests {
             let away = [(2, there), (3, there)];
             let alone = judge.is_better_alone(now, 2, &home, &away).is_some();
             assert!(judge.cannot_leave(now, alone, &away).is_empty());
+        }
+    }
+
+    /// What it had been waiting for before it came home is not held against what it runs as
+    /// it goes again: that has its memory come after it first.
+    #[test]
+    fn one_that_was_at_home_settles_again_as_it_goes() {
+        let mut judge = Judge::default();
+        let at = |look: u64| Duration::from_millis(100 * look);
+        let waits = Did {
+            ran: 0.05,
+            paged: 0.95,
+            again: 0.8,
+            ..Did::default()
+        };
+        let home = [(0, COMPUTES), (1, COMPUTES)];
+        for look in 0..60 {
+            judge.gain_nothing(at(look), &home, &[(2, waits)]);
+        }
+        for look in 60..200 {
+            judge.gain_nothing(at(look), &home, &[]);
+        }
+        let first = (200..260).find(|look| {
+            let found = judge.gain_nothing(at(*look), &home, &[(2, waits)]);
+            !found.is_empty()
+        });
+        assert!(first.is_some_and(|look| look >= 225), "{first:?}");
+    }
+
+    /// Something that runs for a moment on each of them in turn holds none of them.
+    #[test]
+    fn a_moment_on_each_does_not_bring_them_home() {
+        let mut judge = Judge::default();
+        for look in 0..60_u64 {
+            let runs = |cpu: usize| look % 6 == cpu as u64 - 2;
+            let did = |cpu| if runs(cpu) { COMPUTES } else { Did::default() };
+            let away: Vec<_> = (2..8).map(|cpu| (cpu, did(cpu))).collect();
+            let now = Duration::from_millis(100 * look);
+            assert!(judge.cannot_leave(now, true, &away).is_empty());
         }
     }
 
