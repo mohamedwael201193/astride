@@ -198,7 +198,7 @@ def processors_of(others, each):
 
 # What writes to more memory than a line between servers carries, and how that is said.
 WRITERS = {"flood": "write all over 32 MiB each", "bound": "do that, each bound to a processor of its own"}
-PATIENT = 60
+PATIENT = 300
 
 
 THINGS = {

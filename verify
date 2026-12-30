@@ -86,6 +86,25 @@ class Checks:
             if self.holds(done.returncode == 0, f"{name}: {why[-1] if why else 'it differs'}"):
                 self.say(f"  {name} says what the results say")
 
+    def names(self):
+        """What the pages beside the results name is there, and no result is left out."""
+        page = self.results / "README.md"
+        rows = [line.split("|")[1] for line in page.read_text(encoding="utf-8").splitlines() if line.startswith("| `")]
+        named = [name for row in rows for name in re.findall(r"`([^`]+)`", row)]
+        found = {name: {path.name for path in self.results.glob(name.rstrip("/") if name.endswith("/") else f"{name}.txt")} for name in named}
+        for name, files in found.items():
+            self.holds(files, f"{page.name} names `{name}`, and there is no such result")
+        left_out = {path.name for path in self.results.glob("*.txt")} - set().union(*found.values())
+        self.holds(not left_out, f"{page.name} does not name {', '.join(sorted(left_out))}")
+        for other in sorted(self.results.rglob("README.md")):
+            said = other.read_text(encoding="utf-8")
+            for where in re.findall(r"`(marathon[\w-]*/[\w-]+)`", said):
+                self.holds((self.results / where).is_dir(), f"{other.relative_to(self.results).as_posix()} names `{where}`, which is not there")
+            # Beside the results are the scripts, which a copy of the results has not.
+            for where in re.findall(r"\]\((?!https?:)([^)#]+)\)", said):
+                self.holds((other.parent / where).exists(), f"{other.relative_to(self.results).as_posix()} leads to {where}, which is not there")
+        self.say(f"  {len(named)} names in the list of results lead to {sum(map(len, found.values()))} results")
+
     def losses(self, path):
         """Each try has a line that says what the loss cost: their count is the sum."""
         text, every = path.read_text(encoding="utf-8"), self.numbers(path)
@@ -227,7 +246,7 @@ class Checks:
             self.holds(tree == here or changed == [], f"{', '.join(names)}: made with another vmm ({tree[:12]})" + (f", which differs in {', '.join(changed[:3])}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}" if changed else ""))
 
     def all(self, hours=True):
-        for what, does in (("What is written", self.written), ("Losses, line by line", lambda: [self.losses(path) for path in sorted(self.results.glob("*.txt")) if re.match(r"lost|reset", path.name)]),
+        for what, does in (("What is written", self.written), ("What is named", self.names), ("Losses, line by line", lambda: [self.losses(path) for path in sorted(self.results.glob("*.txt")) if re.match(r"lost|reset", path.name)]),
                            ("Speed", lambda: [self.speeds(path) for name in ("speed", "curve") for path in self.results.glob(f"{name}.txt")]), ("Real programs", lambda: [self.programs(path) for path in self.results.glob("programs.txt")]),
                            ("Memory and states", lambda: [*map(self.memory, self.results.glob("memory.txt")), *map(self.states, self.results.glob("rules.txt"))]), ("Homes", self.homes), *([("Hours of losses", self.marathons)] if hours else []), ("Builds", self.builds)):
             self.say(f"\n{what}:")
@@ -253,6 +272,7 @@ def controls():
 
     changes = {
         "a number in the README": replaces("README.md", r"(<!--[a-z0-9:-]+-->[^<]*?)(\d)([^<]*<!--/-->)", lambda found: f"{found[1]}{(int(found[2]) + 1) % 10}{found[3]}"),
+        "a result that is named and not there": replaces(str(HALVES / "results/README.md"), r"`speed`", "`speeds`"),
         "a loss that cost nothing is said to have cost the machine": replaces("lost*.txt", r"It cost NOTHING", "It cost THE MACHINE"),
         "the sum of the losses": replaces("lost*.txt", r"(In numbers: \w+ losses: )(\d+)", lambda found: f"{found[1]}{int(found[2]) + 1}"),
         "how much one round of the speed did": replaces("speed.txt", r"(^round \d+, 4 servers, .*?the whole run )", r"\g<1>1"),
