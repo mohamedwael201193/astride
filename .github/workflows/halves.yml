@@ -39,9 +39,7 @@ jobs:
       - name: Stand-ins, and what a processor takes with it, on KVM
         run: |
           built=$(cargo test -p virtax-vmm --lib --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
-          # Left out: virtax's own table of the MSRs of a new processor, which in 0.1.27 does not know what an Intel host with
-          # nested VMX holds (0x345, 0x480 to 0x493). It says nothing of this fork, and some of these runners are such hosts.
-          sudo "$built" --ignored --test-threads 1 --skip on_kvm_every_msr_of_a_new_processor halves::standin arch::x86_64::state
+          sudo "$built" --ignored --test-threads 1 halves::standin arch::x86_64::state
       - name: Both halves on real pages of the host module
         run: |
           uname -r
