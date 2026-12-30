@@ -4,6 +4,16 @@ This is for whoever reads the code. The [README](README.md) says what it is for,
 part named here says more in its own first lines, and [`halves/mod.rs`](worker/vmm/src/vm/halves/mod.rs) has the list of
 them.
 
+With ten minutes, read these, in this order, all in `worker/vmm/src/vm/halves/`:
+
+1. `pages.rs`: who has a page, as rules with no socket, clock or memory in them, and the tests that go through every order.
+2. `kept.rs`: how a lender says nothing that home could not go on from without it.
+3. `lost.rs`: what home does when a lender is gone.
+4. `kept_model.rs`: that nothing is lost, with a loss at every point; then `two.rs`, the same on real pages.
+
+Most of the work, and most of the faults, were in what is not there: `guest/kernel/c/split.c` and `need.rs`, which decide what
+goes away and what comes home.
+
 ## The idea in one paragraph
 
 A live move sends a machine's memory and then its processors to another worker, and for a moment both workers have a
