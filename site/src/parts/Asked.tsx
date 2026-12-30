@@ -3,7 +3,7 @@ import { Rise } from '../ui/Rise';
 
 const COMMAND = 'vx machine create debian --cpus 8 --memory 1024M';
 const MORE = [
-  ['A home, and up to fifteen others.', 'The machine has a home, and home speaks to each of the others. It was tried on four servers.'],
+  ['Tried on four servers.', 'The machine has a home, and home speaks to each of the others. The code takes up to fifteen others; more than three were not tried.'],
   ['Any it borrows may die.', 'What ran there goes on at home, from the last instant that anybody had seen. Then the machine is lent others.'],
   ['More memory than any one has.', 'Each server keeps a part of it, and pages go to where they are used.'],
   ['Who listens cannot read it.', 'What goes between the parts of a machine is encrypted, with keys made for that connection alone. The first key comes over the workers’ own channel, which is not: who can change what goes there can sit in the middle.'],

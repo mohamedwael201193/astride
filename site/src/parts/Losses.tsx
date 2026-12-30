@@ -31,6 +31,7 @@ export function Losses() {
   const whole = (of: (one: Loss) => number) => results.reduce((some, one) => some + of(one), 0);
   const [other, bad] = [whole((one) => one.other), whole((one) => one.bad)];
   const { build } = losses[0]!;
+  const longest = Math.max(...losses.map((one) => one.silence));
   return (
     <section className="losses" id="losses" aria-labelledby="losses-title">
       <div className="wrap">
@@ -39,7 +40,7 @@ export function Losses() {
             <Rise text={`${thousands(nothing)} of ${thousands(all)} losses\ncost nothing.`} />
           </div>
           <Reveal>
-            <p>Servers that the machine had borrowed were lost on purpose, which one and when drawn by lot, with programs on every processor. After each, every line that every program wrote was held against a run without a loss.</p>
+            <p>Servers that the machine had borrowed were lost on purpose, which one and when drawn by lot, with programs on every processor. After each, every line that every program wrote was held against a run without a loss. An open connection heard nothing for {longest} s at the longest.</p>
           </Reveal>
         </div>
         <ul className="losses__kinds">
