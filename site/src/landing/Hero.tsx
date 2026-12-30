@@ -77,7 +77,7 @@ export function Hero() {
       </div>
       <div className="wrap hero__copy">
         <div id="hero-title">
-          <Rise as="h1" now text={'Lose a borrowed\nserver. Keep\nthe run.'} />
+          <Rise as="h1" now text={'Lose a borrowed\nserver.\nKeep the run.'} />
         </div>
         <p>A running Linux machine takes processors from several servers at once. If one it borrowed loses its power, every program goes on. Only its home has to live.</p>
         {proof && (

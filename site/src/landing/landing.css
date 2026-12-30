@@ -229,7 +229,7 @@
 @media (max-width: 1000px) {
   .hero {
     align-items: start;
-    min-height: max(100svh, 780px);
+    min-height: max(100svh, 930px);
   }
   .hero__copy {
     padding-top: 108px;
@@ -241,7 +241,7 @@
     font-size: clamp(48px, 14.4vw, 104px);
   }
   .hero__scene {
-    inset: 50% 0 104px 0;
+    inset: 54% 0 104px 0;
   }
   /* A block comes from above, where the words are: out of nothing, and not out of an edge. */
   .hero__scene canvas {
