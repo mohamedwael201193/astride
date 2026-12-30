@@ -109,7 +109,7 @@ class Checks:
 
     def written(self):
         """The README and the page say what results/ say."""
-        for name, words in (("the README", [HALVES / "told", "--check"]), ("the ledger", [HALVES / "ledger", "--check"]), ("the page", [Path("site/data.py"), "--check"])):
+        for name, words in (("the README", [HALVES / "told", "--check"]), ("the ledger", [HALVES / "ledger", "--check"]), ("the page", [Path("site/data.py"), "--check"]), ("every picture", [Path("docs/readme/draw"), "--check"])):
             done = subprocess.run([sys.executable, str(self.root / words[0]), *words[1:]], capture_output=True, text=True, cwd=self.root)
             why = (done.stderr or done.stdout).replace(str(self.root.resolve()), "").replace(str(self.root), "").strip().splitlines()
             for line in why if done.returncode else ():
@@ -342,7 +342,7 @@ def controls():
     """One thing changed at a time: each has to be found."""
     def replaces(file, pattern, put):
         def change(root):
-            path = next(iter(sorted((root / HALVES / "results").glob(file))), None) if not file.endswith(".md") else root / file
+            path = next(iter(sorted((root / HALVES / "results").glob(file))), None) if not file.endswith((".md", ".svg")) else root / file
             if path is None:
                 return None
             packed = path.suffix == ".gz"
@@ -356,6 +356,7 @@ def controls():
 
     changes = {
         "a number in the README": replaces("README.md", r"(<!--[a-z0-9:-]+-->[^<]*?)(\d)([^<]*<!--/-->)", lambda found: f"{found[1]}{(int(found[2]) + 1) % 10}{found[3]}"),
+        "a number in the picture of a long run": replaces("docs/readme/losses.svg", r"(\d) resets in", lambda found: f"{(int(found[1]) + 1) % 10} resets in"),
         "a result that is named and not there": replaces(str(HALVES / "results/README.md"), r"`speed`", "`speeds`"),
         "a loss that cost nothing is said to have cost the machine": replaces("lost*.txt", r"It cost NOTHING", "It cost THE MACHINE"),
         "the sum of the losses": replaces("lost*.txt", r"(In numbers: \w+ losses: )(\d+)", lambda found: f"{found[1]}{int(found[2]) + 1}"),
@@ -378,7 +379,7 @@ def controls():
     for what, change in changes.items():
         with tempfile.TemporaryDirectory() as into:
             root = Path(into)
-            for part in ("README.md", str(HALVES), "site/data.py", "site/src/data"):
+            for part in ("README.md", str(HALVES), "site/data.py", "site/src/data", "docs/readme"):
                 source = ROOT / part
                 (root / part).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(source, root / part) if source.is_dir() else shutil.copy(source, root / part)
@@ -389,7 +390,7 @@ def controls():
                 continue
             wrong = [one for one in Checks(root, loud=False).all(hours="jsonl" in where) if one not in before]
             # That a page says other than a result which was changed is no counting of that result.
-            wrong = [one for one in wrong if what == "a number in the README" or not one.startswith(("the README", "the page"))]
+            wrong = [one for one in wrong if what in ("a number in the README", "a number in the picture of a long run") or not one.startswith(("the README", "the page", "every picture"))]
             missed += not wrong
             print(f"{'found' if wrong else 'NOT FOUND':10} {what} ({where}): {wrong[0] if wrong else 'nothing is said to be wrong'}")
     return missed
