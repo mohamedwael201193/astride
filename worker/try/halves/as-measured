@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# What was set on every server under the machines that were measured, beside this fork itself. It does not outlive a
+# reset, so it is run again on a server that was reset (`measure ... --after`). The servers alone, which the results
+# are held against, have the same.
+set -euo pipefail
+# Docker or a firewall may have the host drop what machines send to each other.
+sudo iptables -P FORWARD ACCEPT
+# A cloud's server may start with a clock that costs an exit of the virtual machine it is itself.
+echo tsc | sudo tee /sys/devices/system/clocksource/clocksource0/current_clocksource >/dev/null
+# These servers are virtual machines: a processor with nothing to do looks for a millisecond before it sleeps, for waking
+# from that sleep takes their own host longer than a word takes between two of them.
+if sudo modprobe cpuidle-haltpoll force=1 2>/dev/null; then
+    echo 1000000 | sudo tee /sys/module/haltpoll/parameters/guest_halt_poll_ns >/dev/null
+    echo N | sudo tee /sys/module/haltpoll/parameters/guest_halt_poll_allow_shrink >/dev/null
+fi
+# The network card says soon that something came: $1 is the card.
+[ $# -eq 0 ] || sudo ethtool -C "$1" rx-usecs 20 tx-usecs 50

@@ -1,0 +1,22 @@
+# What was measured
+
+Each file is what [`measure`](../measure) printed, whole: the servers and the build at its top, a control that had to be found, and one line of
+numbers at its end. `./verify` at the root of the repository counts those numbers again from the lines above them.
+
+| File | What was asked |
+|---|---|
+| `refused`, `made` | The same machines, asked of virtax 0.1.27 as it was released and then of this fork, on the same four servers |
+| `speed`, `curve`, `programs`, `daily` | What a machine on several servers gains and loses against one server |
+| `ordinary-virtax`, `ordinary` | What a machine pays that is lent nothing |
+| `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
+| `home`, `replaced` | The home is lost; the home is left |
+| `memory` | A machine with more memory than any server |
+| `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |
+| `rules`, `mistakes` | The tests that go through every order, and the mistakes planted in the code |
+
+**The servers** are virtual ones of Google Cloud, so KVM is nested in them. What was set on them beside this fork is in
+[`as-measured`](../as-measured), and was set for the runs on one server as well. The pool is virtax's own test store, on one of them. `~/after-reset.sh`
+in a file's "made by" is that script, after a check that the module loaded at boot is this fork's. "Power" in files made before 30 December means a reset
+by `echo b > /proc/sysrq-trigger`, as in `killed.py`.
+
+**What failed is kept too:** [`marathon-ended-early`](marathon-ended-early) and [`marathon-earlier-builds`](marathon-earlier-builds) say why each run is in no sum.
