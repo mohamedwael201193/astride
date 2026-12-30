@@ -102,6 +102,11 @@ source_sha=$(sha256sum <"$scratch/source.sha256" | cut -d' ' -f1)
 # and zig-kernel/ alone): the same files, with arm64's own host.c (worker/kernel/arm64/zig-as-c) and Kbuild (../Kbuild
 # followed by arm64/Kbuild), and a sha256 and version.h of its own, so that each architecture's identity is that of
 # what its hosts build from. dkms.conf builds it on an arm64 host.
+# Astride's packages are without it unless VIRTAX_HOST_DKMS_ARM64=yes: its changes to the module were never run on
+# arm64, so no pass of the gate can be had for that source, and dkms.conf then says that the package is for x86-64.
+exclusive="^x86_64$" said_sources="x86-64 $source_sha"
+if [ "${VIRTAX_HOST_DKMS_ARM64:-no}" = yes ]; then
+exclusive="^(x86_64|aarch64)$"
 arm="$stage/$source_dir/arm64"
 mkdir -p "$arm/c"
 write_c "$kernel/arm64/zig-as-c" "$arm/host.c"
@@ -115,8 +120,10 @@ find "$arm" -type d -exec chmod 0755 {} + -o -type f ! -name compiler -exec chmo
 install -m 0644 "$scratch/source-arm64.sha256" "$arm/source.sha256"
 arm_sha=$(sha256sum <"$scratch/source-arm64.sha256" | cut -d' ' -f1)
 printf '#include <linux/module.h>\nMODULE_VERSION("%s");\nMODULE_INFO(virtax_source, "%s");\n' "$version" "$arm_sha" >"$arm/version.h"
-[ -z "$sources" ] || printf 'x86-64 %s\narm64 %s\n' "$source_sha" "$arm_sha" >"$sources"
-sed "s/@VERSION@/$version/" "$dkms/dkms.conf" >"$stage/$source_dir/dkms.conf"
+said_sources+=$'\n'"arm64 $arm_sha"
+fi
+[ -z "$sources" ] || printf '%s\n' "$said_sources" >"$sources"
+sed -e "s/@VERSION@/$version/" -e "s/^BUILD_EXCLUSIVE_ARCH=.*/BUILD_EXCLUSIVE_ARCH=\"$exclusive\"/" "$dkms/dkms.conf" >"$stage/$source_dir/dkms.conf"
 # The license texts, beside the source and in the package's own place for them: the repository's, and the module's
 # own (c/LICENSE, zig/LICENSE). No part of the source's sha256 (worker/kernel/dkms/source), as version.h is not.
 licenses="$scratch/licenses"

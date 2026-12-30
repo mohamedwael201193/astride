@@ -9,6 +9,8 @@ of itself is from there (`told` puts them into the README).
     speed      programs that compute: on a machine of one server's size on each
                server alone, and on one machine on 2, 3, .. all of them
     daily      what is done with a machine every day, idle and while it computes
+    ordinary   what a machine does that is lent nothing, to be held against the
+               same on virtax as it was released
     order      the order of memory between processors of all servers
     moves      processors sent and fetched all the time, while every write
                inside is checked
@@ -267,6 +269,42 @@ def daily(given, say, every):
     say("")
     say.ends(**numbers, slower_on_all=slower, of=3 * len(THINGS), without_an_end=failed, rounds=given.rounds, control="found" if good else "NOT FOUND", servers=len(every))
     return good and not failed
+
+
+ORDINARY = {
+    "compute": ("a program on each processor that computes", ["/rate", "2", "10"]),
+    "calls": ("6 million calls of the kernel that do next to nothing", ["dd", "if=/dev/zero", "of=/dev/null", "bs=1", "count=3000000"]),
+    "processes": ("1,500 processes, one after another", ["sh", "-c", "i=0; while [ $i -lt 1500 ]; do /bin/true; i=$((i+1)); done"]),
+    "pipe": ("300,000 blocks from one program to another by a pipe", ["sh", "-c", "dd if=/dev/zero bs=512 count=300000 2>/dev/null | dd of=/dev/null bs=512 2>/dev/null"]),
+    "file": ("512 MiB written to a file, read and summed", ["sh", "-c", "head -c 536870912 /dev/zero > /var/tmp/f; cksum /var/tmp/f; rm /var/tmp/f"]),
+}
+
+
+def ordinary(given, say, every):
+    say("What a machine does that is lent nothing and fits its server, to be held against the same on virtax as it was released: this fork builds the Linux of")
+    say("every machine with more options, and its guest module does more. Seconds by the clock out here, each round in a new machine; the first line is passes a")
+    say("second of a program that hardly enters the kernel, which says how far the server itself was as fast as the other time. The control is a `sleep 1`.\n")
+    took, slept = {thing: [] for thing in ORDINARY}, []
+    for _ in range(given.rounds):
+        with Machine(2, given.memory, files=built("rate")) as machine:
+            time.sleep(3)
+            for thing, (_, words) in ORDINARY.items():
+                for _ in range(1 if thing == "compute" else 2):
+                    began = time.time()
+                    out, code = machine.do(*words, seconds=120)
+                    found = re.search(r"programs: ([\d.]+) thousand passes", out)
+                    if code or (thing == "compute" and not found):
+                        raise Stops(f"{thing} ended with {code}: {out[-200:]}")
+                    took[thing].append(float(found[1]) if thing == "compute" else time.time() - began)
+            began = time.time()
+            machine.do("sleep", "1")
+            slept.append(time.time() - began)
+    good = all(1 <= one < 1.2 for one in slept)
+    for thing, (what, _) in ORDINARY.items():
+        say(f"  {what:58} {statistics.median(took[thing]):8.3f} ({min(took[thing]):.3f} to {max(took[thing]):.3f}), {len(took[thing])} times")
+    say(f"\ncontrol: {'found' if good else 'NOT FOUND'}: a second of sleep took {min(slept):.3f} to {max(slept):.3f} s")
+    say.ends(rounds=given.rounds, **{thing: f"{statistics.median(took[thing]):.3f}" for thing in ORDINARY}, control="found" if good else "NOT FOUND", servers=1)
+    return good
 
 
 def order(given, say, every):
@@ -1021,7 +1059,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "daily": daily, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 
 
