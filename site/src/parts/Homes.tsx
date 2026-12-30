@@ -29,7 +29,7 @@ export function Homes() {
           <h4 className="num">
             {thousands(l('whole'))} of {thousands(l('rounds'))} ran on without either
           </h4>
-          <p>A home can be left while it lives. Here both servers that a machine began on were emptied with `vx node drain`, as virtax has it, and each then had its power cut.</p>
+          <p>A home can be left while it lives. Here both servers that a machine began on were emptied with <code>vx node drain</code>, as virtax has it, and each then had its power cut.</p>
           <ol>
             {steps.map((step) => (
               <li key={step.what}>

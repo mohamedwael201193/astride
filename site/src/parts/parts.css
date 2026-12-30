@@ -160,6 +160,8 @@
   white-space: nowrap;
 }
 .homes small {
+  display: block;
+  margin-top: 14px;
   color: var(--grey);
 }
 .checked {
