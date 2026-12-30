@@ -29,14 +29,14 @@ all="openssl:gains primesieve:gains john:gains povray:gains x265:gains 7zip:gain
 all="$all primesieve-jobs:gains povray-jobs:gains x265-jobs:gains 7zip-jobs:gains xz-jobs:gains zstd-jobs:gains
     openblas-jobs:gains stockfish-jobs:gains python-jobs:gains gcc-jobs:loses"
 
-# And these on 30 December at 18:00 UTC, before any of them had been run on a machine on
+# And these on 30 December at 17:47 UTC, before any of them had been run on a machine on
 # several servers: programs that scientists measure computers with. The threads of
 # smallpt and npb-ep compute on their own; those of rsbench and xsbench look things up in
 # tables that all of them read and none writes. Debian does not ship them: `programs get`,
 # in a machine with g++ and gfortran, fetches each as its authors give it, by its sum, and builds it.
 all="$all smallpt:gains npb-ep:gains rsbench:gains xsbench:gains"
 # The jobs above take seconds each, and what a program has in memory has to go with it. These, put on the
-# list on 30 December at 19:40 UTC once those had shown little, and before any of them had been run on several
+# list on 30 December at 19:13 UTC once those had shown little, and before any of them had been run on several
 # servers, are eight jobs of the same programs, each a single process that computes for minutes, which is
 # what this fork is for. How large each is was set on one server alone.
 all="$all povray-long:gains x265-long:gains xz-long:gains python-long:gains stockfish-long:gains"
