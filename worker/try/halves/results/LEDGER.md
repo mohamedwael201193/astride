@@ -24,9 +24,9 @@ names the other. Nothing was thrown away: all of it is here, the runs that faile
 | `0db154c3` | 29 December | The planted mistakes only. | [mistakes](earlier-builds/0db154c3/mistakes.txt) |
 | `a58e5280` | 29 December | The model only. | [states](earlier-builds/a58e5280/states.txt) |
 | `bc53f8e6` | 29 December, 23:52 UTC | The home's disk had less room than virtax keeps free. | [intel-full-disk](marathon-ended-early/intel-full-disk) |
-| `900ae61c` | 30 December, 02:19 UTC | Nothing was lost on it. Virtax 0.1.27 came out, and three hostile reviews of the merged code found faults that no run had met. | [home](earlier-builds/900ae61c/home.txt), [lost-kernel](earlier-builds/900ae61c/lost-kernel.txt), [lost-two](earlier-builds/900ae61c/lost-two.txt), [lost](earlier-builds/900ae61c/lost.txt), [memory](earlier-builds/900ae61c/memory.txt), [replaced](earlier-builds/900ae61c/replaced.txt), [reset](earlier-builds/900ae61c/reset.txt), [speed](earlier-builds/900ae61c/speed.txt), [rules](rules.txt), [intel-killed](marathon/intel-killed), [intel-reset-1](marathon/intel-reset-1) |
+| `900ae61c` | 30 December, 02:19 UTC | Nothing was lost on it. Virtax 0.1.27 came out, and three hostile reviews of the merged code found faults that no run had met. | [home](earlier-builds/900ae61c/home.txt), [lost-kernel](earlier-builds/900ae61c/lost-kernel.txt), [lost-two](earlier-builds/900ae61c/lost-two.txt), [lost](earlier-builds/900ae61c/lost.txt), [memory](earlier-builds/900ae61c/memory.txt), [replaced](earlier-builds/900ae61c/replaced.txt), [reset](earlier-builds/900ae61c/reset.txt), [speed](earlier-builds/900ae61c/speed.txt), [intel-killed](marathon/intel-killed), [intel-reset-1](marathon/intel-reset-1) |
 | `37d4e41a` | 30 December, 06:34 UTC | The merge of virtax 0.1.27, before those reviews. | [made](made.txt), [ordinary](ordinary.txt) |
-| `429626d3` | 30 December, 08:31 UTC | **The build that is here.** | [asked](asked.txt), [daily](daily.txt), [flight](flight.txt), [home](home.txt), [lost-everywhere](lost-everywhere.txt), [lost-flood](lost-flood.txt), [lost-held](lost-held.txt), [lost-kernel](lost-kernel.txt), [lost-two](lost-two.txt), [lost](lost.txt), [memory](memory.txt), [moves](moves.txt), [order](order.txt), [replaced](replaced.txt), [reset](reset.txt), [safe](safe.txt), [secret](secret.txt), [soak](soak.txt), [speed](speed.txt), [waits](waits.txt) |
+| `429626d3` | 30 December, 08:31 UTC | **The build that is here.** | [asked](asked.txt), [daily](daily.txt), [flight](flight.txt), [home](home.txt), [lost-everywhere](lost-everywhere.txt), [lost-flood](lost-flood.txt), [lost-held](lost-held.txt), [lost-kernel](lost-kernel.txt), [lost-two](lost-two.txt), [lost](lost.txt), [memory](memory.txt), [moves](moves.txt), [order](order.txt), [programs](programs.txt), [replaced](replaced.txt), [reset](reset.txt), [rules](rules.txt), [safe](safe.txt), [secret](secret.txt), [soak](soak.txt), [speed](speed.txt), [waits](waits.txt) |
 
 ## Hours of losses, with customers outside
 
@@ -71,4 +71,4 @@ Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): on
 | `2a406a74` | 2,787,310 | [47](earlier-builds/2a406a74/rules.txt) |
 | `a58e5280` | 3,929,785,796 | [the model alone](earlier-builds/a58e5280/states.txt) |
 | `ccf7f95a` | 2,787,310 | [46](earlier-builds/ccf7f95a/rules.txt) |
-| `900ae61c` | 4,067,978,751 | [63](rules.txt) |
+| `429626d3` | 4,299,445,175 | [65](rules.txt) |
