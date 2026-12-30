@@ -1352,7 +1352,8 @@ static void threshold(s8 __percpu *one, s8 *was, bool apart)
 
 	if (apart && now != VIRTAX_COUNTS_APART)
 		*was = now;
-	if (!apart && !*was)
+	/* The kernel reckons it anew when a processor comes or goes: then it is its own already. */
+	if (!apart && (!*was || now != VIRTAX_COUNTS_APART))
 		return;
 	for_each_possible_cpu(cpu)
 		WRITE_ONCE(*per_cpu_ptr(one, cpu), apart ? VIRTAX_COUNTS_APART : *was);
