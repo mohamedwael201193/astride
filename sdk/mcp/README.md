@@ -1,0 +1,27 @@
+# virtax-mcp
+
+Four tools with which an agent sees on which servers a machine runs, has other servers lend it processors, and empties a
+server. Each is one or two calls of the [TypeScript SDK](../typescript) with the rights of the key that it is given.
+
+```sh
+cd sdk/typescript && bun install && cd ../mcp && bun install
+claude mcp add --transport stdio --env VIRTAX_API=$VIRTAX_API --env VIRTAX_API_KEY=$VIRTAX_API_KEY virtax -- bun "$PWD/src/index.ts"
+```
+
+| Tool | What it does |
+|---|---|
+| `where_it_runs` | The home of a machine, who lends it processors, and what the loss of each of these servers would cost |
+| `lend` | Has others run so many of its processors; 0 has all of it at home again |
+| `what_a_drain_moves` | Which machines would get another home, and which only another lender |
+| `drain` | Empties a server while its machines run, or has it take machines again |
+
+**`drain` waits for a person at each call.** It says so with `_meta["anthropic/requiresUserInteraction"]`, which Claude Code
+[asks for whatever else was allowed](https://code.claude.com/docs/en/mcp), on a phone as well through
+[Remote Control](https://code.claude.com/docs/en/remote-control). Other clients see only the usual hints, and may not ask. It is no
+lock: who has the key can drain without this program.
+
+What it does not do: it does not say whether a server has room for what would move there, for only the cluster knows at that
+moment, and says why a machine waits. What a loss would cost is what the design says; what the vmm itself says at this instant is
+`halves look MACHINE` on the machine's home. An agent that was begun in a machine by `vx machine exec` ends as that machine moves.
+
+`bun test` runs all four through a real client against the SDK's own fake cluster.
