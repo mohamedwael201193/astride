@@ -20,9 +20,11 @@
 #define VIRTAX_CAME 64
 /*
  * The vmm asks what is wanted many times a second. One that has not for this
- * long is gone, or as good as: the other side heard nothing of it either.
+ * long is gone, or as good as. It is given long: a server whose disk is slow may
+ * hold it up as memory is put away there, and what is said to be lost here ends
+ * the machine.
  */
-#define VIRTAX_UNASKED (10 * HZ)
+#define VIRTAX_UNASKED (120 * HZ)
 /* Of so many threads it is counted how long each waited: a machine's processors are at most half as many. */
 #define VIRTAX_WAITERS 512
 
