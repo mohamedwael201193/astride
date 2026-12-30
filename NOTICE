@@ -5,6 +5,13 @@ Required Notice: Copyright (c) 2026 Azin Tech Operating Company B.V.
 
 The license of each part of this repository is set out in LICENSE.
 
+Astride is a changed copy of Virtax 0.1.27, made from 27 December 2026 on. The
+files that were changed or added, and when, are those of
+`git diff --name-status v0.1.27` and `git log v0.1.27..` in its repository;
+what is new in them is Copyright (c) 2026 the authors of Astride, under the
+license of the part that each file is in (REUSE.toml). It is not a release of
+Virtax, and Boxd has no part in it.
+
 Third-party software in Virtax releases
 =======================================
 
@@ -61,6 +68,13 @@ Inter and JetBrains Mono (fonts in the console)
   Copyright 2020 The JetBrains Mono Project Authors
   (https://github.com/JetBrains/JetBrainsMono).
   License: OFL-1.1 (LICENSES/OFL-1.1.txt).
+
+Azeret Mono, Big Shoulders and Red Hat Text (fonts in Astride's page, site/)
+  From the npm packages @fontsource-variable/azeret-mono,
+  @fontsource-variable/big-shoulders and @fontsource-variable/red-hat-text.
+  Each is under OFL-1.1 (LICENSES/OFL-1.1.txt) and copyright of its project's
+  authors, whom the LICENSE file in each package names. The page carries the
+  text at /fonts-license.txt.
 
 Dependencies
   The Rust crates, Go modules and npm packages that Virtax is built with are

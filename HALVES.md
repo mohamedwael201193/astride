@@ -34,7 +34,8 @@ page, who has what. A processor runs the machine in one half; in the others a st
 ```
 
 The workers that lend never speak to one another, and none knows that there are more. The hosts' KVM is used as it
-ships. The machine runs an ordinary Linux, whose programs know of nothing.
+ships. The machine runs virtax's own Linux with three more options and a larger guest module (see [the limits](#its-limits)), and
+its programs are told of nothing.
 
 ## What virtax gave, and what is new
 
@@ -43,7 +44,7 @@ ships. The machine runs an ordinary Linux, whose programs know of nothing.
 | The host module owns every mapping of a machine's memory | A memory may be in several halves: a fault waits for a page that another has, and home keeps what a page held after it gave it away (`worker/kernel/zig/Apart.zig`, `written.zig`) |
 | A move saves and sets all processors at once | One processor leaves and arrives alone while the others run, and can be looked at from outside (`arch/x86_64/state.rs`) |
 | Workers reach each other's vmms for a move | The same way leads to those that lend, with a key for each machine |
-| The cluster's rules place a machine, and refuse one larger than any worker | The fifteenth rules lend: who, how many processors, how much memory, and again after every change (`cluster/src/apply/lent.rs`) |
+| The cluster's rules place a machine, and refuse one larger than any worker | The sixteenth rules lend: who, how many processors, how much memory, and again after every change (`cluster/src/apply/lent.rs`) |
 | The guest module and init | They choose which threads go away (`guest/kernel/c/split.c`, `guest/init/src/lent.rs`) |
 
 `vx machine lend MACHINE N`, the API and the three SDKs ask for it. A machine larger than its worker is lent the rest
@@ -81,7 +82,7 @@ once, whatever becomes of its half (`halves/devices.rs`).
 
 ## When a server is lost
 
-We know of no earlier system that does this for a whole machine; what it is made of is older (see [below](#work-this-stands-on)). A server that lends can lose its power at any moment, with processors of
+As far as we know none of the systems named [below](#work-this-stands-on) does this for a whole machine; what it is made of is older. A server that lends can be gone at any moment, with processors of
 the machine in the middle of anything, and the machine goes on with all of it: the programs that ran there too. What these did
 in the last moments, and nobody had seen, they do once more. (A machine with more memory than home has room for is the exception:
 [below](#more-memory-than-any-server-has).)
@@ -120,8 +121,8 @@ Exactly:
   once more does so on a new one with a new key: nothing of the old half can be taken for the new one's.
 - **An interrupt that crosses its processor on the way home** is kept until that processor is back, and given to it there.
 
-A model says nothing of what is not in it. This one had been through 135 million states when someone who read the code found
-two faults that it could not know: a page that home has already is given with no bytes, and one that had been zeros in
+A model says nothing of what is not in it. This one had been through 135 million states when an AI agent that was given the code to
+read found two faults that it could not know: a page that home has already is given with no bytes, and one that had been zeros in
 between was taken for the one it had been before; and a processor was looked for on a lost half though it had come home and
 only not begun to run. Both are in it now, and both are among the planted mistakes. A lock alone on its page is all zeros
 while it is free, so a real Linux showed the first one at once when asked for that (`worker/try/halves/locks.c`): nine
@@ -130,8 +131,8 @@ counts of 635,487 lost, and none since.
 A third was in none of the models and in none of the tests, and ended a machine from which no server had been lost. A lender
 gives home the pages that nothing has written a stretch at a time, and names the stretch by its first page. Home forgot what
 it had at hand of that page even if it was not one of them, and could not lay in the next change to it. That takes a page
-which is the first of 512, written, told, and written again after one beside it was asked for. After 732 lost servers and a
-hundred million orders it had never come up. A queue of real programs met it within the hour. So real programs run for
+which is the first of 512, written, told, and written again after one beside it was asked for. After 732 kills of
+a lender's vmm and a hundred million orders it had never come up. A queue of real programs met it within the hour. So real programs run for
 hours now as well, and the test shows it in four seconds.
 
 A lot costs a write of what changed, and nobody can be told anything before it has gone. So a program that writes more than the
@@ -154,12 +155,15 @@ them is no work done. Where home has a processor for it, such a program comes ho
 round on the other servers in ten minutes; now all eight are through with sixty rounds in 52 seconds.
 
 How long the machine stands still depends on how the server goes. If its vmm is killed or its kernel ends the connection, home
-knows at once. A server that loses its power says nothing: after 0.4 seconds of silence, four words that did not come, it is
+knows at once. A server that is without power, or is reset, says nothing: after 0.4 seconds of silence, four words that did not come, it is
 taken for gone. If it was only held up for that long, that costs the way home and back and nothing else. Until then whoever needs one of its pages waits, at home or on another lender.
 
 Then the cluster lends the machine processors again.
 
 ## The line
+
+Every server that lends holds memory of the machine, its secrets too: trust each as you trust the home. What follows is about
+whoever listens between them.
 
 What goes between two servers is the machine's memory. The line is sealed (`halves/sealed.rs`): a key made for this machine
 and this once, X25519 for the connection, AES-256-GCM for each record. Who listens learns how much is said and when. The key comes over the channel by which virtax's
@@ -239,7 +243,8 @@ else, and `halves look` says so.
 
 Pausing, capturing, hibernating, resizing, moving: the worker first has the vmm bring the machine together at home, then asks for
 it as virtax always did, and the machine is lent its processors again after. So none of those paths learned about halves. One that is larger
-than its worker runs on it whole for that moment, slowly.
+than its worker runs on it whole for that moment, slowly. One with more memory than any server cannot be brought together at all:
+while it runs all of these are refused, with that reason.
 
 ## Its limits
 
@@ -249,29 +254,39 @@ than its worker runs on it whole for that moment, slowly.
 - While all processors at home are busy, a program that writes all over a large memory stays away and gets next to nothing done
   there, until there is room for it.
 - A program that writes more than the network takes is as slow as the network while it is away, for the second or two until it is
-  brought home. One that is bound to a processor there stays slow.
+  brought home. Programs that are *bound* to processors there and write all over their memory stay slow, and hold up the rest: we saw
+  the machine take more than 20 seconds to answer a command. Nothing is lost by it.
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
-- Home is the one server that must not be lost: the disks, the network and the memory are there. So is all that the machine
-  has shown to the world, and it starts again from its disks as any machine.
+- Home is the one server that must not be lost: its processors, its memory, its network and the newest writes to its disks are
+  there. The disks themselves are in virtax's pool, and the machine starts again from them once that server is back; virtax
+  [starts it on no other](https://docs.virtax.dev/setup/worker-failure). A flush is answered before the write is on any disk, so a home
+  without power can lose the last of them, [up to 2 GiB for each disk](https://docs.virtax.dev/internals/storage). None of that is
+  changed here.
+- After a move, a connection that the machine opened itself still [leaves through its old home](https://docs.virtax.dev/build/move) for up
+  to an hour, and can end with it.
 - Home needs room for all of the memory for a loss to cost nothing. Beside that it keeps up to 160 MiB for each server that
   lends, of what it was told last, and so does each of them. No placement counts these.
-- The Linux of every machine is built for this, lent or not: `NO_HZ_FULL`, and time counted at each entry of the kernel.
+- The Linux of every machine is built for this, lent or not: `NO_HZ_FULL` with time counted at each entry of the kernel, huge pages for
+  those who ask, and `MEMORY_FAILURE` (`guest/linux/configs`), beside a probe in the scheduler.
 - A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
-- x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind.
+- x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind, and virtual ones.
+- Lending is the sixteenth of the cluster's rules, so that every control node and worker needs this build before it can be asked for.
+
+Numbers on this page that have no link are from the work itself and have no receipt; those of the README have.
 
 ## How it is tested
 
 | What | Where |
 |---|---|
 | Every order of a page's life for two and for several halves, and every short program | `cargo test -p virtax-vmm --lib halves::` |
-| The same protocol written a second time, in TLA+, by a reader who had this page and not the code; 18 planted mistakes found | [`worker/try/halves/tla`](worker/try/halves/tla) |
+| The same protocol written a second time, in TLA+, by an AI agent that had this page and not the code; 18 planted mistakes found | [`worker/try/halves/tla`](worker/try/halves/tla) |
 | A loss at every point of what home is told, 36 planted mistakes found; every three short programs with two losses with `--ignored` | `... halves::kept_model` |
 | Halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
 | A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
 | The cluster's old states and logs still give the same state | `cargo test -p virtax-cluster` |
 | Mistakes planted in the code one at a time, each must be found | `worker/try/halves/mistakes` |
 | Hours in which customers place orders and servers are lost, killed or reset | `worker/try/halves/marathon` |
-| On four real servers: speed, order of memory, losses, everyday use, real programs, a machine larger than any server | `worker/try/halves/measure` |
+| On four servers of a cloud: speed, order of memory, losses, everyday use, real programs, a machine larger than any server | `worker/try/halves/measure` |
 
 What was printed is in [`worker/try/halves/results`](worker/try/halves/results).
 
@@ -289,5 +304,5 @@ that memory which several share can be saved along with the rules by which it is
 and Cellular Disco.
 
 What is tried here is to have it all as an ordinary part of a platform, with the hosts' KVM as it ships and plain TCP, for a
-machine that is captured, hibernated and moved like any other, and to have a server in the middle of it lose its power and
-nobody in the machine notice more than a moment.
+machine that is captured, hibernated and moved like any other; and to have a server in the middle of it gone, and the machine
+go on after some seconds at the most with nothing lost.

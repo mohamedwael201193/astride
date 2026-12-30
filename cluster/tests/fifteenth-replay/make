@@ -6,6 +6,11 @@
 # replaces the fixtures here, with the commit that wrote them.
 #
 #   cluster/tests/fifteenth-replay/make BASE
+#
+# Leave FIFTEENTH_REPLAY_TARGET unset, or name a target dir of BASE's own:
+# a target shared with this branch's builds keeps BASE's build-script output
+# (its protos, its CARGO_MANIFEST_DIR), and later builds of the branch then
+# fail (E0560, a field BASE's protos lack).
 set -euo pipefail
 
 base=$(git rev-parse --verify "${1:?the commit of the fourteenth rules}^{commit}")

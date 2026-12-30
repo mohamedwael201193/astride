@@ -959,6 +959,7 @@ fn logged(
                 to: newest,
             }),
             size: None,
+            of_itself: false,
         }));
         log.push(C::Capacity(proto::Capacity {
             node: String::from(*worker),
@@ -1151,6 +1152,7 @@ impl Log {
                     },
                 }),
                 size: None,
+                of_itself: false,
             })),
             8 => self.report(Reported::RoomWanted(proto::reported::RoomWanted { node })),
             9 => {
@@ -2670,6 +2672,8 @@ impl Log {
                 found: proto::Found::Alive as i32,
             }));
             self.push(C::Built(proto::Built {
+                of_itself: virtax_cluster::rules::fifteenth_number(self.rules)
+                    && node.starts_with("ctl-"),
                 node,
                 build: String::from("build8"),
                 applies: Some(proto::Applies { from: 5, to: 8 }),
@@ -2678,6 +2682,7 @@ impl Log {
         }
         self.raised = Some(self.changes.len());
         self.push(C::RaiseRules(proto::RaiseRules {
+            controls: Vec::new(),
             to: 8,
             judged: Vec::new(),
         }));
@@ -2932,6 +2937,8 @@ impl Log {
                 found: proto::Found::Alive as i32,
             }));
             self.push(C::Built(proto::Built {
+                of_itself: virtax_cluster::rules::fifteenth_number(self.rules)
+                    && node.starts_with("ctl-"),
                 node,
                 build: String::from("build7"),
                 applies: Some(proto::Applies { from: 1, to: 7 }),
@@ -2940,6 +2947,7 @@ impl Log {
         }
         self.raised = Some(self.changes.len());
         self.push(C::RaiseRules(proto::RaiseRules {
+            controls: Vec::new(),
             to: 7,
             judged: Vec::new(),
         }));
@@ -2968,10 +2976,12 @@ impl Log {
                     to: self.newest(),
                 }),
                 size: None,
+                of_itself: false,
             }));
         }
         self.raised = Some(self.changes.len());
         self.push(C::RaiseRules(proto::RaiseRules {
+            controls: Vec::new(),
             to: self.newest(),
             judged: Vec::new(),
         }));
@@ -2979,6 +2989,7 @@ impl Log {
 
     fn raise(&mut self) {
         self.push(C::RaiseRules(proto::RaiseRules {
+            controls: Vec::new(),
             to: 2 + self.dice.roll(3) as u32,
             judged: Vec::new(),
         }));
@@ -3274,7 +3285,7 @@ fn seeded_beside(state: &mut proto::State) -> Beside {
 pub const NOT_MADE: &[(&str, &str)] = &[
     (
         "LendProcessors",
-        "of the fifteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; made only in a log at the fifteenth (covered_lending), which fifteenth_replay.rs applies, and apply's lent tests",
+        "of the sixteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; made only in a log at the sixteenth (covered_lending), which sixteenth_replay.rs applies, and apply's lent tests",
     ),
     (
         "Reported::HoldsNothing",
@@ -3386,7 +3397,7 @@ impl Log {
             self.covered_disks(round);
             let (machine, on) = self.covered_machine(round);
             self.covered_machine_changes(round, &machine, &on);
-            if virtax_cluster::rules::fifteenth_number(self.rules) {
+            if virtax_cluster::rules::sixteenth_number(self.rules) {
                 self.covered_lending();
             }
             self.covered_secrets(round, &machine);
@@ -3851,6 +3862,7 @@ impl Log {
             build: String::from("build0"),
             applies: None,
             size: None,
+            of_itself: false,
         }));
         self.push(C::HoldAddresses(proto::HoldAddresses {
             node: String::new(),
@@ -3958,6 +3970,7 @@ impl Log {
                 build,
                 applies,
                 size: None,
+                of_itself: virtax_cluster::rules::fifteenth_number(self.rules),
             }));
         }
         if round + 1 == ROUNDS {
@@ -3969,6 +3982,7 @@ impl Log {
                     to: self.newest(),
                 }),
                 size: None,
+                of_itself: virtax_cluster::rules::fifteenth_number(self.rules),
             }));
         }
         self.push(C::Leave(proto::LeaveNode { node: node("i9") }));
@@ -4159,7 +4173,7 @@ impl Log {
         (machine, on)
     }
 
-    /// From the fifteenth rules: a machine larger than two workers together,
+    /// From the sixteenth rules: a machine larger than two workers together,
     /// lent the rest by both others as it is made; lent more by those named,
     /// one after the other, and asked back; with one of its lenders draining
     /// and found dead, which nobody can replace; and made smaller again.

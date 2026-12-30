@@ -13,6 +13,7 @@ README has to say so too."""
 
 import json
 import re
+import statistics
 import sys
 import textwrap
 from pathlib import Path
@@ -84,6 +85,9 @@ def lost(name):
         # In the words of the result, and how often each.
         why = [one for line in re.findall(r"NOT AS IT SHOULD BE: (.*)", text(name)) for one in line.split("; ")]
         said += [f"{bad} not as they should be: " + ", ".join(f"{why.count(one)}× {one}" for one in dict.fromkeys(why))]
+    # How long nothing came over a connection that was open as the server went, in every try.
+    silent = [float(one) for one in re.findall(r"^  \d+, \w+: .*?longest silence of the connections that went on ([\d.]+) s", text(name), re.M)]
+    said[-1] += f". An open connection was silent for {min(silent):.1f} to {max(silent):.1f} s, {statistics.median(silent):.1f} at the middle, and went on" if silent else ""
     return ", ".join(said) + (f"; {other} PROGRAMS SAID OTHER THAN WITHOUT A LOSS" if other != "0" else "")
 
 
@@ -115,7 +119,7 @@ def curve():
 
 def home():
     every = numbers("home")
-    said = f"{every['cuts']} cuts of its power: {every['machines lost']} machines gone, with every program in them. {every['ran again by themselves']} started again by themselves, {every['ran again after s middle']} s after the cut at the middle and {every['ran again after s most']} s at the most"
+    said = f"{every['cuts']} resets: {every['machines lost']} machines gone, with every program in them. {every['ran again by themselves']} started again by themselves once that server was back, {every['ran again after s middle']} s after the reset at the middle and {every['ran again after s most']} s at the most"
     return f"{said}. Of {many(every['files confirmed'])} files they had confirmed to be on the disk {every['files missing']} were missing and {every['files differ']} differed"
 
 
@@ -138,6 +142,15 @@ def loss():
             said.append("…")
     lines = textwrap.wrap("; ".join(said).replace("; …; ", "; … "), 116, subsequent_indent="   ", break_long_words=False)
     return "\n".join(["", "```", "$ worker/try/halves/measure reset", *lines, "```", ""])
+
+
+def memory():
+    gib = lambda which: f"{int(number('memory', which)) / 1024:.1f}"
+    wrote = re.search(r"each writes its own: ([\d.]+) GiB/s", text("memory"))
+    if not wrote:
+        raise Missing("results/memory.txt does not say how fast it was written")
+    return (f"a machine of {gib('machine mib')} GiB on servers of {gib('largest server mib')}: {gib('filled mib')} GiB of it were written and read back, "
+            f"{number('memory', 'rounds')} times over, {number('memory', 'wrong')} words wrong. The first write goes at {wrote[1]} GiB/s: this is for room, not for speed")
 
 
 def rounds():
@@ -189,7 +202,7 @@ NUMBERS = {
     **{name: lambda name=name: lost(name) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": daily, "curve": curve, "loss": loss, "home": home, "replaced": replaced,
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
-    "memory": lambda: f"{int(number('memory', 'machine mib')) / 1024:.1f} GiB on servers of {int(number('memory', 'largest server mib')) / 1024:.1f}, {number('memory', 'wrong')} words wrong",
+    "memory": memory,
     "asked": lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be",
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
     "moves": lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(
@@ -209,6 +222,9 @@ NUMBERS = {
 
 
 def main():
+    if unknown := set(sys.argv[1:]) - {"--check", "--list"}:
+        # Nothing is written for a word that was meant otherwise.
+        sys.exit(__doc__ if unknown & {"--help", "-h"} else f"told: there is no {' '.join(sorted(unknown))}: --check or --list")
     missing, results = [], sorted((HERE / "results").glob("*.txt"))
     if "--list" in sys.argv:
         for path in results:

@@ -472,7 +472,8 @@ HELD = "while sudo {look} regions; do sleep 0.25; done"
 
 def memory(given, say, every):
     most, largest = every[0].cpus * len(every), max(one.memory for one in every)
-    size = given.mib or largest * 5 // 4 // MIB
+    size = given.mib or largest * 3 // 2 // MIB
+    # More than any one server has at all, and what its own Linux needs is left to it.
     fill = size * 4 // 5
     look = os.environ.get("LOOK", "virtax-module-look")
     say(f"A machine with {size} MiB, and no server has more than {largest // MIB}. A thread on each processor fills its part of {fill} MiB, reads it back, and reads that of")
@@ -934,11 +935,17 @@ MODELS = {"pages": "a page between two halves", "star": "a page between home and
           "kept_model": "a server lost at any moment", "kept": "what home goes on from"}
 
 
-def states_in(line):
-    """How many states a model says that it went through, all of them together."""
-    if "every one gone through" not in line and "times some programs" not in line:
-        return 0
-    return sum(int(one or other) for one, other in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line))
+def states_in(lines):
+    """How many states the models say that they went through, all of them together. Some tests go
+    through a part of the programs of another: of programs of one kind the most counts alone."""
+    states, some = 0, {}
+    for line in lines:
+        found = re.fullmatch(r"\d+ times (some programs.*), (\d+) states", line)
+        if found:
+            some[found[1]] = max(some.get(found[1], 0), int(found[2]))
+        elif "every one gone through" in line:
+            states += sum(int(one or other) for one, other in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line))
+    return states + sum(some.values())
 
 
 def rules(given, say):
@@ -959,13 +966,13 @@ def rules(given, say):
             raise Stops(f"{name}.rs is not tried: {ran.stderr[-600:]}")
         good &= ran.returncode == 0 and ended[-1][0] == "ok" and int(ended[-1][1]) > 0
         say(f"{name}.rs, {what}: {ended[-1][1]} tests passed, {ended[-1][2]} failed, {ended[-1][3]} not run; {time.time() - began:.0f} s")
-        for line in ran.stdout.splitlines():
-            line = re.sub(r"^test \S+ \.\.\. ", "", line)
+        lines = [re.sub(r"^test \S+ \.\.\. ", "", line) for line in ran.stdout.splitlines()]
+        states += states_in(lines)
+        for line in lines:
             if re.search(r"\d+ (states|worlds|orders|pairs|times)", line):
                 # What the model says of a mistake that was planted in it: how that went wrong.
                 found = re.fullmatch(r"(\w+): (.*), (\d+ states), (\d+ events)", line)
                 say(f"    a mistake planted, {found[1]}: found, for {found[2]!r}, in {found[3]} and after {found[4]}" if found else f"    {line}")
-                states += states_in(line)
         for line in re.findall(r"^test (\S+) .*?FAILED", ran.stdout, re.M):
             say(f"    FAILED: {line}")
         tests += int(ended[-1][1])
@@ -1029,13 +1036,13 @@ def main():
     words.add_argument("--rounds", type=int, default=3, help="speed, programs")
     words.add_argument("--seconds", type=int, default=30, help="speed: how long the programs compute")
     words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); waits: how long each program is looked at (40); memory: the most minutes (20)")
-    words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (1)")
+    words.add_argument("--times", type=int, help="lost, reset: how many losses of each kind (10; 2); memory: rounds (3)")
     words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["counts", "compute", "holds"], help="lost, reset: what the programs do")
     words.add_argument("--beside", choices=["everywhere", "home"], default="everywhere", help="lost, reset: where the connections, the files and the serial port are used")
     words.add_argument("--at-once", type=int, default=1, help="lost, reset: how many servers are lost at the same moment")
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
-    words.add_argument("--mib", type=int, help="memory: of the machine (a quarter more than the largest server); secret: where the word is written (32)")
+    words.add_argument("--mib", type=int, help="memory: of the machine (half as much again as the largest server); secret: where the word is written (32)")
     words.add_argument("--hours", type=float, help="programs: no further round is begun that would not end within so many; all: how long all of it may take (12)")
     words.add_argument("--into", type=Path, help="all: the directory for the results (results/)")
     words.add_argument("--sources", action="store_true", help="all: only what needs this repository and no server")
@@ -1045,7 +1052,7 @@ def main():
     words.add_argument("--steps", default="5 fetch, 15 send", help="flight")
     words.add_argument("--flight", type=Path, default=HERE / "results/flight.json", help="flight: its record")
     given = words.parse_args()
-    defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "waits": ("4G", 40, None), "secret": ("1G", 10, None), "safe": ("1G", 20, None), "memory": (None, 20, 1), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
+    defaults = {"programs": ("4G", None, None), "moves": ("1G", 40, None), "waits": ("4G", 40, None), "secret": ("1G", 10, None), "safe": ("1G", 20, None), "memory": (None, 20, 3), "lost": ("1G", None, 10), "reset": ("1G", None, 2)}
     memory_, each, times = defaults.get(given.what, ("1G", None, None))
     given.memory, given.each, given.times = given.memory or memory_, given.each or each, given.times or times
     if given.what == "all":

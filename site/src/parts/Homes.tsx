@@ -18,8 +18,8 @@ export function Homes() {
             {thousands(d('machines lost'))} of {thousands(d('cuts'))} machines gone
           </h4>
           <p>
-            That is what cutting the power of the home itself costs: the machine and every program in it, each time. {thousands(d('ran again by themselves'))} started again by themselves, {d('ran again after s middle')} seconds after the cut at the middle and {d('ran again after s most')} at the most. Of{' '}
-            {thousands(d('files confirmed'))} files they had confirmed to be on the disk, {thousands(d('files missing'))} were missing and {thousands(d('files differ'))} differed.
+            That is what a reset of the home itself costs: the machine and every program in it, each time. {thousands(d('ran again by themselves'))} started again by themselves once that server was back, {d('ran again after s middle')} seconds after the reset at the middle and {d('ran again after s most')} at the most. Of{' '}
+            {thousands(d('files confirmed'))} files they had confirmed to be on the disk, {thousands(d('files missing'))} were missing and {thousands(d('files differ'))} differed. That was with small files and is no promise: virtax answers a flush before the write is on any disk, and a home without power <a href="https://docs.virtax.dev/internals/storage">can lose the last of them</a>.
           </p>
           <small>
             {day(died.build.day)}, on {on(died.build)}, with {which(died.build)}
@@ -29,7 +29,7 @@ export function Homes() {
           <h4 className="num">
             {thousands(l('whole'))} of {thousands(l('rounds'))} ran on without either
           </h4>
-          <p>A home can be left while it lives. Here both servers that a machine began on were emptied with <code>vx node drain</code>, as virtax has it, and each then had its power cut.</p>
+          <p>A home can be left while it lives, when another server has room. Here both servers that a machine of two processors began on were emptied with virtax’s own <code>vx node drain</code>, and each was then reset.</p>
           <ol>
             {steps.map((step) => (
               <li key={step.what}>

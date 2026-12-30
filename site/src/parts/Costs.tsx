@@ -10,10 +10,11 @@ import { Engine } from '../ui/Engine';
 const crossing = measured.order && number(measured.order, 'word there and back us');
 
 const COSTS = [
-  ['The one server that is its home must live.', 'The disks, the network and all that the machine has shown the world are there. If home loses its power, the machine and every program in it are gone, and it starts again from its disks once that server is back. To retire a home one moves it first, while the machine runs.'],
-  ['A program that writes more than the network takes is slowed.', 'It alone, until the machine has it home again.'],
+  ['The one server that is its home must live.', 'Its memory, its network and the newest writes to its disks are there. If home loses its power, the machine and every program in it are gone, and it starts again from its disks once that server is back. To retire a home one moves it first, while the machine runs, to a server that has room.'],
+  ['A program that writes more than the network takes is slowed.', 'It alone, until the machine has it home again. Programs that are bound to a lent processor stay there, and can keep the whole machine from answering for 20 seconds and more.'],
   ['Home needs room for all of the memory.', 'Only then does the loss of another server cost nothing. A machine with more memory than any server has ends with each server it is on, and says why.'],
   ['What shares memory gains nothing.', `Nor does a build that starts a hundred short processes. What they share crosses the network${crossing ? `, ${crossing} µs there and back` : ''}. The machine sees it and keeps them at home.`],
+  ['Every server that lends holds memory of the machine.', 'Its secrets too. Trust each as you trust the home.'],
   ['Everyday work is slower.', 'Starting a process touches what all processors share.'],
   ['Small servers, so far.', 'Four virtual ones at the most, with AMD processors and for less long with Intel ones, never both under one machine. Larger ones and faster networks are not known.'],
 ] as const;
@@ -67,7 +68,7 @@ export function Close() {
         </div>
         <p className="close__last">An engine has all of its cylinders in one block. This one does not have to.</p>
         <p className="close__fork">
-          A fork of <a href={brand.virtax}>virtax</a> 0.1.26 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
+          A fork of <a href={brand.virtax}>virtax</a> 0.1.27 by Boxd. The idea of one machine over several servers is older than this, and <Code at="/blob/main/HALVES.md">the design</Code> names the work it stands on.
         </p>
         <a className="close__up" href="#top">
           Back to the top

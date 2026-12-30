@@ -63,6 +63,7 @@ fn made(shape: Shape) -> State {
                     build: String::from("b"),
                     applies: Some(crate::APPLIES),
                     size: None,
+                    of_itself: false,
                 })),
             ),
             "built",
@@ -401,8 +402,9 @@ fn from_the_thirteenth_rules_a_pick_reads_each_machine_counted_on_a_worker_once(
     );
     assert_eq!(
         (before.read, cost.read),
-        (80, 5100),
-        "it reads each machine counted on a worker and its regions once more: \
+        (80, 5120),
+        "it reads each machine counted on a worker and its regions once more, and \
+         from the fifteenth rules whether the point carries another, once a worker: \
          as counted on a run of this test"
     );
     assert!(cost.read - before.read <= machines + 7 * 20, "{cost:?}");
@@ -529,7 +531,7 @@ fn a_thousand_machines_waiting_for_room_cost_the_pass_one_reckoning_a_size() {
         let cost = cost_of(|| settle_unplaced(&mut state));
         (cost.read, cost.walks, cost.walked, cost.written)
     };
-    let (twelfth, thirteenth, fifteenth) = (counted(12), counted(13), counted(15));
+    let (twelfth, thirteenth, sixteenth) = (counted(12), counted(13), counted(16));
     assert_eq!(
         twelfth,
         (207_207, 1_003, 50_051, 0),
@@ -543,8 +545,8 @@ fn a_thousand_machines_waiting_for_room_cost_the_pass_one_reckoning_a_size() {
     // One that no worker takes may be one that two take: each that waits is
     // held against the processors of every worker once more.
     assert_eq!(
-        fifteenth,
+        sixteenth,
         (thirteenth.0 + 1_001 * 101, thirteenth.1, thirteenth.2, 0),
-        "at the fifteenth: two reads more for each worker and each that waits"
+        "at the sixteenth: two reads more for each worker and each that waits"
     );
 }

@@ -71,6 +71,47 @@ path = [
 SPDX-FileCopyrightText = "2026 Azin Tech Operating Company B.V."
 SPDX-License-Identifier = "GPL-2.0-only OR MIT"
 
+# Astride: what this fork of Virtax adds as files of its own, each under the licence of the part that it is in. In the files
+# that were there before and are changed, listed by `git diff --name-status v0.1.27`, what is new is its authors' too.
+[[annotations]]
+path = [
+  "worker/vmm/src/vm/halves/**",
+  "worker/vmm/src/vm/none.rs",
+  "worker/vmm/src/bin/halves.rs",
+  "worker/vmm/src/orders/lent.rs",
+  "worker/vmm/tests/several.rs",
+  "worker/kernel/tests/memory/parted.rs",
+  "worker/bin/src/work/lent.rs",
+  "worker/bin/src/work/restarts.rs",
+  "worker/bin/src/work/tests/lent.rs",
+  "worker/try/halves/**",
+  "cluster/src/apply/lent.rs",
+  "cluster/src/apply/lent/**",
+  "cluster/src/apply/lent_tests.rs",
+  "cluster/tests/sixteenth-replay/**",
+  "guest/init/src/lent.rs",
+  "site/**",
+  "verify",
+  ".github/workflows/halves.yml",
+]
+SPDX-FileCopyrightText = "2026 The authors of Astride"
+SPDX-License-Identifier = "PolyForm-Noncommercial-1.0.0 AND LicenseRef-Virtax-Small-Company-Exception"
+
+[[annotations]]
+path = ["sdk/mcp/**", "sdk/typescript/test/lend.test.ts", "HALVES.md"]
+SPDX-FileCopyrightText = "2026 The authors of Astride"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["README.md", "docs/readme/banner.png"]
+SPDX-FileCopyrightText = ["2026 The authors of Astride", "2026 Azin Tech Operating Company B.V."]
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["guest/kernel/c/split.c", "guest/kernel/c/split.h", "worker/kernel/c/apart.c", "worker/kernel/zig/Apart.zig", "worker/kernel/zig/written.zig"]
+SPDX-FileCopyrightText = ["2026 The authors of Astride", "2026 Azin Tech Operating Company B.V."]
+SPDX-License-Identifier = "GPL-2.0-only"
+
 # The code of conduct is adapted from the Contributor Covenant 2.1. Its licence is to be confirmed.
 [[annotations]]
 path = "CODE_OF_CONDUCT.md"

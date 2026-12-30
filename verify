@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Counts anew every number that this fork states of itself, from what was written
-down as it was measured. It needs Python 3.9 and this repository: no KVM, no server,
+"""Counts anew what this fork states of itself, from what was written down as it was
+measured: speed, programs, memory, states, losses, homes and marathons, each from its lines. It needs Python 3.9 and this repository: no KVM, no server,
 no network, some seconds.
 
     ./verify              says what was counted, and ends with 1 if anything differs
@@ -10,6 +10,7 @@ What it does not do: it measures nothing again. That is `worker/try/halves/measu
 on servers. It shows that the README, the page and the sums at the end of each result
 say what the lines above them say, and with which build each was made."""
 
+import gzip
 import json
 import re
 import shutil
@@ -118,6 +119,52 @@ class Checks:
         self.holds(str(len(rows)) == str(int(every.get("programs", 0)) - int(every.get("failed", 0))), f"{path.name}: {len(rows)} programs in its table, and {every.get('programs')} in its sum")
         self.say(f"  {path.name}: {len(rows)} programs, the middle of their rounds counted anew")
 
+    def speeds(self, path):
+        """The middle of the rounds, second by second as they were read, against the best server alone."""
+        text, every, made = path.read_text(encoding="utf-8"), self.numbers(path), {}
+        for place, whole, out_here, after, seconds in re.findall(r"^round \d+, (.+?), \d+ processors, \d+ programs: the whole run ([\d.]+), for the \d+ s of the machine were ([\d.]+) s out here, .*? after the ramp ([\d.]+), .*?; second by second: ([\d ]+)$", text, re.M):
+            of = [int(one) for one in seconds.split()]
+            # They are written without a fraction, and the machine was asked from out here.
+            self.holds(abs(sum(of) / float(out_here) - float(whole)) < 0.02 * float(whole), f"{path.name}: {place}: {whole} for the whole run, and {sum(of) / float(out_here):.1f} by its seconds")
+            made.setdefault(place, []).append((float(whole), float(after)))
+        middle = {place: [statistics.median(one[at] for one in ones) for at in (0, 1)] for place, ones in made.items()}
+        alone = [of for place, of in middle.items() if re.fullmatch(r"\S+", place)]
+        if not self.holds(bool(alone), f"{path.name}: no server is measured alone"):
+            return
+        best = [max(of[at] for of in alone) for at in (0, 1)]
+        names = {place: f"on {found[1]}" for place in middle if (found := re.fullmatch(r"(\d+) servers", place))}
+        names |= {place: found[1] for place in middle if (found := re.fullmatch(r"\d+ servers, (\d+ programs)", place))} | ({"control: none sent": "control"} if "control: none sent" in middle else {})
+        for place, name in names.items():
+            for at, what in ((0, "times"), (1, "times after the ramp")):
+                times = middle[place][at] / best[at]
+                self.holds(abs(times - float(every.get(f"{name} {what}", 0))) < 0.011, f"{path.name}: {name} {what}: {times:.2f} by its rounds, and {every.get(f'{name} {what}')} by its sum")
+        self.say(f"  {path.name}: {sum(map(len, made.values()))} runs, the middle of each place counted anew")
+
+    def memory(self, path):
+        text, every = path.read_text(encoding="utf-8"), self.numbers(path)
+        filled, held = re.search(r"^ .* s  (\d+) MiB by \d+ threads, WRONG (\d+)$", text, re.M), [(int(one), int(room), int(has)) for one, room, has in re.findall(r": (\d+) MiB of the (\d+) MiB it was given room for, and the server has (\d+)$", text, re.M)]
+        rounds = len(re.findall(r"round \d+, each writes its own", text))
+        if not self.holds(bool(filled and held), f"{path.name}: does not say what was filled, or what each server held"):
+            return
+        for name, is_ in (("filled mib", filled[1]), ("wrong", filled[2]), ("rounds", rounds), ("most held mib", max(one[0] for one in held)), ("largest server mib", max(one[2] for one in held)), ("servers over their room", sum(one[0] > one[1] for one in held))):
+            self.holds(str(is_) == every.get(name), f"{path.name}: {name}: {is_} by its lines, and {every.get(name)} by its sum")
+        self.holds(int(filled[1]) > max(one[2] for one in held), f"{path.name}: {filled[1]} MiB were filled, which one server has")
+        self.say(f"  {path.name}: {filled[1]} MiB filled and read back {rounds} times, what each server held counted anew")
+
+    def states(self, path):
+        """The sum of what every model says that it went through."""
+        text, every = path.read_text(encoding="utf-8"), self.numbers(path)
+        lines, some = re.findall(r"^    (?!a mistake planted)(.*)$", text, re.M), {}
+        states = sum(int(one or other) for line in lines if line.endswith("every one gone through") for one, other in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line))
+        # A test may go through a part of the programs of another: the most of a kind counts alone.
+        for kind, many in (found.groups() for line in lines if (found := re.fullmatch(r"\d+ times (some programs.*), (\d+) states", line))):
+            some[kind] = max(some.get(kind, 0), int(many))
+        states += sum(some.values())
+        tests = sum(int(one) for one in re.findall(r": (\d+) tests passed, ", text))
+        self.holds(str(states) == every.get("states"), f"{path.name}: {states} states by its lines, and {every.get('states')} by its sum")
+        self.holds(str(tests) == every.get("tests"), f"{path.name}: {tests} tests by its lines, and {every.get('tests')} by its sum")
+        self.say(f"  {path.name}: {tests} tests, {states:,} states")
+
     def marathons(self):
         tool = SourceFileLoader("marathon", str(self.root / HALVES / "marathon")).load_module()
         runs = [path.parent for path in sorted((self.results / "marathon").glob("*/end.json"))]
@@ -173,7 +220,8 @@ class Checks:
 
     def all(self):
         for what, does in (("What is written", self.written), ("Losses, line by line", lambda: [self.losses(path) for path in sorted(self.results.glob("*.txt")) if re.match(r"lost|reset", path.name)]),
-                           ("Real programs", lambda: [self.programs(path) for path in self.results.glob("programs.txt")]), ("Homes", self.homes), ("Hours of losses", self.marathons), ("Builds", self.builds)):
+                           ("Speed", lambda: [self.speeds(path) for name in ("speed", "curve") for path in self.results.glob(f"{name}.txt")]), ("Real programs", lambda: [self.programs(path) for path in self.results.glob("programs.txt")]),
+                           ("Memory and states", lambda: [*map(self.memory, self.results.glob("memory.txt")), *map(self.states, self.results.glob("rules.txt"))]), ("Homes", self.homes), ("Hours of losses", self.marathons), ("Builds", self.builds)):
             self.say(f"\n{what}:")
             does()
         return self.wrong
@@ -186,11 +234,12 @@ def controls():
             path = next(iter(sorted((root / HALVES / "results").glob(file))), None) if not file.endswith(".md") else root / file
             if path is None:
                 return None
-            was = path.read_text(encoding="utf-8")
+            packed = path.suffix == ".gz"
+            was = (gzip.decompress(path.read_bytes()) if packed else path.read_bytes()).decode("utf-8")
             now = re.sub(pattern, put, was, count=1, flags=re.M | re.S)
             if now == was:
                 return None
-            path.write_text(now, encoding="utf-8", newline="\n")
+            path.write_bytes(gzip.compress(now.encode("utf-8")) if packed else now.encode("utf-8"))
             return path.name
         return change
 
@@ -198,11 +247,14 @@ def controls():
         "a number in the README": replaces("README.md", r"(<!--[a-z0-9:-]+-->[^<]*?)(\d)([^<]*<!--/-->)", lambda found: f"{found[1]}{(int(found[2]) + 1) % 10}{found[3]}"),
         "a loss that cost nothing is said to have cost the machine": replaces("lost*.txt", r"It cost NOTHING", "It cost THE MACHINE"),
         "the sum of the losses": replaces("lost*.txt", r"(In numbers: \w+ losses: )(\d+)", lambda found: f"{found[1]}{int(found[2]) + 1}"),
+        "how much one round of the speed did": replaces("speed.txt", r"(^round \d+, 4 servers, .*?the whole run )", r"\g<1>1"),
+        "a word wrong in a memory larger than a server": replaces("memory.txt", r"(threads, WRONG )0", r"\g<1>1"),
+        "how many states a model went through": replaces("rules.txt", r"(\d) states, every one", r"\g<1>0 states, every one"),
         "how long one program took": replaces("programs.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
         "a file missing after a home lost its power": replaces("home.txt", r"confirmed 0 are missing", "confirmed 1 are missing"),
         "a server that a machine began on and still has": replaces("replaced.txt", r": NONE of the servers", ": STILL worker-1 of the servers"),
-        "a loss left out of a marathon": replaces("marathon/*/losses.jsonl", r"^[^\n]*\"loss\": 3[^\n]*\n", ""),
-        "orders that were confirmed and are not any more": replaces("marathon/*/customers.jsonl", r"(\"confirmed\": )(\d+)", r"\g<1>99999999999"),
+        "a loss left out of a marathon": replaces("marathon/*/losses.jsonl*", r"^[^\n]*\"loss\": 3[^\n]*\n", ""),
+        "orders that were confirmed and are not any more": replaces("marathon/*/customers.jsonl*", r"(\"confirmed\": )(\d+)", r"\g<1>99999999999"),
     }
     missed = 0
     # What is wrong without any change does not count as finding one.

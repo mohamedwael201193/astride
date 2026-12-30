@@ -5,7 +5,7 @@ server. Each is one or two calls of the [TypeScript SDK](../typescript) with the
 
 ```sh
 cd sdk/typescript && bun install && cd ../mcp && bun install
-claude mcp add --transport stdio --env VIRTAX_API=$VIRTAX_API --env VIRTAX_API_KEY=$VIRTAX_API_KEY virtax -- bun "$PWD/src/index.ts"
+claude mcp add --transport stdio --env VIRTAX_API=$VIRTAX_API --env VIRTAX_API_KEY=$VIRTAX_API_KEY astride -- bun "$PWD/src/index.ts"
 ```
 
 | Tool | What it does |
@@ -13,11 +13,13 @@ claude mcp add --transport stdio --env VIRTAX_API=$VIRTAX_API --env VIRTAX_API_K
 | `where_it_runs` | The home of a machine, who lends it processors, and what the loss of each of these servers would cost |
 | `lend` | Has others run so many of its processors; 0 has all of it at home again |
 | `what_a_drain_moves` | Which machines would get another home, and which only another lender |
-| `drain` | Empties a server while its machines run, or has it take machines again |
+| `drain` | virtax's own drain: empties a server while its machines run, or has it take machines again |
+
+**`drain` returns at once.** The server may be turned off only when its membership is `drained`; `vx node list` says so.
 
 **`drain` waits for a person at each call.** It says so with `_meta["anthropic/requiresUserInteraction"]`, which Claude Code
 [asks for whatever else was allowed](https://code.claude.com/docs/en/mcp), on a phone as well through
-[Remote Control](https://code.claude.com/docs/en/remote-control). Other clients see only the usual hints, and may not ask. It is no
+[Remote Control](https://code.claude.com/docs/en/remote-control) where that is turned on. Other clients see only the usual hints, and may not ask. It is no
 lock: who has the key can drain without this program.
 
 What it does not do: it does not say whether a server has room for what would move there, for only the cluster knows at that

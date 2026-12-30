@@ -1,20 +1,20 @@
-//! One log at the fourteenth rules, then a raise to the fifteenth: applied by a
-//! build of the fourteenth rules (0.1.25's) and by this one. Below the raise the
-//! two must leave the same outcome and the same state after every change,
+//! One log at the fourteenth rules, then a raise to the fifteenth: applied by
+//! a build of the fourteenth rules (0.1.26's) and by this one. Below the raise
+//! the two must leave the same outcome and the same state after every change,
 //! and at the raise the build of the fourteenth holds, as a node of it would.
 //!
 //! The log is a seed's log at the fourteenth rules (`generator::generated`),
 //! kept as bytes, a change a line, in fifteenth-replay/seed-N.log, so that
-//! the build of the fourteenth reads the very log this one made. What that build
-//! came to on it is in fifteenth-replay/seed-N.rules-14, written by the
+//! the build of the fourteenth reads the very log this one made. What that
+//! build came to on it is in fifteenth-replay/seed-N.rules-14, written by the
 //! commit fifteenth-replay/written-by names (fifteenth-replay/make BASE).
 //!
 //! A change to the generator changes the log: it is written again by this
 //! test with VIRTAX_WRITE_FIFTEENTH_REPLAY set (a change that reads as the
-//! one kept keeps its bytes, as maps are written in no fixed order), and the chain of the fourteenth
-//! again by `make`. A piece of the fifteenth rules that adds a field to a
-//! change sets it here, as a newer node sets it below the fifteenth, and
-//! clears it in `without_fifteenth_fields`.
+//! one kept keeps its bytes, as maps are written in no fixed order), and the
+//! chain of the fourteenth again by `make`. A piece of the fifteenth rules
+//! that adds a field to a change sets it here, as a newer node sets it below
+//! the fifteenth, and clears it in `without_fifteenth_fields`.
 
 #![allow(deprecated, reason = "tests build and read agreed states whole")]
 #![allow(
@@ -40,26 +40,47 @@ use virtax_machine::proto as model;
 const SEEDS: [u64; 2] = [3, 6];
 const STEPS: usize = 300;
 const WRITE: &str = "VIRTAX_WRITE_FIFTEENTH_REPLAY";
+/// The generator's control nodes: what the raise names as its leader's
+/// configuration.
+const CONTROLS: [&str; 2] = ["ctl-0", "ctl-1"];
+/// The ingress node whose build is agreed after it left, at the fourteenth:
+/// the record keeps it as a control node's, and the raise forgets it.
+const LEFT: &str = "ingress-left";
 
 fn here() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fifteenth-replay")
 }
 
 /// The fields of the fifteenth rules set in `change`, as a newer node sets
-/// them below the fifteenth: none yet.
-fn with_fifteenth_fields(change: proto::Change) -> proto::Change {
+/// them below the fifteenth: a control node's own build is told as its own
+/// (`of_itself`). The raise's control nodes are set on the raise itself.
+fn with_fifteenth_fields(mut change: proto::Change) -> proto::Change {
+    if let Some(Change::Built(built)) = &mut change.change {
+        built.of_itself = CONTROLS.contains(&built.node.as_str());
+    }
     change
 }
 
-/// `change` with the fields of the fifteenth cleared, as a node of the fourteenth
-/// sends it.
-fn without_fifteenth_fields(change: proto::Change) -> proto::Change {
+/// `change` with the fields of the fifteenth cleared, as a node of the
+/// fourteenth sends it.
+fn without_fifteenth_fields(mut change: proto::Change) -> proto::Change {
+    if let Some(Change::Built(built)) = &mut change.change {
+        built.of_itself = false;
+    }
     change
+}
+
+fn change(change: Change) -> proto::Change {
+    proto::Change {
+        change: Some(change),
+    }
 }
 
 /// The seed's log with the fields of the fifteenth set, each node it names
-/// then found alive and saying a build of the fifteenth, as a raise needs,
-/// and where its raise to the fifteenth is: its last change.
+/// then found alive and saying a build of the fifteenth, as a raise needs; a
+/// member's build agreed after it left, as when its report and its leave
+/// cross; and where its raise to the fifteenth is: its last change, naming
+/// the generator's control nodes.
 fn made(seed: u64) -> (Vec<proto::Change>, usize) {
     let mut log: Vec<proto::Change> = generator::generated(seed, STEPS, 14)
         .into_iter()
@@ -77,28 +98,41 @@ fn made(seed: u64) -> (Vec<proto::Change>, usize) {
         }
     }
     for node in named {
-        log.push(proto::Change {
-            change: Some(Change::Health(proto::FoundHealth {
-                node: node.clone(),
-                found: proto::Found::Alive as i32,
-            })),
-        });
-        log.push(proto::Change {
-            change: Some(Change::Built(proto::Built {
-                node,
-                build: String::from("build14"),
-                applies: Some(proto::Applies { from: 5, to: 15 }),
-                size: None,
-            })),
-        });
+        log.push(change(Change::Health(proto::FoundHealth {
+            node: node.clone(),
+            found: proto::Found::Alive as i32,
+        })));
+        log.push(with_fifteenth_fields(change(Change::Built(proto::Built {
+            node,
+            build: String::from("build15"),
+            applies: Some(proto::Applies { from: 5, to: 15 }),
+            size: None,
+            of_itself: false,
+        }))));
     }
+    log.push(change(Change::Join(proto::JoinNode {
+        name: String::from(LEFT),
+        at: String::from("10.0.0.98"),
+        kind: proto::NodeKind::Ingress as i32,
+        applies: Some(proto::Applies { from: 5, to: 14 }),
+        has: None,
+    })));
+    log.push(change(Change::Leave(proto::LeaveNode {
+        node: String::from(LEFT),
+    })));
+    log.push(change(Change::Built(proto::Built {
+        node: String::from(LEFT),
+        build: String::from("build14"),
+        applies: Some(proto::Applies { from: 5, to: 14 }),
+        size: None,
+        of_itself: false,
+    })));
     let raised = log.len();
-    log.push(proto::Change {
-        change: Some(Change::RaiseRules(proto::RaiseRules {
-            to: 15,
-            judged: Vec::new(),
-        })),
-    });
+    log.push(change(Change::RaiseRules(proto::RaiseRules {
+        to: 15,
+        judged: Vec::new(),
+        controls: CONTROLS.iter().map(|name| String::from(*name)).collect(),
+    })));
     (log, raised)
 }
 
@@ -184,6 +218,16 @@ fn below_the_raise_the_fields_of_the_fifteenth_change_nothing_this_build_leaves(
             .map(|change| change.encode_to_vec())
             .collect();
         let set: Vec<Vec<u8>> = set[..raised].iter().map(Message::encode_to_vec).collect();
+        let told = set
+            .iter()
+            .zip(&unset)
+            .filter(|(set, unset)| set != unset)
+            .count();
+        assert!(
+            told > 0,
+            "seed {seed}: some control node tells its own build below the raise"
+        );
+        eprintln!("seed {seed}: {told} changes carry the fields of the fifteenth");
         let with = run::run(&shape, &start, &set, |_, _, _| {});
         let without = run::run(&shape, &start, &unset, |_, _, _| {});
         if let Some(at) = (0..raised).find(|at| with.marks[*at] != without.marks[*at]) {
@@ -223,7 +267,7 @@ fn below_the_raise_a_build_of_the_fourteenth_leaves_what_this_one_leaves_and_hol
         assert_eq!(
             raise,
             Some((true, true)),
-            "seed {seed}: this build takes the raise with its verdicts, and is at the fifteenth rules"
+            "seed {seed}: this build takes the raise, past the build left behind, and is at the fifteenth rules"
         );
         let path = here().join(format!("seed-{seed}.rules-14"));
         let fourteenth = std::fs::read_to_string(&path)
@@ -250,59 +294,106 @@ fn below_the_raise_a_build_of_the_fourteenth_leaves_what_this_one_leaves_and_hol
     }
 }
 
-/// At the fifteenth the generator's machines are lent processors by several
-/// workers at once, and what each worker was given of them is the same in a
-/// state read back from its bytes as in the one that applied every change.
+/// The fifteenth raise's step, on the kept log: it changes the rules and
+/// forgets the build and the rules the record keeps of each name that is
+/// neither a member nor one of the control nodes the raise names, and what
+/// such a name held is held by none; every other field of the state is as
+/// it was, and the name of the build left behind joins again after it.
 #[test]
-fn at_the_fifteenth_several_workers_lend_and_a_state_read_back_gives_them_the_same() {
-    use virtax_cluster::apply::memory_given;
-    use virtax_cluster::state::{MachineLentBy, Machines, Members, member_name};
+fn at_the_raise_only_the_builds_left_behind_are_forgotten() {
+    use prost_reflect::{DynamicMessage, ReflectMessage};
+    use virtax_cluster::state::{ControlApplies, ControlBuilds, Members};
+    let pool = canonical::descriptors();
+    let shape = canonical::Shape::of(&pool);
+    let state_kind = pool
+        .get_message_by_name("virtax.cluster.State")
+        .expect("the state's descriptor");
+    let may_differ = [
+        "rules",
+        "control_builds",
+        "control_applies",
+        "ranges",
+        "hosts",
+        "zones",
+        "gateways",
+        "listeners",
+    ];
+    let controls: Vec<String> = CONTROLS.iter().map(|name| String::from(*name)).collect();
     for seed in SEEDS {
-        let mut state = adapter::hold_whole(&generator::start(15, seed));
-        let (mut done, mut refused, mut several) = (0, 0, 0);
-        for change in generator::generated(seed, STEPS, 15) {
-            let lending = match &change.change {
-                Some(Change::LendProcessors(lending)) => Some(lending.machine.clone()),
-                _ => None,
-            };
-            let outcome = adapter::apply(&mut state, change);
-            let Some(machine) = lending else {
-                continue;
-            };
-            match outcome {
-                virtax_cluster::apply::Outcome::Done(_) => done += 1,
-                virtax_cluster::apply::Outcome::Refused(_) => refused += 1,
-            }
-            let machine = state
-                .table::<Machines>()
-                .get(&machine)
-                .expect("the machine is there");
-            several += usize::from(machine.lent.len() > 1);
-            let again = virtax_cluster::state::State::decode(&state.encode())
-                .expect("the state reads back");
-            for member in state.table::<Members>().in_order() {
-                let Some(worker) = member_name(member) else {
-                    continue;
-                };
-                assert_eq!(
-                    memory_given(&again, worker),
-                    memory_given(&state, worker),
-                    "seed {seed}: {worker} is given another sum"
+        let (_, raised) = made(seed);
+        let log = kept_log(seed);
+        let (mut before, mut after) = (None, None);
+        run::run(&shape, &generator::start(14, seed), &log, |at, _, state| {
+            let whole = canonical::canonical(&shape, &adapter::whole(state));
+            let builds: Vec<String> = state
+                .table::<ControlBuilds>()
+                .in_order()
+                .map(|built| built.node.clone())
+                .collect();
+            if at + 1 == raised {
+                let left = virtax_cluster::rules::left_behind(state, &controls);
+                assert!(
+                    left.iter().any(|(node, _)| node == LEFT),
+                    "seed {seed}: the record keeps {LEFT}'s build before the raise: {left:?}"
                 );
-                let lent_by = |state: &virtax_cluster::state::State| {
-                    let worker = String::from(worker);
-                    state.table::<Machines>().count::<MachineLentBy>(&worker)
-                };
-                assert_eq!(lent_by(&again), lent_by(&state), "seed {seed}: {worker}");
+                let kept: Vec<String> = builds
+                    .into_iter()
+                    .filter(|node| !left.iter().any(|(gone, _)| gone == node))
+                    .collect();
+                before = Some((whole, kept, left.len()));
+            } else if at == raised {
+                let applies: Vec<String> = state
+                    .table::<ControlApplies>()
+                    .in_order()
+                    .map(|said| said.node.clone())
+                    .filter(|node| {
+                        state.table::<Members>().get(node).is_none() && !controls.contains(node)
+                    })
+                    .collect();
+                assert!(
+                    applies.is_empty(),
+                    "seed {seed}: no rules are kept of a name left behind after the raise: {applies:?}"
+                );
+                let mut joined = state.clone();
+                let outcome = adapter::apply(
+                    &mut joined,
+                    proto::Change {
+                        change: Some(Change::Join(proto::JoinNode {
+                            name: String::from(LEFT),
+                            at: String::from("10.0.0.98"),
+                            kind: proto::NodeKind::Ingress as i32,
+                            applies: Some(proto::Applies { from: 5, to: 15 }),
+                            has: None,
+                        })),
+                    },
+                );
+                assert!(
+                    matches!(outcome, virtax_cluster::apply::Outcome::Done(_)),
+                    "seed {seed}: {LEFT} joins again after the raise: {outcome:?}"
+                );
+                after = Some((whole, builds));
             }
-        }
-        // Of what each of the log's three rounds asks, four times it is lent
-        // and three times refused, and each time but one that it is not lent
-        // any two lend.
+        });
+        let (before, kept, forgotten) = before.expect("before the raise");
+        let (after, builds_after) = after.expect("after it");
         assert_eq!(
-            (done, refused, several),
-            (12, 9, 21),
-            "seed {seed}: what the log asks of lenders"
+            builds_after, kept,
+            "seed {seed}: the builds kept after the raise"
         );
+        let before = DynamicMessage::decode(state_kind.clone(), before.as_slice()).expect("reads");
+        let after = DynamicMessage::decode(state_kind.clone(), after.as_slice()).expect("reads");
+        let changed: Vec<String> = before
+            .descriptor()
+            .fields()
+            .filter(|field| before.get_field(field) != after.get_field(field))
+            .map(|field| field.name().to_owned())
+            .collect();
+        assert!(
+            changed
+                .iter()
+                .all(|name| may_differ.contains(&name.as_str())),
+            "seed {seed}: the raise changed {changed:?}"
+        );
+        eprintln!("seed {seed}: {forgotten} forgotten; fields the raise changed: {changed:?}");
     }
 }

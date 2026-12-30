@@ -74,7 +74,7 @@ export function server(client: Client): McpServer {
     "drain",
     {
       description:
-        "Empties a server while its machines run, or has it take machines again (back). Before it is emptied, show the person what `what_a_drain_moves` says. If this session itself runs in a machine there, by `vx machine exec`, it ends as that machine moves.",
+        "Empties a server while its machines run, or has it take machines again (back). It returns at once: the server may be turned off only when `vx node list` says that its membership is `drained`. Before it is emptied, show the person what `what_a_drain_moves` says. If this session itself runs in a machine there, by `vx machine exec`, it ends as that machine moves.",
       inputSchema: { server: node, back: z.boolean().default(false).describe("have the server take machines again") },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       // Claude Code asks the person at each call, whatever else it was allowed, and that reaches a phone through

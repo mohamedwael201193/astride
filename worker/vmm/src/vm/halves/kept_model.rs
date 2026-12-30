@@ -1885,9 +1885,15 @@ fn some_short(one_of: usize, three: usize) {
         ];
         Scene::new(&programs, ANYWHERE[number % 4], both)
     });
-    for scenes in [pairs.collect::<Vec<_>>(), triples.collect()] {
+    for (of, scenes) in [
+        ("one", pairs.collect::<Vec<_>>()),
+        ("two", triples.collect()),
+    ] {
         let states = all_hold(&scenes);
-        println!("{} times some programs, {states} states", scenes.len());
+        println!(
+            "{} times some programs of home and {of}, {states} states",
+            scenes.len()
+        );
     }
 }
 
@@ -1924,7 +1930,7 @@ fn some_with_locks(one_of: usize) {
         .collect();
     let states = all_hold(&scenes);
     println!(
-        "{} times two programs with locks, {states} states",
+        "{} times some programs with locks, {states} states",
         scenes.len()
     );
 }
