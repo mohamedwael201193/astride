@@ -223,6 +223,9 @@ pub struct Guest {
     pub room: u64,
 }
 
+/// Those that came and were not let in yet, with when they came.
+type Silent = std::collections::VecDeque<(std::net::TcpStream, std::net::SocketAddr, Instant)>;
+
 /// The connection for `what` of the one that has the key: whoever comes and has
 /// another is sent away, and the machine's own is waited for still. Each is greeted
 /// on a thread of its own, for as long as one may take for that: whoever begins to
@@ -232,9 +235,14 @@ fn comes(
     guest: &Guest,
     what: &str,
     until: Instant,
+    silent: &mut Silent,
 ) -> anyhow::Result<Sealed> {
-    // Whoever came and has said nothing yet keeps none of the others waiting.
-    let mut silent = std::collections::VecDeque::new();
+    // Whoever came and has said nothing yet keeps none of the others waiting. And home comes
+    // with its next connection as soon as it was answered on this one, which can be before
+    // this is heard of here: that one waits for its turn, and is not sent away.
+    for (.., since) in silent.iter_mut() {
+        *since = Instant::now();
+    }
     let (is_met, met) = std::sync::mpsc::channel::<(_, anyhow::Result<Sealed>)>();
     let mut greeted = 0;
     loop {
@@ -272,7 +280,11 @@ fn comes(
             let all = stream
                 .peek(&mut said)
                 .is_ok_and(|said| said == sealed::GREETS);
-            all.then(|| sealed::is_greeting(&said, guest.key.as_bytes(), what))
+            let greets = |what: &str| sealed::is_greeting(&said, guest.key.as_bytes(), what);
+            if all && !greets(what) && [TIME, ASKS].into_iter().any(greets) {
+                return None;
+            }
+            all.then(|| greets(what))
         };
         silent.retain(|(stream, ..)| says(stream) != Some(false));
         let speaks = silent
@@ -302,11 +314,12 @@ fn comes(
 pub fn lend(listener: &TcpListener, guest: &Guest) -> anyhow::Result<()> {
     listener.set_nonblocking(true)?;
     let until = Instant::now() + COMES_WITHIN;
-    let mut line = comes(listener, guest, PAGES, until)?;
+    let mut silent = Silent::new();
+    let mut line = comes(listener, guest, PAGES, until, &mut silent)?;
     let made = introduced(&mut line, guest).and_then(|setup| {
         let assets = assets(&mut line, &setup)?;
-        let time = comes(listener, guest, TIME, until)?;
-        let asks = comes(listener, guest, ASKS, until)?;
+        let time = comes(listener, guest, TIME, until, &mut silent)?;
+        let asks = comes(listener, guest, ASKS, until, &mut silent)?;
         make(setup, assets, time, asks)
     });
     match made {
@@ -897,6 +910,43 @@ mod tests {
         let why = String::from_utf8(wire::body(&mut line, &head).expect("why")).expect("words");
         assert!(why.contains("were agreed on"), "{why}");
         assert!(waits.join().expect("no panic").is_err());
+    }
+
+    /// Home comes with its next connection once it was answered on this one, which may be
+    /// before the lender has heard of its own answer.
+    #[test]
+    fn a_connection_that_comes_before_its_turn_is_not_sent_away() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        listener.set_nonblocking(true).expect("a listener");
+        let at = listener.local_addr().expect("an address");
+        let guest = Guest {
+            key: "k".repeat(64),
+            memory: MEMORY,
+            room: 0,
+        };
+        let comes_for = move |what: &'static str| {
+            let stream = TcpStream::connect(at).expect("a connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("a timeout");
+            std::thread::spawn(move || Sealed::greets(stream, "k".repeat(64).as_bytes(), what))
+        };
+        let early = comes_for(ASKS);
+        // It is here, and is looked at, before the one whose turn it is.
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            comes_for(TIME).join().expect("no panic")
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut silent = Silent::new();
+        for what in [TIME, ASKS] {
+            let met = comes(&listener, &guest, what, until, &mut silent);
+            assert!(met.is_ok(), "{what}: {:#}", met.err().unwrap());
+        }
+        for home in [later, early] {
+            let met = home.join().expect("no panic");
+            assert!(met.is_ok(), "{:#}", met.err().unwrap());
+        }
     }
 
     #[test]
