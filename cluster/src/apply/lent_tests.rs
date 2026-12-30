@@ -765,9 +765,11 @@ fn holds(state: &State, workers: &[u32], after: &str) {
         assert!(asked.windows(2).all(|two| two[0] == two[1]), "{said}");
         if let Some(on) = &machine.on {
             let over = shape.cpus.saturating_sub(has(on));
-            assert!(cpus >= over, "{said}, and needs {over}");
+            // One of its lenders that was dead for good is drained, and no other has as many: it
+            // says that it lacks some, and is lent them once somebody can.
+            assert!(cpus >= over || machine.lacks, "{said}, and needs {over}");
             assert!(
-                asked.contains(&true) || cpus == over,
+                asked.contains(&true) || cpus == over || machine.lacks,
                 "{said}, and needs {over}"
             );
         }
