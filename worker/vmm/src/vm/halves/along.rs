@@ -20,6 +20,8 @@
 //! what the kernel never writes is sent, its code above all: every processor
 //! runs it.
 
+use std::collections::HashSet;
+
 use super::memory::Room;
 use super::pages::{Has, Need};
 use super::twins::{Entry, Map};
@@ -134,36 +136,49 @@ struct Walk<'a> {
 }
 
 /// The pages that the program whose tables begin at `top` may write, wherever each
-/// is. A table that is not in this half is passed over.
+/// is. A table that is not in this half is passed over. The machine's kernel writes the
+/// tables as it likes: one that is named again and again is gone through once at each
+/// level, and no more of them than would map all of the memory twice.
 pub(super) fn program(map: &Map, top: u64, levels: u8, here: &dyn Fn(u64) -> bool) -> Seen {
-    let mut seen = Seen::of(map);
-    writable(map, top, levels, 0..256, here, &mut seen);
-    seen
+    let mut writable = Writable {
+        map,
+        here,
+        gone_through: HashSet::new(),
+        found: Seen::of(map),
+    };
+    writable.table(top, levels, 0..256);
+    writable.found
 }
 
-fn writable(
-    map: &Map,
-    at: u64,
-    level: u8,
-    entries: std::ops::Range<usize>,
-    here: &dyn Fn(u64) -> bool,
-    seen: &mut Seen,
-) {
-    let page = map.page(at & twins::FRAME).filter(|page| here(*page));
-    let Some(page) = page else {
-        return;
-    };
-    for entry in map.entries(page, entries) {
-        if !entry.may_be_written() || !entry.is_programs() {
-            continue;
+struct Writable<'a> {
+    map: &'a Map,
+    here: &'a dyn Fn(u64) -> bool,
+    gone_through: HashSet<(u64, u8)>,
+    found: Seen,
+}
+
+impl Writable<'_> {
+    fn table(&mut self, at: u64, level: u8, entries: std::ops::Range<usize>) {
+        let page = self.map.page(at & twins::FRAME);
+        let Some(page) = page.filter(|page| (self.here)(*page)) else {
+            return;
+        };
+        let most = TABLES.max(2 * self.found.0.len() * 64 / PAGES_A_TABLE);
+        if self.gone_through.len() >= most || !self.gone_through.insert((page, level)) {
+            return;
         }
-        if let Some(below) = entry.below(level) {
-            writable(map, below, level - 1, 0..512, here, seen);
-        } else if let Some((from, many)) = entry.maps(level).filter(|(_, many)| *many <= 512)
-            && let Some(first) = map.page(from)
-        {
-            for page in first..first + many {
-                seen.insert(page);
+        for entry in self.map.entries(page, entries) {
+            if !entry.may_be_written() || !entry.is_programs() {
+                continue;
+            }
+            if let Some(below) = entry.below(level) {
+                self.table(below, level - 1, 0..512);
+            } else if let Some((from, many)) = entry.maps(level).filter(|(_, many)| *many <= 512)
+                && let Some(first) = self.map.page(from)
+            {
+                for page in first..first + many {
+                    self.found.insert(page);
+                }
             }
         }
     }
@@ -566,5 +581,23 @@ mod tests {
             (1, 1, 2 << 12 | PROGRAM | LARGE),
         ];
         assert!(used(&memory(&wild), 1 << 12, 4, MOST, &|_| true).is_empty());
+    }
+
+    #[test]
+    fn four_tables_that_name_one_another_everywhere_are_gone_through_once() {
+        let table = PRESENT | WRITABLE | USER;
+        let names = |from: usize, many: usize| {
+            (0..many).map(move |entry| (from, entry, (from as u64 + 1) << 12 | table))
+        };
+        let entries: Vec<_> = names(1, 256)
+            .chain(names(2, 512))
+            .chain(names(3, 512))
+            .chain(names(4, 512))
+            .collect();
+        // Without an end to it these are 34 billion entries.
+        let began = std::time::Instant::now();
+        let found = program(&memory(&entries), 1 << 12, 4, &|_| true);
+        assert_eq!(found.pages().collect::<Vec<_>>(), [5]);
+        assert!(began.elapsed() < std::time::Duration::from_secs(5));
     }
 }
