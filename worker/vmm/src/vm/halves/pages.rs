@@ -679,6 +679,22 @@ mod tests {
     }
 
     #[test]
+    fn what_both_read_becomes_one_halfs_alone_and_what_is_elsewhere_does_not() {
+        for (had, has) in [
+            (Has::Read, Has::Write),
+            (Has::Write, Has::Write),
+            (Has::Nothing, Has::Nothing),
+        ] {
+            let mut page = Page {
+                has: had,
+                ..Page::home()
+            };
+            page.is_alone();
+            assert_eq!(page.has, has);
+        }
+    }
+
+    #[test]
     fn in_every_order_a_page_is_in_one_hand_and_never_old_and_whoever_waits_gets_it() {
         let first = World::new();
         let mut seen: HashMap<World, usize> = HashMap::from([(first.clone(), 0)]);

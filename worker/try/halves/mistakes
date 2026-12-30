@@ -195,7 +195,7 @@ MISTAKES = [
     ("one-key-both-ways", "both directions are sealed with the same key",
      HALVES + "sealed.rs", "                    end.name(),\n                    b\" says of \",", "                    b\" says of \",", "halves::sealed::"),
     ("any-line", "a line made for one thing is taken for another",
-     HALVES + "sealed.rs", "[end.name(), b\" of \", what.as_bytes(), b\"\\n\", home, lender]", "[end.name(), b\" of \", b\"\\n\", home, lender]", "halves::sealed::"),
+     HALVES + "sealed.rs", "    [b\"home comes for \", what.as_bytes(), b\"\\n\", public].concat()", "    let _ = what;\n    [b\"home comes for \".as_slice(), b\"\\n\", public].concat()", "halves::sealed::"),
     ("heard-twice", "what was heard is heard once more with what comes next",
      HALVES + "sealed.rs", "            self.opened.drain(..self.heard);\n", "", "halves::sealed::"),
     ("no-deadline", "one that says little by little is waited for",
@@ -217,7 +217,7 @@ MISTAKES = [
     ("passed-timer-waits", "a tick that is past its time waits for the rest",
      HALVES + "clock.rs", "        None | Some(0) if sleeps || round => Due::Now,", "        Some(0) if sleeps || round => Due::Now,", "halves::clock::"),
     ("way-not-allowed-for", "the offset of the clock follows every small error of an answer",
-     HALVES + "clock.rs", "    match off.unsigned_abs() > way / 4 {", "    match off.unsigned_abs() > 0 {", "halves::clock::"),
+     HALVES + "clock.rs", "    match off.unsigned_abs() > held_up + way / 4 {", "    match off.unsigned_abs() > held_up {", "halves::clock::"),
     ("last-vector-no-gate", "the last vector has no handler in the stand-in",
      HALVES + "standin.rs", "    for vector in 0..=255u8 {", "    for vector in 0..255u8 {", STUBS),
     ("stub-jumps-short", "each handler jumps one byte past where it is to",
@@ -297,6 +297,8 @@ MISTAKES = [
      MODULE + "c/apart.c", "		WRITE_ONCE(apart->doubts, jiffies | 1);\n		return;\n", "		virtax_apart_lose(apart);\n		return;\n", "parted"),
     ("first-of-a-stretch-forgotten", "home forgets what it has at hand of a page that a word about others names",
      HALVES + "memory.rs", "Kind::Want | Kind::Kept | Kind::Part | Kind::Changed | Kind::Untouched", "Kind::Want | Kind::Kept | Kind::Part | Kind::Changed", TWO),
+    ("tables-gone-through-again", "a table that is named again and again is gone through each time",
+     HALVES + "along.rs", "if self.gone_through.len() >= most || !self.gone_through.insert((page, level)) {", "self.gone_through.insert((page, level));\n        if self.gone_through.len() >= most {", "halves::along::"),
     ("rep-read-refused", "an instruction that reads a port many times over ends the machine",
      HALVES + "devices.rs", "    let most = if port { wire::PAGE as u32 } else { 8 };", "    let most = if port { 8 } else { 8 };", "halves::devices"),
     ("time-jumps", "an answer that was held up one way is taken for the time",
@@ -339,6 +341,10 @@ def main():
     apart = lambda name: "modules" if name.startswith("module-") else "real" if name.startswith("real-") else None
     kinds = {"modules", "real"} & set(named)
     chosen = [one for one in MISTAKES if one[0] in named or (apart(one[0]) in kinds if named else apart(one[0]) is None)]
+    # One that does not fit the code any more is known before hours have gone by.
+    misfits = [f"{name}: what it changes stands {many} times in {file}" for name, _, file, stands, *_ in chosen if (many := (root / file).read_text(encoding="utf-8").count(stands)) != 1]
+    if misfits:
+        sys.exit("mistakes: " + "; ".join(misfits))
     # A file that is put back has the time of now: with its old one cargo would
     # take what it built with the mistake for what is there.
     fresh = lambda: subprocess.run(["rsync", "-rlp", "--checksum", "--delete", "--exclude=/target", "--exclude=.git", f"{root}/", f"{tree}/"], check=True)
@@ -352,10 +358,7 @@ def main():
         module = name.startswith("module-")
         fresh()
         place = tree / file
-        text = place.read_text()
-        if text.count(stands) != 1:
-            sys.exit(f"mistakes: {name}: what it changes stands {text.count(stands)} times in {file}")
-        place.write_text(text.replace(stands, planted))
+        place.write_text(place.read_text().replace(stands, planted))
         began = time.time()
         fails = sorted(tried(tree, environment, tests, module) - before[tests])
         found, how = bool(fails), fails[0] if fails else "no test failed"

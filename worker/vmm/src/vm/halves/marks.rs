@@ -112,6 +112,31 @@ mod tests {
     }
 
     #[test]
+    fn neighbours_are_one_stretch_and_what_is_too_much_for_one_lot_goes_with_the_next() {
+        let mut marks = Marks::default();
+        let mut looked = |pages: &dyn Fn() -> Vec<(u64, bool)>| {
+            (0..9).for_each(|_| assert!(marks.looked(pages().into_iter(), FAULT).is_empty()));
+            marks.looked(pages().into_iter(), FAULT)
+        };
+        let all = 0..192;
+        assert_eq!(
+            looked(&|| all.clone().map(|page| (page, false)).collect()),
+            [all.clone()]
+        );
+        // Two more than there may be, none beside another.
+        let apart = || {
+            (0..AT_ONCE as u64 + 2)
+                .map(|at| (at * 2 * WORD, false))
+                .collect()
+        };
+        assert_eq!(looked(&apart).len(), AT_ONCE);
+        let last = AT_ONCE as u64 * 2 * WORD;
+        let left = [(last, false), (last + 2 * WORD, false)];
+        let next = marks.looked(left.into_iter(), FAULT);
+        assert_eq!(next, [last..last + WORD, last + 2 * WORD..last + 3 * WORD]);
+    }
+
+    #[test]
     fn it_never_costs_more_than_twice_what_it_had_to() {
         let mut state = 1u64;
         let mut some = || {
