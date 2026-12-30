@@ -213,7 +213,9 @@ home wait on its account (`halves/need.rs`). If that is nothing, it comes home, 
 Each can seem to gain while all of them together lose. So home also reckons what the whole machine gets done against what
 its own processors did alone. If that is not a tenth more for three seconds, everything comes home, and nothing is sent for eight
 seconds, then sixteen, up to two minutes. A lender with nothing to do gives back what programs wrote there, in the
-background, so that home is then as fast as a server by itself. What such a machine can lose is the tries.
+background, so that home is then as fast as a server by itself. What such a machine loses is meant to be the tries, and is not always. Eight programs that each write
+24 MiB and have the disk read straight from that memory (`O_DIRECT`) did a round in 0.9 s on one server alone, and in up to 236 s on four
+([`lost-held`](worker/try/halves/results/lost-held.txt)); programs whose threads share what they write can be several times slower as well.
 
 A program with much memory has more to move. It goes once it has computed for a tenth of a millisecond for each of its
 pages: a program of 100 MB after two and a half seconds.
@@ -286,6 +288,12 @@ while it runs all of these are refused, with that reason.
 - A server lends only to one whose KVM keeps the same registers of a processor, which is the same kernel and kind of processor as a rule: what
   only one of them knows could not come home. It says so, and another is asked.
 - Lending is the sixteenth of the cluster's rules, so that every control node and worker needs this build before it can be asked for.
+  A cluster that is upgraded raises its rules [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), unless `raise_after` says otherwise. Lending
+  begins then, and from then on the cluster cannot go back to virtax's own releases. A later release of virtax may mean something else by
+  the sixteenth rules, so do not put this on a cluster that has to follow virtax.
+- Not tried with a machine on several servers: `put_away`, other busy machines on the same servers, two such machines at once, a pool over NVMe/TCP (all was
+  measured with virtax's test store that speaks S3), hosts that wake a machine, EVPN. A server lends all the processors it has, however busy its own machines keep them.
+- `vx machine get` names the servers that lend. `vx machine list --on`, `vx node get`, the console and the metrics do not.
 
 Numbers on this page that have no link are from the work itself and have no receipt; those of the README have.
 

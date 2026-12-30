@@ -1,5 +1,7 @@
 # Runs of `marathon`
 
+Where an `about.json` says "real" servers, it means separate ones with a network between them: virtual servers of Google, as the type it names says.
+
 Customers outside a machine place orders in it while the servers under it are lost. In each directory:
 
 - `about.json`: when, where and how, and the git tree of `worker/vmm` that ran
