@@ -283,7 +283,11 @@ impl Half {
             false => home.memory.part_and_keep(),
         }
         .context("this worker's host module cannot keep a memory in halves")?;
-        half.start(heard, asked)?;
+        if let Err(error) = half.start(heard, asked) {
+            // No page of it went anywhere: it is whole, and may be parted again.
+            half.joined()?;
+            return Err(error.into());
+        }
         half.runs("virtax-code", |half| {
             // The machine's kernel may be starting still.
             while !half.is_done() && !half.sends_code()? {

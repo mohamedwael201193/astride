@@ -1412,7 +1412,7 @@ impl Built {
             memory: mmio,
             psci: arch::Psci::new(&vm, room.cpus, presence.clone())?,
             readonly,
-            halves: std::sync::RwLock::new(None),
+            halves: vcpu::Halves::default(),
         });
 
         steps.mark("devices");
@@ -2308,6 +2308,16 @@ impl Vm {
             self.buses.halves().is_none(),
             "the machine is on several workers already"
         );
+        let parted = self.is_parted_with(lenders, room);
+        if parted.is_err() {
+            // A lender that is not reached or refuses changes nothing of the machine.
+            self.refills_on();
+        }
+        parted
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn is_parted_with(&self, lenders: &[halves::Lender], room: u64) -> anyhow::Result<()> {
         let memory::Giver::Release(memory) = &*self.giver else {
             anyhow::bail!("the machine's memory is not the host module's");
         };
@@ -2403,11 +2413,7 @@ impl Vm {
                 }
             }
         }
-        *self
-            .buses
-            .halves
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(half);
+        self.buses.are_with(Some(half));
         if let Err(error) = self.hold_late_pages() {
             // It is not left in two halves that nobody looks after.
             self.gather()?;
@@ -2491,11 +2497,7 @@ impl Vm {
     pub fn gather(&self) -> anyhow::Result<u64> {
         let half = self.half().context("the machine is on one worker")?;
         let brought = half.gather()?;
-        *self
-            .buses
-            .halves
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.buses.are_with(None);
         self.tell_late_pages()?;
         self.refills_on();
         Ok(brought)

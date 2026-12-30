@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::os::unix::thread::JoinHandleExt;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -163,16 +164,42 @@ pub struct Buses {
     /// What the machine is shown read-only (its assets), by guest address:
     /// cache maintenance there is stepped over on arm64 (arch's abort.rs).
     pub readonly: Vec<std::ops::Range<u64>>,
-    /// Set while the machine is on two workers.
-    pub halves: std::sync::RwLock<Option<Arc<super::halves::Half>>>,
+    /// Set while the machine is on several workers.
+    pub halves: Halves,
+}
+
+/// The machine's half here, while it is on several workers. Every processor asks for it at
+/// every exit: one of a machine that is on this worker alone reads a word for that
+/// which nobody writes, and takes no lock.
+#[derive(Default)]
+pub struct Halves {
+    is_there: AtomicBool,
+    half: std::sync::RwLock<Option<Arc<super::halves::Half>>>,
 }
 
 impl Buses {
     pub fn halves(&self) -> Option<Arc<super::halves::Half>> {
+        if !self.halves.is_there.load(Ordering::Acquire) {
+            return None;
+        }
         self.halves
+            .half
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub fn are_with(&self, half: Option<Arc<super::halves::Half>>) {
+        let mut now = self
+            .halves
+            .half
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.halves
+            .is_there
+            .store(half.is_some(), Ordering::Release);
+        *now = half;
     }
 
     /// Whether the machine runs on several workers now.

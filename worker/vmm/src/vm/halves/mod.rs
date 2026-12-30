@@ -561,9 +561,6 @@ impl Half {
         self.runs("virtax-asks", |half| half.ask())?;
         self.runs("virtax-follows", |half| half.follow())?;
         self.runs("virtax-sight", |half| half.puts_in_sight())?;
-        if self.rooms.is_some() {
-            self.runs("virtax-rooms", |half| half.keeps_room())?;
-        }
         for (way, heard) in heard.into_iter().enumerate() {
             self.runs("virtax-writes", move |half| {
                 half.line.clone().write(way, || half.is_done());
@@ -575,6 +572,10 @@ impl Half {
                 }
                 Ok(())
             })?;
+        }
+        // The last, as it gives the first pages away.
+        if self.rooms.is_some() {
+            self.runs("virtax-rooms", |half| half.keeps_room())?;
         }
         Ok(())
     }

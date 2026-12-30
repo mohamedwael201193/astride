@@ -299,6 +299,11 @@ fn handle(
     ) else {
         return 0;
     };
+    if crate::vm::halves::is_lost() {
+        // What was read may be none of the machine's, but what the page was once: nothing is
+        // read or written for it, and nothing said to be done.
+        return 0;
+    }
     let mut written = 0u32;
     let outcome = match Request::from(kind) {
         Request::In => transfer(memory, file, sectors, sector, data, Direction::In)
@@ -374,6 +379,9 @@ fn transfer(
             let slice = memory
                 .get_slice(address, length - done)
                 .map_err(|_| Status::Failed)?;
+            if crate::vm::halves::is_lost() {
+                return Err(Status::Failed);
+            }
             let pointer = slice.ptr_guard_mut().as_ptr();
             let offset = libc::off_t::try_from(position).map_err(|_| Status::Failed)?;
             // SAFETY: pointer and slice.len() describe guest memory that stays mapped while the machine's memory is held by this worker.

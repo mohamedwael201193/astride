@@ -126,7 +126,7 @@ fn a_split_access_and_a_rep_string_held_at_their_first_part_give_each_byte_once(
         ports: Bus::default(),
         memory: Bus::default(),
         psci: super::super::arch::Psci,
-        halves: std::sync::RwLock::default(),
+        halves: Halves::default(),
         readonly: Vec::new(),
     };
     buses.memory.insert(
@@ -207,7 +207,7 @@ fn a_start_whose_thread_cannot_be_made_ends_the_threads_it_had_made() {
         ports: Bus::default(),
         memory: Bus::default(),
         psci: super::super::arch::Psci,
-        halves: std::sync::RwLock::default(),
+        halves: Halves::default(),
         readonly: Vec::new(),
     };
     let (endings, _ended) = tokio::sync::mpsc::unbounded_channel();
