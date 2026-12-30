@@ -571,6 +571,9 @@ class Try:
         why = self.machine.why()
         if "NOT SAID" in why:
             self.bad.append("it does not say why it ended")
+        word, in_full = foretold_as(self.foretold)
+        if word != "machine":
+            self.bad.append(f"the machine ended, and it was foretold that {in_full}")
         self.took = ended - self.at
         again = starts_again(self.machine)
         return f"THE MACHINE: it ended {self.took:.1f} s after, as \"{why}\"; started again in {again:.1f} s; {self.files_are(directory)}"

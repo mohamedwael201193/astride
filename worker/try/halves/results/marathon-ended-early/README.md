@@ -18,3 +18,6 @@ They are in no sum. Each is here as it was written.
   that server had started, and stood still from then on, while customers were served for fourteen minutes more. A processor that was lent before its thread had once looked at its
   clock there ran by the server's own count of time. Repaired in "a processor that comes before its thread's first look counts time as the machine does, not as the worker", with a
   test. No other run's log has such a jump, and this tool did not look for one: since then it asks each processor for the time all along, and ends when one is off by half a second.
+- `intel-full-disk`, 30 December 2026, two Intel servers: after 525 losses and 72,504,744 confirmed orders nobody was answered for 24 seconds and the tool gave up. No
+  answer was wrong and no connection broke. The home's own disk had 20,476 MiB free, 4 less than virtax keeps on any worker, and `virtax-storage` says at that second
+  (02:13:58 UTC) that this disk's writes wait for room. The journals of so many orders had filled it. Its journals were not read at the end, so it is in no sum.

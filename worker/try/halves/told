@@ -222,7 +222,7 @@ def main():
             continue
         missing += [f"results/{path.name} says {name}: {every[name]}" for name, bad in BAD.items() if every.get(name) in bad]
         if every.get("not as they should be", "0") != "0":
-            print(f"told: results/{path.name}: {every['not as they should be']} not as they should be", file=sys.stderr)
+            missing.append(f"results/{path.name}: {every['not as they should be']} not as they should be")
     if missing:
         sys.exit("told: " + "\ntold: ".join(missing))
 

@@ -27,10 +27,10 @@ jobs:
       - run: cargo clippy -p virtax-vmm -p virtax-cluster --all-targets -- -D warnings
       - name: The rules, and all else that needs no KVM
         run: cargo test -p virtax-vmm --lib
-      - name: Processors, stand-ins and timers on KVM
+      - name: Stand-ins, and what a processor takes with it, on KVM
         run: |
           built=$(cargo test -p virtax-vmm --lib --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
-          sudo "$built" --ignored --test-threads 1 halves::standin halves::processors
+          sudo "$built" --ignored --test-threads 1 halves::standin arch::x86_64::state
       - name: Both halves on real pages of the host module
         run: |
           uname -r

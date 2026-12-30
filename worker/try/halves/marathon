@@ -26,6 +26,7 @@ import bisect
 import gzip
 import json
 import random
+import re
 import shlex
 import signal
 import subprocess
@@ -115,6 +116,7 @@ class Marathon:
         quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         exec_ = ["vx", "machine", "exec", self.machine, "--"]
         self.shop = subprocess.Popen([*exec_, "/orders", "serve", "7000", "/shop", str(self.asked.home), str(cpus)], **quiet)
+        self.began = time.time()
         self.adds = subprocess.Popen([*exec_, "/check", str(int(self.asked.hours * 3600) + 600), str(cpus)], stdout=open(self.into / "check.txt", "w"), stderr=subprocess.STDOUT) if self.asked.adds else None
         time.sleep(1.5)
         address = self.asked.address or sh(f"vx machine get {self.machine} --json | jq -r '[.. | strings | select(test(\"^10[.][0-9]+[.][0-9]+[.][0-9]+$\"))][0]'").strip()
@@ -145,7 +147,15 @@ class Marathon:
             return "the customers are gone"
         if self.adds and self.adds.poll() is not None:
             return "check ended"
-        return None
+        return self.adds_say() if self.adds else None
+
+    def adds_say(self):
+        """What is wrong with what `check` counts in the machine's memory: it says so each second."""
+        said = [re.search(r"(\d+) wrong$", line) for line in (self.into / "check.txt").read_text().splitlines()]
+        many = [int(one[1]) for one in said if one]
+        if not many:
+            return "check says nothing" if time.time() - self.began > 60 else None
+        return f"check: {many[-1]} wrong" if many[-1] else None
 
     def log_says(self):
         began = time.time()
@@ -246,6 +256,9 @@ class Marathon:
             said |= {"seen_after_median_s": round(took[len(took) // 2], 3), "seen_after_longest_s": round(took[-1], 3)}
         if self.again:
             said["on_all_again_after_median_s"] = round(sorted(self.again)[len(self.again) // 2], 1)
+        if self.adds:
+            said["check"] = self.adds_say() or "0 wrong"
+            why = why or self.adds_say()
         if why is None:
             # They stop when their time is over: what is under way is answered first.
             until = time.time() + self.asked.hours * 3600 + 120

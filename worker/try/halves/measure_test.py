@@ -143,6 +143,17 @@ class Tries(unittest.TestCase):
                 bad = self.judged(**given)[0].bad
                 self.assertTrue(any(what in one for one in bad), bad)
 
+    def test_a_machine_that_ends_is_as_it_should_be_only_if_that_was_foretold(self):
+        starts_again, killed.starts_again = killed.starts_again, lambda _: 2.0
+        try:
+            for foretold, bad in (({"programs": 0}, ["the machine ended, and it was foretold that nothing is lost"]), ({"ends": "its memory was there alone"}, [])):
+                one = self.judged()[0]
+                one.bad, one.foretold, one.machine.why = [], foretold, lambda: "it lost a server"
+                one.did_end(7.0, "/x")
+                self.assertEqual(one.bad, bad)
+        finally:
+            killed.starts_again = starts_again
+
     def test_what_the_vmm_foretells_is_one_of_three(self):
         words = [killed.foretold_as(one)[0] for one in ({"nothing": True}, {"programs": 0}, {"programs": 2}, {"ends": "why"}, None)]
         self.assertEqual(words, ["nothing", "nothing", "programs", "machine", "not said"])
@@ -153,6 +164,15 @@ class Tries(unittest.TestCase):
         self.assertAlmostEqual(echo.silence(1.0, 3.4), 2.0)
         self.assertAlmostEqual(echo.silence(3.2, 9.3), 6.0)
         self.assertAlmostEqual(echo.silence(4, 5), 1.0)
+
+
+class Marathon(unittest.TestCase):
+    def test_a_word_that_check_finds_wrong_ends_the_run(self):
+        one = types.SimpleNamespace(into=Path(tempfile.mkdtemp()), began=time.time() - 90)
+        says = lambda text: (one.into / "check.txt").write_text(text) and None or program("marathon").Marathon.adds_say(one)
+        self.assertIsNone(says("1 s, 0 wrong\n2 s, 0 wrong\n"))
+        self.assertEqual(says("1 s, 0 wrong\n2 s, 3 wrong\n"), "check: 3 wrong")
+        self.assertEqual(says("nothing of the kind\n"), "check says nothing")
 
 
 class Faults(unittest.TestCase):
@@ -210,6 +230,13 @@ class Told(unittest.TestCase):
         self.assertEqual(self.told.lost("lost"), "17 losses: 16 cost nothing, 1 a connection")
         self.result("reset", f"{kind('counts', 2, 1, 0, 0, 1, 0)}; programs that said other than without a loss: 1")
         self.assertEqual(self.told.lost("reset"), "2 losses: 1 cost nothing, 1 the machine; 1 PROGRAMS SAID OTHER THAN WITHOUT A LOSS")
+
+    def test_a_result_in_which_something_is_not_as_it_should_be_does_not_pass(self):
+        self.result("lost", "counts losses: 9; not as they should be: 1")
+        self.readme("")
+        with self.assertRaises(SystemExit) as why:
+            self.told.main()
+        self.assertIn("results/lost.txt: 1 not as they should be", str(why.exception))
 
     def test_a_home_that_dies_is_said_as_it_is(self):
         self.result("home", "cuts: 20; machines lost: 20; ran again by themselves: 19; ran again after s middle: 30; ran again after s most: 95; files confirmed: 5000; files missing: 1; files differ: 0")
