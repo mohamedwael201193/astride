@@ -229,6 +229,13 @@ def daily(given, say, every):
                     if load:
                         machine.do("sh", "-c", "for one in /proc/[0-9]*; do case $(cat $one/comm 2>/dev/null) in rate|timeout) kill -9 ${one#/proc/};; esac; done")
                         load.kill()
+                began = time.time()
+                machine.do("sleep", "0.3")
+                longer = 1000 * (time.time() - began) - min(one for one in took["exec", 0, place] if one)
+                found = 250 < longer < 800
+                good &= found
+                say(f"round {round_}, {place}: control {'found' if found else 'NOT FOUND'}: an exec that sleeps for 300 ms took {longer:.0f} ms longer")
+                # The last, as one that is bound and ends takes its time.
                 for kind in WRITERS:
                     load = machine.start("/lives", kind, 1000000, most)
                     time.sleep(15)
@@ -239,12 +246,6 @@ def daily(given, say, every):
                     machine.do("sh", "-c", "for one in /proc/[0-9]*; do case $(cat $one/comm 2>/dev/null) in lives) kill -9 ${one#/proc/};; esac; done", seconds=120)
                     load.kill()
                     time.sleep(5)
-                began = time.time()
-                machine.do("sleep", "0.3")
-                longer = 1000 * (time.time() - began) - min(one for one in took["exec", 0, place] if one)
-                found = 250 < longer < 800
-                good &= found
-                say(f"round {round_}, {place}: control {'found' if found else 'NOT FOUND'}: an exec that sleeps for 300 ms took {longer:.0f} ms longer")
     say("")
     numbers, slower, failed = {}, 0, 0
     for thing, (what, _, _) in THINGS.items():

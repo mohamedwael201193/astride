@@ -726,6 +726,9 @@ mod tests {
                     .is_err()
             );
         }
+        for (has, home) in [(Has::Write, false), (Has::Read, true)] {
+            assert!(page(has, None).hears(Says::Old, home).is_err());
+        }
         let mut read = page(Has::Read, None);
         assert!(
             read.hears(Says::Back { bytes: false }, true)
