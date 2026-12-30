@@ -23,7 +23,8 @@ from killed import is_back
 from replaced import looks
 from servers import SSH, Machine, Stops, asked, named, run, tried, until, vx
 
-LINES, STEPS = 40000, 200000
+# A line for each tenth of a second or so: a program that enters the kernel all the time stays at home.
+LINES, STEPS = 3000, 2000000
 CHAIN = ("$| = 1; use integer; my ($seed, $lines, $steps) = @ARGV; my $x = $seed; "
          "for my $line (1 .. $lines) { for (1 .. $steps) { $x = ($x * 1103515245 + 12345) & 0x7fffffff } print \"$line $x\\n\" }")
 # Its virtax does not come back with the server: to the cluster it is as one without power for good. That is written
@@ -147,8 +148,8 @@ def goes_back(given, say, every):
     say(__doc__.split("\n\n", 1)[1].strip())
     most = every[0].cpus * (len(every) - 1)
     reference = {seed: chain(seed, LINES) for seed in range(1, most + 1)}
-    run_here = {seed: run(["perl", "-e", CHAIN, str(seed), "200", str(STEPS)], 300, check=True)[0].splitlines() for seed in reference}
-    if any(lines != reference[seed][:200] for seed, lines in run_here.items()):
+    run_here = {seed: run(["perl", "-e", CHAIN, str(seed), "50", str(STEPS)], 300, check=True)[0].splitlines() for seed in reference}
+    if any(lines != reference[seed][:50] for seed, lines in run_here.items()):
         raise Stops("this server's own run of the programs says other lines than arithmetic does")
     say(f"\nA point every {given.each_s:g} s.")
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]

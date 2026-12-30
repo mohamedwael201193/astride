@@ -35,7 +35,7 @@ def beside(given, say, every):
         raise Stops("it takes three servers: two homes, and one that lends to both")
     say(__doc__.split("\n\n", 1)[1].strip())
     say()
-    most, lines, numbers = sum(one.cpus for one in every), 12000, []
+    most, lines, numbers = sum(one.cpus for one in every), 2000, []
     reference = {seed: chain(seed, lines) for seed in range(1, most + 1)}
     for number in range(1, (given.times or 3) + 1):
         with Machine(most, given.memory, on=every[0], name="beside-1") as first:
