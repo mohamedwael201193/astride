@@ -25,6 +25,33 @@ HALVES = Path("worker/try/halves")
 sys.dont_write_bytecode = True
 
 
+# `refused` is measured on virtax as it was released.
+NO_BUILD = {"refused.txt"}
+
+
+def git(*words):
+    return subprocess.run(["git", *words], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT).stdout
+
+
+def changed_since(tree, here):
+    """The files of the vmm that differ in more than their tests: a result is of this vmm
+    if none does. None if git does not have what it was made with."""
+    if git("cat-file", "-t", tree).strip() != "tree":
+        return None
+    changed = []
+    for name in git("diff", "--name-only", tree, here).split():
+        # These hold tests alone.
+        if re.search(r"(_|/)tests?(\.rs$|/)|/(two|kept_model|litmus)\.rs$", name):
+            continue
+        for lines, at in re.findall(r"^@@ -(\S+) \+(\S+) @@", git("diff", "-U0", tree, here, "--", f"{name}"), re.M):
+            starts = [int(one.split(",")[0]) for one in (lines, at)]
+            tests = [next((number for number, line in enumerate(git("show", f"{which}:{name}").splitlines(), 1) if line == "#[cfg(test)]"), 1 << 30) for which in (tree, here)]
+            if any(start < test for start, test in zip(starts, tests)):
+                changed.append(name)
+                break
+    return changed
+
+
 class Checks:
     def __init__(self, root, loud=True):
         self.root, self.results, self.loud, self.wrong, self.many = root, root / HALVES / "results", loud, [], 0
@@ -125,14 +152,24 @@ class Checks:
 
     def builds(self):
         """With which build each result was made, and whether that is the one here."""
-        here = subprocess.run(["git", "rev-parse", "HEAD:worker/vmm"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
-        with_, others = [], {}
+        here = git("rev-parse", "HEAD:worker/vmm").strip()
+        if not here:
+            self.say("  not looked at: this is no clone, so it is not known which sources these are")
+            return
+        with_ = {}
         for path in sorted(self.results.glob("*.txt")):
             found = re.search(r"worker/vmm is the git tree (\w+)", path.read_text(encoding="utf-8"))
-            (with_ if found and here.startswith(found[1][:12]) else others.setdefault(found[1][:12] if found else "no build named", [])).append(path.name)
-        self.say(f"  with the vmm that is here ({here[:12]}): {', '.join(with_) or 'none'}")
-        for tree, names in others.items():
-            self.say(f"  with another ({tree}): {', '.join(names)}")
+            with_.setdefault(found[1] if found else None, []).append(path.name)
+        for path in sorted((self.results / "marathon").glob("*/about.json")):
+            with_.setdefault(json.loads(path.read_text(encoding="utf-8"))["tree"], []).append(f"marathon/{path.parent.name}")
+        for tree, names in with_.items():
+            if tree is None:
+                self.holds(set(names) <= NO_BUILD, f"{', '.join(sorted(set(names) - NO_BUILD))}: no build is named")
+                continue
+            changed = None if tree == here else changed_since(tree, here)
+            said = "that is here" if tree == here else "that is here but for tests that came after" if changed == [] else "that is not here"
+            self.say(f"  with the vmm {said} ({tree[:12]}): {', '.join(names)}")
+            self.holds(tree == here or changed == [], f"{', '.join(names)}: made with another vmm ({tree[:12]})" + (f", which differs in {', '.join(changed[:3])}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}" if changed else ""))
 
     def all(self):
         for what, does in (("What is written", self.written), ("Losses, line by line", lambda: [self.losses(path) for path in sorted(self.results.glob("*.txt")) if re.match(r"lost|reset", path.name)]),

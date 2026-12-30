@@ -116,11 +116,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      # All of it: which vmm a result was made with is looked up in the commits before.
       - uses: actions/checkout@v5
-      - name: The numbers in the README are those of the results
-        run: worker/try/halves/told --check
-      - name: The page's numbers are those of the results
-        run: python3 site/data.py --check
+        with: { fetch-depth: 0 }
+      - name: Every number is what the raw results say, and a changed one is found
+        run: ./verify && ./verify --control
       - name: The page's rules are the vmm's own files, compiled
         run: |
           rustup target add wasm32-unknown-unknown
