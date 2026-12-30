@@ -2,7 +2,9 @@ import { useReducedMotion } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 
 import type { Now, Show } from '../hero/show';
+import { measured } from '../data/measured';
 import { token } from '../lib/token';
+import { thousands } from '../lib/use';
 import { Rise } from '../ui/Rise';
 
 const COUNT = ['', 'one server', 'two servers', 'three servers', 'four servers'];
@@ -60,6 +62,8 @@ export function Hero() {
   }, [still]);
 
   const live = !!now;
+  // Of the runs on real servers the one with the most losses, if all of it was as it is to be.
+  const proof = [...(measured.marathons ?? [])].filter((one) => one.real && !one.failed && !one.wrong && !one.broken).sort((a, b) => b.losses - a.losses)[0];
   const whole = !!show.current?.isWhole;
   const lost = now?.lost ?? null;
   return (
@@ -73,9 +77,17 @@ export function Hero() {
       </div>
       <div className="wrap hero__copy">
         <div id="hero-title">
-          <Rise as="h1" now text={'One machine.\nMany servers.\nAt once.'} />
+          <Rise as="h1" now text={'Lose a borrowed\nserver. Keep\nthe run.'} />
         </div>
-        <p>A running Linux machine takes its processors, and its memory, from several servers. If one of those dies, what ran there goes on at home.</p>
+        <p>A running Linux machine takes processors from several servers at once. If one it borrowed loses its power, every program goes on. Only its home has to live.</p>
+        {proof && (
+          <p className="hero__proof">
+            <a href="#hours">
+              {thousands(proof.losses)} lenders {proof.how === 'reset' ? 'reset' : 'killed'} in {proof.hours === 1 ? 'one hour' : `${proof.hours} hours`} on {proof.where.replace(/ with .*/, '').replace('real ', '')}
+            </a>
+            : {thousands(proof.orders)} orders, none lost, and {proof.broken} of {thousands(proof.connections)} connections broken.
+          </p>
+        )}
         <div className="hero__doors">
           <a className="btn" href="#run">
             Watch a real run

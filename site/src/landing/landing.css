@@ -163,6 +163,13 @@
   letter-spacing: -0.03em;
   line-height: 0.88;
 }
+.hero .hero__proof {
+  margin-top: 16px;
+  font-size: 16px;
+}
+.hero__proof a {
+  color: inherit;
+}
 .hero p {
   margin-top: 28px;
   max-width: 400px;
@@ -231,7 +238,7 @@
     max-width: 640px;
   }
   .hero h1 {
-    font-size: clamp(60px, 17vw, 120px);
+    font-size: clamp(48px, 14.4vw, 104px);
   }
   .hero__scene {
     inset: 50% 0 104px 0;
