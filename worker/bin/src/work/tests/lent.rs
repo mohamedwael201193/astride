@@ -540,13 +540,15 @@ fn a_machine_larger_than_this_worker_has_a_node_for_each_that_lends() {
     assert_eq!(nodes(&machine), [(here, 0), (4, 0), (3, 0)]);
     machine.shape.cpus = here;
     assert_eq!(nodes(&machine), [], "all of them may run here");
-    // Memory that has its place elsewhere makes nodes of it too.
+    // Memory that has its place elsewhere makes nodes of it too, on a server of any size.
+    let all = here.max(8);
+    machine.shape.cpus = all;
     machine.shape.memory = 100 * MIB;
     machine.lent[0].memory = 30 * MIB;
     machine.lent[1].memory = 20 * MIB;
     assert_eq!(
         nodes(&machine),
-        [(here - 7, 50 * MIB), (4, 30 * MIB), (3, 20 * MIB)]
+        [(all - 7, 50 * MIB), (4, 30 * MIB), (3, 20 * MIB)]
     );
     machine.shape.cpus = here + 7;
     machine.lent.clear();

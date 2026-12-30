@@ -863,6 +863,14 @@ impl Cluster for Local {
         &self.node
     }
 
+    /// Where a test's worker is, once it is reached by its own name.
+    #[cfg(test)]
+    fn worker_at(&self, worker: &NodeName) -> Option<std::net::Ipv4Addr> {
+        let others = self.others.lock().expect("the others are not poisoned");
+        let is_here = *worker == self.node && others.contains_key(worker);
+        is_here.then_some(std::net::Ipv4Addr::LOCALHOST)
+    }
+
     #[cfg(test)]
     async fn pool_room(&self) -> Option<(u64, u64)> {
         *self.pool_room.lock().expect("the room is not poisoned")
