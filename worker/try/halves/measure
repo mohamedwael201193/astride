@@ -19,6 +19,7 @@ of itself is from there (`told` puts them into the README).
                compute there
     reset      the same with the whole server reset
     home       the power of the machine's own home is cut, which it does not survive
+    goes-back  the same with points of it taken: the machine goes on from the last one, on another home
     replaced   every server under a running machine is replaced by another
     waits      which pages the programs wait for that lose, and what these are
     safe       in how much of the time such a loss would cost programs alone
@@ -61,6 +62,7 @@ import threading
 import time
 from pathlib import Path
 
+import goes_back
 import home
 import killed
 import night
@@ -1059,7 +1061,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "home": home.home, "goes-back": goes_back.goes_back, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 
 
@@ -1071,6 +1073,7 @@ def main():
     words.add_argument("--stop-others", action="store_true", help="stop every machine of the cluster that runs, before: nothing may run beside what is measured")
     words.add_argument("--memory", help="of each machine (1G; programs: 4G)")
     words.add_argument("--minutes", type=float, default=10, help="order, moves, soak")
+    words.add_argument("--each-s", type=float, default=60, help="goes-back: how long from one point to the next")
     words.add_argument("--rounds", type=int, default=3, help="speed, programs")
     words.add_argument("--seconds", type=int, default=30, help="speed: how long the programs compute")
     words.add_argument("--each", type=int, help="moves: how long each check runs (40); secret: how long the word is written (10); safe: how long each kind is looked at (20); waits: how long each program is looked at (40); memory: the most minutes (20)")
