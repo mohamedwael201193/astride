@@ -168,6 +168,8 @@ def controls():
         "orders that were confirmed and are not any more": replaces("marathon/*/customers.jsonl", r"(\"confirmed\": )(\d+)", r"\g<1>99999999999"),
     }
     missed = 0
+    # What is wrong without any change does not count as finding one.
+    before = set(Checks(ROOT, loud=False).all())
     for what, change in changes.items():
         with tempfile.TemporaryDirectory() as into:
             root = Path(into)
@@ -180,7 +182,7 @@ def controls():
                 print(f"NOT TRIED  {what}: nothing here to change")
                 missed += 1
                 continue
-            wrong = Checks(root, loud=False).all()
+            wrong = [one for one in Checks(root, loud=False).all() if one not in before]
             missed += not wrong
             print(f"{'found' if wrong else 'NOT FOUND':10} {what} ({where}): {wrong[0] if wrong else 'nothing is said to be wrong'}")
     return missed
