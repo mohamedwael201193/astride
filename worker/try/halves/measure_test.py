@@ -415,12 +415,12 @@ class Counted(unittest.TestCase):
             spread = lambda self, _: None
             lent = lambda self: {"worker-0": [], "worker-1": [], "worker-2": []}
             boot = lambda self: next(boots) if again else "a"
-            do = lambda self, *words, **_: ("\n".join(goes_back.chain(int(words[1].rsplit(".")[-1]), 12000)), 0) if words[0] == "cat" else ("", 0)
+            do = lambda self, *words, **_: ("\n".join(goes_back.chain(int(words[1].rsplit(".")[-1]), 2000)), 0) if words[0] == "cat" else ("", 0)
             __enter__ = lambda self: self
             __exit__ = lambda self, *_: None
 
         paces = iter([400.4, 210.4, 205.4, 410.0, 199.0, 220.0, 390.0, 200.0, 201.0])
-        with mock.patch.multiple(beside, STEPS=10, Machine=lambda *_, **__: Two(), a_second=lambda *_: next(paces), far=lambda _: [12000], is_back=lambda *_: None, until=lambda _, what, *__: what(),
+        with mock.patch.multiple(beside, STEPS=10, Machine=lambda *_, **__: Two(), a_second=lambda *_: next(paces), far=lambda _: [2000], is_back=lambda *_: None, until=lambda _, what, *__: what(),
                                  time=types.SimpleNamespace(time=time.time, sleep=lambda _: None)), mock.patch.object(goes_back, "STEPS", 10):
             return self.said("beside", beside.beside, types.SimpleNamespace(memory="1G", times=3, after=None), every)
 
@@ -428,7 +428,7 @@ class Counted(unittest.TestCase):
         good, path = self.beside()
         self.assertTrue(good)
         self.assertEqual(self.wrong("besides", path), [])
-        self.assertEqual(self.told.beside(), "together they did 1.04 times the work of one by itself. A server that lent to both was reset, 3 times over: neither machine started again, and 0 of 576,000 lines that their programs wrote were wrong")
+        self.assertEqual(self.told.beside(), "together they did 1.04 times the work of one by itself. A server that lent to both was reset, 3 times over: neither machine started again, and 0 of 96,000 lines that their programs wrote were wrong")
         for change, found in ((("lines 0 are wrong", "lines 1 are wrong"), "lines wrong: 1 by its lines, and 0 by its sum"), (("neither started again", "ONE STARTED AGAIN"), "started again: 1 by its lines"), (("two together: 416", "two together: 476"), "two together"),
                               (("side by side 210", "side by side 310"), "are not 1.04 times 400"), (("rounds: 3", "rounds: 5"), "rounds: 3 by its lines")):
             with self.subTest(found):

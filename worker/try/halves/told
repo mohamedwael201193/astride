@@ -104,7 +104,7 @@ def rows_of(said):
 def ran():
     """The programs of both results. That only one of them is there is said."""
     rows, not_there = [], []
-    for name in ("programs", "programs-science"):
+    for name in ("programs", "programs-science", "programs-long"):
         try:
             numbers(name)
             rows += rows_of(text(name))

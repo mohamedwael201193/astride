@@ -331,7 +331,7 @@ class Checks:
 
     def all(self, hours=True):
         for what, does in (("What is written", self.written), ("What is named", self.names), ("Losses, line by line", lambda: [self.losses(path) for path in self.files("lost*", "reset")]),
-                           ("Speed", lambda: [self.speeds(path) for path in self.files("speed", "curve")]), ("Real programs", lambda: [self.programs(path) for path in self.files("programs", "programs-science")]), ("Two machines side by side", lambda: [self.besides(path) for path in self.files("beside")]),
+                           ("Speed", lambda: [self.speeds(path) for path in self.files("speed", "curve")]), ("Real programs", lambda: [self.programs(path) for path in self.files("programs", "programs-science", "programs-long")]), ("Two machines side by side", lambda: [self.besides(path) for path in self.files("beside")]),
                            ("Memory and states", lambda: [*map(self.memory, self.files("memory")), *map(self.states, self.files("rules"))]), ("Homes", self.homes), *([("Hours of losses", self.marathons)] if hours else []), ("Builds", self.builds)):
             self.say(f"\n{what}:")
             does()

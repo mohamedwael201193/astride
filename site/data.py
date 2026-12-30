@@ -274,7 +274,7 @@ def receipts():
 
 def programs():
     """The programs of both results, with how often each was run, and the ones that failed or were not reached."""
-    there = [name for name in ("programs", "programs-science") if numbers(name)]
+    there = [name for name in ("programs", "programs-science", "programs-long") if numbers(name)]
     rows = told.in_order([row for name in there for row in told.rows_of(text(name))])
     if not rows:
         return None

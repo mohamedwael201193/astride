@@ -265,8 +265,9 @@ while it runs all of these are refused, with that reason.
 - While all processors at home are busy, a program that writes all over a large memory stays away and gets next to nothing done
   there, until there is room for it.
 - A program that writes more than the network takes is as slow as the network while it is away, for the second or two until it is
-  brought home. Programs that are *bound* to processors there and write all over their memory stay slow, and hold up the rest: we saw
-  the machine take more than 20 seconds to answer a command. Nothing is lost by it.
+  brought home. Threads that are *bound* to processors there cannot be brought home, so after five seconds or so
+  the processors come home themselves and take turns with the others; they are tried again after eight seconds, then sixteen, up to two minutes. A
+  program that computes alone for a moment now and then has them tried each time, and is slow for a good part of it.
 - A lent processor that sleeps is woken for the timers that the module knows of: those that were set while it was lent, sixteen at a time. For
   any other it looks once a second, so that one may be a second late there (`worker/try/halves/naps.c`).
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
