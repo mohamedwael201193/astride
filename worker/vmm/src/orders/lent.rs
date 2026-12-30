@@ -59,7 +59,7 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
                 break;
             }
         }
-        tell(&shared, run, Vec::new(), None).await;
+        is_whole(&shared, run).await;
     });
     while half.is_split() {
         tokio::time::sleep(LOOK).await;

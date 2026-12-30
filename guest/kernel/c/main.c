@@ -298,9 +298,10 @@ static int __init virtax_guest_init(void)
 	error = sysfs_create_file(directory, &restored.attr);
 	if (error)
 		goto remove;
+	/* A machine that is on one worker alone does without. */
 	error = virtax_split_init(directory, page);
 	if (error)
-		goto remove;
+		pr_warn("the machine takes no note of processors that other workers run: %d\n", error);
 	error = register_nmi_handler(NMI_LOCAL, nmi, 0, "virtax");
 	if (error)
 		goto unsplit;

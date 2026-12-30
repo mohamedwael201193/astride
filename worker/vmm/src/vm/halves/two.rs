@@ -740,6 +740,82 @@ fn a_lender_is_lost_while_a_processor_goes_to_another() {
     lock(&home.seat(1).expect("its seat").turn).ask = None;
 }
 
+/// A lender whose KVM fails a processor is lost, as one that is killed is, and the machine is
+/// not: home hears no end of it, only that nobody is there any more, and soon, though it asks
+/// for pages all along. What the lender is at by then is told to nobody.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_lender_that_cannot_go_on_is_lost_and_the_machine_goes_on() {
+    let _in_time = InTime::new();
+    let sides = halves(DATA + 1, 1);
+    let (home, far) = (&sides[0].half, &sides[1].half);
+    let keeper = sides[1]._held.keeper(Vec::new()).expect("a keeper");
+    assert!(far.keeper.set(keeper).is_ok(), "it has none yet");
+    far.line.lock().is_kept = true;
+    let word = &sides[1].words(DATA)[8];
+    word.store(1, Ordering::SeqCst);
+    assert_eq!(sides[0].words(DATA)[8].load(Ordering::SeqCst), 1);
+    let lots = far.counts.lots.load(Ordering::Relaxed);
+    far.stops("processor 1 ended at 0x1000: KVM: Cannot allocate memory");
+    let since = Instant::now();
+    while !home.line.lock().ways[0].is_seen_to && home.fallen().is_none() {
+        assert!(since.elapsed() < PATIENCE, "home does not see it");
+        sides[0].words(DATA)[9].fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(home.fallen(), None, "the machine goes on");
+    assert!(
+        since.elapsed() < Duration::from_secs(1),
+        "after {:?}",
+        since.elapsed()
+    );
+    assert_eq!(
+        far.counts.lots.load(Ordering::Relaxed),
+        lots,
+        "none was told"
+    );
+}
+
+/// A lender is lost while another loss is still seen to, for longer than any move takes: it has
+/// its turn after that, and the machine goes on without both.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_second_loss_waits_for_the_first_however_long_that_takes() {
+    let _in_time = InTime::new();
+    let sides = halves(DATA + 1, 2);
+    let home = &sides[0].half;
+    let first = lock(&home.moving);
+    home.sees_to_a_loss.store(true, Ordering::Release);
+    home.line.lock().ways[1].leave();
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(home.fallen(), None, "it waits");
+    home.sees_to_a_loss.store(false, Ordering::Release);
+    drop(first);
+    let since = Instant::now();
+    while !home.line.lock().ways[1].is_seen_to && home.fallen().is_none() {
+        assert!(since.elapsed() < PATIENCE, "it has no turn");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(home.fallen(), None, "the machine goes on");
+}
+
+/// Whoever waits for what a thread of the vmm does would wait without end if that one were
+/// gone and nobody knew.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_thread_that_panics_ends_its_half() {
+    let _in_time = InTime::new();
+    let sides = halves(DATA + 1, 1);
+    let far = &sides[1].half;
+    far.runs("virtax-panics", |_| panic!("on purpose"))
+        .expect("a thread");
+    let since = Instant::now();
+    while far.fallen().is_none() {
+        assert!(since.elapsed() < PATIENCE, "nobody knows");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// An interrupt that was sent to a processor of a lender and is in nothing that this one said
 /// comes once more at home, and every processor is told to look for what others want of it.
 /// They are said to be on their way here, so that what comes for them is seen to wait.

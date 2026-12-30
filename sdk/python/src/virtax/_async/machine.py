@@ -766,7 +766,7 @@ class AsyncMachines:
         as it has, then the next. They go there when the machine has more to compute than its own worker has room for,
         and come back by themselves. What was asked for stays asked for while the others can run fewer. When such a
         worker is lost, what ran there goes on at home; only a machine with more memory than any worker has ends. 0
-        brings them back for good."""
+        brings them back, but for those that the machine has more than its own worker."""
         request = machine_pb2.LendRequest(machine=ref(machine, "machine"), cpus=_given.uint32("cpus", cpus))
         if from_ is not None:
             workers = [from_] if isinstance(from_, str) else from_

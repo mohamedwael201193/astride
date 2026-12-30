@@ -87,6 +87,7 @@
 struct virtax_wheel {
 	u64 due[16];
 	u32 many;
+	u64 left;
 };
 
 bool virtax_guest_puts_off(u64 now, u64 *next, u64 second);
@@ -95,6 +96,7 @@ void virtax_guest_switched(struct virtax_page *page, u32 cpu);
 void virtax_guest_timers_at(struct virtax_page *page, u64 frame);
 void virtax_guest_wheel_adds(struct virtax_wheel *wheel, u64 at);
 u64 virtax_guest_wheel_next(struct virtax_wheel *wheel, u64 now);
+bool virtax_guest_wheel_left(struct virtax_wheel *wheel, u64 now);
 void virtax_guest_places(struct virtax_page *page, bool does);
 int virtax_guest_takes_free(struct virtax_page *page, const unsigned long *may, u32 words);
 bool virtax_guest_computes(u64 user, u64 in_kernel, u64 ran, u64 slept);
@@ -253,13 +255,22 @@ static void begin_turn(unsigned int cpu, const struct task_struct *thread)
 }
 
 /*
- * A lent processor's tick is about to be set again: its queue of timers, whose
- * lock is held, has all the others.
+ * How long a lent processor sleeps at the most without a look at its own timers. Those of
+ * the kernel's wheel that were set before it was lent are not known here, nor are more than
+ * so many of those set since: then it looks sooner.
  */
-static void say_next(struct hrtimer_cpu_base *base)
+#define VIRTAX_LOOKS (1000 * (s64)NSEC_PER_MSEC)
+#define VIRTAX_LOOKS_SOONER (250 * (s64)NSEC_PER_MSEC)
+
+/*
+ * A lent processor's `own` tick is about to be set again: its queue of timers, whose
+ * lock is held, has all the others. Where the kernel does not tick on in its sleep, the
+ * tick is set to when it has something to do next, and that is as good as a look.
+ */
+static void say_next(struct hrtimer_cpu_base *base, const struct hrtimer *own)
 {
 	unsigned int cpu = base->cpu;
-	s64 now = ktime_get_ns(), next = S64_MAX;
+	s64 now = ktime_get_ns(), next = S64_MAX, looks = VIRTAX_LOOKS;
 	unsigned long flags;
 	u64 wheel;
 	int at;
@@ -278,7 +289,11 @@ static void say_next(struct hrtimer_cpu_base *base)
 	wheel = virtax_guest_wheel_next(per_cpu_ptr(&wheels, cpu), jiffies);
 	if (wheel)
 		next = min(next, now + (s64)(wheel - jiffies) * TICK_NSEC);
-	WRITE_ONCE(due_of(cpu)->timer, next == S64_MAX ? 0 : count_in(next - now));
+	if (virtax_guest_wheel_left(per_cpu_ptr(&wheels, cpu), jiffies))
+		looks = VIRTAX_LOOKS_SOONER;
+	looks = clamp_t(s64, ktime_to_ns(ktime_sub(hrtimer_get_expires(own), own->base->offset)) - now,
+			looks, 60 * (s64)NSEC_PER_SEC);
+	WRITE_ONCE(due_of(cpu)->timer, count_in(min(next, now + looks) - now));
 	raw_spin_unlock_irqrestore(per_cpu_ptr(&wheel_locks, cpu), flags);
 	if (cpu == smp_processor_id())
 		begin_turn(cpu, current);
@@ -707,7 +722,11 @@ struct virtax_step {
 	bool taken;
 };
 
-static DEFINE_PER_CPU(struct virtax_step, steps);
+/*
+ * One for what a tick finds in its program, and another for what it finds in the kernel: that
+ * one takes its step only as it comes out, which may be never, and nobody waits for it.
+ */
+static DEFINE_PER_CPU(struct virtax_step [2], steps);
 
 struct virtax_nap {
 	struct hrtimer timer;
@@ -797,7 +816,8 @@ static void take_step(struct callback_head *work)
  */
 static bool has_to_step(unsigned int to, bool is_among)
 {
-	struct virtax_step *step = this_cpu_ptr(&steps);
+	struct pt_regs *regs = get_irq_regs();
+	struct virtax_step *step = &(*this_cpu_ptr(&steps))[regs && user_mode(regs)];
 	struct callback_head *others = READ_ONCE(current->task_works);
 
 	if (smp_load_acquire(&step->taken) ||
@@ -851,7 +871,7 @@ static void go_away(const struct task_struct *thread, bool is_lent)
 	int to;
 
 	if (time_before(beats(), READ_ONCE(sent_last) + VIRTAX_SENT_EVERY) ||
-	    READ_ONCE(this_cpu_ptr(&steps)->taken) || (kind && !is_lent && !may_scout(kind, thread)))
+	    READ_ONCE((*this_cpu_ptr(&steps))[true].taken) || (kind && !is_lent && !may_scout(kind, thread)))
 		return;
 	to = virtax_guest_takes_free(page, cpumask_bits(thread->cpus_ptr), BITS_TO_LONGS(nr_cpu_ids));
 	if (to < 0 || to >= ARRAY_SIZE(sent) || !cpumask_test_cpu(to, &lent) ||
@@ -1006,14 +1026,14 @@ static bool has_just_begun(const struct task_struct *thread)
 }
 
 /* On a tick of a lent processor: what it runs goes home, to this one, and stays there for a while. */
-static void send_home(int home)
+static bool send_home(int home)
 {
 	struct virtax_stay *stay = stay_of(current);
 	bool again = READ_ONCE(stay->thread) == current;
 	unsigned long until = READ_ONCE(stay->until);
 
 	if (home < 0 || !has_to_step(home, false))
-		return;
+		return false;
 	computes_no_more(current);
 	lives_there_no_more(current->mm);
 	WRITE_ONCE(stay->length, virtax_guest_stays_for(again ? READ_ONCE(stay->length) : 0,
@@ -1021,6 +1041,7 @@ static void send_home(int home)
 								beats() - until : 0, HZ));
 	WRITE_ONCE(stay->until, beats() + stay->length);
 	WRITE_ONCE(stay->thread, current);
+	return true;
 }
 
 /* On a tick at home: the vmm asked for what some lent processors run. They tick for that. */
@@ -1038,6 +1059,12 @@ static void ask_home(void)
 
 /* How often the vmm had asked by the last tick at home. */
 static u64 asked_home;
+
+static void hears_home(void)
+{
+	if (virtax_guest_asks_home(page, &asked_home))
+		ask_home();
+}
 
 static void on_load(void *data, struct sched_entity *entity)
 {
@@ -1080,25 +1107,25 @@ static void on_load(void *data, struct sched_entity *entity)
 								   READ_ONCE(current->min_flt)),
 					      READ_ONCE(due_of(cpu)->sends_home), is_in_program,
 					      idle >= 0);
-		if (goes == 3) {
-			WRITE_ONCE(due_of(cpu)->sends_home, 0);
-			has_scouted(current, true);
-		}
-		if (goes)
-			send_home(goes == 1 ? idle : home_of(current));
-		else if (is_in_program && computes(current) && shares_its_turns(current) &&
-			 !single_task_running())
+		if (goes) {
+			/* An order that could not be followed now is there at the next tick still. */
+			if (send_home(goes == 1 ? idle : home_of(current)) && goes == 3) {
+				WRITE_ONCE(due_of(cpu)->sends_home, 0);
+				has_scouted(current, true);
+			}
+		} else if (is_in_program && computes(current) && shares_its_turns(current) &&
+			 !single_task_running()) {
 			/*
 			 * A turn has ended here and another waits for its own, which can be
 			 * long. The kernel has only processors at home see to that for those
 			 * that have nothing to do, and none that is busy itself does.
 			 */
 			go_away(current, true);
+		}
 		return;
 	}
 	keep_time(cpu, !cpumask_empty(&lent));
-	if (virtax_guest_asks_home(page, &asked_home))
-		ask_home();
+	hears_home();
 	regs = get_irq_regs();
 	if (!regs)
 		return;
@@ -1148,10 +1175,14 @@ static void on_hrtimer(void *data, struct hrtimer *timer, enum hrtimer_mode mode
 {
 	struct hrtimer_cpu_base *base = timer->base->cpu_base;
 
-	if (!cpumask_test_cpu(base->cpu, &lent))
+	if (!cpumask_test_cpu(base->cpu, &lent)) {
+		/* Also where it has nothing to run, and no thread of whose time a tick tells. */
+		if (is_tick(timer) && base->cpu == raw_smp_processor_id())
+			hears_home();
 		return;
+	}
 	if (is_tick(timer))
-		say_next(base);
+		say_next(base, timer);
 	else if (!may_wait(timer))
 		is_due(&due_of(base->cpu)->timer,
 		       count_in(ktime_to_ns(ktime_sub(hrtimer_get_expires(timer), timer->base->offset)) -
@@ -1491,7 +1522,9 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 	if (!error)
 		error = sysfs_create_file(directory, &lent_attribute.attr);
 	if (error) {
+		sysfs_remove_file(directory, &split_attribute.attr);
 		free_pages_exact(dues, VIRTAX_DUES_SIZE);
+		dues = NULL;
 		return error;
 	}
 	virtax_guest_timers_at(page, virt_to_phys(dues) >> PAGE_SHIFT);
@@ -1504,10 +1537,13 @@ void virtax_split_exit(void)
 {
 	unsigned int cpu;
 
+	if (!dues)
+		return;
 	set_split(false);
 	/* Those that have a step to take do so as they go back to their program. */
 	for_each_possible_cpu(cpu)
-		while (smp_load_acquire(&per_cpu_ptr(&steps, cpu)->taken))
+		while (smp_load_acquire(&(*per_cpu_ptr(&steps, cpu))[false].taken) ||
+		       smp_load_acquire(&(*per_cpu_ptr(&steps, cpu))[true].taken))
 			msleep(10);
 	synchronize_rcu_tasks();
 	virtax_guest_places(page, false);

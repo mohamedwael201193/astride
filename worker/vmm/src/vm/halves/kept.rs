@@ -147,6 +147,12 @@ struct Last {
 }
 
 impl Keeper {
+    /// Whether home could not go on without this half any more: something that it
+    /// would need for that could not be told it.
+    pub fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::Acquire)
+    }
+
     /// `control` tells what was written of the region, which has this `size`.
     pub fn new(
         control: Control,
@@ -326,14 +332,19 @@ impl Told {
         let first = chunks.next().unwrap_or(&[]);
         std::thread::scope(|threads| {
             let others: Vec<_> = chunks
-                .map(|some| (some, threads.spawn(move || of(some))))
+                .map(|some| {
+                    let thread = std::thread::Builder::new();
+                    (some, thread.spawn_scoped(threads, move || of(some)))
+                })
                 .collect();
             let mut all = of(first);
             for (some, other) in others {
-                match other.join() {
-                    Ok(differ) => all.extend(differ),
+                match other.map(std::thread::ScopedJoinHandle::join) {
+                    Ok(Ok(differ)) => all.extend(differ),
                     // It is not known of any: all are said.
-                    Err(_) => all.extend(some.iter().map(|(page, _)| *page)),
+                    Ok(Err(_)) => all.extend(some.iter().map(|(page, _)| *page)),
+                    // This server makes no more threads.
+                    Err(_) => all.extend(of(some)),
                 }
             }
             all
@@ -471,7 +482,8 @@ impl Half {
         let Some(keeper) = self.keeper.get() else {
             return Lot::None;
         };
-        if !talk.ways[HOME].is_there() {
+        // What a half that ends is at may be what ended it: home goes on from before.
+        if !talk.ways[HOME].is_there() || self.falling.load(Ordering::Acquire) {
             return Lot::None;
         }
         if talk.ways[HOME].may_show() {

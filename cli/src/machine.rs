@@ -978,7 +978,9 @@ impl Move {
 pub struct Lend {
     #[arg(help = "the machine", add = completion::thing(Thing::Machine))]
     pub machine: String,
-    #[arg(help = "how many of its processors; 0 brings them back")]
+    #[arg(
+        help = "how many of its processors; 0 brings them back, but for those that it has more than its own worker"
+    )]
     pub cpus: u32,
     #[arg(
         long,

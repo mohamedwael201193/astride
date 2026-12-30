@@ -49,16 +49,20 @@ impl Half {
         let seat = self.seat(cpu)?;
         tracing::trace!(cpu, vector, "an interrupt for a processor");
         self.hears_vector(seat, vector);
-        let mut turn = lock(&seat.turn);
-        if turn.arriving {
-            turn.held.push(vector);
-            return Ok(());
-        }
-        drop(turn);
-        if self.side == Side::Home && !seat.here.load(Ordering::Acquire) {
+        loop {
+            let mut turn = lock(&seat.turn);
+            if turn.arriving {
+                turn.held.push(vector);
+                return Ok(());
+            }
+            drop(turn);
+            if self.side == Side::Far || seat.here.load(Ordering::Acquire) {
+                break;
+            }
             // From one that is away to another: not by the stand-in here.
-            self.passes_on(cpu, seat, vector);
-            return Ok(());
+            if self.passes_on(cpu, seat, vector) {
+                return Ok(());
+            }
         }
         self.vm
             .signal_msi(message(vector, cpu))
@@ -66,20 +70,26 @@ impl Half {
         Ok(())
     }
 
-    fn passes_on(&self, cpu: usize, seat: &Seat, vector: u8) {
-        self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
+    fn passes_on(&self, cpu: usize, seat: &Seat, vector: u8) -> bool {
         let head = Head {
             cpu: cpu as u32,
             how: u32::from(vector),
             ..Head::new(Kind::Interrupt)
         };
         let mut talk = self.line.lock();
+        // It may have come home since it was looked for, as when its half was lost: what was
+        // sent there and not taken is sent again once, and that was before this.
+        if self.side == Side::Home && seat.here.load(Ordering::Acquire) {
+            return false;
+        }
         let to = &mut talk.ways[seat.way()];
         if self.side == Side::Home {
             to.known.sends(cpu as u32, vector);
         }
         to.tell(head, &[]);
         self.ends(talk);
+        self.counts.interrupts.fetch_add(1, Ordering::Relaxed);
+        true
     }
 
     /// The thread of processor `id` runs here: what interrupts it.
@@ -365,7 +375,11 @@ impl Half {
             return;
         }
         drop(turn);
-        self.passes_on(id, seat, vector);
+        if !self.passes_on(id, seat, vector)
+            && let Err(error) = self.interrupt(id, vector)
+        {
+            self.fall(&format!("{error:#}"));
+        }
     }
 
     /// Processor `cpu` is on its way here: its thread is had to take it in.

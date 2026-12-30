@@ -425,6 +425,8 @@ pub struct Half {
     own: AtomicU64,
     /// Held while processors go or come, one order of them at a time.
     moving: Mutex<()>,
+    /// Whoever holds that sees to a loss: another loss waits for as long as it takes.
+    sees_to_a_loss: AtomicBool,
     /// Some processor is asked for something: for the thread that calls them.
     asks: Mutex<bool>,
     asked: Condvar,
@@ -526,6 +528,7 @@ impl Half {
             usage: Mutex::default(),
             own: AtomicU64::new(0),
             moving: Mutex::default(),
+            sees_to_a_loss: AtomicBool::new(false),
             asks: Mutex::default(),
             asked: Condvar::new(),
             by_itself: AtomicBool::new(true),
@@ -581,7 +584,8 @@ impl Half {
     }
 
     /// Has a thread of its own do `what` for as long as the machine is in two
-    /// halves: a fault of it is the machine's end.
+    /// halves: a fault of it is this half's end, and so is a panic, or whoever waits
+    /// for that thread would wait without end.
     fn runs(
         self: &Arc<Self>,
         name: &str,
@@ -592,8 +596,11 @@ impl Half {
             .name(name.into())
             .spawn(move || {
                 goes_first();
-                if let Err(error) = what(&half) {
-                    half.fall(&format!("{error:#}"));
+                let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| what(&half)));
+                match done {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => half.fall(&format!("{error:#}")),
+                    Err(_) => half.fall("a thread of the vmm's own panicked"),
                 }
             })?;
         Ok(())
@@ -650,12 +657,18 @@ impl Half {
         }
         *ended = Some(why.to_owned());
         drop(ended);
+        // No lot is made from here on ([`Half::makes_lot`]).
         self.falling.store(true, Ordering::Release);
         self.serves_no_more();
         tracing::error!(side = ?self.side, why, "the machine's halves are parted for good");
         self.wake_all();
         let (half, why) = (self.clone(), why.to_owned());
         let falls = move || {
+            if half.is_done_without() {
+                // Home hears nobody any more, and goes on.
+                let mut talk = half.line.lock();
+                talk.ways.iter_mut().for_each(Way::leave);
+            }
             let began = Instant::now();
             while !half.all_out() && began.elapsed() < OUT_WITHIN {
                 for seat in half.seats.iter().flatten() {
@@ -699,10 +712,21 @@ impl Half {
         true
     }
 
-    /// This side cannot go on: the others are told why, and the machine ends.
+    /// This side cannot go on. The others are told why, and the machine ends:
+    /// but for a far half that home can go on without ([`kept`]), such as one whose
+    /// KVM failed a processor. That says nothing and is gone, so that home loses no
+    /// more by it than by one that is killed. A machine that itself did what ended
+    /// the processor does it once more at home, as if it had been there all along.
     pub fn stops(self: &Arc<Self>, why: &str) {
-        (0..self.ways).for_each(|way| self.say(way, Head::new(Kind::End), why.as_bytes()));
+        if !self.is_done_without() {
+            (0..self.ways).for_each(|way| self.say(way, Head::new(Kind::End), why.as_bytes()));
+        }
         self.fall(why);
+    }
+
+    /// Whether home goes on without this half once nobody is there.
+    fn is_done_without(&self) -> bool {
+        self.side == Side::Far && (self.keeper.get()).is_some_and(|keeper| !keeper.is_broken())
     }
 
     fn wake_all(&self) {

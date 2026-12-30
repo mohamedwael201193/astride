@@ -133,16 +133,20 @@ async fn watch(vmms: &Path, machine: &str, seconds: f64, every: u64) -> anyhow::
 }
 
 fn say(answer: &proto::HalvesAnswer) {
+    // Which lender each is, by its place among those of the record: those that are lost since
+    // are left out.
+    let places = (1..).filter(|place| !answer.lost.contains(&(place - 1)));
     let if_lost: Vec<String> = answer
         .if_lost
         .iter()
-        .map(|one| match one.ends.as_str() {
-            "" => "{\"programs\":0}".to_owned(),
-            why => format!("{{\"ends\":{why:?}}}"),
+        .zip(places)
+        .map(|(one, place)| match one.ends.as_str() {
+            "" => format!("{{\"lender\":{place},\"programs\":0}}"),
+            why => format!("{{\"lender\":{place},\"ends\":{why:?}}}"),
         })
         .collect();
     println!(
-        "{{\"parted\":{},\"lenders\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{},\"if_lost\":[{}]}}",
+        "{{\"parted\":{},\"lenders\":{},\"away\":{:?},\"took_us\":{},\"asked\":{},\"lent\":{},\"interrupts\":{},\"accesses\":{},\"twins\":{},\"lost\":{:?},\"if_lost\":[{}]}}",
         answer.parted,
         answer.lenders,
         answer.away,
@@ -152,6 +156,7 @@ fn say(answer: &proto::HalvesAnswer) {
         answer.interrupts,
         answer.accesses,
         answer.twins,
+        answer.lost,
         if_lost.join(",")
     );
 }

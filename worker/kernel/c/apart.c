@@ -139,6 +139,7 @@ void virtax_apart_again(struct virtax_apart *apart)
 	apart->count = 0;
 	spin_unlock(&apart->lock);
 	WRITE_ONCE(apart->asked, jiffies);
+	WRITE_ONCE(apart->lost, false);
 	smp_store_release(&apart->ended, false);
 }
 

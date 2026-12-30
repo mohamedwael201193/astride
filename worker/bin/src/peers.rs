@@ -393,6 +393,29 @@ impl Peers {
         (!lacking.is_empty()).then(|| lacking.join(", "))
     }
 
+    /// Refuses to lend `machine` processors unless this host's KVM keeps the same
+    /// MSRs of a processor as that where the machine runs. One that is lent goes to
+    /// and fro all along, and home goes on with it from what this host said last if
+    /// this one is lost. So an MSR that either does not take would end what a
+    /// restore only refuses, and neither knows yet what it will hold by then.
+    fn keeps_the_same(
+        &self,
+        machine: &str,
+        built: Option<&virtax_vmm::AsBuilt>,
+    ) -> Result<(), Status> {
+        let (Some(built), Some(here)) = (built, self.msrs.as_ref()) else {
+            return Ok(());
+        };
+        let Some(other) = kept_otherwise(&built.msrs, here) else {
+            return Ok(());
+        };
+        let why = format!(
+            "its KVM does not keep the same MSRs of a processor as that where the machine runs, as with another kernel or processor; they differ in {other}"
+        );
+        tracing::warn!(%machine, "it is lent no processors by this worker: {why}");
+        Err(cannot_run_here(machine, why))
+    }
+
     async fn ask(&self, asked: Asked) -> Result<(), Status> {
         let (answer, answered) = oneshot::channel();
         self.asking
@@ -408,6 +431,20 @@ impl Peers {
             .map_err(|_| Status::unavailable("this worker stopped before it answered"))?
             .map_err(Status::failed_precondition)
     }
+}
+
+/// The MSRs that only one of two hosts' KVMs keeps, `there` as its vmm says them; none
+/// when both keep the same, or when the vmm there, of an older build, does not say.
+fn kept_otherwise(there: &[u32], here: &std::collections::BTreeSet<u32>) -> Option<String> {
+    let there: std::collections::BTreeSet<u32> = there.iter().copied().collect();
+    if there.is_empty() {
+        return None;
+    }
+    let other: Vec<String> = there
+        .symmetric_difference(here)
+        .map(|msr| format!("{msr:#x}"))
+        .collect();
+    (!other.is_empty()).then(|| other.join(", "))
 }
 
 #[tonic::async_trait]
@@ -437,6 +474,7 @@ impl Workers for Peers {
     ) -> Result<Response<wire::LendAnswer>, Status> {
         let request = request.into_inner();
         self.runs_here(&request.machine, request.built.as_ref())?;
+        self.keeps_the_same(&request.machine, request.built.as_ref())?;
         let (lent, answered) = oneshot::channel();
         self.ask(Asked::Lend {
             machine: request.machine.as_str().into(),
@@ -865,5 +903,18 @@ mod tests {
             connections_of(&connections_to_wire(&connections)),
             connections
         );
+    }
+
+    /// A processor goes to and fro between a machine's home and who lends: an MSR that
+    /// either host's KVM does not take ends the machine, whichever of them it is.
+    #[test]
+    fn a_host_that_keeps_other_msrs_lends_nothing_whichever_of_the_two_has_more() {
+        let here = [0x10, 0x3a, 0x48].into_iter().collect();
+        assert_eq!(kept_otherwise(&[0x48, 0x10, 0x3a], &here), None);
+        assert_eq!(kept_otherwise(&[], &here), None, "an older vmm says none");
+        let more = kept_otherwise(&[0x10, 0x3a, 0x48, 0x1c4], &here);
+        assert_eq!(more.as_deref(), Some("0x1c4"), "home has more");
+        let less = kept_otherwise(&[0x10, 0x48], &here);
+        assert_eq!(less.as_deref(), Some("0x3a"), "the lender has more");
     }
 }

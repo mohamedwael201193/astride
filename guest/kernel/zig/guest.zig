@@ -313,6 +313,8 @@ test "one that has the kernel work for it all along is told from one that comput
 const Wheel = extern struct {
     due: [16]u64,
     many: u32,
+    // The latest of those there was no room for: 0 for none.
+    left: u64,
 };
 
 export fn virtax_guest_wheel_adds(wheel: *Wheel, expiry: u64) callconv(.c) void {
@@ -326,9 +328,18 @@ export fn virtax_guest_wheel_adds(wheel: *Wheel, expiry: u64) callconv(.c) void 
     if (wheel.many < wheel.due.len) {
         wheel.due[wheel.many] = at;
         wheel.many += 1;
-    } else if (before(at, due[latest])) {
-        due[latest] = at;
+        return;
     }
+    // The later one has no room.
+    const later = if (before(at, due[latest])) due[latest] else at;
+    if (later != at) due[latest] = at;
+    if (wheel.left == 0 or before(wheel.left, later)) wheel.left = later;
+}
+
+// Whether there was no room for one that is due after `now`: when, it is not known.
+export fn virtax_guest_wheel_left(wheel: *Wheel, now: u64) callconv(.c) bool {
+    if (wheel.left != 0 and !before(now, wheel.left)) wheel.left = 0;
+    return wheel.left != 0;
 }
 
 // The next one that is due after `now`: 0 for none. Those due by now go.
@@ -449,6 +460,21 @@ test "a processor's timers are known in order, the next sixteen of them" {
         now = next;
     }
     try std.testing.expectEqual(@as(u64, 0), virtax_guest_wheel_next(&wheel, now));
+    // The last of the forty is due a hundred and twenty after the first was added.
+    try std.testing.expect(virtax_guest_wheel_left(&wheel, now));
+    try std.testing.expect(virtax_guest_wheel_left(&wheel, begin +% 119));
+    try std.testing.expect(!virtax_guest_wheel_left(&wheel, begin +% 120));
+    try std.testing.expect(!virtax_guest_wheel_left(&wheel, now));
+}
+
+test "one that is later than all sixteen is known to be there" {
+    const std = @import("std");
+    var wheel = std.mem.zeroes(Wheel);
+    for (1..17) |at| virtax_guest_wheel_adds(&wheel, at * 10);
+    try std.testing.expect(!virtax_guest_wheel_left(&wheel, 0));
+    virtax_guest_wheel_adds(&wheel, 5000);
+    try std.testing.expect(virtax_guest_wheel_left(&wheel, 4999));
+    try std.testing.expect(!virtax_guest_wheel_left(&wheel, 5000));
 }
 
 test "ticks are counted past the page's fields and within the page" {

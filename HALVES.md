@@ -117,6 +117,9 @@ Exactly:
   device; and every interrupt that no lot has counted yet.
 - **A page is asked back, and the half that wanted it is lost.** The next one that wants it waits all the same until the one that was
   asked has answered. And a page that a half puts back by itself is no answer to an ask that crossed it.
+- **A lender that cannot go on,** as when its KVM fails a processor, says nothing of it and is gone, so that home takes it for lost. What
+  the machine itself did to end that processor it does once more at home. A lender that fails like that again and again is asked again and
+  again: nothing counts that yet.
 - **A second loss while the first is dealt with** waits for its turn (`measure lost --at-once 2`).
 - **Words that were on their way.** What home has not acted on when it gives a half up is dropped. That connection is not read again, and a server that lends
   once more does so on a new one with a new key: nothing of the old half can be taken for the new one's.
@@ -273,6 +276,8 @@ while it runs all of these are refused, with that reason.
 - x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind, and virtual ones.
 - A machine that boots a system of its own (`--kind efi`) can be made larger than its server too, and runs, but all of its processors
   stay at home and share what home has: it is virtax's guest module that says which threads may leave. Tried once, with Debian 13's own kernel.
+- A server lends only to one whose KVM keeps the same registers of a processor, which is the same kernel and kind of processor as a rule: what
+  only one of them knows could not come home. It says so, and another is asked.
 - Lending is the sixteenth of the cluster's rules, so that every control node and worker needs this build before it can be asked for.
 
 Numbers on this page that have no link are from the work itself and have no receipt; those of the README have.

@@ -15,6 +15,22 @@ const CODE_EVERY: Duration = Duration::from_millis(500);
 const MOVES_WITHIN: Duration = Duration::from_secs(3);
 /// And for a processor that is being read to leave.
 const LEAVES_WITHIN: Duration = Duration::from_millis(500);
+
+/// Says that a loss is seen to, for as long as it lives.
+struct SeesTo<'a>(&'a AtomicBool);
+
+impl<'a> SeesTo<'a> {
+    fn takes(says: &'a AtomicBool) -> Self {
+        says.store(true, Ordering::Release);
+        Self(says)
+    }
+}
+
+impl Drop for SeesTo<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 /// How many pages are asked for at once as the machine is gathered.
 const AT_ONCE: usize = 512;
 
@@ -352,8 +368,8 @@ impl Half {
         }
         // From here on nothing that is said goes there, and a move to it ends.
         self.line.lock().ways[way].leave();
-        let until = Instant::now() + MOVES_WITHIN;
-        let _moving = loop {
+        let mut until = Instant::now() + MOVES_WITHIN;
+        let moving = loop {
             match self.moving.try_lock() {
                 Ok(moving) => break moving,
                 Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
@@ -361,7 +377,16 @@ impl Half {
                 }
                 Err(_) => return Ok(false),
             }
+            // A move ends by itself, soon. Another loss takes as long as the machine's memory
+            // is large, and this one waits for its turn.
+            if self.sees_to_a_loss.load(Ordering::Acquire) {
+                until = Instant::now() + MOVES_WITHIN;
+            }
+            if self.is_done() {
+                return Ok(false);
+            }
         };
+        let turn = SeesTo::takes(&self.sees_to_a_loss);
         // One that is leaving for it at this moment has left, or stays, after this. It
         // may need a page of that half's for it, which would only come later.
         for seat in self.seats.iter().flatten().filter(|seat| seat.way() == way) {
@@ -428,6 +453,9 @@ impl Half {
             self.joined()?;
             return Ok(true);
         }
+        // Another that is lost by now may owe what is waited for here: it has its turn.
+        drop(turn);
+        drop(moving);
         // The others may have asked for what it was to give first.
         let (mut left, mut room) = (memory::Left::default(), memory::Room::new());
         while !waits.is_empty() || !left.is_empty() {
@@ -437,6 +465,13 @@ impl Half {
                     .try_for_each(|page| self.owes(talk, page, &mut left, &mut room))?;
                 self.answer_left(talk, &mut left, &mut room)
             })?;
+            if left.is_empty() {
+                break;
+            }
+            if self.is_done() {
+                return Ok(false);
+            }
+            std::thread::sleep(NUDGE);
         }
         Ok(true)
     }

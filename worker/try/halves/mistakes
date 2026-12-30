@@ -324,9 +324,27 @@ MISTAKES = [
     ("too-many-lenders", "a machine is spread over more workers than a vmm takes",
      "cluster/src/apply/lent.rs", "const MOST_LENDERS: usize = 15;", "const MOST_LENDERS: usize = 25;", "cluster lent"),
     ("keeper-leaves-it", "a new library takes what the one before it had set for what was there",
-     "guest/init/src/lent.rs", "        self.keeps_off(Processors::NONE);\n    }\n\n    fn moves_threads", "    }\n\n    fn moves_threads", "init lent"),
+     "guest/init/src/lent.rs", "        self.keeps_off(Processors::NONE);\n        self.is_gone = true;", "        self.is_gone = true;", "init lent"),
     ("affinity-forgotten", "an interrupt that somebody had on one processor is on all afterwards",
      "guest/init/src/lent.rs", "                let _ = std::fs::write(file, was.trim());\n            }\n            return;", "                let _ = std::fs::write(file, was.trim().replace('1', \"0-3\"));\n            }\n            return;", "init lent"),
+    ("lender-ends-it", "a lender whose KVM fails a processor ends the machine, and is not only lost",
+     HALVES + "mod.rs", "        self.side == Side::Far && (self.keeper.get())", "        self.side == Side::Home && (self.keeper.get())", TWO),
+    ("second-loss-ends-it", "a loss that waits for another one's turn ends the machine after three seconds",
+     HALVES + "home.rs", "if self.sees_to_a_loss.load(Ordering::Acquire) {", "if false {", TWO),
+    ("panic-unseen", "a thread of the vmm's own panics, and whoever waits for it waits without end",
+     HALVES + "mod.rs", 'Err(_) => half.fall("a thread of the vmm\'s own panicked"),', "Err(_) => {}", TWO),
+    ("timer-too-many", "a timer that there was no room to note is forgotten",
+     GUEST, "    if (wheel.left == 0 or before(wheel.left, later)) wheel.left = later;", "", ZIG),
+    ("late-word", "a word for the library before this one changes what this one takes for what was there",
+     "guest/init/src/lent.rs", "        self.keeps_off(Processors::NONE);\n        self.is_gone = true;", "        self.keeps_off(Processors::NONE);", "init lent"),
+    ("module-not-told", "a new library takes it that the guest module knows that nothing is lent",
+     "guest/init/src/lent.rs", "            told: None,", "            told: Some((false, Processors::NONE)),", "init lent"),
+    ("dead-lender-stays", "a lender that is dead for good is not drained while the machine runs",
+     "cluster/src/apply/lent.rs", "if is_dead && machine_at", "if !is_dead && machine_at", "cluster lent"),
+    ("other-msrs-one-way", "a host whose KVM keeps more registers than home's lends all the same",
+     "worker/bin/src/peers.rs", ".symmetric_difference(here)", ".difference(here)", "worker peers"),
+    ("library-once", "a machine that is lent processors in between is not given its library",
+     "worker/bin/src/services/library.rs", "const WHOLE_WITHIN: Duration = Duration::from_secs(5);", "const WHOLE_WITHIN: Duration = Duration::ZERO;", "worker services::library"),
 ]
 
 
@@ -383,7 +401,7 @@ def tried(tree, environment, tests, module):
         subprocess.run([str(tree / "worker/try/halves/module"), "load"], cwd=tree, env=environment, check=True)
     # Those of another crate are named after it: "cluster lent".
     crate, tests = tests.split() if " " in tests else ("vmm", tests)
-    package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", f"virtax-{crate}", "--lib"]
+    package = ["-p", "virtax-host-module", "--test", "memory"] if tests == "parted" else ["-p", f"virtax-{crate}", *(["--bin", "virtax-worker"] if crate == "worker" else ["--lib"])]
     built = subprocess.run(["cargo", "test", *package, "--no-run", "--message-format=json"], cwd=tree, env=environment, capture_output=True, text=True)
     if built.returncode:
         errors = re.findall(r'"rendered":"(error.*?)\\n', built.stdout)

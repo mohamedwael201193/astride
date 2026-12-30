@@ -11,7 +11,7 @@ claude mcp add --transport stdio --env VIRTAX_API=$VIRTAX_API --env VIRTAX_API_K
 | Tool | What it does |
 |---|---|
 | `where_it_runs` | The home of a machine, who lends it processors, and what the loss of each of these servers would cost |
-| `lend` | Has others run so many of its processors; 0 has all of it at home again |
+| `lend` | Has others run so many of its processors; 0 has all at home again that the home has processors for |
 | `what_a_drain_moves` | Which machines would get another home, and which only another lender |
 | `drain` | virtax's own drain: empties a server while its machines run, or has it take machines again |
 

@@ -753,37 +753,44 @@ fn run(id: usize, mut vcpu: VcpuFd, half: &Arc<Half>, mut timer: clock::Timer) {
             half.write(id);
             continue;
         }
+        let ends = match &ran {
+            Ok(
+                VcpuExit::IoOut(..)
+                | VcpuExit::IoIn(..)
+                | VcpuExit::MmioRead(..)
+                | VcpuExit::Debug(_)
+                | VcpuExit::Hlt
+                | VcpuExit::IrqWindowOpen
+                | VcpuExit::Intr,
+            ) => None,
+            Ok(other) => Some(format!("{other:?}")),
+            Err(error) if matches!(error.errno(), libc::EINTR | libc::EAGAIN) => None,
+            Err(error) => Some(format!("KVM: {error}")),
+        };
+        let who = if away { "'s stand-in" } else { "" };
+        if let Some(why) = ends {
+            let at = vcpu.get_regs().map_or(0, |regs| regs.rip);
+            // Before anybody reads what it is at now: a processor that KVM has shut down is
+            // at its reset, and home is to go on from what it was at before.
+            half.stops(&format!("processor {id}{who} ended at {at:#x}: {why}"));
+            half.comes_out(id);
+            continue;
+        }
         half.comes_out(id);
-        let why = match ran {
+        match ran {
             Ok(VcpuExit::IoOut(port, data)) => {
                 half.said(id, port, data.first().copied().unwrap_or(0));
-                continue;
             }
-            Ok(VcpuExit::IoIn(port, data)) => {
-                half.read(id, true, u64::from(port), data);
-                continue;
+            Ok(VcpuExit::IoIn(port, data)) => half.read(id, true, u64::from(port), data),
+            Ok(VcpuExit::MmioRead(at, data)) => half.read(id, false, at, data),
+            Ok(VcpuExit::Debug(met)) => {
+                if let Err(error) = half.meets_breakpoint(id, &vcpu, met.pc) {
+                    half.stops(&format!("processor {id}{who}: a breakpoint: {error:#}"));
+                }
             }
-            Ok(VcpuExit::MmioRead(at, data)) => {
-                half.read(id, false, at, data);
-                continue;
-            }
-            Ok(VcpuExit::Debug(met)) => match half.meets_breakpoint(id, &vcpu, met.pc) {
-                Ok(()) => continue,
-                Err(error) => format!("a breakpoint: {error:#}"),
-            },
-            Ok(VcpuExit::Hlt | VcpuExit::IrqWindowOpen | VcpuExit::Intr) => continue,
-            Ok(other) => format!("{other:?}"),
-            Err(error) if matches!(error.errno(), libc::EINTR | libc::EAGAIN) => {
-                vcpu.set_kvm_immediate_exit(0);
-                continue;
-            }
-            Err(error) => format!("KVM: {error}"),
-        };
-        let at = vcpu.get_regs().map_or(0, |regs| regs.rip);
-        half.stops(&format!(
-            "processor {id}{} ended at {at:#x}: {why}",
-            if away { "'s stand-in" } else { "" }
-        ));
+            Err(_) => vcpu.set_kvm_immediate_exit(0),
+            Ok(_) => {}
+        }
     }
     crate::vm::vcpu::stand_up();
     half.stands_up(id);

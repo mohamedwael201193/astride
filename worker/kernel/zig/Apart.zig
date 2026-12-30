@@ -1,4 +1,5 @@
 const kernel = @import("kernel.zig");
+const Away = @import("Away.zig");
 const Chain = @import("Chain.zig");
 const Memory = @import("Memory.zig");
 const Region = @import("Region.zig");
@@ -250,8 +251,10 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
         if (has(apart.here, page)) region.zap(index, 1);
         region.markWritten(index);
     }
+    // The memory may be more than this host is to keep now, and no fault says so.
     if (is_kept) {
         kernel.lock.releaseBucket(region.table, bucket);
+        if (came != null) Away.nudge();
         return failed;
     }
     if (failed == 0) {
@@ -263,6 +266,7 @@ export fn virtax_memory_come(memory: *Memory, page: u64, how: u32, came: ?*kerne
     put(apart.asked, page, false);
     kernel.lock.releaseBucket(region.table, bucket);
     kernel.apart.came(apart.waits, page);
+    if (came != null) Away.nudge();
     return failed;
 }
 

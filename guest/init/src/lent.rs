@@ -121,10 +121,13 @@ struct Keeper<K> {
     kernel: K,
     /// The kernel's threads that were moved: each ran anywhere.
     moved: HashSet<i32>,
-    split: bool,
-    lent: Processors,
+    /// What the guest module was told last: none by this library, at first. What one before
+    /// it said last may not have come to the module.
+    told: Option<(bool, Processors)>,
     /// Those that what the kernel does for the machine is kept off.
     off: Processors,
+    /// Another library keeps the machine's house by now.
+    is_gone: bool,
 }
 
 impl<K: Kernel> Keeper<K> {
@@ -132,17 +135,19 @@ impl<K: Kernel> Keeper<K> {
         Self {
             kernel,
             moved: HashSet::new(),
-            split: false,
-            lent: Processors::NONE,
+            told: None,
             off: Processors::NONE,
+            is_gone: false,
         }
     }
 
     /// The machine is on two workers now or it is not, these processors are
     /// lent, no others, and these may be.
     fn lent(&mut self, split: bool, lent: Processors, may_go: Processors) {
-        if (self.split, self.lent) != (split, lent) {
-            (self.split, self.lent) = (split, lent);
+        if self.is_gone {
+            return;
+        }
+        if self.told.replace((split, lent)) != Some((split, lent)) {
             self.kernel.say(split, lent);
         }
         self.keeps_off(if split {
@@ -192,9 +197,11 @@ impl<K: Kernel> Keeper<K> {
     }
 
     /// All is as it was before any was lent. Whoever keeps the machine's house after this
-    /// one takes what it finds for what was there.
+    /// one takes what it finds for what was there, so a word that comes after this is for that
+    /// one alone.
     fn lets_go(&mut self) {
         self.keeps_off(Processors::NONE);
+        self.is_gone = true;
     }
 
     fn moves_threads(&mut self, all: Processors, own: Processors) {
@@ -773,6 +780,31 @@ mod tests {
         assert_eq!(runs(&next), ["0-1", "0-1", "0-3", "2", "0-1"]);
         next.lent(false, Processors::NONE, Processors::NONE);
         assert_eq!(runs(&next), ["0-3", "0-3", "0-3", "2", "0-3"]);
+    }
+
+    /// A word that was on its way as one library handed over comes to the one that let go: it
+    /// changes nothing, or the next one would take that for what was there before.
+    #[test]
+    fn a_word_that_comes_after_a_keeper_let_go_changes_nothing() {
+        let mut first = keeper();
+        first.lent(true, set([2, 3]), Processors::NONE);
+        first.lets_go();
+        first.lent(true, set([1]), Processors::NONE);
+        assert_eq!(runs(&first), ["0-3", "0-3", "0-3", "2", "0-3"]);
+        assert_eq!(*first.kernel.said.borrow(), "true 2-3");
+    }
+
+    /// The last word may have reached the library before this one and not the module: this
+    /// one tells the module how it stands, whatever that is.
+    #[test]
+    fn a_new_keeper_tells_the_module_that_nothing_is_lent_any_more() {
+        let mut first = keeper();
+        first.lent(true, set([2, 3]), Processors::NONE);
+        first.lets_go();
+        let mut next = Keeper::new(first.kernel);
+        assert_eq!(*next.kernel.said.borrow(), "true 2-3");
+        next.lent(false, Processors::NONE, Processors::NONE);
+        assert_eq!(*next.kernel.said.borrow(), "false ");
     }
 
     #[test]

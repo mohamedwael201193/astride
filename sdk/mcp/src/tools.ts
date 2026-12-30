@@ -49,7 +49,7 @@ export function server(client: Client): McpServer {
     "lend",
     {
       description:
-        "Has other servers run so many of a running machine's processors, beside its home; 0 has all of it at home again. It pays for programs that compute on memory of their own for more than some seconds. It gains nothing for threads that write the same memory, for builds of many short processes, or for a program that waits for the network. Answers what the cluster agreed; `where_it_runs` says when they are there.",
+        "Has other servers run so many of a running machine's processors, beside its home; 0 has all at home again that the home has processors for. It pays for programs that compute on memory of their own for more than some seconds. It gains nothing for threads that write the same memory, for builds of many short processes, or for a program that waits for the network. Answers what the cluster agreed; `where_it_runs` says when they are there.",
       inputSchema: { machine, processors: z.number().int().min(0), from: z.array(node).optional().describe("the servers that are to lend, in this order; without it the cluster chooses") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

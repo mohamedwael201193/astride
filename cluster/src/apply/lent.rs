@@ -631,6 +631,10 @@ pub fn settle_moved(state: &mut State, id: &str) {
         let _ = change_machine(state, id, |machine| {
             machine.lent = can.lent;
             machine.lacks = can.lacks;
+            // What it was said to wait for is over.
+            if (machine.waiting.as_ref()).is_some_and(|why| why.starts_with(LENDER_STAYS)) {
+                machine.waiting = None;
+            }
         });
     }
 }
@@ -650,12 +654,19 @@ pub const LENDER_STAYS: &str = "its processors stay lent while their worker drai
 
 /// A worker that is to stop lends no more: each machine it lends processors is
 /// lent them by another, or does without. One that can do neither says so, and
-/// the worker drains no further until it can.
+/// the worker drains no further until it can. One found dead runs none of them,
+/// whatever becomes of this: the machine has all of its processors at home by now,
+/// so it is lent what others can, and more once they can ([`some_lack`]).
 pub fn drains(state: &mut State, node: &str) {
+    let is_dead = worker_at(state, node).is_ok_and(|member| member.health() == proto::Health::Dead);
     for id in lent_by(state, node) {
         let Err(refusal) = settle(state, &id) else {
             continue;
         };
+        if is_dead && machine_at(state, &id).is_ok_and(|machine| machine.kept.is_none()) {
+            settle_moved(state, &id);
+            continue;
+        }
         let why: Option<model::NoRoom> = refusal.decode().ok();
         let why = why.and_then(|why| why.why).unwrap_or(refusal.reason);
         let why = format!("{LENDER_STAYS}{why}");

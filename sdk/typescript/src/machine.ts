@@ -401,7 +401,8 @@ export interface Machines {
    * is: the workers the cluster picks, unless `from` names one or several, of which the first runs as many as it has,
    * then the next. They go there when the machine has more to compute than its own worker has room for, and come back
    * by themselves. What was asked for stays asked for while the others can run fewer. When such a worker is lost, what
-   * ran there goes on at home; only a machine with more memory than any worker has ends. 0 brings them back for good.
+   * ran there goes on at home; only a machine with more memory than any worker has ends. 0 brings them back,
+   * but for those that the machine has more than its own worker.
    */
   lend(machine: Ref<Machine>, cpus: number, options?: { from?: NodeName | readonly NodeName[] }): Promise<Machine>;
   addCpu(machine: Ref<Machine>, count?: number): Promise<Machine>;

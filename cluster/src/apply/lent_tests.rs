@@ -382,6 +382,47 @@ fn a_lender_nothing_can_replace_drains_no_further_and_the_machine_says_why() {
     assert!(waits.starts_with(lent::LENDER_STAYS), "{waits}");
 }
 
+/// A server that lent and is gone for good is taken out of the cluster while the machine, which
+/// nobody else can lend as much, runs on at home; and it is lent the rest once somebody can.
+#[test]
+fn a_lender_that_is_dead_for_good_is_drained_and_leaves_while_the_machine_runs() {
+    let mut state = cluster(&[8, 8]);
+    done::<proto::Placed>(create(&mut state, "big", 12, GIB, "w1"));
+    runs(&mut state, "big", "w1");
+    assert_eq!(drain(&mut state, "w2"), proto::Membership::Draining);
+    found(&mut state, "w2", proto::Found::Dead);
+    let membership = |state: &State| {
+        let member = state.table::<Members>().get(&String::from("w2"));
+        member.map(|member| member.membership())
+    };
+    assert_eq!(membership(&state), Some(proto::Membership::Drained));
+    let machine = machine_at(&state, "big").unwrap();
+    assert_eq!(
+        (machine.lent.len(), machine.lacks, &machine.waiting),
+        (0, true, &None),
+        "it does without, and waits for nothing"
+    );
+    let left = apply_to(
+        &mut state,
+        change(Change::Leave(proto::LeaveNode {
+            node: String::from("w2"),
+        })),
+    );
+    assert!(matches!(left, Outcome::Done(_)), "it leaves");
+    // Whichever comes first, the drain or the death.
+    let mut state = cluster(&[8, 8, 2]);
+    done::<proto::Placed>(create(&mut state, "big", 12, GIB, "w1"));
+    runs(&mut state, "big", "w1");
+    found(&mut state, "w2", proto::Found::Dead);
+    assert_eq!(drain(&mut state, "w2"), proto::Membership::Drained);
+    assert_eq!(
+        lent(&state, "big"),
+        by("w3", 2, false),
+        "as many as there are"
+    );
+    assert!(machine_at(&state, "big").unwrap().lacks);
+}
+
 #[test]
 fn a_machine_larger_than_any_two_workers_is_lent_the_rest_by_as_few_as_have_it() {
     let mut state = cluster(&[8, 16, 12, 4]);

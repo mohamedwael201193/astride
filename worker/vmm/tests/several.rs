@@ -889,6 +889,30 @@ async fn control_the_same_program_without_its_locks_is_found_wrong() {
     );
 }
 
+/// More of them than the machine's kernel takes note of for a lent processor, which sleeps
+/// meanwhile; and some that were set at home before the processor went.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn every_timer_of_a_lent_processor_that_sleeps_goes_off() {
+    let mut machine = Machine::new(SMALL).await;
+    // Set while it is at home: nobody notes these.
+    let before = machine.runs(&["/naps", "3", "24"]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    machine.sends(&[2, 3]).await;
+    let ahead = before.ends().await;
+    assert_eq!(ahead.ended, "0", "{}", ahead.output);
+    let ran = machine.ran(&["/naps", "3", "24"]).await;
+    assert_eq!(ran.ended, "0", "{}", ran.output);
+    did(
+        "24 threads wait with a time limit on one lent processor that has nothing else to do, set there and set before it was lent",
+        &format!(
+            "each wakes: {}; {}",
+            ran.output.lines().last().unwrap_or_default(),
+            ahead.output.lines().last().unwrap_or_default()
+        ),
+    );
+}
+
 /// Whose memory each half is the house of a third of: it goes there as the machine
 /// comes to them, for a second or so.
 const HOUSES: Shape = Shape {
