@@ -349,6 +349,8 @@ fn on_a_worker(regions: Vec<Region>) -> crate::state::Machine {
         ended: None,
         arriving: None,
         begin: None,
+        lent: Vec::new(),
+        kept: None,
     }
 }
 

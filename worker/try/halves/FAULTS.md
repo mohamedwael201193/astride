@@ -16,6 +16,7 @@ measure looks for it since. The words in quotes are the title of the commit. [LE
 | A lost server was noticed only after two seconds | Silence was given too long | "a server that says nothing is taken for gone after 0.4 seconds, as nothing is lost by it" |
 | Real programs hardly gained | Threads were sent away without what they need, and turns were too short | "real programs with memory of their own run on other workers", "programs go whole, live where they compute, and take their memory home" |
 | Restarting the worker's program on Virtax 0.1.27 with a new module failed | A tool of ours; the package is removed first now | in the lab's scripts, not here |
+| A count of 90 seconds gained almost nothing on four servers, where the same program had gained for 20 seconds: 92.0 s for the primes below 10^12, against 115.2 s on one | From then on its threads gave memory back to the kernel and asked for it again, and took the lock of their program's one memory map from each other 2,000 times a second. They were had home, and the program was kept there for a minute, whatever it had done before | "init: programs on several workers keep the memory that they free, and a kind of program that did well is tried again after seconds". With C's allocator told so, it took 38.8 s and 38.6 s |
 
 ## Things that reading the code found, and no run had met
 
