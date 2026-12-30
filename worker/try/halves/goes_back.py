@@ -26,8 +26,9 @@ from servers import SSH, Machine, Stops, asked, named, run, tried, until, vx
 LINES, STEPS = 40000, 200000
 CHAIN = ("$| = 1; use integer; my ($seed, $lines, $steps) = @ARGV; my $x = $seed; "
          "for my $line (1 .. $lines) { for (1 .. $steps) { $x = ($x * 1103515245 + 12345) & 0x7fffffff } print \"$line $x\\n\" }")
-# Its virtax does not come back with the server: to the cluster it is as one without power for good.
-GONE = "sudo systemctl disable virtax-worker virtax-storage; sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'"
+# Its virtax does not come back with the server: to the cluster it is as one without power for good. That is written
+# down before the reset, and with it whatever its disk had to write; nothing of that disk is used after.
+GONE = "sudo systemctl disable virtax-worker virtax-storage; sudo sync -f /etc; sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'"
 BACK = "sudo systemctl enable --now virtax-storage virtax-worker"
 
 
