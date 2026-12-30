@@ -242,6 +242,12 @@ are fetched before them, and the others ahead as they followed one another the l
 all that the kernel shares, and to do its housekeeping elsewhere (`nohz_full`): else whoever frees something waits until each
 of them has ticked.
 
+A program's threads share one more thing, the map of its memory, and each change of that map takes its one lock. C's allocator
+gives a larger piece back to the kernel as it is freed and asks for another a moment later. Threads on four servers took that
+lock from each other two thousand times a second, and stood still for it. So init tells the programs of such a machine to keep what
+they free (`GLIBC_TUNABLES`, in `guest/init/src/environment.rs`), unless whoever starts them says something of the allocator. Such
+a program stays as large as it once was. Programs with another allocator, or none of glibc, are as they were.
+
 ## More memory than any server has
 
 A machine that is shown nodes to its kernel gives a program memory of the node it runs on. Each node's part has its house on
