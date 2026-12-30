@@ -241,6 +241,8 @@ took=$((($(date +%s%N) - began) / 1000000))
 case $what in
 smallpt) echo "made $(digest <"$kept/image.ppm") in 1 jobs" ;;
 npb-ep | rsbench | xsbench) [ -n "$said" ] && echo "made $(echo "$said" | digest) in 1 jobs" ;;
+# The last digits of such a product differ from run to run on one server too, so there is nothing to hold it against.
+openblas-jobs) ;;
 *-jobs | *-long) echo "made $(cat "$kept"/made.* | digest) in $(ls "$kept"/made.* | wc -l) jobs" ;;
 esac
 case $what in

@@ -1,42 +1,42 @@
-# 2026-12-30 11:04:11 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.14
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
-# there and back, ms: worker-0 worker-1 0.072, worker-0 worker-2 0.061, worker-0 worker-3 0.068, worker-1 worker-2 0.050, worker-1 worker-3 0.068, worker-2 worker-3 0.079
+# 2026-12-30 19:13:45 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.26
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# there and back, ms: worker-0 worker-1 0.077, worker-0 worker-2 0.093, worker-0 worker-3 0.064, worker-1 worker-2 0.067, worker-1 worker-3 0.069, worker-2 worker-3 0.077
 # worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
 # no other machine of the cluster runs
-# made by: worker/try/halves/measure daily --stop-others --out /home/boxd/measuring/halves/results/daily.txt
+# made by: worker/try/halves/measure daily --stop-others --after 'bash ~/after-reset.sh'
 
 What is done with a machine every day, on one of 8 processors on 4 servers and on one of 2 on one server: while nothing else runs in it, and while 2 and 8
 programs compute there. Milliseconds from the order to its end, by the clock out here: the middle, and the longest. This is where a machine on several servers is slower.
 The control is an exec that sleeps for 0.3 s, which has to take that much longer.
 
-round 1, one server: control found: an exec that sleeps for 300 ms took 302 ms longer
-round 1, 4 servers: control found: an exec that sleeps for 300 ms took 318 ms longer
-round 2, 4 servers: control found: an exec that sleeps for 300 ms took 405 ms longer
-round 2, one server: control found: an exec that sleeps for 300 ms took 303 ms longer
-round 3, one server: control found: an exec that sleeps for 300 ms took 303 ms longer
-round 3, 4 servers: control found: an exec that sleeps for 300 ms took 307 ms longer
+round 1, one server: control found: an exec that sleeps for 300 ms took 301 ms longer
+round 1, 4 servers: control found: an exec that sleeps for 300 ms took 379 ms longer
+round 2, 4 servers: control found: an exec that sleeps for 300 ms took 355 ms longer
+round 2, one server: control found: an exec that sleeps for 300 ms took 305 ms longer
+round 3, one server: control found: an exec that sleeps for 300 ms took 304 ms longer
+round 3, 4 servers: control found: an exec that sleeps for 300 ms took 395 ms longer
 
 an exec of `true`, from vx to its end:
-  nothing else       one server        8 (longest 15), 4 servers       13 (longest 33): 1.5 times as long: SLOWER
-  while 2 compute    one server       19 (longest 27), 4 servers       17 (longest 34): 1.1 times as fast
-  while 8 compute    one server       40 (longest 67), 4 servers       30 (longest 148): 1.3 times as fast
+  nothing else       one server        9 (longest 12), 4 servers       15 (longest 44): 1.6 times as long: SLOWER
+  while 2 compute    one server       20 (longest 30), 4 servers       19 (longest 30): the same
+  while 8 compute    one server       38 (longest 68), 4 servers       32 (longest 127): 1.2 times as fast
 200 processes, one after another:
-  nothing else       one server      348 (longest 372), 4 servers      517 (longest 640): 1.5 times as long: SLOWER
-  while 2 compute    one server      572 (longest 863), 4 servers      399 (longest 482): 1.4 times as fast
-  while 8 compute    one server     1076 (longest 1174), 4 servers      874 (longest 1224): 1.2 times as fast
+  nothing else       one server      356 (longest 394), 4 servers      560 (longest 721): 1.6 times as long: SLOWER
+  while 2 compute    one server      423 (longest 730), 4 servers      422 (longest 587): the same
+  while 8 compute    one server     1086 (longest 1189), 4 servers      762 (longest 946): 1.4 times as fast
 64 MiB written to a file, read and summed:
-  nothing else       one server      837 (longest 1229), 4 servers      183 (longest 1277): 4.6 times as fast
-  while 2 compute    one server      294 (longest 1111), 4 servers      138 (longest 601): 2.1 times as fast
-  while 8 compute    one server     1334 (longest 3201), 4 servers      301 (longest 674): 4.4 times as fast
+  nothing else       one server      742 (longest 1290), 4 servers      306 (longest 1275): 2.4 times as fast
+  while 2 compute    one server      409 (longest 1070), 4 servers      124 (longest 673): 3.3 times as fast
+  while 8 compute    one server      735 (longest 2594), 4 servers      286 (longest 886): 2.6 times as fast
 400 lines of output:
-  nothing else       one server        9 (longest 12), 4 servers       11 (longest 13): 1.2 times as long: SLOWER
-  while 2 compute    one server       18 (longest 23), 4 servers       12 (longest 46): 1.4 times as fast
-  while 8 compute    one server       32 (longest 52), 4 servers       30 (longest 74): 1.1 times as fast
-an exec of `true`, from vx to its end, 15 s after 8 programs began that write all the time; after 60 s it is not waited for any longer:
-  that write all over 32 MiB each                     one server       56 (longest 97), 4 servers       69 (longest 117)
-  that do that, each bound to a processor of its own  one server       45 (longest 62), 4 servers    24104 (longest 60050)
+  nothing else       one server       10 (longest 16), 4 servers       13 (longest 27): 1.3 times as long: SLOWER
+  while 2 compute    one server       22 (longest 28), 4 servers       15 (longest 19): 1.4 times as fast
+  while 8 compute    one server       45 (longest 53), 4 servers       22 (longest 118): 2.0 times as fast
+an exec of `true`, from vx to its end, 15 s after 8 programs began that write all the time; after 300 s it is not waited for any longer:
+  that write all over 32 MiB each                     one server       56 (longest 65), 4 servers       72 (longest 239)
+  that do that, each bound to a processor of its own  one server       56 (longest 64), 4 servers    27479 (longest 54193)
 
-In numbers: exec 0 on one ms: 8; exec 0 on all ms: 13; exec 0 on all longest ms: 33; exec 2 on one ms: 19; exec 2 on all ms: 17; exec 2 on all longest ms: 34; exec 8 on one ms: 40; exec 8 on all ms: 30; exec 8 on all longest ms: 148; processes 0 on one ms: 348; processes 0 on all ms: 517; processes 0 on all longest ms: 640; processes 2 on one ms: 572; processes 2 on all ms: 399; processes 2 on all longest ms: 482; processes 8 on one ms: 1076; processes 8 on all ms: 874; processes 8 on all longest ms: 1224; file 0 on one ms: 837; file 0 on all ms: 183; file 0 on all longest ms: 1277; file 2 on one ms: 294; file 2 on all ms: 138; file 2 on all longest ms: 601; file 8 on one ms: 1334; file 8 on all ms: 301; file 8 on all longest ms: 674; lines 0 on one ms: 9; lines 0 on all ms: 11; lines 0 on all longest ms: 13; lines 2 on one ms: 18; lines 2 on all ms: 12; lines 2 on all longest ms: 46; lines 8 on one ms: 32; lines 8 on all ms: 30; lines 8 on all longest ms: 74; flood on one ms: 56; flood on all ms: 69; flood on all longest ms: 117; bound on one ms: 45; bound on all ms: 24104; bound on all longest ms: 60050; slower on all: 3; of: 12; without an end: 0; rounds: 3; control: found; servers: 4
+In numbers: exec 0 on one ms: 9; exec 0 on all ms: 15; exec 0 on all longest ms: 44; exec 2 on one ms: 20; exec 2 on all ms: 19; exec 2 on all longest ms: 30; exec 8 on one ms: 38; exec 8 on all ms: 32; exec 8 on all longest ms: 127; processes 0 on one ms: 356; processes 0 on all ms: 560; processes 0 on all longest ms: 721; processes 2 on one ms: 423; processes 2 on all ms: 422; processes 2 on all longest ms: 587; processes 8 on one ms: 1086; processes 8 on all ms: 762; processes 8 on all longest ms: 946; file 0 on one ms: 742; file 0 on all ms: 306; file 0 on all longest ms: 1275; file 2 on one ms: 409; file 2 on all ms: 124; file 2 on all longest ms: 673; file 8 on one ms: 735; file 8 on all ms: 286; file 8 on all longest ms: 886; lines 0 on one ms: 10; lines 0 on all ms: 13; lines 0 on all longest ms: 27; lines 2 on one ms: 22; lines 2 on all ms: 15; lines 2 on all longest ms: 19; lines 8 on one ms: 45; lines 8 on all ms: 22; lines 8 on all longest ms: 118; flood on one ms: 56; flood on all ms: 72; flood on all longest ms: 239; bound on one ms: 56; bound on all ms: 27479; bound on all longest ms: 54193; slower on all: 3; of: 12; without an end: 0; rounds: 3; control: found; servers: 4

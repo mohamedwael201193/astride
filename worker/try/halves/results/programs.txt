@@ -1,0 +1,128 @@
+# 2026-12-30 16:25:46 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.07
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.01
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# there and back, ms: worker-0 worker-1 0.090, worker-0 worker-2 0.090, worker-0 worker-3 0.078, worker-1 worker-2 0.071, worker-1 worker-3 0.064, worker-2 worker-3 0.084
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure programs --stop-others --after 'bash ~/after-reset.sh' --alone 1 --hours 4.3
+
+Real programs, each on a machine of 2 processors on worker-0 alone and on one machine of 8 on all 4. All have 4G of memory.
+And once more on worker-0 alone with 8 jobs or threads at once, as many as on all, where the others there have 2.
+Only the machine that is measured runs: it is started, writes all of its memory once, does its work and is stopped, and the order of the places turns round with each round.
+Seconds, less is better. What the jobs of a queue made has to be the same in every place and round. The controls are a program that fails, which
+must not get a time, and a queue in which one job is given another part, which must not count as the same.
+
+control: found: a program that fails is said to have failed
+control: found: with one part of sixteen exchanged for another a queue makes ea8021e16d22 and not 684f52be9ea3
+
+round 1, openssl, worker-0: 159.14 s
+round 1, openssl, 8 at once: 154.55 s
+round 1, openssl, all: 44.76 s
+round 1, primesieve, worker-0: 54.267 s
+round 1, primesieve, 8 at once: 55.233 s
+round 1, primesieve, all: 21.691 s
+round 1, john, worker-0: 37.707 s
+round 1, john, 8 at once: 38.835 s
+round 1, john, all: 92.851 s
+round 1, povray, worker-0: 40.552 s
+round 1, povray, 8 at once: 42.116 s
+round 1, povray, all: 42.916 s
+round 1, x265, worker-0: 30.169 s
+round 1, x265, 8 at once: 34.077 s
+round 1, x265, all: 33.437 s
+round 1, 7zip, worker-0: 92.713 s
+round 1, 7zip, 8 at once: 95.602 s
+  (a machine was refused 1 times, as the one before it still had its place, and was then begun)
+round 1, 7zip, all: 86.059 s
+round 1, xz, worker-0: 63.02 s
+round 1, xz, 8 at once: 83.021 s
+  (a machine was refused 5 times, as the one before it still had its place, and was then begun)
+round 1, xz, all: 66.872 s
+round 1, zstd, worker-0: 56.993 s
+round 1, zstd, 8 at once: 66.434 s
+round 1, zstd, all: 54.642 s
+round 1, openblas, worker-0: 8.41 s
+round 1, openblas, 8 at once: 8.778 s
+  (a machine was refused 6 times, as the one before it still had its place, and was then begun)
+round 1, openblas, all: 86.684 s
+round 1, stockfish, worker-0: 54.441 s
+round 1, stockfish, 8 at once: 174.797 s
+  (a machine was refused 2 times, as the one before it still had its place, and was then begun)
+round 1, stockfish, all: FAILED
+round 1, gcc, worker-0: 102.15 s
+round 1, gcc, 8 at once: 130.237 s
+  (a machine was refused 3 times, as the one before it still had its place, and was then begun)
+round 1, gcc, all: 114.221 s
+round 1, sysbench-threads, worker-0: 30.724 s
+round 1, sysbench-threads, 8 at once: 233.85 s
+round 1, sysbench-threads, all: 259.723 s
+round 1, redis, worker-0: 27.808 s
+round 1, redis, 8 at once: 27.098 s
+round 1, redis, all: 29.895 s
+round 1, primesieve-jobs, worker-0: 43.698 s, made 8fe48aaca2f6
+round 1, primesieve-jobs, 8 at once: 44.294 s, made 8fe48aaca2f6
+round 1, primesieve-jobs, all: 30.702 s, made 8fe48aaca2f6
+round 1, povray-jobs, worker-0: 97.123 s, made 5438488b01fd
+round 1, povray-jobs, 8 at once: 102.152 s, made 5438488b01fd
+round 1, povray-jobs, all: 108.69 s, made 5438488b01fd
+round 1, x265-jobs, worker-0: 32.643 s, made fdb6965c1b8e
+round 1, x265-jobs, 8 at once: 39.256 s, made fdb6965c1b8e
+  (a machine was refused 7 times, as the one before it still had its place, and was then begun)
+round 1, x265-jobs, all: 34.471 s, made fdb6965c1b8e
+round 1, 7zip-jobs, worker-0: 60.628 s, made 4bc1cb83e9f1
+round 1, 7zip-jobs, 8 at once: 89.176 s, made 4bc1cb83e9f1
+  (a machine was refused 5 times, as the one before it still had its place, and was then begun)
+round 1, 7zip-jobs, all: 71.702 s, made 4bc1cb83e9f1
+round 1, xz-jobs, worker-0: 79.71 s, made 745cea0a2fda
+round 1, xz-jobs, 8 at once: 104.088 s, made 745cea0a2fda
+  (a machine was refused 9 times, as the one before it still had its place, and was then begun)
+round 1, xz-jobs, all: 76.296 s, made 745cea0a2fda
+round 1, zstd-jobs, worker-0: 47.522 s, made 684f52be9ea3
+round 1, zstd-jobs, 8 at once: 65.725 s, made 684f52be9ea3
+round 1, zstd-jobs, all: 54.012 s, made 684f52be9ea3
+round 1, openblas-jobs, worker-0: 33.832 s, made 2bcf21199380
+round 1, openblas-jobs, 8 at once: IT MADE 3e79371d290a AND NOT 2bcf21199380
+round 1, openblas-jobs, 8 at once: FAILED, made 3e79371d290a
+  (a machine was refused 6 times, as the one before it still had its place, and was then begun)
+round 1, openblas-jobs, all: IT MADE db653a419c19 AND NOT 2bcf21199380
+round 1, openblas-jobs, all: FAILED, made db653a419c19
+round 1, stockfish-jobs, worker-0: 186.016 s, made c1c35775e0d8
+round 1, stockfish-jobs, 8 at once: 227.902 s, made c1c35775e0d8
+  (a machine was refused 1 times, as the one before it still had its place, and was then begun)
+round 1, stockfish-jobs, all: 206.436 s, made c1c35775e0d8
+round 1, python-jobs, worker-0: 24.746 s, made 53fc34919bb3
+round 1, python-jobs, 8 at once: 31.835 s, made 53fc34919bb3
+round 1, python-jobs, all: 25.207 s, made 53fc34919bb3
+round 1, gcc-jobs, worker-0: 111.728 s, made fe785d46725e
+round 1, gcc-jobs, 8 at once: 117.335 s, made fe785d46725e
+  (a machine was refused 16 times, as the one before it still had its place, and was then begun)
+round 1, gcc-jobs, all: 113.842 s, made fe785d46725e
+no further round: 4.3 hours would not be enough for it
+
+middle of 1, seconds; times the best server alone; and what was expected before any was run:
+openssl           worker-0 159.1, 8 at once 154.6, all 44.8: 3.56 times, gains; expected: gains
+primesieve        worker-0 54.3, 8 at once 55.2, all 21.7: 2.50 times, gains; expected: gains
+primesieve-jobs   worker-0 43.7, 8 at once 44.3, all 30.7: 1.42 times, gains; expected: gains
+7zip              worker-0 92.7, 8 at once 95.6, all 86.1: 1.08 times, gains; expected: gains
+xz-jobs           worker-0 79.7, 8 at once 104.1, all 76.3: 1.04 times, the same; expected: gains
+zstd              worker-0 57.0, 8 at once 66.4, all 54.6: 1.04 times, the same; expected: gains
+python-jobs       worker-0 24.7, 8 at once 31.8, all 25.2: 0.98 times, the same; expected: gains
+gcc-jobs          worker-0 111.7, 8 at once 117.3, all 113.8: 0.98 times, the same; expected: loses
+x265-jobs         worker-0 32.6, 8 at once 39.3, all 34.5: 0.95 times, LOSES; expected: gains
+povray            worker-0 40.6, 8 at once 42.1, all 42.9: 0.94 times, LOSES; expected: gains
+xz                worker-0 63.0, 8 at once 83.0, all 66.9: 0.94 times, LOSES; expected: gains
+redis             worker-0 27.8, 8 at once 27.1, all 29.9: 0.93 times, LOSES; expected: loses
+x265              worker-0 30.2, 8 at once 34.1, all 33.4: 0.90 times, LOSES; expected: gains
+stockfish-jobs    worker-0 186.0, 8 at once 227.9, all 206.4: 0.90 times, LOSES; expected: gains
+gcc               worker-0 102.2, 8 at once 130.2, all 114.2: 0.89 times, LOSES; expected: loses
+povray-jobs       worker-0 97.1, 8 at once 102.2, all 108.7: 0.89 times, LOSES; expected: gains
+zstd-jobs         worker-0 47.5, 8 at once 65.7, all 54.0: 0.88 times, LOSES; expected: gains
+7zip-jobs         worker-0 60.6, 8 at once 89.2, all 71.7: 0.85 times, LOSES; expected: gains
+john              worker-0 37.7, 8 at once 38.8, all 92.9: 0.41 times, LOSES; expected: gains
+sysbench-threads  worker-0 30.7, 8 at once 233.8, all 259.7: 0.12 times, LOSES; expected: loses
+openblas          worker-0 8.4, 8 at once 8.8, all 86.7: 0.10 times, LOSES; expected: gains
+stockfish         FAILED somewhere: see its rounds
+openblas-jobs     FAILED somewhere: see its rounds
+In numbers: programs: 23; gain: 4; the same: 4; lose: 13; failed: 2; not reached: 0; same made: 10; best times: 3.56; servers alone: 1; worst times: 0.10; rounds: 1; control: found; servers: 4
