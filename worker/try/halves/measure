@@ -717,7 +717,7 @@ def programs(given, say, every):
                     if place == "all":
                         machine.spread(len(every) - 1)
                     machine.do("sh", "/programs", "touch", seconds=600)
-                    out, code = machine.do("sh", "/programs", name, most if place == crowd else processors, seconds=1200)
+                    out, code = machine.do("sh", "/programs", name, most if place == crowd else processors, seconds=3600)
                     seconds, digest = float(out.split()[-1]) if code == 0 else None, made_of(out)
                     if digest and made.setdefault(name, digest) != digest:
                         seconds = None

@@ -35,6 +35,11 @@ all="$all primesieve-jobs:gains povray-jobs:gains x265-jobs:gains 7zip-jobs:gain
 # tables that all of them read and none writes. Debian does not ship them: `programs get`,
 # in a machine with g++ and gfortran, fetches each as its authors give it, by its sum, and builds it.
 all="$all smallpt:gains npb-ep:gains rsbench:gains xsbench:gains"
+# The jobs above take seconds each, and what a program has in memory has to go with it. These, put on the
+# list on 30 December at 19:40 UTC once those had shown little, and before any of them had been run on several
+# servers, are eight jobs of the same programs, each a single process that computes for minutes, which is
+# what this fork is for. How large each is was set on one server alone.
+all="$all povray-long:gains x265-long:gains xz-long:gains python-long:gains stockfish-long:gains"
 
 if [ "${1:-}" = get ]; then
     cd "$(mktemp -d)"
@@ -152,6 +157,19 @@ for turn in range(60):
     all.sort(key=lambda one: (one["id"], one["name"]))
     made = hashlib.sha256(json.dumps(all).encode()).hexdigest()
 print(made)' ;;
+    povray-long) povray +I"$kept/scene.pov" +O- +FP +W2880 +H1620 +A0.1 +R3 +WT1 -D 2>/dev/null | tail -c 13996800 ;;
+    x265-long)
+        ffmpeg -loglevel error -threads 1 -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 2200 -c:v libx265 \
+            -x265-params "pools=none:frame-threads=1:log-level=error" -f hevc - 2>/dev/null
+        ;;
+    xz-long) xz -T1 -6 -c "$kept/text" ;;
+    stockfish-long) stockfish bench 64 1 21 2>&1 | grep "^Nodes searched" ;;
+    python-long) python3 -c 'import hashlib, json
+for turn in range(3000):
+    all = [{"id": at * turn % 7919, "name": str(at), "of": [at, at + 1]} for at in range(20000)]
+    all.sort(key=lambda one: (one["id"], one["name"]))
+    made = hashlib.sha256(json.dumps(all).encode()).hexdigest()
+print(made)' ;;
     gcc) for more in 1 2 3; do g++ -std=c++20 -O2 -c "$kept/sources/$(($2 * 3 - more + 1)).cc" -o "$kept/sources/$2.o"; cat "$kept/sources/$2.o"; done ;;
     esac
 }
@@ -161,8 +179,8 @@ if [ "$what" = job ]; then
     exit
 fi
 case $what in
-xz | zstd) text ;;
-povray | povray-jobs) scene ;;
+xz | zstd | xz-long) text ;;
+povray | povray-jobs | povray-long) scene ;;
 gcc | gcc-jobs) sources ;;
 xz-jobs | zstd-jobs | 7zip-jobs)
     text
@@ -211,6 +229,7 @@ smallpt) (cd "$kept" && OMP_NUM_THREADS=$threads smallpt 80 2>/dev/null) ;;
 npb-ep) said=$(OMP_NUM_THREADS=$threads npb-ep | grep -E "SUCCESSFUL|^ *[0-9]+ +[0-9]+") ;;
 rsbench) said=$(cd "$kept" && rsbench -t "$threads" -s small -p 150000 | grep "Verification checksum") ;;
 xsbench) said=$(cd "$kept" && xsbench -t "$threads" -s small -p 1500000 | grep "Verification checksum") ;;
+*-long) seq 8 | xargs -P "$threads" -I @ sh "$0" job "$what" @ ;;
 *-jobs) seq 16 | if [ "${3:-}" = swapped ]; then sed 's/^16$/15/'; else cat; fi | xargs -P "$threads" -I @ sh "$0" job "${what%-jobs}" @ ;;
 *)
     echo "programs: no program $what" >&2
@@ -222,7 +241,7 @@ took=$((($(date +%s%N) - began) / 1000000))
 case $what in
 smallpt) echo "made $(digest <"$kept/image.ppm") in 1 jobs" ;;
 npb-ep | rsbench | xsbench) [ -n "$said" ] && echo "made $(echo "$said" | digest) in 1 jobs" ;;
-*-jobs) echo "made $(cat "$kept"/made.* | digest) in $(ls "$kept"/made.* | wc -l) jobs" ;;
+*-jobs | *-long) echo "made $(cat "$kept"/made.* | digest) in $(ls "$kept"/made.* | wc -l) jobs" ;;
 esac
 case $what in
 openssl) echo "$said" | awk '{ sub("k", "", $NF); printf "%.3f\n", 400 / ($NF / 1e6) }' ;;
