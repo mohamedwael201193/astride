@@ -387,13 +387,17 @@ impl Half {
                 ));
             }
         }
+        let (mut stuck, mut may_go_again) = (Vec::new(), true);
         if places {
             let (now, mut back) = (since.elapsed(), Vec::new());
             let mut free = judge.have_room_for_more(&home, &away);
             let mut begins: Vec<usize> = away.iter().map(|(cpu, _)| *cpu).collect();
             if self.is_larger {
                 back = judge.gain_nothing(now, &home, &away);
-                if let Some(all) = judge.is_better_alone(now, self.cpus, &home, &away) {
+                let alone = judge.is_better_alone(now, self.cpus, &home, &away);
+                stuck = judge.cannot_leave(now, alone.is_some(), &away);
+                may_go_again = judge.may_go_again(now);
+                if let Some(all) = alone {
                     (free, back) = (Vec::new(), all);
                     begins.clear();
                 }
@@ -429,7 +433,10 @@ impl Half {
         if !self.by_itself.load(Ordering::Acquire) {
             return Vec::new();
         }
-        let mut moves = if self.is_housed() || self.is_larger && places {
+        let mut moves = if !stuck.is_empty() {
+            tracing::debug!(?stuck, "threads that cannot leave: these processors come home");
+            stuck.into_iter().map(Move::Fetch).collect()
+        } else if self.is_housed() || self.is_larger && places {
             // Each is where its memory is, and stays there. Or the machine's module sees to
             // what runs there: were the processor itself had home, those at home would share
             // the worker with one more, whatever it runs next.
@@ -437,7 +444,7 @@ impl Half {
             let may_go = self.may_go().into_iter().map(|cpu| cpu as usize);
             let is_up = self.up.load(Ordering::Acquire);
             may_go
-                .filter(|cpu| is_up && is_home(cpu))
+                .filter(|cpu| is_up && may_go_again && is_home(cpu))
                 .map(Move::Send)
                 .collect()
         } else if self.is_larger {

@@ -134,6 +134,9 @@ const ALONE_AFTER: Duration = Duration::from_secs(1);
 /// How long it is left alone then: twice as long each time, and at the most.
 const ALONE_FOR: Duration = Duration::from_secs(8);
 const ALONE_AT_MOST: Duration = Duration::from_secs(120);
+/// How long what was asked to come home may take for that. What is there still cannot leave: a
+/// program may have bound its threads to processors, by itself, as it was shown nodes.
+const LEAVES_IN: Duration = Duration::from_millis(1500);
 /// How long what has come to a processor is left there whatever it waits for.
 const SETTLES: Duration = Duration::from_millis(2500);
 /// How much of what is known of it by then a look is.
@@ -317,6 +320,8 @@ pub struct Judge {
     away: Vec<Away>,
     /// Those that lost, and until when they are not sent again.
     avoided: Vec<(usize, Duration)>,
+    /// Something runs away still that was asked to come home.
+    cannot_leave: So,
     /// The worker has room for one more, and the machine is short of
     /// processors.
     roomy: So,
@@ -340,6 +345,7 @@ impl Default for Judge {
             together: Together::default(),
             away: Vec::new(),
             avoided: Vec::new(),
+            cannot_leave: So::default(),
             roomy: So::default(),
             short: So::default(),
             at_ease: So::default(),
@@ -542,6 +548,29 @@ impl Judge {
         let runs = |(_, did): &&(usize, Did)| did.wants() >= 0.1;
         let back = || away.iter().filter(runs).map(|(cpu, _)| *cpu).collect();
         (!self.together.may(now, cpus, home, away)).then(back)
+    }
+
+    /// Those that still run something away for a while after all of it was asked home, as the
+    /// machine `is_better_alone`: their threads cannot leave them, so they come home themselves
+    /// and take turns there with the others.
+    pub fn cannot_leave(
+        &mut self,
+        now: Duration,
+        is_better_alone: bool,
+        away: &[(usize, Did)],
+    ) -> Vec<usize> {
+        let runs = away.iter().filter(|(_, did)| did.wants() >= 0.1);
+        let runs: Vec<usize> = runs.map(|(cpu, _)| *cpu).collect();
+        let is_so = is_better_alone && !runs.is_empty();
+        match self.cannot_leave.for_how_long(now, is_so) >= LEAVES_IN {
+            true => runs,
+            false => Vec::new(),
+        }
+    }
+
+    /// Whether a processor that came home so may go again.
+    pub fn may_go_again(&self, now: Duration) -> bool {
+        now >= self.together.until
     }
 
     /// Those of the ones away that lose by it, how many of them were not worth
@@ -1289,6 +1318,63 @@ mod tests {
         // Another program begins anew.
         assert_eq!(alone(&mut judge, 60, 2, SLEEPS, SLEEPS).0, 0);
         assert!((79..=82).contains(&alone(&mut judge, 62, 20, held_up, waits).0));
+    }
+
+    /// A program that bound its threads to processors that are away, and whose threads write
+    /// the same memory: nothing can bring the threads home, so the processors come, stay for
+    /// as long as the machine is left alone, and then it is tried again.
+    #[test]
+    fn threads_that_cannot_leave_a_processor_bring_it_home() {
+        let mut judge = Judge::default();
+        let waits = Did {
+            ran: 0.1,
+            paged: 0.9,
+            ..Did::default()
+        };
+        let runs = Did {
+            ran: 0.25,
+            waited: 0.75,
+            ..Did::default()
+        };
+        let (mut is_home, mut came, mut went, mut at_home) = (false, Vec::new(), Vec::new(), 0);
+        for look in 0..3000 {
+            let now = Duration::from_millis(100 * look);
+            let all: Vec<_> = (0..4)
+                .map(|cpu| (cpu, if is_home { runs } else { waits }))
+                .collect();
+            let (home, away) = all.split_at(if is_home { 4 } else { 2 });
+            let alone = judge.is_better_alone(now, 2, home, away).is_some();
+            let stuck = judge.cannot_leave(now, alone, away);
+            at_home += u32::from(is_home);
+            if !stuck.is_empty() {
+                assert_eq!(stuck, [2, 3]);
+                is_home = true;
+                came.push(now);
+            } else if is_home && judge.may_go_again(now) {
+                is_home = false;
+                went.push(now);
+            }
+        }
+        assert!(came[0] < Duration::from_secs(7), "{came:?}");
+        let rests: Vec<_> = came
+            .iter()
+            .zip(&went)
+            .map(|(came, went)| *went - *came)
+            .collect();
+        assert!(rests.is_sorted() && rests.len() >= 3, "{rests:?}");
+        assert!(at_home > 2500, "at home for {at_home} of 3000 looks");
+        // Threads that do leave take a moment, and no processor comes for them.
+        let mut judge = Judge::default();
+        let nothing = Did::default();
+        for look in 0..200 {
+            let now = Duration::from_millis(100 * look);
+            let left = judge.together.until > Duration::ZERO;
+            let there = if left { nothing } else { waits };
+            let home = [(0, waits), (1, waits)];
+            let away = [(2, there), (3, there)];
+            let alone = judge.is_better_alone(now, 2, &home, &away).is_some();
+            assert!(judge.cannot_leave(now, alone, &away).is_empty());
+        }
     }
 
     #[test]
