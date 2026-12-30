@@ -118,7 +118,7 @@ class Checks:
         if left.exists():
             text, every = left.read_text(encoding="utf-8"), self.numbers(left)
             rounds, bad = len(re.findall(r"^round \d+: ", text, re.M)), text.count("NOT AS IT SHOULD BE: ")
-            without, silences = len(re.findall(r": NONE of the servers it began on$", text, re.M)), [float(one) for one in re.findall(r"  it moves from .* longest silence ([\d.]+) s$", text, re.M)]
+            without, silences = len(re.findall(r": NONE of the servers it began on$", text, re.M)), [float(one) for one in re.findall(r"  \S+ is drained, and the machine moves .* longest silence ([\d.]+) s$", text, re.M)]
             for name, many in (("rounds", rounds), ("whole", rounds - bad), ("not as they should be", bad), ("servers replaced", 2 * without), ("longest silence as it moves s", f"{max(silences, default=0):.2f}")):
                 self.holds(str(many) == every.get(name), f"{left.name}: {name}: {many} by its lines, and {every.get(name)} by its sum")
             self.say(f"  {left.name}: {rounds} rounds, {without} of them with none of the servers it began on")
