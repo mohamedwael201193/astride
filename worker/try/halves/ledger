@@ -58,6 +58,18 @@ def marathons():
                "seconds": customers.get("seconds", customers.get("s", 0)), "whole": end["why_it_ended"] == "as it was asked", "sum": run.parent.name == "marathon"}
 
 
+def states_in(path):
+    """How many states its lines say, where a test that goes through a part of another's programs counts once: the
+    sums at the end of files made before 30 December counted some of them twice."""
+    states, some = 0, {}
+    for line in re.findall(r"^    (?!a mistake planted)(.*)$", path.read_text(encoding="utf-8"), re.M):
+        if found := re.fullmatch(r"\d+ times (some programs.*), (\d+) states", line):
+            some[found[1]] = max(some.get(found[1], 0), int(found[2]))
+        elif line.endswith("every one gone through"):
+            states += sum(int(one or other) for one, other in re.findall(r"(\d+) (?:states|worlds)|, (\d+) with", line))
+    return states + sum(some.values())
+
+
 def results():
     """Each result file with its tree and what is at its end."""
     for path in sorted([*RESULTS.glob("*.txt"), *RESULTS.glob("earlier-builds/*/*.txt")]):
@@ -107,7 +119,7 @@ def page():
     said += ["", "## The model of all orders", "", "| Build | States gone through | Tests |", "|---|---|---|"]
     for tree, path, every in short:
         if "states" in every:
-            said.append(f"| `{tree}` | {int(every['states']):,} | [{every.get('tests') or 'the model alone'}]({path.relative_to(RESULTS).as_posix()}) |")
+            said.append(f"| `{tree}` | {states_in(path) or int(every['states']):,} | [{every.get('tests') or 'the model alone'}]({path.relative_to(RESULTS).as_posix()}) |")
     return "\n".join(said) + "\n"
 
 

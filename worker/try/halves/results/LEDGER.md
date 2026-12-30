@@ -68,7 +68,7 @@ Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): on
 
 | Build | States gone through | Tests |
 |---|---|---|
-| `2a406a74` | 2,906,670 | [47](earlier-builds/2a406a74/rules.txt) |
+| `2a406a74` | 2,787,310 | [47](earlier-builds/2a406a74/rules.txt) |
 | `a58e5280` | 3,929,785,796 | [the model alone](earlier-builds/a58e5280/states.txt) |
-| `ccf7f95a` | 2,906,670 | [46](earlier-builds/ccf7f95a/rules.txt) |
-| `900ae61c` | 4,210,728,504 | [63](rules.txt) |
+| `ccf7f95a` | 2,787,310 | [46](earlier-builds/ccf7f95a/rules.txt) |
+| `900ae61c` | 4,067,978,751 | [63](rules.txt) |
