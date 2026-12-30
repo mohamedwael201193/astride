@@ -24,7 +24,7 @@
  * hold it up as memory is put away there, and what is said to be lost here ends
  * the machine.
  */
-#define VIRTAX_UNASKED (120 * HZ)
+#define VIRTAX_UNASKED (60 * HZ)
 /* Of so many threads it is counted how long each waited: a machine's processors are at most half as many. */
 #define VIRTAX_WAITERS 512
 

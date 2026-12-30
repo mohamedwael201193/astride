@@ -12,7 +12,7 @@ use vm_memory::{GuestMemoryBackend as _, GuestMemoryRegion as _};
 const CODE_EVERY: Duration = Duration::from_millis(500);
 /// How long a move of processors that is under way may take when a half is
 /// lost, before the machine is given up.
-const MOVES_WITHIN: Duration = Duration::from_secs(3);
+const MOVES_WITHIN: Duration = Duration::from_secs(20);
 /// And for a processor that is being read to leave.
 const LEAVES_WITHIN: Duration = Duration::from_millis(500);
 

@@ -427,7 +427,7 @@ fn a_wait_ends_when_nobody_asks_what_is_wanted_any_more() {
     assert_eq!(refused.raw_os_error(), Some(libc::EFAULT));
     let took = since.elapsed();
     assert!(
-        took > Duration::from_secs(9) && took < AN_AGE,
+        took > Duration::from_secs(59) && took < AN_AGE * 4,
         "took {took:?}"
     );
     memory.join().expect("a parted memory may be joined");

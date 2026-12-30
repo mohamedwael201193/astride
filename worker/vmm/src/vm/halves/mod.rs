@@ -144,8 +144,10 @@ pub fn afresh() {
 }
 
 /// How long the other half may leave what was sent to it unacknowledged, or
-/// the wire silent, before it is taken for gone.
-const GONE_AFTER: Duration = Duration::from_secs(5);
+/// the wire silent, before it is taken for gone, where that ends something: the machine,
+/// or at a lender what it has of one. A server whose disk is slow may stand still for long
+/// as memory is put away there, and is none the worse for it.
+const GONE_AFTER: Duration = Duration::from_secs(30);
 /// The same at home for a half without which the machine goes on and loses
 /// nothing, as it is said ten times a second that each is there: a server without
 /// power says nothing, and whoever needs one of its pages stands still until then.

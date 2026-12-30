@@ -124,7 +124,7 @@ def once(say, every, number, given, reference):
         wrong = sum(one != two for seed, all_ in lines.items() for one, two in zip(all_, reference[seed])) + sum(abs(len(all_) - LINES) for all_ in lines.values())
         numbers = {"dead": dead, "runs": runs, "back": at - asked_at, "same": same, "wrong": wrong, "point": max(points.took), "took": took}
         say(f"  {number}: {home.name} is gone for good, with the machine's memory, disks and {home.cpus} of its {machine.processors} processors; its programs had written {was} lines. The last point was asked for {at - asked_at:.1f} s before. "
-            f"The cluster said so after {dead:.1f} s, and {runs:.1f} s after the loss the machine answered on {other.state()['worker']}, {'with the same boot of its kernel' if same else 'WITH ANOTHER BOOT'}, its programs at {now} lines. "
+            f"The cluster said so after {dead:.1f} s, and {runs:.1f} s after the loss the machine answered on {other.state()['on']}, {'with the same boot of its kernel' if same else 'WITH ANOTHER BOOT'}, its programs at {now} lines. "
             f"They came to their end by themselves: {sum(map(len, lines.values()))} lines, {wrong} of them wrong. A point took {max(points.took):.1f} s at the longest until it was ready, {points.failed} failed")
         return numbers
     finally:

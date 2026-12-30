@@ -20,8 +20,9 @@ use super::along::{Seen, program};
 use super::pages::{Has, Page};
 use super::*;
 
-/// How long the processors are given to be at home, and the devices to answer.
-const HERE_WITHIN: Duration = Duration::from_secs(2);
+/// How long the processors are given to be at home, and the devices to answer: the machine
+/// ends if they are not, and a page that they wait for may come from a slow disk.
+const HERE_WITHIN: Duration = Duration::from_secs(20);
 /// The vectors by which Linux has another processor look for something new: a
 /// function to call, for one or for many, and a program to run. It finds
 /// nothing if there is nothing.

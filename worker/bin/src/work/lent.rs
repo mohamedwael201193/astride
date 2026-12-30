@@ -734,7 +734,12 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let answer = match answer {
             Ok(answer) => answer.into_inner(),
             Err(status) => {
-                tokio::spawn(async move { shared.ends_lending(&socket).await });
+                // One that has a machine is that machine's, and is left alone.
+                let occupied = super::OCCUPIED;
+                let other = virtax_program::failure_detail::<vmm::Occupied>(&status, occupied);
+                if other.is_none() {
+                    tokio::spawn(async move { shared.ends_lending(&socket).await });
+                }
                 return Err(anyhow!("{}", status.message()));
             }
         };
