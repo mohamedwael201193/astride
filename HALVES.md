@@ -270,6 +270,8 @@ while it runs all of these are refused, with that reason.
   those who ask, and `MEMORY_FAILURE` (`guest/linux/configs`), beside a probe in the scheduler.
 - A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
 - x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind, and virtual ones.
+- A machine that boots a system of its own (`--kind efi`) can be made larger than its server too, and runs, but all of its processors
+  stay at home and share what home has: it is virtax's guest module that says which threads may leave. Tried once, with Debian 13's own kernel.
 - Lending is the sixteenth of the cluster's rules, so that every control node and worker needs this build before it can be asked for.
 
 Numbers on this page that have no link are from the work itself and have no receipt; those of the README have.

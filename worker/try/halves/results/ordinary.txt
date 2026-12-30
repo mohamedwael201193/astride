@@ -1,0 +1,20 @@
+# 2026-12-30 07:02:35 UTC, on 2 servers
+# worker-0, the home: 2 processors of an Intel(R) Xeon(R) CPU @ 2.60GHz, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC ?, load before 0.30
+# worker-1: 2 processors of an Intel(R) Xeon(R) CPU @ 2.60GHz, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC m, load before 0.17
+# there and back, ms: worker-0 worker-1 0.121
+# worker/vmm is the git tree 37d4e41afebfc89045e9e684f7e87696146f4aa8; virtax-vmm has the sha256 e3914f4242b7ff9e, the host module the srcversion 4416AAEDEBFD61EA2F96F33, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure ordinary --rounds 8 --out results/ordinary-ours.txt
+
+What a machine does that is lent nothing and fits its server, to be held against the same on virtax as it was released: this fork builds the Linux of
+every machine with more options, and its guest module does more. Seconds by the clock out here, each round in a new machine; the first line is passes a
+second of a program that hardly enters the kernel, which says how far the server itself was as fast as the other time. The control is a `sleep 1`.
+
+  a program on each processor that computes                    58.350 (56.800 to 58.800), 8 times
+  6 million calls of the kernel that do next to nothing         0.894 (0.883 to 0.912), 16 times
+  1,500 processes, one after another                            1.070 (1.028 to 1.086), 16 times
+  300,000 blocks from one program to another by a pipe          0.213 (0.209 to 0.220), 16 times
+  400,000 lines sorted, by as many threads as there are processors    2.345 (2.251 to 2.443), 16 times
+
+control: found: a second of sleep took 1.008 to 1.013 s
+In numbers: rounds: 8; compute: 58.350; calls: 0.894; processes: 1.070; pipe: 0.213; sort: 2.345; control: found; servers: 1
