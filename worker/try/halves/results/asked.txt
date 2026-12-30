@@ -1,0 +1,41 @@
+# 2026-12-30 12:35:30 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.13
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
+# there and back, ms: worker-0 worker-1 0.064, worker-0 worker-2 0.063, worker-0 worker-3 0.065, worker-1 worker-2 0.064, worker-1 worker-3 0.071, worker-2 worker-3 0.084
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure asked --stop-others --out /home/boxd/measuring/halves/results/asked.txt
+
+A program counts on every processor of a machine that is on several servers. Then the machine is asked for what any machine can be asked, and
+it is looked at whether it was done, whether the same program went on on each processor, and how long it took: until vx came back, until what was
+asked for is so, and until the machine is on the other servers again. The control is a stop and a start, which has to be seen as another kernel.
+
+a machine of 7 processors, more than any server has:
+  capture: vx came back after 0.0 s, it was so after 0.8 s; the program went on on every processor; on 4 servers again 3.9 s after the order
+  a machine started from that point: 10.2 s; the same program goes on in it, from the count at the point
+  pause and resume: vx came back after 2.8 s, it was so after 3.5 s; the program went on on every processor; on 4 servers again 3.5 s after the order
+  hibernate and wake: vx came back after 3.7 s, it was so after 13.4 s; the program went on on every processor; on 4 servers again 13.5 s after the order
+  plug a disk: vx came back after 0.0 s, it was so after 4.4 s; the program went on on every processor; on 4 servers again 4.5 s after the order
+  unplug it: vx came back after 0.0 s, it was so after 4.5 s; the program went on on every processor; on 4 servers again 4.6 s after the order
+  resize the memory to 3 GiB: vx came back after 0.0 s, it was so after 6.0 s; the program went on on every processor; on 4 servers again 6.0 s after the order
+  resize by one processor: vx came back after 0.0 s, it was so after 4.9 s; the program went on on every processor; on 4 servers again 8.0 s after the order
+  move to worker-1: vx came back after 3.4 s, it was so after 5.4 s; the program went on on every processor
+    it is now on worker-1, lent by ['worker-0', 'worker-2', 'worker-3']
+  control: found: a stop and a start is seen as its kernel is another
+
+a machine of 2 processors, that one server has room for, lent by order: vx machine lend 1: done
+  capture: vx came back after 0.0 s, it was so after 0.2 s; the program went on on every processor; on 2 servers again 0.9 s after the order
+  a machine started from that point: 0.9 s; the same program goes on in it, from the count at the point
+  pause and resume: vx came back after 0.7 s, it was so after 0.8 s; the program went on on every processor; on 2 servers again 0.9 s after the order
+  hibernate and wake: vx came back after 1.3 s, it was so after 2.0 s; the program went on on every processor; on 2 servers again 2.0 s after the order
+  plug a disk: vx came back after 0.0 s, it was so after 0.8 s; the program went on on every processor; on 2 servers again 0.9 s after the order
+  unplug it: vx came back after 0.0 s, it was so after 0.8 s; the program went on on every processor; on 2 servers again 0.9 s after the order
+  resize the memory to 3 GiB: vx came back after 0.0 s, it was so after 1.3 s; the program went on on every processor; on 2 servers again 1.4 s after the order
+  resize by one processor: vx came back after 0.0 s, it was so after 1.2 s; the program went on on every processor; on 2 servers again 3.3 s after the order
+  move to worker-1: vx came back after 1.8 s, it was so after 2.2 s; the program went on on every processor
+    it is now on worker-1, lent by ['worker-0']
+  control: found: a stop and a start is seen as its kernel is another
+
+In numbers: asked: 18; done: 18; refused: 0; not as they should be: 0; control: found; servers: 4

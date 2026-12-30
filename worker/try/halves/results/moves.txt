@@ -1,0 +1,23 @@
+# 2026-12-30 12:50:35 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.18
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.12
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.18
+# there and back, ms: worker-0 worker-1 0.070, worker-0 worker-2 0.059, worker-0 worker-3 0.053, worker-1 worker-2 0.057, worker-1 worker-3 0.069, worker-2 worker-3 0.057
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure moves --minutes 10 --stop-others --out /home/boxd/measuring/halves/results/moves.txt
+
+Processors are sent and fetched all the time, which ones is drawn by lot, while a thread on each adds to words that all share, takes a lock and
+writes pages of its own (check), then maps and unmaps memory (maps), and files are copied and compared by their sums. The controls are the same
+programs with a mistake in them: additions that are not atomic, a word that is left out, a copy that is changed.
+
+control, check: found: 22768000 additions, 22648418 found; 2276800 times under the lock, 2276800 found; 8424160 pages read back; 1 wrong
+control, maps: found: 30 times 6 MiB mapped and unmapped, 1920 additions, 1 wrong
+control, files: found: 1 files copied, 1 differ
+machine 1: as it should be; 3154 processors moved by 1492 orders, ms median 4, p99 64, most 114, 0 refused; 169857400 additions, 169857400 found; 16985740 times under the lock, 16985740 found; 62847238 pages read back; 0 wrong; 82 times 6 MiB mapped and unmapped, 5248 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 2: as it should be; 2910 processors moved by 1419 orders, ms median 4, p99 64, most 88, 41 refused; 237524200 additions, 237524200 found; 23752420 times under the lock, 23752420 found; 87883954 pages read back; 0 wrong; 85 times 6 MiB mapped and unmapped, 5440 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 3: as it should be; 3027 processors moved by 1436 orders, ms median 5, p99 65, most 131, 0 refused; 142221600 additions, 142221600 found; 14222160 times under the lock, 14222160 found; 52621992 pages read back; 0 wrong; 72 times 6 MiB mapped and unmapped, 4608 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 4: as it should be; 3111 processors moved by 1451 orders, ms median 4, p99 64, most 258, 0 refused; 147979400 additions, 147979400 found; 14797940 times under the lock, 14797940 found; 54752378 pages read back; 0 wrong; 79 times 6 MiB mapped and unmapped, 5056 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 5: as it should be; 3134 processors moved by 1485 orders, ms median 4, p99 68, most 235, 0 refused; 157564200 additions, 157564200 found; 15756420 times under the lock, 15756420 found; 58298754 pages read back; 0 wrong; 74 times 6 MiB mapped and unmapped, 4736 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+In numbers: machines: 5; processors moved: 15336; additions counted twice: 855146800; files copied: 200; not as they should be: 0; orders refused: 41; order ms median: 4; order ms p99: 65; controls found: all; servers: 4

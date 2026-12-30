@@ -1,0 +1,56 @@
+# 2026-12-30 13:18:42 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.30
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.13
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.09
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# there and back, ms: worker-0 worker-1 0.071, worker-0 worker-2 0.071, worker-0 worker-3 0.059, worker-1 worker-2 0.069, worker-1 worker-3 0.075, worker-2 worker-3 0.085
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure waits --stop-others --out /home/boxd/measuring/halves/results/waits.txt
+
+A program with its own memory should lose nothing. Here the last of the servers that
+lend writes down each page that a processor there waited for, and for how long, while a
+queue of real programs runs on all of them for its first seconds; and the machine's own
+kernel then says what each of these pages is. Writing that down makes all of it slower,
+so the shares are what counts and no time of a program is taken from here.
+
+The first 40 s of each; what worker-3 waited for, all of its processors together. The control is a program that computes on 16 KiB of its own.
+
+control: 0.118 s of waiting in a second
+python-jobs: 0.03 s of waiting in a second, of 2 at the most
+     40.8%  each processor's own (what the kernel keeps for each processor: its queue of threads, its counts, its timers)
+     26.3%  other of the kernel's
+     22.2%  the kernel itself
+     10.7%  slab (small things of the kernel's: threads, files, sockets)
+      0.0%  page tables
+      0.0%  not looked at
+zstd-jobs: 0.07 s of waiting in a second, of 2 at the most
+     53.6%  other of the kernel's
+     28.2%  each processor's own (what the kernel keeps for each processor: its queue of threads, its counts, its timers)
+     16.4%  slab (small things of the kernel's: threads, files, sockets)
+      1.1%  free (pages without use: what one program gave back is given to the next, on another server)
+      0.4%  programs (the programs' own memory)
+      0.2%  files (files that are in memory: the programs' code, and what they read and write)
+      0.0%  page tables
+      0.0%  not looked at
+7zip-jobs: 0.04 s of waiting in a second, of 2 at the most
+     35.7%  other of the kernel's
+     33.1%  each processor's own (what the kernel keeps for each processor: its queue of threads, its counts, its timers)
+     20.0%  the kernel itself
+     11.2%  slab (small things of the kernel's: threads, files, sockets)
+      0.0%  page tables
+      0.0%  not looked at
+povray-jobs: 0.38 s of waiting in a second, of 2 at the most
+     27.1%  slab (small things of the kernel's: threads, files, sockets)
+     26.3%  the kernel itself
+     22.8%  other of the kernel's
+     21.3%  each processor's own (what the kernel keeps for each processor: its queue of threads, its counts, its timers)
+      1.9%  files (files that are in memory: the programs' code, and what they read and write)
+      0.3%  page tables
+      0.2%  not looked at
+      0.1%  programs (the programs' own memory)
+      0.0%  free (pages without use: what one program gave back is given to the next, on another server)
+
+Of all waiting 99% is for what the machine's kernel shares among its processors, and 0% for memory of the programs.
+The control is NOT FOUND: what computes on memory of its own waits for next to nothing.
+In numbers: python-jobs waits s in a second: 0.03; zstd-jobs waits s in a second: 0.07; 7zip-jobs waits s in a second: 0.04; povray-jobs waits s in a second: 0.38; kernel percent: 99; programs percent: 0; free percent: 0; own percent: 31; control: NOT FOUND

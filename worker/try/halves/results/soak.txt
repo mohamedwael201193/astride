@@ -1,0 +1,35 @@
+# 2026-12-30 13:05:39 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.05
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
+# there and back, ms: worker-0 worker-1 0.077, worker-0 worker-2 0.071, worker-0 worker-3 0.069, worker-1 worker-2 0.066, worker-1 worker-3 0.075, worker-2 worker-3 0.082
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure soak --minutes 10 --stop-others --out /home/boxd/measuring/halves/results/soak.txt
+
+Machines one after another, each on all servers and with three jobs of 6 s. The control is a job that is stopped, which has to be called one that stands still.
+
+control: found: a job that is stopped does not end
+13:06:26 machine 1: on all servers 0.1 s after it answered; 154 250 244 thousand passes a second
+13:06:58 machine 2: on all servers 0.1 s after it answered; 155 250 250 thousand passes a second
+13:07:31 machine 3: on all servers 0.1 s after it answered; 149 251 250 thousand passes a second
+13:08:04 machine 4: on all servers 0.1 s after it answered; 182 258 220 thousand passes a second
+13:08:36 machine 5: on all servers 0.1 s after it answered; 165 246 246 thousand passes a second
+13:09:09 machine 6: on all servers 0.1 s after it answered; 189 255 230 thousand passes a second
+13:09:41 machine 7: on all servers 0.1 s after it answered; 156 250 254 thousand passes a second
+13:10:14 machine 8: on all servers 0.1 s after it answered; 183 246 253 thousand passes a second
+13:10:46 machine 9: on all servers 0.1 s after it answered; 129 250 246 thousand passes a second
+13:11:19 machine 10: on all servers 0.1 s after it answered; 186 250 249 thousand passes a second
+13:11:51 machine 11: on all servers 0.1 s after it answered; 168 255 242 thousand passes a second
+13:12:23 machine 12: on all servers 0.1 s after it answered; 176 256 236 thousand passes a second
+13:12:55 machine 13: on all servers 0.1 s after it answered; 182 248 254 thousand passes a second
+13:13:28 machine 14: on all servers 0.1 s after it answered; 160 252 241 thousand passes a second
+13:14:00 machine 15: on all servers 0.1 s after it answered; 147 256 244 thousand passes a second
+13:14:32 machine 16: on all servers 0.1 s after it answered; 166 250 250 thousand passes a second
+13:15:05 machine 17: on all servers 0.1 s after it answered; 183 241 240 thousand passes a second
+13:15:37 machine 18: on all servers 0.1 s after it answered; 181 242 253 thousand passes a second
+13:16:10 machine 19: on all servers 0.1 s after it answered; 175 238 256 thousand passes a second
+
+parts of machines that have ended, still held by the host module, after and before: worker-0 0 with 0 MiB (0 with 0), worker-1 0 with 0 MiB (0 with 0), worker-2 0 with 0 MiB (0 with 0), worker-3 0 with 0 MiB (0 with 0): as it should be
+In numbers: machines: 19; jobs: 57; stood still: 0; parts left behind: 0; passes median: 244; passes lowest: 129; control: found; servers: 4

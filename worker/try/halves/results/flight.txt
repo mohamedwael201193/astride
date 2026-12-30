@@ -1,0 +1,14 @@
+# 2026-12-30 12:42:23 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.27
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.11
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.12
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# there and back, ms: worker-0 worker-1 0.088, worker-0 worker-2 0.071, worker-0 worker-3 0.072, worker-1 worker-2 0.056, worker-1 worker-3 0.097, worker-2 worker-3 0.081
+# worker/vmm is the git tree 429626d310bd0b789786310cdcda869bfea47b14; virtax-vmm has the sha256 03749af4a19067ef, the host module the srcversion 4BB95BE04160430275D882D, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure flight --steps '5 fetch, 15 send, 40 die' --stop-others --flight /home/boxd/measuring/halves/results/flight.json --out /home/boxd/measuring/halves/results/flight.txt
+
+flight.json: 736 looks, 700 tenths of a second; 8 programs: 205.0 thousand passes a second for 70.0 s, and ended after 70.51 s
+the longest that each program did nothing, s: 0.7, 0.5, 0.3, 0.9, 0.5, 0.1, 1.0, 0.5
+it was running at the end; done to it: fetch, send, die on worker-1
+In numbers: looks: 736; tenths: 700; longest gap of a program s: 1.0; servers: 4
