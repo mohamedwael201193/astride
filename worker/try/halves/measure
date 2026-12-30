@@ -66,7 +66,7 @@ import killed
 import night
 import replaced
 import waits
-from servers import HERE, Looks, Machine, Result, Stops, asked, built, faults, is_on, left_behind, named, run, servers, tried, until, vmm_of, vx, where
+from servers import HERE, Looks, Machine, Result, Stops, asked, begins, built, faults, is_on, left_behind, named, run, servers, tried, until, vmm_of, vx, where
 
 KIB, MIB, GIB = 1 << 10, 1 << 20, 1 << 30
 
@@ -683,7 +683,7 @@ def programs(given, say, every):
             machines[name] = Machine(processors, given.memory, on=server, disk=named("disk", disk), files=[HERE / "programs"])
             vx("machine", "stop", machines[name].id, "--wait")
         said = machines[places[0][0]]
-        vx("machine", "start", said.id)
+        begins(said.id, say)
         said.up()
         _, code = said.do("sh", "/programs", "no-such-program", each)
         control = code not in (0, None)
@@ -708,7 +708,7 @@ def programs(given, say, every):
                     continue
                 for place, _, processors in places if round_ % 2 else places[::-1]:
                     machine = machines[place]
-                    vx("machine", "start", machine.id)
+                    begins(machine.id, say)
                     machine.up()
                     if place == "all":
                         machine.spread(len(every) - 1)

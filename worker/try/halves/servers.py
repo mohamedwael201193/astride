@@ -52,6 +52,23 @@ def tried(*words, seconds=120):
     return (ran.stdout + ran.stderr).strip(), ran.returncode
 
 
+def begins(machine, say, seconds=30):
+    """Starts a machine that was stopped. The one before it may still have its place
+    for a moment after its stop has come back, and is then waited for: that is said."""
+    end = time.time() + seconds
+    refused = 0
+    while True:
+        out, code = tried("machine", "start", machine)
+        if code == 0:
+            break
+        if "no worker has room" not in out or time.time() > end:
+            raise Stops(f"vx machine start {machine}: {out}")
+        refused += 1
+        time.sleep(0.5)
+    if refused:
+        say(f"  (a machine was refused {refused} times, as the one before it still had its place, and was then begun)")
+
+
 def until(seconds, what, otherwise=None, every=0.1):
     """Whether it came to be; or why not, for what cannot go on without."""
     end = time.time() + seconds
