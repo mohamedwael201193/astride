@@ -8,6 +8,6 @@ Customers outside a machine place orders in it while the servers under it are lo
 - `end.json`: how it ended, and the machine's own journals, read whole at the end
 - `kernel.log`: the machine's own log
 
-Files of long runs are packed (`.gz`). `worker/try/halves/marathon told DIRECTORY ...` counts all of it anew. Losses on one server and on several are never added up. Runs that
+What the customers of a long run had is packed (`.gz`). `worker/try/halves/marathon told DIRECTORY ...` counts all of it anew. Losses on one server and on several are never added up. Runs that
 ended before their time are in [`marathon-ended-early`](../marathon-ended-early), those
 on builds that had a fault in [`marathon-earlier-builds`](../marathon-earlier-builds).

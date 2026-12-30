@@ -92,19 +92,17 @@ def lost(name):
 
 
 def daily():
-    """The table of what is done every day, on one server and on all."""
-    every, lines = numbers("daily"), ["", "| | One server | On all | |", "|---|---|---|---|"]
+    """The table of what is done every day, on one server and on all: while nothing else runs, and while as many compute as the machine has processors."""
+    every = numbers("daily")
+    most = max(int(found[1]) for name in every if (found := re.fullmatch(r"exec (\d+) on one ms", name)))
+    ms = lambda thing, on: "over a minute" if float(every[f"{thing} on {on} ms"]) >= 60000 else f"{float(every[f'{thing} on {on} ms']):,.0f} ms"
+    lines = ["", f"| | One server | On all | One server, {most} programs compute | On all, {most} compute |", "|---|---|---|---|---|"]
     names = {"exec": "an `exec`", "processes": "200 processes, one after another", "file": "64 MiB written, read and summed", "lines": "400 lines of output"}
-    for found in (re.fullmatch(r"(\w+) (\d+) on one ms", name) for name in every):
-        if found:
-            thing, loads = found.groups()
-            one, all_ = float(every[f"{thing} {loads} on one ms"]), float(every[f"{thing} {loads} on all ms"])
-            lines.append(f"| {names[thing]}{f', while {loads} programs compute' if loads != '0' else ''} | {one:,.0f} ms | {all_:,.0f} ms | {all_ / one:.1f}× as long |")
+    for thing, what in names.items():
+        lines.append(f"| {what} | " + " | ".join(ms(f"{thing} {loads}", on) for loads in (0, most) for on in ("one", "all")) + " |")
     for kind, what in (("flood", "programs write all over 32 MiB each"), ("bound", "they do that, each bound to a processor")):
         if f"{kind} on all ms" in every:
-            one, all_ = float(every[f"{kind} on one ms"]), float(every[f"{kind} on all ms"])
-            # One that takes a minute was not waited for any longer.
-            lines.append(f"| an `exec`, while {what} | {one:,.0f} ms | {'over a minute' if all_ >= 60000 else f'{all_:,.0f} ms'} | {all_ / one:,.1f}× as long |")
+            lines.append(f"| an `exec`, while {what} | | | {ms(kind, 'one')} | {ms(kind, 'all')} |")
     return "\n".join([*lines, ""])
 
 
