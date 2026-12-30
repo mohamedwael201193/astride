@@ -57,12 +57,13 @@ def many(number_):
 
 def programs():
     rows = re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, (gains|LOSES|the same)", text("programs"), re.M)
-    lines = ["", "| Program | Best server alone | One machine on all | |", "|---|---|---|---|"]
+    lines = ["", "| Program | One server | the same, all at once | One machine on all | |", "|---|---|---|---|---|"]
     for name, alone, all_, times, _ in rows:
         base = name.removesuffix("-jobs")
         what = "a queue of jobs, one thread each" if base != name else WHAT.get(base, "")
-        best = min(float(one.split()[-1]) for one in alone.split(", "))
-        lines.append(f"| {base}{f', {what}' if what else ''} | {best:.0f} s | {float(all_):.0f} s | {f'**{times}×**' if float(times) >= 1.2 else f'{times}×'} |")
+        best = min(float(one.split()[-1]) for one in alone.split(", ") if " at once " not in one)
+        crowd = next((f"{float(one.split()[-1]):.0f} s" for one in alone.split(", ") if " at once " in one), "")
+        lines.append(f"| {base}{f', {what}' if what else ''} | {best:.0f} s | {crowd} | {float(all_):.0f} s | {f'**{times}×**' if float(times) >= 1.2 else f'{times}×'} |")
     return "\n".join([*lines, ""])
 
 

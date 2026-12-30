@@ -217,10 +217,10 @@ class Told(unittest.TestCase):
 
     def test_every_program_is_in_the_table_the_losers_too(self):
         self.result("programs", "programs: 2; rounds: 3", "openssl           worker-0 10.0, worker-1 9.0, all 3.0: 3.00 times, gains; expected: gains\n"
-                    "redis             worker-0 5.0, worker-1 6.0, all 50.0: 0.10 times, LOSES; expected: loses")
+                    "redis             worker-0 5.0, worker-1 6.0, 8 at once 4.0, all 50.0: 0.10 times, LOSES; expected: loses")
         table = self.told.programs()
-        self.assertIn("| openssl, sha256, a process on each processor | 9 s | 3 s | **3.00×** |", table)
-        self.assertIn("| redis, a server and its clients | 5 s | 50 s | 0.10× |", table)
+        self.assertIn("| openssl, sha256, a process on each processor | 9 s |  | 3 s | **3.00×** |", table)
+        self.assertIn("| redis, a server and its clients | 5 s | 4 s | 50 s | 0.10× |", table)
 
 
 class Night(unittest.TestCase):

@@ -31,8 +31,9 @@ def once(say, every, number, lives, given):
         echo = answers(machine, next(PORTS), 0, 600)
         time.sleep(4 + number % 5)
         many = confirmed(files)
-        home.do(RESETS, 5)
+        # The one that says so gets no answer, so the moment is that before it is told.
         at, seen, said = time.time(), [], None
+        home.do(RESETS, 5)
         since = lambda: time.time() - at
         after = {"unwell": None, "stopped": None, "runs": None}
         # What the cluster says of it, each time that it says something else.
@@ -57,6 +58,8 @@ def once(say, every, number, lives, given):
             say(f"  {when:6.1f} s  the machine is {phase}, its home is {health}{f': {why}' if why else ''}")
         is_back(home, given.after)
         by_itself = after["runs"] is not None
+        if by_itself:
+            machine.up(120)
         if not by_itself:
             began = time.time()
             if machine.state()["phase"] != "running":
@@ -69,7 +72,7 @@ def once(say, every, number, lives, given):
         other = machine.boot() != boot
         numbers = {"confirmed": many, "missing": missing, "differ": differ, "by_itself": by_itself, "runs_after": after["runs"], "said_after": after["unwell"] or 0, "other_boot": other}
         last = max(echo.back, default=at) - at
-        say(f"  {number}: the power of {home.name} is cut, with {len(sum(lent.values(), []))} processors of the machine at {', '.join(lent)}. The last answer of a connection came {last:.2f} s after. "
+        say(f"  {number}: the power of {home.name} is cut, with {len(sum(lent.values(), []))} processors of the machine at {', '.join(lent)}. The last answer of a connection came {max(last, 0):.2f} s after. "
             f"THE MACHINE AND ITS {machine.processors} PROGRAMS ARE GONE; it runs again {after['runs']:.0f} s after the cut, {'by itself' if by_itself else 'started by hand'}, {'with a new boot of its kernel' if other else 'AS THE SAME BOOT'}. "
             f"Of {many} files that it had confirmed {missing} are missing and {differ} differ")
         echo.ends()

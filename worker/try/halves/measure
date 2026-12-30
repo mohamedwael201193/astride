@@ -606,9 +606,13 @@ def programs(given, say, every):
     each, most = every[0].cpus, every[0].cpus * len(every)
     disk, took = os.environ.get("PROGRAMS_DISK", "programs"), {}
     singles = every[: given.alone]
-    places = [(one.name, one, each) for one in singles] + [("all", None, most)]
-    say(f"Real programs, each on a machine of {each} processors on {'every server' if len(singles) == len(every) else ', '.join(one.name for one in singles)} alone and on one machine of {most} on all {len(every)}. All have {given.memory} of memory. Only the machine")
-    say("that is measured runs: it is started, writes all of its memory once, does its work and is stopped, and the order of the places turns round with each round.")
+    # The first server once more with as much begun at once as on all of them: how many jobs a
+    # queue has in work is then the same on both sides, and only what is under them differs.
+    crowd = f"{most} at once"
+    places = [(one.name, one, each) for one in singles] + [(crowd, singles[0], each), ("all", None, most)]
+    say(f"Real programs, each on a machine of {each} processors on {'every server' if len(singles) == len(every) else ', '.join(one.name for one in singles)} alone and on one machine of {most} on all {len(every)}. All have {given.memory} of memory.")
+    say(f"And once more on {singles[0].name} alone with {most} jobs or threads at once, as many as on all, where the others there have {each}.")
+    say("Only the machine that is measured runs: it is started, writes all of its memory once, does its work and is stopped, and the order of the places turns round with each round.")
     say("Seconds, less is better. What the jobs of a queue made has to be the same in every place and round. The controls are a program that fails, which")
     say("must not get a time, and a queue in which one job is given another part, which must not count as the same.\n")
     machines, made = {}, {}
@@ -647,7 +651,7 @@ def programs(given, say, every):
                     if place == "all":
                         machine.spread(len(every) - 1)
                     machine.do("sh", "/programs", "touch", seconds=600)
-                    out, code = machine.do("sh", "/programs", name, processors, seconds=1200)
+                    out, code = machine.do("sh", "/programs", name, most if place == crowd else processors, seconds=1200)
                     seconds, digest = float(out.split()[-1]) if code == 0 else None, made_of(out)
                     if digest and made.setdefault(name, digest) != digest:
                         seconds = None
@@ -671,7 +675,7 @@ def programs(given, say, every):
         rows.append((min(middle[one.name] for one in singles) / middle["all"], name, middle, expected))
     for times, name, middle, expected in sorted(rows, reverse=True):
         alone = ", ".join(f"{one.name} {middle[one.name]:.1f}" for one in singles)
-        say(f"{name:17} {alone}, all {middle['all']:.1f}: {times:.2f} times, {'gains' if times > 1.05 else 'LOSES' if times < 0.95 else 'the same'}; expected: {expected}")
+        say(f"{name:17} {alone}, {crowd} {middle[crowd]:.1f}, all {middle['all']:.1f}: {times:.2f} times, {'gains' if times > 1.05 else 'LOSES' if times < 0.95 else 'the same'}; expected: {expected}")
     for name in failed:
         say(f"{name:17} FAILED somewhere: see its rounds")
     if unreached:

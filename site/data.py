@@ -245,7 +245,7 @@ def programs():
     every, first = [], text("programs")
     if first and numbers("programs"):
         for name, each, all_, times, expected in re.findall(r"^(\S+)\s+(.*), all ([\d.]+): ([\d.]+) times, .*?; expected: (\w+)", first, re.M):
-            every.append((name, min(float(one.split()[-1]) for one in each.split(", ")), float(all_), float(times), expected))
+            every.append((name, min(float(one.split()[-1]) for one in each.split(", ") if " at once " not in one), float(all_), float(times), expected))
         said, of = first, "the best server"
         rounds, failed = numbers("programs")["rounds"], numbers("programs")["failed"]
     else:
