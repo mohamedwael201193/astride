@@ -410,6 +410,7 @@ class Counted(unittest.TestCase):
         self.assertEqual(self.wrong("goes_back", path), [])
         self.assertIn("3 homes gone for good, a point of the machine taken every 60 s: 3 went on from the last one on another server. They did 20.0 s of work again", self.told.goes_back())
         self.assertIn("0 of 540 lines", self.told.goes_back())
+        self.assertRegex(self.told.keep(), r"^3 homes were taken away for good: every time the machine went on by itself on another server, .* and 0 of the lines they wrote were wrong$")
         for change, found in ((("with the same boot of its kernel", "WITH ANOTHER BOOT"), "went on from a point: 2 by its lines, and 3 by its sum"), (("lines, 0 of them wrong", "lines, 4 of them wrong"), "lines wrong: 4 by its lines, and 0 by its sum"),
                               (("answered on worker-3", "answered on worker-1"), "which is gone"), (("homes lost: 3", "homes lost: 4"), "homes lost: 3 by its lines, and 4 by its sum"), (("asked for 20.0 s", "asked for 99.0 s"), "went back s most: 99.0"),
                               (("\n  2: ", "\n  4: "), "not numbered")):
@@ -421,6 +422,7 @@ class Counted(unittest.TestCase):
         self.assertFalse(good)
         self.assertEqual(self.wrong("goes_back", path), [])
         self.assertIn("3 homes gone for good, a point of the machine taken every 60 s: 2 went on", self.told.goes_back())
+        self.assertIn("2 times the machine went on by itself", self.told.keep())
         self.assertRegex(self.told.goes_back(), r"[1-9]\d* of 540 lines that their programs wrote were wrong")
 
     def known(self, says=known.RIGHT, boots=("a",)):

@@ -152,6 +152,14 @@ def goes_back():
             f"{many(every['lines wrong'])} of {many(sum(lines))} lines that their programs wrote were wrong")
 
 
+def keep():
+    """The same in one sentence, for a place that has just said what `vx machine keep` does."""
+    every = numbers("goes-back")
+    said = "every time" if every["went on from a point"] == every["homes lost"] else f"{every['went on from a point']} times"
+    return (f"{every['homes lost']} homes were taken away for good{', their power cut' if ' --cut ' in text('goes-back') else ''}: {said} the machine went on by itself on another server, "
+            f"{every['ran again after s middle']} s later in the middle, with the same kernel and the same programs, and {many(every['lines wrong'])} of the lines they wrote were wrong")
+
+
 def known():
     """A program of somebody else that counts what everybody can look up, while a server is lost."""
     every = numbers("known")
@@ -349,7 +357,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "known": both("known", known), "postgres": both("postgres", postgres), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "postgres": both("postgres", postgres), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
