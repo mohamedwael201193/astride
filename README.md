@@ -93,7 +93,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
   - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 not as they should be: 2× it answered only after 4 s. Open connections were silent for 0.2 to 1.2 s, and went on<!--/-->.
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.3 to 0.5 s, and went on<!--/-->.
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs:
-  <!--keep-->10 homes were taken away for good: every time the machine went on by itself on another server, 30.9 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong. On 2 physical servers: 4 homes were taken away for good, their power cut: every time the machine went on by itself on another server, 26.4 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong<!--/-->.
+  <!--keep-->10 homes were taken away for good: every time the machine went on by itself on another server, 30.9 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong. On 2 physical servers: every time after the power of 4 homes was cut, 26.4 s later in the middle, and 0 lines were wrong<!--/-->.
 - **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
 
 ## Hour after hour
@@ -136,7 +136,7 @@ It is made for long computations that share little between their threads and nee
 write the same memory, as a database's do, and it can be far slower than one server where a disk reads straight from memory that programs keep writing.
 [Its limits](HALVES.md#its-limits) are measured too.
 
-Nobody tells the machine what to send away. It decides that for each thread by itself, ten times a second:
+Nobody tells the machine what to send away. It decides by itself for each thread, ten times a second:
 
 <p align="center">
   <img src="docs/readme/where.svg" width="100%" alt="Three threads between home and a lent processor. One that computes in its own memory goes, and stays. One that keeps the kernel busy stays at home. One that writes what others write is tried, and had home.">
@@ -243,15 +243,14 @@ is in its commits; those of the first two days were split by part afterwards.
 | Cluster | Rules, placement, the way between workers | Lending: who, how many processors, how much memory, and again after every change |
 | `vx`, API, SDKs | Everything a machine can be asked for | `vx machine lend`, and the same in TypeScript, Python and Rust |
 | Guest | virtax's Linux, init and module | They choose which threads go away, and keep time there |
-| Proof | The gate that a module has to pass before a release | `measure`, `verify`, `try-it`, the models and the planted mistakes |
 
 ## Prior work
 
-One machine on several servers is an old idea. [vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) did
+[vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) did
 it on Itanium in 2009, [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) with QEMU and a changed KVM in 2020, and ScaleMP and TidalScale sold
 it. [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) moved single processors between servers in 2023, and starts again from a checkpoint when
-one fails. As far as we know, in none of these does the
-machine go on with nothing lost when a server in the middle of it is gone. That is what is added here, on stock KVM and plain TCP.
+one fails. As far as we know, none of these goes on
+with nothing lost when a server in the middle of it is gone. That is what is added here, on stock KVM and plain TCP.
 
 ## Licence
 

@@ -156,6 +156,10 @@ def keep():
     """The same in one sentence, for a place that has just said what `vx machine keep` does."""
     every = numbers("goes-back")
     said = "every time" if every["went on from a point"] == every["homes lost"] else f"{every['went on from a point']} times"
+    if under:
+        # Said after the servers of others, where what it is stands already.
+        return (f"{said} after the power of {every['homes lost']} homes was cut, {every['ran again after s middle']} s later in the middle, "
+                f"and {many(every['lines wrong'])} lines were wrong")
     return (f"{every['homes lost']} homes were taken away for good{', their power cut' if ' --cut ' in text('goes-back') else ''}: {said} the machine went on by itself on another server, "
             f"{every['ran again after s middle']} s later in the middle, with the same kernel and the same programs, and {many(every['lines wrong'])} of the lines they wrote were wrong")
 
