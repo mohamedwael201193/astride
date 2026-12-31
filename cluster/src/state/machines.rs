@@ -69,7 +69,10 @@ fn given_while(machine: &proto::Placed, up: bool) -> impl Iterator<Item = (Strin
 /// is hibernated; the one it is moving to; and, as [`given`] has them, those
 /// that lend it processors where it is.
 pub(super) fn held(machine: &proto::Placed) -> impl Iterator<Item = (String, u64)> {
-    given_while(machine, is_there(machine.wanted()) || is_there(machine.phase()))
+    given_while(
+        machine,
+        is_there(machine.wanted()) || is_there(machine.phase()),
+    )
 }
 
 crate::ordered!(Machines => "machines_taken"; feeds itself);
