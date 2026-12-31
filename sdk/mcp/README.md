@@ -1,17 +1,22 @@
 # virtax-mcp
 
-Four tools with which an agent sees on which servers a machine runs, has other servers lend it processors, and empties a
-server. Each is one or two calls of the [TypeScript SDK](../typescript) with the rights of the key that it is given.
+Five tools with which an agent sees on which servers a machine runs, has other servers lend it processors, sees whether it
+would outlive its home, and empties a server. Each is one or two calls of the [TypeScript SDK](../typescript) with the rights of the key that it is given.
 
 ```sh
 cd sdk/typescript && bun install && cd ../mcp && bun install
 claude mcp add --transport stdio --env VIRTAX_API=$VIRTAX_API --env VIRTAX_API_KEY=$VIRTAX_API_KEY astride -- bun "$PWD/src/index.ts"
 ```
 
+In a clone of this repository Claude Code finds it by itself, by [`.mcp.json`](../../.mcp.json), once both variables are set and it was asked whether it may.
+
+Then ask in plain words: *"Which of my machines would die with worker-0? Have the others lend `sim` six processors, and tell me whether anybody keeps it."*
+
 | Tool | What it does |
 |---|---|
 | `where_it_runs` | The home of a machine, who lends it processors, and what the loss of each of these servers would cost |
 | `lend` | Has others run so many of its processors; 0 has all at home again that the home has processors for |
+| `is_it_kept` | Whether `vx machine keep` looks after a machine, and from how old a point it would go on if its home died now |
 | `what_a_drain_moves` | Which machines would get another home, and which only another lender |
 | `drain` | virtax's own drain: empties a server while its machines run, or has it take machines again |
 
@@ -26,4 +31,4 @@ What it does not do: it does not say whether a server has room for what would mo
 moment, and says why a machine waits. What a loss would cost is what the design says; what the vmm itself says at this instant is
 `halves look MACHINE` on the machine's home. An agent that was begun in a machine by `vx machine exec` ends as that machine moves.
 
-`bun test` runs all four through a real client against the SDK's own fake cluster.
+`bun test` runs all five through a real client against the SDK's own fake cluster.

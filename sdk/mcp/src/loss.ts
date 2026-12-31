@@ -1,4 +1,4 @@
-import type { Machine, NodeName } from "virtax";
+import type { Machine, NodeName, Point } from "virtax";
 
 /** What the loss of one server would cost a machine, as far as the cluster knows it. */
 export type Loss = "the machine" | "nothing" | "no part of it";
@@ -32,6 +32,26 @@ export function runsOn(machine: Machine) {
     home: { server: machine.on, processors: machine.cpus - lent, if_it_dies: lossOf(machine, machine.on) },
     lent_by: machine.lent.map((one) => ({ server: one.by, processors: one.cpus, if_it_dies: lossOf(machine, one.by) })),
     ...(machine.lacks ? { lacks: "it is lent fewer processors than it was to be; others are looked for" } : {}),
+  };
+}
+
+/** `vx machine keep` labels each point it takes (cli/src/keep.rs), and takes one every 15 seconds unless told otherwise. */
+const MARK = "kept-point";
+/** Older than this, and nobody has taken one for a while: whoever kept it has ended. */
+const OLD_S = 180;
+
+/** From which point a machine would go on if its home died now. */
+export function keptBy(machine: Machine, points: readonly Point[], now: Date) {
+  const ages = points.filter((one) => one.labels && MARK in one.labels && one.ready && one.made).map((one) => (now.getTime() - one.made!.getTime()) / 1000);
+  const age = ages.length ? Math.max(0, Math.round(Math.min(...ages))) : undefined;
+  const kept = age !== undefined && age <= OLD_S;
+  return {
+    machine: machine.name ?? machine.id,
+    id: machine.id,
+    home: machine.on,
+    kept,
+    ...(age === undefined ? {} : { newest_point_s_ago: age }),
+    ...(kept ? {} : { to_keep_it: `vx machine keep ${machine.id}`, where: "on any computer that reaches the API, but not on its home" }),
   };
 }
 

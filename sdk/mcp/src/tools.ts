@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { type Client, type Machine, type MachineId, VirtaxError } from "virtax";
 import { z } from "zod";
 
-import { movesFrom, runsOn } from "./loss.ts";
+import { keptBy, movesFrom, runsOn } from "./loss.ts";
 
 type Said = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -54,6 +54,21 @@ export function server(client: Client): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     ({ machine, processors, from }) => told(async () => runsOn(await client.machine.lend(await named(client, machine), processors, from ? { from } : {}))),
+  );
+
+  mcp.registerTool(
+    "is_it_kept",
+    {
+      description:
+        "Whether `vx machine keep` looks after a machine, so that it goes on by itself on another server if its home dies: from how old a point it would, and what to run if nobody keeps it. What the machine did since that point is done again, and its connections end. Changes nothing.",
+      inputSchema: { machine },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ machine }) =>
+      told(async () => {
+        const one = await named(client, machine);
+        return keptBy(one, await client.point.list({ of: one }), new Date());
+      }),
   );
 
   mcp.registerTool(

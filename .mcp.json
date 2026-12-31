@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "astride": {
+      "command": "bun",
+      "args": ["sdk/mcp/src/index.ts"],
+      "env": { "VIRTAX_API": "${VIRTAX_API:-}", "VIRTAX_API_KEY": "${VIRTAX_API_KEY:-}" }
+    }
+  }
+}

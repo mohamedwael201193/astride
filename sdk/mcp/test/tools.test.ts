@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type Client, connect, type Machine } from "virtax";
 import { type Control, control } from "virtax/testing";
 
-import { lossOf, movesFrom } from "../src/loss.ts";
+import { keptBy, lossOf, movesFrom } from "../src/loss.ts";
 import { server } from "../src/tools.ts";
 
 let cluster: Control;
@@ -48,6 +48,23 @@ test("a machine is lent processors, and it is said what each server's loss would
   expect((await calls("where_it_runs", { machine: "web" })).said).toEqual(said);
 });
 
+test("whether a machine is kept is said by the points that were taken for it", async () => {
+  const machine = await web();
+  const none = (await calls("is_it_kept", { machine: "web" })).said;
+  expect(none).toMatchObject({ kept: false, home: machine.on, to_keep_it: `vx machine keep ${machine.id}` });
+  // One that somebody took for something else is no point to go on from.
+  await client.machine.capture(machine, { name: "kept" }, { wait: true });
+  expect((await calls("is_it_kept", { machine: "web" })).said.kept).toBe(false);
+  await client.machine.capture(machine, { name: "kept", labels: { "kept-point": "yes" } }, { wait: true });
+  const said = (await calls("is_it_kept", { machine: "web" })).said;
+  expect(said.kept).toBe(true);
+  expect(said.newest_point_s_ago).toBeLessThan(60);
+  expect(said.to_keep_it).toBeUndefined();
+  // Its points stay when whoever kept it has ended.
+  const later = new Date(Date.now() + 3_600_000);
+  expect(keptBy(machine, await client.point.list({ of: machine }), later)).toMatchObject({ kept: false, to_keep_it: `vx machine keep ${machine.id}` });
+});
+
 test("a drain says what moves, and one asks before what it would", async () => {
   const { on, id } = await web();
   const lender = on === "worker-1" ? "worker-2" : "worker-1";
@@ -66,7 +83,7 @@ test("only what empties a server waits for the person, at each call", async () =
   const { tools } = await agent.listTools();
   const asks = tools.filter((tool) => tool._meta?.["anthropic/requiresUserInteraction"] === true).map((tool) => tool.name);
   expect(asks).toEqual(["drain"]);
-  expect(tools.filter((tool) => tool.annotations?.readOnlyHint).map((tool) => tool.name)).toEqual(["where_it_runs", "what_a_drain_moves"]);
+  expect(tools.filter((tool) => tool.annotations?.readOnlyHint).map((tool) => tool.name)).toEqual(["where_it_runs", "is_it_kept", "what_a_drain_moves"]);
 });
 
 test("what the cluster refuses is said, and changes nothing", async () => {
