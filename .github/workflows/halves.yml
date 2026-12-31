@@ -115,7 +115,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: The cluster's rules, the sixteenth replayed against the release before
+          - part: The cluster's rules, the seventeenth replayed against the release before
             run: cargo test -p virtax-cluster
           - part: The worker
             run: cargo test -p virtax-worker --bin virtax-worker

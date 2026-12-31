@@ -820,7 +820,7 @@ fn applied(state: &mut State, change: Change) -> Applied {
             true => pin::pinned_said(state, said),
             false => Err(unknown_below_ninth()),
         },
-        Change::LendProcessors(change) => match crate::rules::sixteenth(state) {
+        Change::LendProcessors(change) => match crate::rules::seventeenth(state) {
             true => lent::lend(state, change),
             false => Err(malformed("the change is empty")),
         },
@@ -4674,11 +4674,11 @@ fn resize(state: &mut State, change: proto::ResizeMachine) -> Applied {
     }
     a_step(shape.memory, memory, most.memory)?;
     let more = memory.saturating_sub(shape.memory);
-    let lends = crate::rules::sixteenth(state);
+    let lends = crate::rules::seventeenth(state);
     lent::is_whole(state, &change.machine)?;
     let (on, lent) = (machine.on.clone(), machine.lent.clone());
     if let Some(on) = on {
-        // What it has more than its worker, from the sixteenth rules another
+        // What it has more than its worker, from the seventeenth rules another
         // may lend it: that is settled once it has its new size.
         let of_its_own = match worker_at(state, &on)?.cpus.filter(|_| lends) {
             Some(has) => cpus.min(has),

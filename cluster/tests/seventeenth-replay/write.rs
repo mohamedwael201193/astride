@@ -1,7 +1,7 @@
-//! Run in the commit `make` is given, as its tests/sixteenth_replay_write.rs:
+//! Run in the commit `make` is given, as its tests/seventeenth_replay_write.rs:
 //! that build applies each log kept here, a change a line, and writes what
 //! it came to, its chain and where it held, into the directory
-//! VIRTAX_WRITE_SIXTEENTH_REPLAY names. The log is read as bytes, so the build
+//! VIRTAX_WRITE_SEVENTEENTH_REPLAY names. The log is read as bytes, so the build
 //! needs none of the kinds the log's later part names.
 
 #![allow(deprecated, reason = "tests build and read agreed states whole")]
@@ -17,9 +17,9 @@ mod run;
 #[test]
 fn the_kept_logs_are_applied_and_what_they_came_to_written() {
     let out = std::path::PathBuf::from(
-        std::env::var_os("VIRTAX_WRITE_SIXTEENTH_REPLAY").expect("where to write is named"),
+        std::env::var_os("VIRTAX_WRITE_SEVENTEENTH_REPLAY").expect("where to write is named"),
     );
-    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sixteenth-replay");
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seventeenth-replay");
     let pool = canonical::descriptors();
     let shape = canonical::Shape::of(&pool);
     let start = std::fs::read_to_string(here.join("starts")).expect("the starts are kept");
@@ -31,7 +31,7 @@ fn the_kept_logs_are_applied_and_what_they_came_to_written() {
             .map(run::unhex)
             .collect();
         let ran = run::run(&shape, &run::unhex(bytes), &log, |_, _, _| {});
-        std::fs::write(out.join(format!("seed-{seed}.rules-15")), run::written(&ran))
+        std::fs::write(out.join(format!("seed-{seed}.rules-16")), run::written(&ran))
             .expect("the run is written");
     }
 }

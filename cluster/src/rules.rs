@@ -267,19 +267,19 @@ pub fn fifteenth_number(rules: u32) -> bool {
     rules >= FIFTEENTH
 }
 
-/// The number of the sixteenth rules: workers lend processors to a machine of
+/// The number of the seventeenth rules: workers lend processors to a machine of
 /// another, so that a machine may have more than any worker has
 /// (`apply::lent`). The raise to them repairs nothing.
-pub const SIXTEENTH: u32 = 16;
+pub const SEVENTEENTH: u32 = 17;
 
-/// Whether `state` applies changes by the sixteenth rules or newer.
-pub fn sixteenth(state: &crate::state::State) -> bool {
-    sixteenth_number(crate::rules_of(state))
+/// Whether `state` applies changes by the seventeenth rules or newer.
+pub fn seventeenth(state: &crate::state::State) -> bool {
+    seventeenth_number(crate::rules_of(state))
 }
 
-/// [`sixteenth`] for a number of rules that no state holds yet.
-pub fn sixteenth_number(rules: u32) -> bool {
-    rules >= SIXTEENTH
+/// [`seventeenth`] for a number of rules that no state holds yet.
+pub fn seventeenth_number(rules: u32) -> bool {
+    rules >= SEVENTEENTH
 }
 
 /// Whether a node whose build said `applies` can apply `rules`: one that

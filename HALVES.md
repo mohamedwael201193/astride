@@ -44,7 +44,7 @@ its programs are told of nothing.
 | The host module owns every mapping of a machine's memory | A memory may be in several halves: a fault waits for a page that another has, and home keeps what a page held after it gave it away (`worker/kernel/zig/Apart.zig`, `written.zig`) |
 | A move saves and sets all processors at once | One processor leaves and arrives alone while the others run, and can be looked at from outside (`arch/x86_64/state.rs`) |
 | Workers reach each other's vmms for a move | The same way leads to those that lend, with a key for each machine |
-| The cluster's rules place a machine, and refuse one larger than any worker | The sixteenth rules lend: who, how many processors, how much memory, and again after every change (`cluster/src/apply/lent.rs`) |
+| The cluster's rules place a machine, and refuse one larger than any worker | The seventeenth rules lend: who, how many processors, how much memory, and again after every change (`cluster/src/apply/lent.rs`) |
 | The guest module and init | They choose which threads go away (`guest/kernel/c/split.c`, `guest/init/src/lent.rs`) |
 
 `vx machine lend MACHINE N`, the API and the three SDKs ask for it. A machine larger than its worker is lent the rest
@@ -324,10 +324,10 @@ while it runs all of these are refused, with that reason.
   stay at home and share what home has: it is virtax's guest module that says which threads may leave. Tried once, with Debian 13's own kernel.
 - A server lends only to one whose KVM keeps the same registers of a processor, which is the same kernel and kind of processor as a rule: what
   only one of them knows could not come home. It says so, and another is asked.
-- Lending is the sixteenth of the cluster's rules, so that every control node and worker needs this build before it can be asked for.
+- Lending is the seventeenth of the cluster's rules, so that every control node and worker needs this build before it can be asked for.
   A cluster that is upgraded raises its rules [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), unless `raise_after` says otherwise. Lending
   begins then, and from then on the cluster cannot go back to virtax's own releases. A later release of virtax may mean something else by
-  the sixteenth rules, so do not put this on a cluster that has to follow virtax.
+  the seventeenth rules, so do not put this on a cluster that has to follow virtax.
 - Not tried with a machine on several servers: `put_away`, other busy machines on the same servers, two such machines at once, a pool over NVMe/TCP (all was
   measured with virtax's test store that speaks S3), hosts that wake a machine, EVPN. A server lends all the processors it has, however busy its own machines keep them.
 - `vx machine get` names the servers that lend. `vx machine list --on`, `vx node get`, the console and the metrics do not.

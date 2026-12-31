@@ -3285,7 +3285,7 @@ fn seeded_beside(state: &mut proto::State) -> Beside {
 pub const NOT_MADE: &[(&str, &str)] = &[
     (
         "LendProcessors",
-        "of the sixteenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; made only in a log at the sixteenth (covered_lending), which sixteenth_replay.rs applies, and apply's lent tests",
+        "of the seventeenth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; made only in a log at the seventeenth (covered_lending), which seventeenth_replay.rs applies, and apply's lent tests",
     ),
     (
         "Reported::HoldsNothing",
@@ -3397,7 +3397,7 @@ impl Log {
             self.covered_disks(round);
             let (machine, on) = self.covered_machine(round);
             self.covered_machine_changes(round, &machine, &on);
-            if virtax_cluster::rules::sixteenth_number(self.rules) {
+            if virtax_cluster::rules::seventeenth_number(self.rules) {
                 self.covered_lending();
             }
             self.covered_secrets(round, &machine);
@@ -4173,7 +4173,7 @@ impl Log {
         (machine, on)
     }
 
-    /// From the sixteenth rules: a machine larger than two workers together,
+    /// From the seventeenth rules: a machine larger than two workers together,
     /// lent the rest by both others as it is made; lent more by those named,
     /// one after the other, and asked back; with one of its lenders draining
     /// and found dead, which nobody can replace; and made smaller again.

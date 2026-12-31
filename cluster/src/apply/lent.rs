@@ -1,6 +1,6 @@
 //! Processors that other workers lend a machine. The machine runs on all of
 //! them at once: its home has its devices, its disks and as many of its
-//! processors as it keeps, and the lenders run the rest. From the sixteenth
+//! processors as it keeps, and the lenders run the rest. From the seventeenth
 //! rules.
 //!
 //! A machine is lent processors because someone asked (`LendProcessors`), or
@@ -240,7 +240,7 @@ pub fn across(
     grows: bool,
     refusal: Refusal,
 ) -> Result<Across, Refusal> {
-    if !crate::rules::sixteenth(state) || !can_be_lent(need) {
+    if !crate::rules::seventeenth(state) || !can_be_lent(need) {
         return Err(refusal);
     }
     let workers = by_processors(state);
@@ -528,7 +528,7 @@ pub fn to_start(
     point: Option<&str>,
     id: &str,
 ) -> Result<(Placing, Option<Across>), Refusal> {
-    if !crate::rules::sixteenth(state) {
+    if !crate::rules::seventeenth(state) {
         let placing = super::place::to_start(state, asked, need, disks, point)?;
         return Ok((placing, None));
     }
@@ -561,7 +561,7 @@ pub fn to_start(
 /// ran is over. Only what someone asked for is lent again, while its worker
 /// holds all of its memory.
 pub fn settle_start(state: &mut State, id: &str, across: Option<Across>) {
-    if !crate::rules::sixteenth(state) {
+    if !crate::rules::seventeenth(state) {
         return;
     }
     let Ok(machine) = machine_at(state, id) else {
@@ -595,7 +595,7 @@ pub fn settle_start(state: &mut State, id: &str, across: Option<Across>) {
 /// large it is or who may lend. One that the others cannot lend what it has
 /// more than its worker keeps what it had, and its refusal says so.
 pub fn settle(state: &mut State, id: &str) -> Result<(), Refusal> {
-    if !crate::rules::sixteenth(state) {
+    if !crate::rules::seventeenth(state) {
         return Ok(());
     }
     let machine = machine_at(state, id)?;
@@ -730,7 +730,7 @@ fn some_lack(state: &mut State) {
 pub fn not_lent(state: &mut State, id: &str, by: &str) -> Result<(), Refusal> {
     let machine = machine_at(state, id)?;
     let is_its = machine.lent.iter().any(|lent| lent.by == by);
-    if !crate::rules::sixteenth(state) || !is_its || machine.kept.is_some() {
+    if !crate::rules::seventeenth(state) || !is_its || machine.kept.is_some() {
         return Ok(());
     }
     let mut not_by = machine.not_lent_by.clone();
@@ -751,7 +751,7 @@ pub fn not_lent(state: &mut State, id: &str, by: &str) -> Result<(), Refusal> {
 /// After every change, as it may have made room somewhere: for what workers
 /// that died or drain still lend, others are looked for once more.
 pub fn looked_again(state: &mut State) {
-    if !crate::rules::sixteenth(state) {
+    if !crate::rules::seventeenth(state) {
         return;
     }
     some_lack(state);
