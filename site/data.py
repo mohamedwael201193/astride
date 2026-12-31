@@ -236,7 +236,7 @@ def programs():
         return None
     where = lambda place: "as one machine on all servers" if place == "all" else f"on one server with {place}" if " at once" in place else f"on {place} alone"
     return {"builds": [head(text(name)) for name in there], "of": "the best server", **({"before": there[0].split("/")[1]} if before else {}), "rows": [
-        {"name": row["name"], "what": "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], ""), "queue": row["queue"], "rounds": row["rounds"], "alone": row["alone"], "many": row["all"], "times": row["times"], "expected": row["expected"],
+        {"name": row["name"], "what": "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], ""), "queue": row["queue"], "rounds": row["rounds"], "alone": row["alone"], "many": row["all"], "times": row["times"], "came": row["came"], "expected": row["expected"],
          **({"why": [{"where": where(place), "failed": of["failed"], "other": of["other"], "of": len(of["took"]) + of["failed"] + of["other"]} for place, of in row["places"].items() if of["failed"] or of["other"]]} if row["times"] is None else {})}
         for row in rows]}
 
@@ -397,6 +397,55 @@ def the_run():
     return min(runs, key=lambda one: one[0])[1:] if runs else None
 
 
+def fresh(looks):
+    """An engine says what it counted in the last thought until it begins to count in this one: that is nothing yet."""
+    for at in range(max((len(look["engines"]) for look in looks), default=0)):
+        after = None
+        for look in reversed(looks):
+            one = look["engines"][at]
+            if not look["thinks"] or after is None or after[0] != look["moves"]:
+                after = (look["moves"], one[1]) if look["thinks"] else None
+            elif one[1] > after[1]:
+                one[1], one[2] = 0, None
+            else:
+                after = (look["moves"], one[1])
+
+
+def games():
+    """The games of chess that `try/plug/record` kept, a server lost in each but one, as the page plays them: five looks a second, and where an engine runs is the server that has its processor."""
+    path = RESULTS / "games.jsonl.gz"
+    if not path.exists():
+        return None
+    head, *runs = [json.loads(line) for line in gzip.open(path, "rt", encoding="utf-8")]
+    names, each = head["names"], head["each"]
+    said, kept = {"home": "h", "lends": "l", "out": "o", "comes": "c"}, []
+    whole = [run for run in runs if not run.get("failed")]
+    if len(whole) != len(runs):
+        raise SystemExit(f"{path}: {len(runs) - len(whole)} games failed: the page would have to say so")
+    for run in runs:
+        looks, before = [], -1
+        for look in run["looks"]:
+            if look["error"] or not look["engines"]:
+                continue
+            away = set(look["away"] or [])
+            states = "".join(said[one] for one in look["servers"])
+            is_new = not looks or (look["moves"], look["thinks"], states) != (looks[-1]["moves"], looks[-1]["thinks"], looks[-1]["servers"])
+            if look["t"] - before < 0.19 and not is_new:
+                continue
+            before = look["t"]
+            looks.append({"t": look["t"], "moves": look["moves"], "thinks": bool(look["thinks"]), "servers": states,
+                          "engines": [[on // each if on in away else 0, nodes, of] for on, nodes, _, of, _ in look["engines"]]})
+        fresh(looks)
+        out = [look["t"] for look in run["looks"] if "out" in (look["servers"] or [])]
+        kept.append({
+            "server": names.index(run["server"]) if run["server"] else None, "thought": run["thought"], "pulled": run.get("pulled"), "longest": round(max(look["took"] for look in run["looks"]), 2),
+            "back": round(max(out) - run["pulled"], 1) if out else None, "up": [round(run["before"]["up"]), round(run["since"]["up"])] if run["server"] else None, "looks": looks})
+    moves = {" ".join(run["moves"]) for run in runs}
+    if len(moves) != 1:
+        raise SystemExit(f"{path}: the games are not all the same, move for move")
+    return {"day": head["day"], "tree": head["tree"], "where": head["where"], "names": names, "moves": moves.pop().split(), "begun": 8, "games": kept}
+
+
 def lamps():
     """Every loss of that run, none left out: its line in the file, its number, the milliseconds since the first, which
     server, after how many milliseconds the machine was seen to go on, the orders confirmed by then, and the processors away, a bit for each."""
@@ -504,7 +553,7 @@ def main():
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
     measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules", "known", "mistakes", "soak")}}
     stale = []
-    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("shelf", shelf()), ("faults", faults()), ("asks", asks()), ("proofs", {"known": on_both(known), "database": on_both(database)})):
+    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("games", games()), ("shelf", shelf()), ("faults", faults()), ("asks", asks()), ("proofs", {"known": on_both(known), "database": on_both(database)})):
         path = OUT / f"{name}.json"
         said = json.dumps(what, separators=(",", ":")) + "\n"
         if "--check" not in sys.argv:

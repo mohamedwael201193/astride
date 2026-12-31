@@ -1,0 +1,54 @@
+# The newest release of this fork, from its public link, on an empty server of GitHub's: every file is fetched as anybody fetches it and held
+# against SHA256SUMS, then the README's own words install it, and a machine runs. After each release, once a day, and by hand.
+name: install
+on:
+  release: { types: [published] }
+  schedule: [{ cron: "17 5 * * *" }]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    name: An empty server, from the public link
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Which release, and every file of it
+        run: |
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          at="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          mkdir "$RUNNER_TEMP/files" && cd "$RUNNER_TEMP/files"
+          curl -fsSL --retry 5 -O "$at/SHA256SUMS"
+          awk '{ sub(/^\*/, "", $2); print $2 }' SHA256SUMS | while read -r name; do curl -fsSL --retry 5 -O "$at/$name"; done
+          sha256sum -c SHA256SUMS
+          # The host asks for this one by the name that the manifest gives it.
+          test -s "$(jq -r .host_module_deb manifest.json)"
+      - name: Install it, as the README says
+        run: |
+          uname -r; nproc; free -m | sed -n 2p
+          mkdir ~/cluster && cd ~/cluster
+          curl -fsSL -o virtax-install "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/virtax-install-linux-x86_64"
+          chmod +x virtax-install && ./virtax-install init --example single-node
+          card=$(ip -4 route show default | awk '{ print $5; exit }'); here=$(ip -4 -o addr show "$card" | awk '{ sub("/.*", "", $4); print $4; exit }')
+          sed -i "s/192\.0\.2\.10/$here/g; s/ubuntu@/$USER@/; s/^outside = .*/outside = \"$card\"/; s/^size = .*/size = \"8GiB\"/" cluster.toml
+          grep -A2 '^\[release\]' cluster.toml
+          # It reaches the server over ssh, this one too.
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+          sudo systemctl start ssh && ssh-keyscan -H "$here" >> ~/.ssh/known_hosts 2> /dev/null
+          began=$(date +%s); ./virtax-install up cluster.toml; echo "installed in $(($(date +%s) - began)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "HERE=$here" >> "$GITHUB_ENV"
+      - name: A machine runs on it
+        run: |
+          tar -xzf "$RUNNER_TEMP/files/vx-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" && vx=$(find "$RUNNER_TEMP" -name vx -type f | head -1)
+          export VIRTAX_API=$HERE VIRTAX_API_KEY; VIRTAX_API_KEY=$(cat ~/cluster/.virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"
+          "$vx" version; modinfo -F version virtax_host; "$vx" node list
+          disk=$("$vx" disk from-image docker.io/library/debian:trixie-slim --name debian --json | jq -r .id); "$vx" disk wait "$disk"
+          machine=$("$vx" machine create "$disk" --cpus 2 --memory 1G --json -- sleep infinity | jq -r .id); "$vx" machine wait "$machine" running
+          "$vx" machine exec "$machine" -- sh -c 'nproc; uname -r; cat /etc/debian_version' | tee -a "$GITHUB_STEP_SUMMARY"
+          "$vx" machine stop "$machine" --wait
+      - if: failure()
+        run: sudo journalctl --no-pager -u 'virtax-*' | tail -80

@@ -1,0 +1,68 @@
+# A release of this fork, built and put out in public: by hand, from main, with its version. `release.yml` beside it is virtax's own, which
+# publishes to virtax's bucket and runs in virtax's repository alone. The program that builds is the same, `release/build`.
+name: astride-release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, as 0.1.29-astride.2
+        required: true
+permissions:
+  contents: read
+concurrency: { group: astride-release, cancel-in-progress: false }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  build:
+    name: Build it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - name: The version, and the release before
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-astride\.[0-9]+$ ]] || { echo "not a version of this fork"; exit 1; }
+          ! gh release view "releases/$VERSION" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || { echo "$VERSION is out already"; exit 1; }
+          before=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // "none"')
+          { echo "VERSION=$VERSION"; echo "VIRTAX_RELEASE_BEFORE=${before#releases/}"; echo "VIRTAX_RELEASES_URL=https://github.com/$GITHUB_REPOSITORY/releases/download"; } >> "$GITHUB_ENV"
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift /usr/local/share/boost
+          sudo docker image prune -af > /dev/null; df -h / | tail -1
+      - run: ./setup --release
+      - name: Build
+        env:
+          VIRTAX_SOURCE_REF: ${{ github.ref_name }}
+        run: release/build "$VERSION"
+      - run: cd "dist/$VERSION" && sha256sum -c SHA256SUMS && ! ls | grep '~' && df -h / | tail -1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: release, path: "dist/${{ inputs.version }}", compression-level: 0, retention-days: 3 }
+  publish:
+    name: Put it out, and fetch it again
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: release, path: release-files }
+      - run: |
+          (cd release-files && sha256sum -c --quiet SHA256SUMS)
+          gh release create "releases/$VERSION" --draft --target "$GITHUB_SHA" --title "Astride $VERSION" --notes-file release/astride-notes.md release-files/*
+          gh release edit "releases/$VERSION" --draft=false --latest
+          awk '{ sub(/^\*/, "", $2); print $1, $2 }' release-files/SHA256SUMS | while read -r sum name; do
+            got=$(curl -fsSL --retry 8 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/releases/$VERSION/$name" | sha256sum | cut -d' ' -f1)
+            [ "$got" = "$sum" ] || { echo "$name is not what was built"; exit 1; }
+          done
+          echo "Every file of $VERSION was fetched again from its public link and is the one that was built here." >> "$GITHUB_STEP_SUMMARY"

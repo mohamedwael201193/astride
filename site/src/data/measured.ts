@@ -2,7 +2,7 @@ import type { Build } from '../lib/build';
 import json from './measured.json';
 
 /** `times` is null of one that failed or was not reached; `why` says where and how often it failed, or made something else (`other`). */
-export type Row = { name: string; what: string; queue: boolean; rounds: number; alone: number | null; many: number | null; times: number | null; expected: string | null; why?: { where: string; failed: number; other: number; of: number }[] };
+export type Row = { name: string; what: string; queue: boolean; rounds: number; alone: number | null; many: number | null; times: number | null; came: string; expected: string | null; why?: { where: string; failed: number; other: number; of: number }[] };
 export type Programs = { builds: Build[]; of: string; rows: Row[]; before?: string };
 /** The last line of a result: every number by its name. */
 export type Numbers = { build: Build } & { [name: string]: number | string | Build };
