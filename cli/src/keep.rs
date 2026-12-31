@@ -11,16 +11,23 @@
 //! What was done since that point is done again. What was sent to the world since is not taken
 //! back, and connections end: they have to be made once more. So it is for what computes.
 //!
+//! With `--hold` nothing has to be taken back, and connections live: what the machine sends to
+//! other servers waits at its home until a point is ready that has it, so nobody has heard what
+//! no point knows. It goes on under the address that it had, and whoever was connected to it says
+//! once more what was not answered. An answer takes as long as the next point does. What the home
+//! sends out by its own address, to somebody outside the cluster, does not wait there.
+//!
 //! Nothing is kept here: whoever is told to keep the machine finds its points in the cluster. The
 //! machine that was is told to stop before the other one begins, so that its server, once it is
 //! back, does not run it again.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use clap::Args;
 use virtax::{
-    Block, Class, Client, Device, Health, HostTarget, Machine, MachineId, Member, Net, Node,
-    NodeName, Phase, PointId, PointState, Target,
+    Block, Class, Client, Device, Health, Host, HostTarget, Machine, MachineId, Member, Net, Node,
+    NodeName, Phase, PointId, PointState, Port, Target,
 };
 
 use crate::Ran;
@@ -42,6 +49,8 @@ const FROM: &str = "kept-from";
 /// end in the middle, and be started again: the machine is told to stop by then, and has to be told from one
 /// that somebody stopped.
 const GOES: &str = "kept-lost-home";
+/// On a machine whose worker is to hold back what it sends until a point has it.
+const HELD: &str = "kept-held";
 /// How often it is asked whether the home is there. The cluster itself says so only once it has
 /// heard nothing of it for `dead_after`.
 const LOOKS: Duration = Duration::from_millis(500);
@@ -69,6 +78,11 @@ pub struct Keep {
         help = "end once it went on, rather than keep the machine that it is then"
     )]
     pub once: bool,
+    #[arg(
+        long,
+        help = "hold back what it sends to other servers until a point has it: connections live through the loss of its home, and each answer waits for the next point"
+    )]
+    pub hold: bool,
 }
 
 /// A point that was taken for this, as far as the choice of one goes.
@@ -137,6 +151,16 @@ struct Keeper {
     client: Client,
     out: Out,
     every: Duration,
+    hold: bool,
+    /// The machine that is kept now: another one each time that it went on.
+    now: Mutex<MachineId>,
+}
+
+/// What found a machine from outside: it is written down before the machine is removed, as the
+/// cluster forgets it with it.
+struct Ways {
+    ports: Vec<Port>,
+    hosts: Vec<Host>,
 }
 
 impl Keeper {
@@ -175,7 +199,9 @@ impl Keeper {
                 }
                 Err(failure) => return failure.into(),
             }
-            tokio::time::sleep(self.every.saturating_sub(began.elapsed()).max(AGAIN)).await;
+            let rests = self.every.saturating_sub(began.elapsed());
+            // While it is held back somebody waits for the next one.
+            tokio::time::sleep(if self.hold && said.is_empty() { rests } else { rests.max(AGAIN) }).await;
         }
     }
 
@@ -273,9 +299,20 @@ impl Keeper {
         })
         .await?;
         let begun = until_done(out, "Whether it goes on already", || self.begun(&was.id)).await?;
+        let ways = self.ways(was).await?;
         let machine = match begun {
             Some(machine) => machine,
-            None => self.begins(was, &point).await?,
+            None => {
+                if self.hold {
+                    // Its address is free once it is gone. Its disks stay, and its points.
+                    until_done(out, "The machine that was is removed", || {
+                        let was = self.client.machine(was.id.clone());
+                        async move { was.remove().await }
+                    })
+                    .await?;
+                }
+                self.begins(was, &point).await?
+            }
         };
         if let Some(cpus) = was.lend.filter(|cpus| *cpus > 0) {
             // It goes on without them, if nobody has any to lend.
@@ -286,7 +323,7 @@ impl Keeper {
             async move { machine.until(Phase::Running).await }
         })
         .await?;
-        if let Err(failure) = self.sends_there(was, &machine).await {
+        if let Err(failure) = self.sends_there(was, &machine, ways).await {
             // It runs, and is kept: what finds it from outside is for whoever reads this.
             out.problem(&failure);
         }
@@ -333,7 +370,13 @@ impl Keeper {
             }
             for device in &was.shape.devices {
                 match device {
-                    Device::Net(net) => new = new.net(Net::new(&net.name, net.network.clone())),
+                    Device::Net(net) => {
+                        let same = Net::new(&net.name, net.network.clone());
+                        new = new.net(match self.hold {
+                            true => same.address(net.address.to_string()),
+                            false => same,
+                        });
+                    }
                     Device::Block(block) => {
                         let copy = disks.iter().find(|(name, _)| *name == block.name);
                         if let Some((name, disk)) = copy.filter(|(name, _)| name != "boot") {
@@ -349,20 +392,54 @@ impl Keeper {
         .await
     }
 
+    async fn ways(&self, was: &Machine) -> Result<Ways, Failure> {
+        let (client, out) = (&self.client, self.out);
+        let ports = until_done(out, "Its ports are looked for", || {
+            let list = client.ports().list().machine(was.id.clone());
+            async { list.await }
+        })
+        .await?;
+        let hosts = until_done(out, "Its hosts are looked for", || {
+            let list = client.hosts().list().machine(was.id.clone());
+            async { list.await }
+        })
+        .await?;
+        Ok(Ways { ports, hosts })
+    }
+
+    /// Has its worker hold back what the machine sends, or not any more.
+    async fn holds(&self, machine: MachineId, hold: bool) -> Result<(), virtax::Error> {
+        let handle = self.client.machine(machine);
+        let labels = handle.get().await?.labels;
+        if labels.contains_key(HELD) == hold {
+            return Ok(());
+        }
+        let mut update = handle.update();
+        for (key, value) in labels.iter().filter(|(key, _)| *key != HELD) {
+            update = update.label(key, value);
+        }
+        if hold {
+            update = update.label(HELD, "yes");
+        }
+        update.await.map(drop)
+    }
+
     /// Whatever found the machine from outside finds it where it is now: its ports, its hosts, and
     /// the names it has for others on its networks.
-    async fn sends_there(&self, was: &Machine, now: &Machine) -> Result<(), Failure> {
+    async fn sends_there(&self, was: &Machine, now: &Machine, ways: Ways) -> Result<(), Failure> {
         let (client, out) = (&self.client, self.out);
         for device in &was.shape.devices {
             if let Device::Net(net) = device
                 && !net.names.is_empty()
             {
                 until_done(out, "Its names go over", || async {
-                    let none: [String; 0] = [];
-                    client
-                        .machine(was.id.clone())
-                        .names(&net.name, none)
-                        .await?;
+                    if !self.hold {
+                        let none: [String; 0] = [];
+                        client
+                            .machine(was.id.clone())
+                            .names(&net.name, none)
+                            .await?;
+                    }
                     client
                         .machine(now.id.clone())
                         .names(&net.name, net.names.clone())
@@ -371,12 +448,7 @@ impl Keeper {
                 .await?;
             }
         }
-        let ports = until_done(out, "Its ports are looked for", || {
-            let list = client.ports().list().machine(was.id.clone());
-            async { list.await }
-        })
-        .await?;
-        for port in ports {
+        for port in ways.ports {
             if let Some(to) = port.to {
                 let to = Target::new(now.id.clone(), to.net, to.port);
                 until_done(out, "A port is sent there", || async {
@@ -385,12 +457,7 @@ impl Keeper {
                 .await?;
             }
         }
-        let hosts = until_done(out, "Its hosts are looked for", || {
-            let list = client.hosts().list().machine(was.id.clone());
-            async { list.await }
-        })
-        .await?;
-        for host in hosts {
+        for host in ways.hosts {
             if let Some(to) = host.to {
                 let to = HostTarget::new(now.id.clone(), to.port);
                 until_done(out, "A host is sent there", || async {
@@ -425,7 +492,12 @@ impl Keeper {
 
     async fn keeps(&self, machine: MachineId, once: bool) -> Result<u8, Failure> {
         let mut machine = machine;
+        until_done(self.out, "Its worker is told whether to hold it back", || {
+            self.holds(machine.clone(), self.hold)
+        })
+        .await?;
         loop {
+            self.now.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&machine);
             let gone = tokio::select! {
                 gone = self.dies(&machine) => gone?,
                 failure = self.takes(&machine) => return Err(failure),
@@ -464,17 +536,27 @@ impl Keep {
             client,
             out: cx.out,
             every: Duration::from_secs(self.every.into()),
+            hold: self.hold,
+            now: Mutex::new(machine.id.clone()),
         };
         cx.out.status(
             Status::Doing,
             &format!(
-                "Keeping machine {}: a point of it every {} s, and it goes on from the last one if its home dies",
-                machine.id, self.every
+                "Keeping machine {}: a point of it every {} s, and it goes on from the last one if its home dies{}",
+                machine.id,
+                self.every,
+                if self.hold { "; what it sends waits for the next one" } else { "" }
             ),
         );
         tokio::select! {
             ended = keeper.keeps(machine.id, self.once) => ended,
-            _ = tokio::signal::ctrl_c() => Ok(INTERRUPTED),
+            _ = tokio::signal::ctrl_c() => {
+                let now = keeper.now.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                if self.hold && let Err(failure) = keeper.holds(now, false).await {
+                    cx.out.problem(&failure.into());
+                }
+                Ok(INTERRUPTED)
+            }
         }
     }
 }

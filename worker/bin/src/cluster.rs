@@ -246,6 +246,11 @@ pub trait Cluster: Send + Sync + 'static {
         })
     }
 
+    /// Whether what the machine sends is to wait until a point has it, by its label.
+    fn is_held_back(&self, _id: &crate::names::MachineId) -> bool {
+        false
+    }
+
     /// What this node's view says of the point `point`, when it knows it:
     /// answered without making a view where it can be.
     fn point_facts(&self, point: &crate::names::PointId) -> Option<PointFacts> {

@@ -39,6 +39,8 @@ pub enum Error {
         expected: u64,
         actual: u64,
     },
+    #[error("what a machine sends cannot be held back: {0}")]
+    HeldBack(String),
     #[error("{0} is not the number of a routed network: a whole number from 1 to 16777215")]
     NotAVni(u32),
     #[error("{0:?} is not a device name: 1 to 15 visible characters, none of them / : \" or \\")]

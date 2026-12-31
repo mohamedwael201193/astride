@@ -168,6 +168,20 @@ impl<K: Kernel> Keeper<K> {
         });
     }
 
+    /// The machine is on one worker, for a moment perhaps: a point is taken of it, or one that
+    /// lent to it is back. Nothing is lent from now on, and all that was set for it stays as it
+    /// is, as it would be set again a second later, and takes the kernel as long. False if
+    /// there is nothing to leave so.
+    fn rests(&mut self) -> bool {
+        if self.is_gone || !self.told.is_some_and(|(split, _)| split) {
+            return false;
+        }
+        if self.told.replace((true, Processors::NONE)) != Some((true, Processors::NONE)) {
+            self.kernel.say(true, Processors::NONE);
+        }
+        true
+    }
+
     /// Has what the kernel does for the machine be off these from now on. It
     /// is not done as each of them goes: every thread that is moved then takes
     /// the queue of the processor it ran on last, on the other worker perhaps.
@@ -364,6 +378,23 @@ impl Lent {
                 while !Here::new().is_there() {
                     tokio::time::sleep(LOOKS_EVERY).await;
                 }
+                if !word.split {
+                    let keeper = Arc::clone(&keeps);
+                    let rests = tokio::task::spawn_blocking(move || {
+                        keeper
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .rests()
+                    });
+                    if rests.await.unwrap_or(false) {
+                        let _ = does.send(number);
+                        match tokio::time::timeout(RESTS_FOR, says.changed()).await {
+                            Ok(Ok(())) => continue,
+                            Ok(Err(_)) => return,
+                            Err(_) => {}
+                        }
+                    }
+                }
                 let keeper = Arc::clone(&keeps);
                 let _ = tokio::task::spawn_blocking(move || {
                     keeper.lock().unwrap_or_else(PoisonError::into_inner).lent(
@@ -425,6 +456,10 @@ struct Here {
     /// alone, at no place anything else in the machine sees.
     settings: Option<OwnedFd>,
 }
+
+/// For how long what was set for lent processors stays once none is: a machine that is brought
+/// together for a point of it is lent some again within seconds.
+const RESTS_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How often it is looked whether the kernel's files are there.
 const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
@@ -880,6 +915,29 @@ mod tests {
         assert_eq!(*keeper.kernel.said.borrow(), "false ");
         assert_eq!(*keeper.kernel.rest.borrow(), None, "where they were");
         assert_eq!(keeper.kernel.shared, [true, false], "once each way");
+    }
+
+    #[test]
+    fn what_is_set_stays_while_the_machine_is_whole_for_a_moment() {
+        let mut keeper = keeper();
+        assert!(!keeper.rests(), "nothing is set yet");
+        let may_go = set([2, 3]);
+        keeper.lent(true, set([3]), may_go);
+        for _ in 0..2 {
+            assert!(keeper.rests());
+            assert_eq!(*keeper.kernel.said.borrow(), "true ", "none is lent");
+            assert_eq!(runs(&keeper), ["0-1", "0-1", "0-3", "2", "0-1"]);
+        }
+        keeper.lent(true, set([2]), may_go);
+        assert_eq!(*keeper.kernel.said.borrow(), "true 2");
+        assert_eq!(keeper.kernel.shared, [true], "the scheduler heard it once");
+        assert!(keeper.rests());
+        // It stays whole: all is as it was before any was lent.
+        keeper.lent(false, Processors::NONE, Processors::NONE);
+        assert_eq!(runs(&keeper), ["0-3", "0-3", "0-3", "2", "0-3"]);
+        assert!(!keeper.rests());
+        keeper.lets_go();
+        assert!(!keeper.rests(), "another library keeps the house");
     }
 
     /// Every move is a word to the module and nothing more.

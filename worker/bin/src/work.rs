@@ -1468,6 +1468,8 @@ struct Shared<C, P> {
     /// Closed when this worker's stop begins: from then on it ends no vmm and
     /// holds no machine still anew.
     gate: Arc<stopping::Gate>,
+    /// Machines nobody may hear anything of that no point of theirs has.
+    unseen: unseen::Unseen,
 }
 
 /// The first pause before a registry that answered what may change (too many
@@ -4470,6 +4472,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 vmm_telemetry: None,
                 telemetry_attached: Arc::new(Mutex::new(BTreeSet::new())),
                 gate: Arc::default(),
+                unseen: unseen::Unseen::default(),
                 wake,
                 try_now: Mutex::default(),
             }),
@@ -12954,6 +12957,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if self.still.is_none() {
             self.still = Some(self.shared.gate.hold(id)?);
         }
+        if held_for == HeldFor::Point && *kept == Kept::ForCallers {
+            let cluster = &self.parts.cluster;
+            let unseen = &self.shared.unseen;
+            unseen
+                .marks(cluster, self.node(), id, &found, point)
+                .await;
+        }
         let running = self
             .running
             .as_mut()
@@ -15966,6 +15976,8 @@ mod stopping;
 mod straight;
 mod switch;
 mod undo;
+mod unseen;
+pub(crate) use unseen::LABEL as HELD_BACK;
 
 #[cfg(test)]
 mod started {

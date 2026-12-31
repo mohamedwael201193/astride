@@ -2694,6 +2694,14 @@ impl Cluster for Real {
             })
     }
 
+    fn is_held_back(&self, id: &MachineId) -> bool {
+        let light = self.cluster.repository().merged_light();
+        light
+            .table::<virtax_cluster::state::Machines>()
+            .get(&id.0)
+            .is_some_and(|placed| placed.labels.contains_key(crate::work::HELD_BACK))
+    }
+
     fn point_facts(&self, point: &PointId) -> Option<crate::cluster::PointFacts> {
         facts_of(&self.cluster.repository().merged_light(), point)
     }

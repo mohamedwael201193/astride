@@ -498,6 +498,9 @@ impl Half {
         if self.is_alone() && self.is_over() {
             return Ok(0);
         }
+        if self.lets_go() {
+            return Ok(0);
+        }
         let _moving = lock(&self.moving);
         let back: Vec<_> = self
             .away()
@@ -538,6 +541,33 @@ impl Half {
             self.line.lock().ways[way].close();
         }
         Ok(brought)
+    }
+
+    /// At home, which has all that it needs to go on without any of the others: they
+    /// are let go as if they were lost ([`lost`]), and what their processors did since they
+    /// last said what they are is done once more here. So nobody waits while the
+    /// pages come one by one: a machine of 4 GiB stood still for three seconds by that,
+    /// each time that a server came back to it. False, and nothing is done, while one of
+    /// them has something that home has not.
+    fn lets_go(self: &Arc<Self>) -> bool {
+        // What moves now ends first: a loss would not wait for it as long.
+        drop(lock(&self.moving));
+        let there: Vec<usize> = {
+            let talk = self.line.lock();
+            (0..self.ways)
+                .filter(|way| talk.ways[*way].is_there())
+                .collect()
+        };
+        if there.is_empty() || self.if_lost().iter().any(Option::is_some) {
+            return false;
+        }
+        let since = Instant::now();
+        for way in there {
+            self.loses(way, &anyhow::anyhow!("it is let go"));
+        }
+        let is_whole = self.is_alone() && self.is_over();
+        tracing::info!(is_whole, took = ?since.elapsed(), "the other halves are let go");
+        is_whole
     }
 
     /// Has what nothing has written of the memory come home from where it has
