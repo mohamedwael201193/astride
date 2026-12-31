@@ -25,8 +25,9 @@ names the other. Nothing was thrown away: all of it is here, the runs that faile
 | `a58e5280` | 29 December | The model only. | [states](earlier-builds/a58e5280/states.txt) |
 | `bc53f8e6` | 29 December, 23:52 UTC | The home's disk had less room than virtax keeps free. | [intel-full-disk](marathon-ended-early/intel-full-disk) |
 | `900ae61c` | 30 December, 02:19 UTC | Nothing was lost on it. Virtax 0.1.27 came out, and three hostile reviews of the merged code found faults that no run had met. | [home](earlier-builds/900ae61c/home.txt), [lost-kernel](earlier-builds/900ae61c/lost-kernel.txt), [lost-two](earlier-builds/900ae61c/lost-two.txt), [lost](earlier-builds/900ae61c/lost.txt), [memory](earlier-builds/900ae61c/memory.txt), [replaced](earlier-builds/900ae61c/replaced.txt), [reset](earlier-builds/900ae61c/reset.txt), [speed](earlier-builds/900ae61c/speed.txt), [intel-killed](marathon/intel-killed), [intel-reset-1](marathon/intel-reset-1) |
-| `37d4e41a` | 30 December, 06:34 UTC | The merge of virtax 0.1.27, before those reviews. | [made](made.txt), [ordinary](ordinary.txt) |
-| `429626d3` | 30 December, 08:31 UTC | **The build that is here.** | [asked](asked.txt), [daily](daily.txt), [flight](flight.txt), [home](home.txt), [lost-everywhere](lost-everywhere.txt), [lost-flood](lost-flood.txt), [lost-held](lost-held.txt), [lost-kernel](lost-kernel.txt), [lost-two](lost-two.txt), [lost](lost.txt), [memory](memory.txt), [moves](moves.txt), [order](order.txt), [programs](programs.txt), [replaced](replaced.txt), [reset](reset.txt), [rules](rules.txt), [safe](safe.txt), [secret](secret.txt), [soak](soak.txt), [speed](speed.txt), [waits](waits.txt) |
+| `37d4e41a` | 30 December, 06:34 UTC | The merge of virtax 0.1.27, before those reviews. | [made](earlier-builds/37d4e41a/made.txt), [ordinary](earlier-builds/37d4e41a/ordinary.txt) |
+| `429626d3` | 30 December, 08:31 UTC | Virtax 0.1.28 came out. On physical servers two faults were found that Google's had never shown, and threads of one program gained nothing on two of them. | [asked](earlier-builds/429626d3/asked.txt), [daily](earlier-builds/429626d3/daily.txt), [flight](earlier-builds/429626d3/flight.txt), [home](earlier-builds/429626d3/home.txt), [lost-everywhere](earlier-builds/429626d3/lost-everywhere.txt), [lost-flood](earlier-builds/429626d3/lost-flood.txt), [lost-held](earlier-builds/429626d3/lost-held.txt), [lost-kernel](earlier-builds/429626d3/lost-kernel.txt), [lost-two](earlier-builds/429626d3/lost-two.txt), [lost](earlier-builds/429626d3/lost.txt), [memory](earlier-builds/429626d3/memory.txt), [moves](earlier-builds/429626d3/moves.txt), [order](earlier-builds/429626d3/order.txt), [programs](earlier-builds/429626d3/programs.txt), [replaced](earlier-builds/429626d3/replaced.txt), [reset](earlier-builds/429626d3/reset.txt), [rules](earlier-builds/429626d3/rules.txt), [safe](earlier-builds/429626d3/safe.txt), [secret](earlier-builds/429626d3/secret.txt), [soak](earlier-builds/429626d3/soak.txt), [speed](earlier-builds/429626d3/speed.txt), [waits](earlier-builds/429626d3/waits.txt) |
+| `9dbd8a9c` | 31 December, 03:36 UTC | **The build that is here.** | [known](known.txt), [postgres](postgres.txt), [speed](speed.txt) |
 
 ## Hours of losses, with customers outside
 
@@ -69,6 +70,6 @@ Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): on
 | Build | States gone through | Tests |
 |---|---|---|
 | `2a406a74` | 2,787,310 | [47](earlier-builds/2a406a74/rules.txt) |
+| `429626d3` | 4,299,445,175 | [65](earlier-builds/429626d3/rules.txt) |
 | `a58e5280` | 3,929,785,796 | [the model alone](earlier-builds/a58e5280/states.txt) |
 | `ccf7f95a` | 2,787,310 | [46](earlier-builds/ccf7f95a/rules.txt) |
-| `429626d3` | 4,299,445,175 | [65](rules.txt) |

@@ -325,14 +325,24 @@ def marathon(where, how):
     if "longest" in all_:
         said += f". After a loss nobody was answered for {all_['nobody answered s, the middle']:.2f} s at the middle, {all_['99 of 100']:.2f} s or less 99 times in 100 and {all_['longest']:.2f} s at the most"
     said += "".join(f", {many(all_[what])} {what.upper()}" for what in ("broken", "wrong", "unanswered", "failed runs") if all_[what])
-    return said
+    builds = sorted({json.loads((run / "about.json").read_text(encoding="utf-8"))["tree"][:8] for run in runs})
+    return f"{said}. Made with build {' and '.join(builds)}"
 
 
-def both(stem, tells, put="{0}. On {1} physical servers: {2}"):
+PLAIN = "{0}. On {1} physical servers: {2}"
+
+
+def both(stem, tells, put=PLAIN):
     """What a result says, and after it what the one of the same name from physical servers says, where there is one."""
     def says():
         global under
-        said = tells()
+        try:
+            said = tells()
+        except Missing:
+            # It was asked of the physical servers alone.
+            if put != PLAIN or not (HERE / "results/metal" / f"{stem}.txt").exists():
+                raise
+            said = None
         if not (HERE / "results/metal" / f"{stem}.txt").exists():
             return said
         under = "metal/"
@@ -340,7 +350,7 @@ def both(stem, tells, put="{0}. On {1} physical servers: {2}"):
             on = re.search(r"^# .* UTC, on (\d+) servers", text(stem), re.M)
             if not on:
                 raise Missing(f"results/metal/{stem}.txt does not say on how many servers it was")
-            return put.format(said, on[1], tells())
+            return put.format(said, on[1], tells()) if said else f"on {on[1]} physical servers, {tells()}"
         finally:
             under = ""
     return says

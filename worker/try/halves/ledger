@@ -32,7 +32,8 @@ BUILDS = {
     "bc53f8e6": ("29 December, 23:52 UTC", "The home's disk had less room than virtax keeps free."),
     "900ae61c": ("30 December, 02:19 UTC", "Nothing was lost on it. Virtax 0.1.27 came out, and three hostile reviews of the merged code found faults that no run had met."),
     "37d4e41a": ("30 December, 06:34 UTC", "The merge of virtax 0.1.27, before those reviews."),
-    "429626d3": ("30 December, 08:31 UTC", "**The build that is here.**"),
+    "429626d3": ("30 December, 08:31 UTC", "Virtax 0.1.28 came out. On physical servers two faults were found that Google's had never shown, and threads of one program gained nothing on two of them."),
+    "9dbd8a9c": ("31 December, 03:36 UTC", "**The build that is here.**"),
 }
 
 

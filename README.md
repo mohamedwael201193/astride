@@ -1,137 +1,204 @@
+<p align="center">
+  <a href="https://astride-vm.vercel.app"><img src="docs/readme/hall.svg" width="100%" alt="Four servers, one above another. Each has a glass valve for all eight processors of one machine, and each valve glows on one server only. Worker-2 goes dark. Its two valves light up on worker-0, the home, and answers go on to customers. Below: Four servers. One way to die."></a>
+</p>
+
 # Astride
 
-**One virtax machine, running on two servers at once.** It can have more processors than any server you own. It can be
-given another server's processors while it runs, and be whole on its own server again a moment later.
+**Spread a machine over four servers and it has four ways to die. Here it has one.**
 
-Two workers of four processors each. First virtax 0.1.25, then this fork of it:
+Astride is a fork of virtax in which one running Linux machine is on several servers at once. Any server that it borrows may be gone from one
+moment to the next, and every program in it goes on. One server is its home and has room for all of its memory. As long as that one lives,
+nothing is lost, and while it lives the machine can leave it.
+
+<p>
+  <a href=".github/workflows/halves.yml"><img src="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml/badge.svg" height="28" alt="The check that kills halves of a real Linux on every push"></a>
+  <img src="docs/readme/badge-kvm.svg" height="28" alt="Stock KVM">
+  <img src="docs/readme/badge-tcp.svg" height="28" alt="Plain TCP">
+  <img src="docs/readme/badge-linux.svg" height="28" alt="x86-64, Linux 6.17 or later">
+  <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.28"></a>
+</p>
+
+**[Switch a server off yourself](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
+works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
+
+**In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
+says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
+
+## A server is lost, and the count comes out right
+
+Debian's own `primesieve` counts the primes below 10^12 in one machine. There are [37,607,912,018](https://oeis.org/A006880). In the middle of it a
+server under the machine is lost. The program is told of nothing, has no point to go back to, and is not started again.
+
+<p align="center">
+  <img src="docs/readme/count.svg" width="100%" alt="Three rows of lamps, one lamp for each second. The count on one server takes longest. On all servers it is done first. On all servers with one of them lost on the way it takes a little longer than that, and is still done before the one server. All three say 37,607,912,018.">
+</p>
+
+| | One server alone | All of them | All, and one lost on the way | Right |
+|---|---|---|---|---|
+| Two physical servers of 8 processors, **the power of one cut** | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
+| Four virtual servers of 2 processors, one reset | <!--known:alone s-->115.6<!--/--> s | <!--known:without a loss s middle-->34.9<!--/--> s | <!--known:with a loss s middle-->47.4<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
+
+## What a client saw confirmed is there
+
+A database with checksums is a hard judge of memory and of disks. This one is unchanged, and so is its client.
+
+<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 3 times: 3 times every transaction that a client saw confirmed was there, 70,469 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
+
+## See it
+
+Four servers of two processors each. [Virtax 0.1.28](worker/try/halves/results/refused.txt), and then [this
+fork](worker/try/halves/results/made.txt), asked for the same machine:
 
 ```console
-$ vx machine create debian --cpus 8 --memory 2G -- sleep infinity
+$ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
 error: no worker has room for the machine
-  why: every worker lacks processors: worker-0 has 4 processors and the machine needs 8; ...
+  why: every worker lacks processors: worker-0 has 2 processors and the machine needs 8; ...
 ```
 ```console
-$ vx machine create debian --cpus 8 --memory 2G -- sleep infinity
-       Phase: running
+$ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
+       Phase: stopped → running
       Worker: worker-0
   Processors: 8 of at most 8
-        Lent: 4 on worker-1
+        Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3
 ```
 
-Inside is an ordinary Linux with eight processors and one memory. A program, a thread or a lock does not know that four
-of them are in another server.
+Inside is an unchanged Debian on virtax's Linux, with a few more options and our guest module: eight processors, one memory. Then one of these
+servers is reset:
 
-[Film](@@FILM) · [Replay of a real run](@@REPLAY) · [How it works](HALVES.md) · [Everything that was
-measured](worker/try/halves/results) · [virtax itself](VIRTAX.md)
+*Reset* means `echo b > /proc/sysrq-trigger`: the server's kernel stops at once, and nothing is written out or said first. *Killed* means
+`kill -9` of a lender's vmm. The power of the [physical servers](worker/try/halves/results/metal/hardware.md) was cut by their provider's own order.
 
-## When this helps, and when it does not
+## What it gives
 
-A live move gives a machine another server. That needs one with room for all of it. This is for the case in which no
-server has: the machine is larger than any, or each has only a few processors left.
+Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.12 to 0.15 ms<!--/--> apart, and held against the best of them alone:
 
-It helps programs that compute on memory of their own. It slows down programs whose threads write the same memory, and
-those that start, sleep and wake all the time. Every program below was named in this repository
-[before it was run](worker/try/halves/programs), and none was left out after.
+- **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.84 times (1.94 times on 2 physical servers)<!--/--> the work done once it is spread, and
+  <!--speed-->3.44 times (1.87 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
 
-One machine on both servers did <!--speed-20--><!--/--> the work of the largest machine one server holds, when its programs only
-compute for 20 seconds. That is <!--share-20--><!--/--> of what both servers do side by side. In the first 3 seconds, while everything
-moves over, it is <!--speed-3--><!--/-->. Real programs do more than compute:
-<!--programs--><!--/-->
+## Hour after hour
 
-Nobody has to know which kind a program is. The vmm watches what the machine's processors do and fetches them home when
-it gets no more done with some away. That takes a few seconds each time, and those are in the numbers above.
+Customers outside place orders. The machine writes each to its disk and answers with a sum of all before it, so that one order lost, doubled or out
+of its place would be in every answer after it. Meanwhile the servers under it are lost, one after another.
 
-## What it costs
+- **Two Intel servers,** reset: <!--marathon-intel-reset-->203 losses under 1,000 open connections, 305,542,808 orders confirmed, each once and in its place, no connection broken. After a loss nobody was answered for 0.47 s at the middle, 1.61 s or less 99 times in 100 and 1.70 s at the most. Made with build 900ae61c<!--/-->.
 
-- **If either server dies while processors are away, the machine dies.** It ends within seconds and says why, and
-  can be started again from its disks. It is no kind of high availability, and two servers fail more often than one.
-- A page that both servers write takes <!--crossing--><!--/--> to go there and back. Inside one server that is a
-  fraction of a microsecond.
-- The machine's memory crosses the network between your workers unencrypted. A key made for each machine decides who may
-  be its other half, and that is all it does.
-- AMD processors only, so far. Hosts whose KVM uses AVIC were not tried.
+<p align="center">
+  <img src="docs/readme/losses.svg" width="100%" alt="Orders in each second of a long run: a level line of light, and under it a mark for every reset of a server.">
+</p>
 
-## What it does with virtax
+<sub>Drawn from the raw file by <a href="docs/readme/draw">a script</a>; the pale part goes down to the worst second of each stretch. <a href="https://astride-vm.vercel.app/#printer">The
+site</a> prints a receipt for each of these losses.</sub>
 
-It is a live move that stops halfway and may stay there.
+## Real programs
 
-- **The host module** owns every mapping of a machine's memory. That is why a page can be taken from a running machine
-  without any change to KVM. It learned to have a memory in two halves.
-- **The vmm** learned to let one processor go while the others run, to stand in for it, and to pass on its interrupts.
-- **The cluster** learned to lend: rules, placement, API, `vx machine lend`, and the TypeScript, Python and Rust SDKs.
-- **The guest module and init** keep the kernel's own work at home while processors are away.
+It is made for long computations that share little between their threads and need more processors than their server has. Each program here was
+[named before it was run](worker/try/halves/programs), and none was left out after. "All at once" is one server with as much begun as on all.
 
-A machine that is lent processors is captured, hibernated, resized and moved like any other. virtax brings it together,
-does what was asked, and lends it its processors again.
+Nobody tells the machine what to send away. It decides that for each thread by itself, ten times a second:
 
-```console
-$ vx machine lend web 4      # four of another worker's processors, while it runs
-$ vx machine lend web 0      # and whole again
+<p align="center">
+  <img src="docs/readme/where.svg" width="100%" alt="Three threads between home and a lent processor. One that computes in its own memory goes, and stays. One that keeps the kernel busy stays at home. One that writes what others write is tried, and had home.">
+</p>
+
+## How it works
+
+It is a live move that stops halfway, and may stay there. Every server has all of the machine's memory and all of its processors. A processor
+runs on one of them, and on the others a stand-in sleeps in its place.
+
+```mermaid
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#171411','primaryTextColor':'#F5F1E8','primaryBorderColor':'#E2AB6B','lineColor':'#D97C1C','clusterBkg':'#0B0A09','clusterBorder':'#6B6358','titleColor':'#FFC477','edgeLabelBackground':'#0B0A09','textColor':'#FFC477'}}}%%
+flowchart LR
+    C["virtax-control<br/>who lends to whom"] --> V0
+    C --> V1
+    subgraph H["worker-0: the machine's home"]
+      G0["guest: processors 0, 1<br/>disks, network"] --- V0["vmm<br/>vm/halves"] --- K0["host module<br/>pages of the machine"]
+    end
+    subgraph F["worker-1, -2, -3"]
+      G1["guest: processors 2 to 7"] --- V1["vmm<br/>vm/halves"] --- K1["host module<br/>pages of the machine"]
+    end
+    V0 <-->|"sealed TCP: pages, interrupts, lots"| V1
 ```
 
-## Why it is hard, in four sentences
+- **One memory.** One server may write a page, or any number may read it. Home puts all asks in a line.
+- **One rule.** A server may vanish between any two instructions. So nobody is shown a page, an interrupt or a write to a disk that was made away
+  before home has what it needs to go on without that server. That goes home as one message, a **lot**.
+- **One world outside.** Disks and network are at home. A write to a device is made once, by its number, whatever becomes of the server that asked.
 
-A page may be written on one server or read on both, and every write inside the machine must obey that without the
-machine noticing. AMD processors write to page tables even when they only read them, so the tables would never stop
-crossing: each server keeps its own and tells the other what changed before anything else it says. KVM drops an interrupt
-for a processor it does not have, so a stand-in receives it and the other server delivers it. And a Linux kernel shares
-memory between its processors a thousand times a second, so all of that has to be found, and fetched before it is needed.
+<p align="center">
+  <img src="docs/readme/lot.svg" width="100%" alt="A borrowed server computes and changes three pages. They go home as one lot, with what its processors were at. Home takes it whole, and only then are customers answered. When that server is gone, its two processors go on at home from the last lot.">
+</p>
 
-[HALVES.md](HALVES.md) has the design, with the file for each part.
+After a loss those processors compute some milliseconds again, and nobody had seen them. A server that was only slow is cut off, and cannot come
+back with an old page.
+
+[HALVES.md](HALVES.md) has the design with its bounds, and the file for each part.
 
 ## What was done to break it
 
-| Tried | Came of it |
-|---|---|
-| Every order of messages about a page, by a program that goes through all of them on the code that runs | <!--states-->2,906,670 states<!--/-->, no old page read, nobody waits for ever |
-| The order of memory between processors of both servers (message passing, store buffering, independent reads, ...) | <!--order--><!--/--> |
-| Processors sent over and fetched back all the time, while every write inside is checked | <!--moves--><!--/--> |
-| One of the two vmms killed at named places in its own code | <!--deaths--><!--/--> |
-| New machines one after another, three jobs each | <!--soak--><!--/--> |
-| The other server reset, as if its power had failed | The machine ended <!--reset--><!--/--> after the order. Started again on its own server, it had every file it had confirmed |
-| Mistakes planted in this code one at a time | <!--mistakes-->25 of 25 are found by a test<!--/--> |
+Then AI agents read the code, each a part of it, to break it. What they and the runs found is in
+[FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way three faults of virtax itself came up, and its authors
+confirmed each: [#3140](https://github.com/boxd-sh/virtax/issues/3140), [#3141](https://github.com/boxd-sh/virtax/issues/3141),
+[#3142](https://github.com/boxd-sh/virtax/issues/3142).
 
-Reading a page that was lost with a server fails, for a program and for a disk alike. Nothing is made up.
+## Run it
 
-## How it was measured
+It installs as virtax does, from this fork's own release, on two servers or more: x86-64 with KVM, Linux 6.17 or later, ssh and `sudo` without a
+password. A cluster of virtax 0.1.28 is upgraded in place by the same command. It lends once its rules are raised, [an hour after the last
+node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), and stays with this fork's releases from then on.
 
-Everything above is printed by [`worker/try/halves/measure`](worker/try/halves/measure), on two AMD servers of Google
-Cloud that Google was asked to keep on separate hosts (`n4d-standard-4`, 4 vCPUs each, <!--ping--><!--/--> there and back). These are
-virtual servers with neighbours, so the numbers move by some percent from hour to hour. Programs were run <!--rounds--><!--/-->,
-and the middle one counts, on each server alone and on both, right after each other. What it printed is in [`results`](worker/try/halves/results), and names the sources and the
-program it ran.
+```sh
+curl -fsSL -o virtax-install https://github.com/mohamedwael201193/astride/releases/download/releases/0.1.28-astride.1/virtax-install-linux-x86_64
+chmod +x virtax-install && ./virtax-install init     # writes cluster.toml: put your servers and the pool in it
+./virtax-install up cluster.toml
+```
 
-A thousand things about larger servers, faster networks and longer days are not known.
+Then, with [`vx`](https://github.com/mohamedwael201193/astride/releases) and an image:
 
-## Try it
+```sh
+vx disk from-image docker.io/library/debian:trixie-slim --name debian       # says the id: $DEBIAN
+vx machine create "$DEBIAN" --cpus 8 --memory 2G --wait -- sleep infinity   # more than your largest server has
+vx machine list                                                             # its id is $M below
+ssh worker-1 'echo b | sudo tee /proc/sysrq-trigger'                        # a server that lends is gone
+sudo halves look "$M"                                                       # on the home: the machine runs on
+```
 
-It needs two workers with AMD processors, KVM and one fast network. On Ubuntu 24.04:
+`vx machine keep "$M"`, on any computer but the home, has the machine go on elsewhere if the home itself dies. `vx machine lend "$M" 2` lends to a machine that runs already, and `halves look` says beforehand what the loss of each server would cost.
+
+## Check it yourself
 
 ```sh
 git clone https://github.com/mohamedwael201193/astride && cd astride
-./setup                                      # what the build needs, as in virtax
-cargo test -p virtax-vmm --lib halves::      # the rules, in every order; needs no KVM
-cargo build --release                        # then install a cluster as VIRTAX.md says
+./verify             # counts the raw results anew, line by line; needs Python only
+./verify --control   # the same on tampered results: each has to be caught
+./try-it             # a real Linux on three halves in this one server, some of them killed
 ```
 
-On a running cluster, from the worker that is the machine's home:
+`./try-it` takes one x86-64 server with KVM, Linux 6.17 or later, 4 processors, 16 GB of memory and `sudo`. The halves are processes there, not
+servers. The same runs [on every push](.github/workflows/halves.yml).
 
-```sh
-OTHER=root@worker-1 DISK=debian NETWORK=lab worker/try/halves/measure moves --minutes 5
-```
+## Built in the hackathon
 
-Every worker and control node of the cluster needs this build: lending is a new rule of the cluster's state (the
-fourteenth), and old and new nodes run side by side until all have it.
+All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.28](https://github.com/mohamedwael201193/astride/compare/v0.1.28...main)
+is in its commits; those of the first two days were split by part afterwards.
 
-## Where the idea comes from
+| Part | What virtax has, and we use as it is | What is new |
+|---|---|---|
+| Host module | It owns every mapping of a machine's memory | A page can be taken from a running machine and be waited for, with KVM as it ships |
+| vmm | It saves and sets all processors for a live move | One processor leaves while the others run, a stand-in takes its place, and home goes on with it if it never comes back |
+| Cluster | Rules, placement, the way between workers | Lending: who, how many processors, how much memory, and again after every change |
+| `vx`, API, SDKs | Everything a machine can be asked for | `vx machine lend`, and the same in TypeScript, Python and Rust |
+| Guest | virtax's Linux, init and module | They choose which threads go away, and keep time there |
+| Proof | The gate that a module has to pass before a release | `measure`, `verify`, `try-it`, the models and the planted mistakes |
 
-Not from here. [vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) did it on
-Itanium in 2009, [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) with QEMU and a changed KVM in 2020, and
-[FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) moved single processors between servers in 2023. What is
-tried here is to make it an ordinary feature of a platform: on the KVM that a distribution ships, over plain TCP, for a
-machine that is already running and that everything else virtax does still works on.
+## Prior work
 
-## Based on
+One machine on several servers is an old idea. [vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) did
+it on Itanium in 2009, [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) with QEMU and a changed KVM in 2020, and ScaleMP and TidalScale sold
+it. [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) moved single processors between servers in 2023, and starts again from a checkpoint when
+one fails. That nothing may be seen before the other side has it is the rule of fault tolerant pairs. As far as we know, in none of these does the
+machine go on with nothing lost when a server in the middle of it is gone. That is what is added here, on stock KVM and plain TCP.
 
-virtax 0.1.25, by [Boxd](https://boxd.sh), under [its license](LICENSE), which this fork keeps. All that is new is in the
-commits after that release.
+## Licence
+
+It is based on virtax 0.1.28, by [Boxd](https://boxd.sh), under [its licences](LICENSE), which this fork keeps.
+[REUSE.toml](REUSE.toml) says which one is for which file.
