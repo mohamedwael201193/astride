@@ -13,6 +13,7 @@ say what the lines above them say, and with which build each was made."""
 import calendar
 import functools
 import gzip
+import hashlib
 import json
 import re
 import shutil
@@ -55,15 +56,50 @@ def since(tree):
     return None if any(commit in cut for commit, _ in of) else min((at for _, at in of), default=None)
 
 
+# These hold tests alone.
+TESTS_ALONE = r"(^|_|/)tests?(\.rs$|/)|/(two|kept_model|litmus)\.rs$"
+
+
+def tree_of(files):
+    """The name that git gives a directory with these files, {path: (mode, blob)}: worked out here, as git does it."""
+    inside, entries = {}, []
+    for path, what in files.items():
+        first, _, rest = path.partition("/")
+        if rest:
+            inside.setdefault(first, {})[rest] = what
+        else:
+            entries.append((first, what[0], what[1]))
+    entries += [(name, "40000", tree_of(its)) for name, its in inside.items()]
+    # Git sorts a directory as if its name ended with a slash.
+    entries.sort(key=lambda one: (one[0] + "/" * (one[1] == "40000")).encode())
+    said = b"".join(f"{mode} {name}".encode() + b"\0" + bytes.fromhex(blob) for name, mode, blob in entries)
+    return hashlib.sha1(b"tree %d\0" % len(said) + said).hexdigest()
+
+
+def listed(said):
+    """What `git ls-tree -r` says, as {path: (mode, blob)}."""
+    return {path: (words.split()[0], words.split()[2]) for words, _, path in (line.partition("\t") for line in said.splitlines())}
+
+
+def changed_by_list(tree, here):
+    """The same without the history, which a clone of one commit does not have: from the list of files of that vmm, which is kept in `builds`.
+    The list has to come to the very name that the result gives, so it cannot be another one. None if none is kept."""
+    kept = next(iter((ROOT / HALVES / "builds").glob(f"{tree[:8]}*.txt")), None)
+    was = listed(kept.read_text(encoding="utf-8")) if kept else {}
+    if not was or not tree_of(was).startswith(tree):
+        return None
+    now = listed(git("ls-tree", "-r", here))
+    return [name for name in sorted({*was, *now}) if was.get(name) != now.get(name) and not re.search(TESTS_ALONE, name)]
+
+
 def changed_since(tree, here):
     """The files of the vmm that differ in more than their tests and comments: a result is of
-    this vmm if none does. None if git does not have what it was made with."""
+    this vmm if none does. None if neither git nor `builds` has what it was made with."""
     if git("cat-file", "-t", tree).strip() != "tree":
-        return None
+        return changed_by_list(tree, here)
     changed = []
     for name in git("diff", "--name-only", tree, here).split():
-        # These hold tests alone.
-        if re.search(r"(^|_|/)tests?(\.rs$|/)|/(two|kept_model|litmus)\.rs$", name):
+        if re.search(TESTS_ALONE, name):
             continue
         for part in re.split(r"^(?=@@ )", git("diff", "-U0", tree, here, "--", f"{name}"), flags=re.M)[1:]:
             # What is said about the code is not what it does.
@@ -387,7 +423,10 @@ class Checks:
                 self.holds(f"build {tree[:8]}" in (self.root / "README.md").read_text(encoding="utf-8"), f"{', '.join(names)}: made with another vmm ({tree[:12]}), and the README does not say so")
                 continue
             self.holds(tree == here or changed == [], f"{', '.join(names)}: made with another vmm ({tree[:12]})" + (f", which differs in {', '.join(changed[:3])}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}" if changed else ""))
-        self.say(f"  {dated} of them name a vmm of this history, and none may have been begun before it was committed")
+        if dated:
+            self.say(f"  {dated} of them name a vmm of this history, and none may have been begun before it was committed")
+        else:
+            self.say("  this clone has no history, so when each vmm was committed is not looked at (`git fetch --unshallow` brings it)")
 
     def all(self, hours=True):
         for what, does in (("What is written", self.written), ("What is named", self.names), ("Losses, line by line", lambda: [self.losses(path) for path in self.files("lost*", "reset")]),

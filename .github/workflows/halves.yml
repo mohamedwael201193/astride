@@ -158,6 +158,12 @@ jobs:
         with: { fetch-depth: 0 }
       - name: Every number is what the raw results say, and a changed one is found
         run: ./verify && ./verify --control
+      # As a visitor has it who takes the newest commit alone, or the archive without git at all.
+      - name: The same in a clone of one commit, and in an archive
+        run: |
+          git clone -q --depth 1 "file://$PWD" "$RUNNER_TEMP/shallow" && "$RUNNER_TEMP/shallow/verify"
+          (cd "$RUNNER_TEMP/shallow" && ! git cat-file -e HEAD~1 2>/dev/null)
+          mkdir "$RUNNER_TEMP/archive" && git archive HEAD | tar x -C "$RUNNER_TEMP/archive" && "$RUNNER_TEMP/archive/verify"
       - name: The page's rules are the vmm's own files, compiled
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
