@@ -286,8 +286,10 @@ class Looks:
 class Machine:
     """A machine whose home is this worker, unless it is said to go on another."""
 
-    def __init__(self, processors, memory="2G", on=None, more=(), disk=None, name=None, files=()):
+    def __init__(self, processors, memory="2G", on=None, more=(), disk=None, name=None, files=(), spreads=True):
+        # Told to spread, its programs see all of its processors; if not, those of its home alone.
         self.processors, self.id = processors, None
+        more = [*more, *(["--env", "VIRTAX_SPREAD=1"] if spreads else [])]
         source = disk or named("disk", os.environ["DISK"])
         self.disk = asked("disk", "copy", source, "--name", f"measure-{random.randrange(1 << 30)}")["id"]
         try:
