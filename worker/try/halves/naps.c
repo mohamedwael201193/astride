@@ -1,8 +1,8 @@
 /*
- * naps CPU THREADS: that many threads on one processor wait for something that never comes, each
+ * naps CPU THREADS [MS]: that many threads on one processor wait for something that never comes, each
  * for a third of a second longer than the one before it. SO_RCVTIMEO is a timer of the kernel's
  * wheel, which nothing but a tick of that processor sees to. Says how late the last to wake was,
- * and ends with 1 if any was later than a second and a half, or never woke.
+ * and ends with 1 if any was later than MS (a second and a half), or never woke.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -52,6 +52,7 @@ static void *naps(void *which)
 int main(int count, char **words)
 {
 	int threads = count > 2 ? atoi(words[2]) : 24, latest = 0, never = 0;
+	int most = count > 3 ? atoi(words[3]) : 1500;
 	pthread_t all[MOST];
 
 	cpu = count > 1 ? atoi(words[1]) : 0;
@@ -63,7 +64,7 @@ int main(int count, char **words)
 	printf("begun\n");
 	fflush(stdout);
 	/* The last is due by then, and as late as is still right. */
-	usleep((1000 + 333 * threads + 1500) * 1000);
+	usleep((1000 + 333 * threads + most) * 1000);
 	for (int id = 0; id < threads; id++) {
 		never += late[id] < 0;
 		if (late[id] > latest)
@@ -71,5 +72,5 @@ int main(int count, char **words)
 	}
 	printf("%d of %d woke, the latest %d ms after its time\n", threads - never, threads, latest);
 	fflush(stdout);
-	_exit(never || latest > 1500);
+	_exit(never || latest > most);
 }

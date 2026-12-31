@@ -35,13 +35,21 @@ use virtax_vmm::*;
 
 const CPUS: u32 = 4;
 const MIB: u64 = 1 << 20;
-/// How long anything may take that takes a moment on a server with time to spare.
-fn patience() -> Duration {
-    // A slow server, one that is a virtual machine itself, is given so many times as long.
+/// A slow server, one that is a virtual machine itself, is given so many times as long.
+fn slow() -> u32 {
     static OF: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
         std::env::var("SEVERAL_SLOW").map_or(1, |many| many.parse().expect("a number"))
     });
-    Duration::from_secs(45) * *OF
+    *OF
+}
+/// How long anything may take that takes a moment on a server with time to spare.
+fn patience() -> Duration {
+    Duration::from_secs(45) * slow()
+}
+/// How late a timer of a processor that sleeps elsewhere may be, in milliseconds: it is looked
+/// at once a second there, and gone off once the server gives that processor a turn.
+fn late() -> String {
+    (1000 + 500 * slow()).to_string()
 }
 /// How soon after a loss it has to be known what comes of the machine: a half
 /// is taken for gone after 5 seconds of silence, and at once when its vmm ends.
@@ -866,7 +874,9 @@ async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
     );
     // Those that nobody parts share it at all 100 looks. Seven runs on a server that was
     // busy with other work had 4 to 32: how soon it is depends on when a turn ends there.
-    assert!(shared <= 50, "they shared it for {shared} looks of 100");
+    // One that is a slow virtual machine itself gives a turn so rarely that it had 82.
+    let most = if slow() > 1 { 92 } else { 50 };
+    assert!(shared <= most, "they shared it for {shared} looks of 100");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -905,12 +915,12 @@ async fn control_the_same_program_without_its_locks_is_found_wrong() {
 async fn every_timer_of_a_lent_processor_that_sleeps_goes_off() {
     let mut machine = Machine::new(SMALL).await;
     // Set while it is at home: nobody notes these.
-    let before = machine.runs(&["/naps", "3", "24"]);
+    let before = machine.runs(&["/naps", "3", "24", &late()]);
     tokio::time::sleep(Duration::from_millis(500)).await;
     machine.sends(&[2, 3]).await;
     let ahead = before.ends().await;
     assert_eq!(ahead.ended, "0", "{}", ahead.output);
-    let ran = machine.ran(&["/naps", "3", "24"]).await;
+    let ran = machine.ran(&["/naps", "3", "24", &late()]).await;
     assert_eq!(ran.ended, "0", "{}", ran.output);
     did(
         "24 threads wait with a time limit on one lent processor that has nothing else to do, set there and set before it was lent",
