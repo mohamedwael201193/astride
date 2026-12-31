@@ -684,7 +684,7 @@ def programs(given, say, every):
     say(f"And once more on {singles[0].name} alone with {most} jobs or threads at once, as many as on all, where the others there have {each}.")
     say("Only the machine that is measured runs: it is started, writes all of its memory once, does its work and is stopped, and the order of the places turns round with each round.")
     if given.plain:
-        say(f"The machine of {most} is told nothing (no VIRTAX_SPREAD): a program in it sees the processors of its home, and is given a thread for each that it sees, as `nproc` says it there.")
+        say(f"The machine of {most} is told nothing (no VIRTAX_SPREAD): a program in it sees the processors of its home, and is given {f'{most} threads all the same: the machine sends those that it finds worth it' if given.threads else 'a thread for each that it sees, as `nproc` says it there'}.")
     say("Seconds, less is better. What the jobs of a queue made has to be the same in every place and round. The controls are a program that fails, which")
     say("must not get a time, and a queue in which one job is given another part, which must not count as the same.\n")
     machines, made = {}, {}
@@ -724,7 +724,7 @@ def programs(given, say, every):
                         machine.spread(len(every) - 1)
                     machine.do("sh", "/programs", "touch", seconds=600)
                     threads = most if place == crowd else processors
-                    if given.plain and place == "all":
+                    if given.plain and not given.threads and place == "all":
                         threads = int(machine.do("nproc")[0])
                     out, code = machine.do("sh", "/programs", name, threads, seconds=3600)
                     seconds, digest = float(out.split()[-1]) if code == 0 else None, made_of(out)
@@ -1082,6 +1082,7 @@ def main():
     words.add_argument("--out", type=Path, help="the file (results/WHAT.txt)")
     words.add_argument("--servers", type=int, help="so many of the cluster's workers, this one among them (all)")
     words.add_argument("--plain", action="store_true", help="programs: the machine on all servers is not told to spread, as one that somebody makes without a word about it")
+    words.add_argument("--threads", action="store_true", help="programs, with --plain: each is told to begin as many threads or jobs as the machine has processors")
     words.add_argument("--stop-others", action="store_true", help="stop every machine of the cluster that runs, before: nothing may run beside what is measured")
     words.add_argument("--memory", help="of each machine (1G; programs: 4G)")
     words.add_argument("--minutes", type=float, default=10, help="order, moves, soak")
