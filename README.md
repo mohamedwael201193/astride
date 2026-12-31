@@ -42,7 +42,7 @@ server under the machine is lost. The program is told of nothing, has no point t
 
 A database with checksums is a hard judge of memory and of disks. This one is unchanged, and so is its client.
 
-<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 3 times: 3 times every transaction that a client saw confirmed was there, 70,469 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
+<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 119,252 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on lost its power, 15 times: 15 times every transaction that a client saw confirmed was there, 1,660,878 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest<!--/-->.
 
 ## See it
 
@@ -75,6 +75,9 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 - **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.84 times (1.94 times on 2 physical servers)<!--/--> the work done once it is spread, and
   <!--speed-->3.44 times (1.87 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
 
+- **Losses that cost nothing.** Every line that every program wrote was held against a run without a loss.
+  - One killed: <!--lost-->30 losses: 29 cost nothing, 1 a connection, 1 not as they should be: 1× nothing was heard of programs [0, 1, 2, 3, 4, 5, 6, 7], 1× it is not on all servers again. An open connection was silent for 0.5 to 3.6 s, 1.1 at the middle, and went on<!--/-->.
+
 ## Hour after hour
 
 Customers outside place orders. The machine writes each to its disk and answers with a sum of all before it, so that one order lost, doubled or out
@@ -88,6 +91,28 @@ of its place would be in every answer after it. Meanwhile the servers under it a
 
 <sub>Drawn from the raw file by <a href="docs/readme/draw">a script</a>; the pale part goes down to the worst second of each stretch. <a href="https://astride-vm.vercel.app/#printer">The
 site</a> prints a receipt for each of these losses.</sub>
+
+## Four days, build by build
+
+This was built many times, and each build was made to fail. What a build has shown is true of that build, so every number stands under its own in
+[the ledger](worker/try/halves/results/LEDGER.md), with the raw files, the runs that ended early and why. Together:
+<!--history-->
+| All long runs of all builds | Losses | Orders confirmed | Wrong | Connections broken |
+|---|---|---|---|---|
+| Between separate servers | 3,056 | 709,119,600 | 0 | 0 |
+| Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
+<!--/-->
+
+What was hard, and what became of it (all of it, with the commits, is in [FAULTS.md](worker/try/halves/FAULTS.md)):
+
+| It went wrong | Why | Since then |
+|---|---|---|
+| Losing any server ended the machine | Others had seen what home did not know yet | Nobody is shown what a borrowed server did before home could go on without it |
+| After 904 losses the machine ended | A server died while its part of the memory was on its way | A loss is tried at every step of joining, and the model has them all |
+| The clock jumped by nine hours | A processor ran before its thread had looked at the time there | Each processor is asked for the time all along |
+| Sixteen threads gained nothing on two physical servers | Both stood still for 50 ms, some times in a second, for a page that waited for them | The same count takes 39 s in place of 53 |
+| A database outlived seven losses, and the eighth found the home without memory | The allocator kept what each lost server had used | It gives that back, and stays level |
+| The home's own death ended everything | A dead worker keeps its machines | `vx machine keep` |
 
 ## Real programs
 
@@ -135,6 +160,10 @@ back with an old page.
 
 ## What was done to break it
 
+| Tried | Came of it |
+|---|---|
+| Files confirmed with fsync as servers that lend died | <!--files-->4,539 files it had confirmed, 0 lost<!--/--> |
+
 Then AI agents read the code, each a part of it, to break it. What they and the runs found is in
 [FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way three faults of virtax itself came up, and its authors
 confirmed each: [#3140](https://github.com/boxd-sh/virtax/issues/3140), [#3141](https://github.com/boxd-sh/virtax/issues/3141),
@@ -163,6 +192,17 @@ sudo halves look "$M"                                                       # on
 ```
 
 `vx machine keep "$M"`, on any computer but the home, has the machine go on elsewhere if the home itself dies. `vx machine lend "$M" 2` lends to a machine that runs already, and `halves look` says beforehand what the loss of each server would cost.
+
+## Ask an agent
+
+Claude Code finds [`sdk/mcp`](sdk/mcp) in a clone of this repository, and any other client of the Model Context Protocol can be given it. An agent can
+say where a machine runs and what each server's death would cost it, lend it processors, see whether it is kept, and empty a server, which asks a person each time.
+
+```sh
+(cd sdk/typescript && bun install) && (cd sdk/mcp && bun install)
+export VIRTAX_API=... VIRTAX_API_KEY=...     # as for vx
+claude                                      # "Which machines would die with worker-0? Lend `sim` six processors."
+```
 
 ## Check it yourself
 
