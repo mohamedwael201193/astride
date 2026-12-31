@@ -1,16 +1,17 @@
 import type { ReactNode } from 'react';
+
 import { brand } from '../brand';
 
-/** The repository is opened when the work is handed in. Until then a page built without this has no link that leads nowhere. */
+/** Whether the repository can be opened by anybody. Until then no link leads there. */
 export const codeIsPublic = import.meta.env.VITE_CODE_IS_PUBLIC === '1';
+export const fileAt = (path: string, line?: number) => `${brand.source}/blob/main/${path}${line ? `#L${line}` : ''}`;
 
-/** A place in the repository: a link, or only its words. */
+/** A link into the code, or only its words. */
 export function Code({ at = '', className, children }: { at?: string; className?: string; children: ReactNode }) {
-  if (codeIsPublic)
-    return (
-      <a className={className} href={brand.source + at}>
-        {children}
-      </a>
-    );
-  return className ? null : <>{children}</>;
+  if (!codeIsPublic) return className?.includes('btn') ? null : <span>{children}</span>;
+  return (
+    <a className={className ?? 'link'} href={at.startsWith('http') ? at : `${brand.source}${at}`}>
+      {children}
+    </a>
+  );
 }

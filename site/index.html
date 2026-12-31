@@ -3,16 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Astride: lose a borrowed server, keep the run</title>
-    <meta name="description" content="One running virtax machine with its processors and its memory on several servers at once. Watch a recorded run, pull a plug, and try to break the rules that keep its memory one." />
-    <meta name="theme-color" content="#8CCFF2" />
-    <meta property="og:title" content="Lose a borrowed server. Keep the run." />
-    <meta property="og:description" content="One running Linux machine on several servers at once. If one that it borrowed is gone, every program goes on." />
+    <title>Astride: four servers, one way to die</title>
+    <meta name="description" content="" />
+    <meta name="theme-color" content="#06292d" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="" />
+    <meta property="og:description" content="" />
     <meta property="og:image" content="/share.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/hero-wide.webp" media="(min-width: 1001px)" type="image/webp" />
-    <link rel="preload" as="image" href="/hero-phone.webp" media="(max-width: 1000px)" type="image/webp" />
+    <script>
+      // Before anything is painted: the light that was chosen for the pages that are read.
+      try {
+        var light = localStorage.getItem('light') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = light;
+      } catch (_) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

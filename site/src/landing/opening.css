@@ -1,0 +1,204 @@
+.opening {
+  position: relative;
+}
+.opening__stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  overflow: clip;
+  touch-action: pan-y;
+}
+.opening__stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.9s var(--ease);
+}
+.opening__stage canvas.is-live {
+  opacity: 1;
+}
+.opening__stage canvas[data-points] {
+  cursor: pointer;
+}
+/* The drawing is there before the scene is, and stays where there can be none. */
+.opening__flat {
+  position: absolute;
+  left: 52%;
+  right: 5%;
+  top: 50%;
+  max-width: 660px;
+  transform: translateY(-50%);
+  transition: opacity 0.6s;
+}
+.opening__flat.is-gone {
+  opacity: 0;
+}
+.opening__tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 3px 10px 4px;
+  border-radius: var(--r-s);
+  background: var(--night-text);
+  color: var(--ink);
+  font: 700 16px/1.3 var(--display);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.hero,
+.story {
+  position: relative;
+  pointer-events: none;
+}
+.hero a,
+.hero button,
+.story a {
+  pointer-events: auto;
+}
+.hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  margin-top: -100vh;
+  margin-top: -100svh;
+  padding: 110px 0 96px;
+}
+.hero__words {
+  max-width: 560px;
+}
+.hero h1 {
+  font-size: clamp(46px, 6vw, 88px);
+  letter-spacing: -0.04em;
+  line-height: 0.94;
+}
+.hero__words > p {
+  max-width: 500px;
+  margin-top: 28px;
+  color: var(--fg-2);
+  font-size: clamp(18px, 1.35vw, 20px);
+  line-height: 1.5;
+}
+.hero__do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 34px;
+}
+.hero__do .btn:first-child {
+  min-width: 232px;
+}
+.hero__words > .hero__says {
+  min-height: 3em;
+  margin-top: 18px;
+  color: var(--lit-hot);
+  font-size: 17px;
+}
+.hero__proof {
+  position: absolute;
+  bottom: 30px;
+  left: 0;
+  right: 0;
+  max-width: 62em;
+  color: var(--fg-3);
+  font-size: 16px;
+}
+.hero__proof a {
+  color: var(--fg);
+}
+
+.chapter {
+  display: flex;
+  align-items: center;
+  min-height: 118vh;
+}
+.chapter > div {
+  max-width: 430px;
+}
+.chapter h2 {
+  font-size: clamp(32px, 3.6vw, 52px);
+}
+.chapter p {
+  margin-top: 20px;
+  color: var(--fg-2);
+  font-size: 18.5px;
+}
+.story__more {
+  margin-top: -18vh;
+  padding-bottom: 14vh;
+}
+
+@media (min-width: 1000px) and (max-width: 1240px) {
+  .hero__words {
+    max-width: 440px;
+  }
+  .chapter > div {
+    max-width: 350px;
+  }
+}
+@media (max-width: 999px) {
+  .hero {
+    justify-content: flex-start;
+    padding: 92px 0 24px;
+  }
+  .hero h1 {
+    font-size: clamp(42px, 12.4vw, 76px);
+  }
+  .hero__words {
+    max-width: 620px;
+  }
+  .hero__words > p {
+    margin-top: 16px;
+    font-size: 17px;
+  }
+  .hero__do {
+    margin-top: 20px;
+  }
+  .hero__do .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 16px;
+  }
+  .hero__do .btn:first-child {
+    min-width: 190px;
+  }
+  .hero__words > .hero__says {
+    margin-top: 12px;
+    font-size: 16px;
+  }
+  .hero__proof {
+    display: none;
+  }
+  .opening__flat {
+    left: 8%;
+    right: 8%;
+    top: 72%;
+  }
+  .chapter {
+    align-items: flex-start;
+    padding-top: 58vh;
+  }
+  .story__more {
+    margin-top: 0;
+  }
+  .chapter > div {
+    max-width: none;
+    padding: 20px;
+    margin-inline: -4px;
+    border-radius: var(--r-m);
+    background: rgb(6 41 45 / 0.9);
+  }
+  .chapter h2 {
+    font-size: 30px;
+  }
+  .chapter p {
+    margin-top: 12px;
+    font-size: 17px;
+  }
+}

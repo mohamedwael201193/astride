@@ -1,0 +1,21 @@
+import type { Route } from './lib/router';
+import { PAGES } from './docs/pages';
+
+const NAME = 'Astride';
+const landing: Route = {
+  title: 'Astride: four servers, one way to die',
+  about: 'One running Linux machine, spread over several servers. Any server it borrows can vanish, and every program goes on. Only its home has to live.',
+  load: () => import('./landing/Landing'),
+};
+const results: Route = { title: `Results, ${NAME}`, about: 'Every number of this site, with the raw file that it is from.', load: () => import('./results/Results') };
+const lost: Route = { title: `Not here, ${NAME}`, about: 'There is no such page.', load: () => import('./landing/NotFound') };
+
+export function find(path: string): Route {
+  if (path === '/') return landing;
+  if (path === '/results') return results;
+  const page = PAGES.find((one) => `/docs/${one.slug}` === path);
+  if (page) return { title: `${page.name}, ${NAME}`, about: page.about, load: () => import('./docs/Docs').then(async (docs) => (await docs.ready(page.slug), docs)) };
+  return lost;
+}
+/** What is made into files when the site is built. */
+export const PATHS = ['/', '/results', ...PAGES.map((one) => `/docs/${one.slug}`), '/404'];

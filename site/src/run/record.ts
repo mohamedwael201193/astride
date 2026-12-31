@@ -1,8 +1,9 @@
 // A recorded run: what was looked at ten times a second, and what the programs did in each tenth. data.py makes it from
 // what the servers wrote down.
-import type { Server } from '../hero/engine';
 import type { Build } from '../lib/build';
 
+/** A server of the recording, with the processors that it lends, or that never leave it. */
+export type Server = { name: string; runs: number[] };
 export type Event = { at: number; took: number; what: string; server?: number };
 export type Record = {
   build: Build;
