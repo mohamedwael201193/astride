@@ -1,0 +1,21 @@
+# 2026-12-31 13:24:36 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.26
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.01
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
+# there and back, ms: worker-0 worker-1 0.145, worker-0 worker-2 0.115, worker-0 worker-3 0.177, worker-1 worker-2 0.146, worker-1 worker-3 0.157, worker-2 worker-3 0.171
+# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure beside --times 3 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/beside.txt
+
+All else was measured with nothing beside it. Here two machines, each with as many processors
+as all servers have, with homes on two servers, are on all of them at once, so that every
+processor of every server has two to serve. Each program works out one long chain of numbers and
+writes one line in so many to a file. How fast one machine is by itself is measured first, then
+both; then a server that lends to both is reset, and at the end every line of every program has to be
+the one that arithmetic says.
+
+  1: one machine by itself wrote 59 lines a second; two side by side 48 and 8, together 0.95 times that. worker-3, which lent to both, was reset: both answered 45.4 s after, neither started again, and of 32000 lines 0 are wrong
+  2: one machine by itself wrote 60 lines a second; two side by side 45 and 8, together 0.89 times that. worker-3, which lent to both, was reset: both answered 45.7 s after, neither started again, and of 32000 lines 0 are wrong
+  3: one machine by itself wrote 58 lines a second; two side by side 29 and 28, together 0.99 times that. worker-3, which lent to both, was reset: both answered 45.6 s after, neither started again, and of 32000 lines 0 are wrong
+In numbers: rounds: 3; one by itself: 59; two together: 56; started again: 0; lines wrong: 0; servers: 4

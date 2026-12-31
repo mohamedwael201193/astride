@@ -1,0 +1,22 @@
+# 2026-12-31 15:01:37 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.12
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.09
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.30
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.27
+# there and back, ms: worker-0 worker-1 0.145, worker-0 worker-2 0.118, worker-0 worker-3 0.153, worker-1 worker-2 0.144, worker-1 worker-3 0.137, worker-2 worker-3 0.131
+# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure ordinary --rounds 8 --out results/ordinary.txt
+
+What a machine does that is lent nothing and fits its server, to be held against the same on virtax as it was released: this fork builds the Linux of
+every machine with more options, and its guest module does more. Seconds by the clock out here, each round in a new machine; the first line is passes a
+second of a program that hardly enters the kernel, which says how far the server itself was as fast as the other time. The control is a `sleep 1`.
+
+  a program on each processor that computes                    69.650 (68.600 to 70.100), 8 times
+  6 million calls of the kernel that do next to nothing         1.933 (1.905 to 1.965), 16 times
+  1,500 processes, one after another                            2.674 (2.554 to 2.868), 16 times
+  300,000 blocks from one program to another by a pipe          0.400 (0.392 to 0.778), 16 times
+  400,000 lines sorted, by as many threads as there are processors    1.989 (1.791 to 2.145), 16 times
+
+control: found: a second of sleep took 1.009 to 1.020 s
+In numbers: rounds: 8; compute: 69.650; calls: 1.933; processes: 2.674; pipe: 0.400; sort: 1.989; control: found; servers: 1

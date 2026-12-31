@@ -97,6 +97,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs:
   <!--keep-->10 homes were taken away for good: every time the machine went on by itself on another server, 30.9 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong. On 2 physical servers: every time after the power of 4 homes was cut, 26.4 s later in the middle, and 0 lines were wrong<!--/-->.
 - **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
+- **Neighbours.** Two such machines on the same servers: <!--beside-->together they did 0.95 times the work of one by itself. A server that lent to both was reset, 3 times over: neither machine started again, and 0 of 96,000 lines that their programs wrote were wrong<!--/-->.
 
 ## Hour after hour
 
@@ -178,8 +179,11 @@ A server that was only slow is cut off, and cannot come back with an old page. [
 
 | Tried | Came of it |
 |---|---|
+| The order of memory between processors of all servers | <!--order-->3,545,600 turns, 0 outcomes that x86 forbids<!--/--> |
+| Processors sent over and fetched back all the time | <!--moves-->6 machines, 18,927 processors moved, 0.7 billion additions counted twice, 0 machines not as they should be<!--/--> |
 | Files confirmed with fsync as servers that lend died | <!--files-->8,179 files it had confirmed, 0 lost<!--/--> |
 | A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
+| New machines one after another | <!--soak-->19 machines, 57 jobs, 0 stood still<!--/--> |
 
 On the way twelve faults of virtax itself came up. Each was shown on virtax as released, and its authors confirmed each. In 0.1.29 are the repairs of [#3140](https://github.com/boxd-sh/virtax/issues/3140) and [#3142](https://github.com/boxd-sh/virtax/issues/3142). After it came
 [#3141](https://github.com/boxd-sh/virtax/issues/3141), [#3173](https://github.com/boxd-sh/virtax/issues/3173), [#3174](https://github.com/boxd-sh/virtax/issues/3174), [#3175](https://github.com/boxd-sh/virtax/issues/3175), [#3176](https://github.com/boxd-sh/virtax/issues/3176), [#3177](https://github.com/boxd-sh/virtax/issues/3177),
