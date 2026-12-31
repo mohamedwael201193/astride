@@ -93,8 +93,10 @@ class Engines:
 
 
 class Game:
-    def __init__(self):
+    def __init__(self, begun=()):
         self.board = chess.Board()
+        for move in begun:
+            self.board.push_uci(move)
         self.last = time.time()
         self.thinks = False
         self.waits_since = 0.0
@@ -140,16 +142,23 @@ class Table:
                 self.answered += 1
             self.now = None
 
-    def begins(self):
+    def begins(self, begun):
+        """A new game, or one that has begun with these moves, the person's to move."""
+        try:
+            game = Game(begun)
+        except ValueError:
+            return 400, {"error": "a game cannot begin so"}
+        if game.board.turn != chess.WHITE or game.board.outcome():
+            return 400, {"error": "it is not the person's move there"}
         with self.lock:
             now = time.time()
             for old in [name for name, game in self.games.items() if now - game.last > AGE]:
                 del self.games[old]
             if len(self.games) >= GAMES:
-                return None, None
+                return 503, {"error": "every table is taken"}
             name = secrets.token_urlsafe(9)
-            self.games[name] = Game()
-            return name, self.games[name].says()
+            self.games[name] = game
+            return 200, {"game": name, **game.says()}
 
     def moves(self, name, move):
         with self.lock:
@@ -208,8 +217,7 @@ def handler(table):
             said = self.rfile.read(length).decode(errors="replace").strip()
             path = self.path.strip("/").split("/")
             if path == ["game"]:
-                name, game = table.begins()
-                return self.says(200, {"game": name, **game}) if name else self.says(503, {"error": "every table is taken"})
+                return self.says(*table.begins(said.split()[:40]))
             if len(path) == 2 and path[0] == "game":
                 return self.says(*table.moves(path[1], said))
             return self.says(404, {"error": "not here"})

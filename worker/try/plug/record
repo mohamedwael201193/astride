@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Games against the machine with one plug pulled in each, kept as they went:
 ten times a second what the engine said, what each server did, and from outside
-the machine whether the pulled server was up and since when it had been. The
-person is played by a program that looks one move ahead.
+the machine whether the pulled server was up and since when it had been.
 
-    record OUT.jsonl [--every-server TIMES]
+    record OUT.jsonl [--times TIMES]
 
-It talks to `plugs` as any visitor does. Among moves as good the
-person draws, the seed is kept, and nothing is left out: a run that goes wrong is a line as well."""
+One game that nobody disturbs, and one for each server that lends in each of the
+machine's three thoughts. It talks to `plugs` as any visitor does, and nothing is left
+out: a run that goes wrong is a line as well."""
 
 import argparse
 import json
@@ -20,12 +20,14 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-import chess
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "halves"))
 from servers import servers  # noqa: E402
 
-MOVES_BEFORE = 3
+# An old trap: the person has taken a pawn, takes the other
+# as well, and the machine has them mated three moves later. All is forced, so
+# every game is the same but for what is done to the servers.
+BEGUN = "e2e4 e7e5 g1f3 b8c6 f1c4 c6d4 f3e5 d8g5".split()
+PLAYS = "e5f7 h1f1 c4e2".split()
 
 
 def ask(at, path, said=None, seconds=9):
@@ -60,80 +62,54 @@ class Pings:
             time.sleep(0.1)
 
 
-WORTH = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
-
-
-def plays(moves, can, drawn):
-    """A beginner who sees what is taken next, and likes the middle of the board."""
-    board = chess.Board()
-    for move in moves:
-        board.push_uci(move)
-
-    def stands():
-        return sum(WORTH[piece.piece_type] * (1 if piece.color == chess.WHITE else -1) for piece in board.piece_map().values())
-
-    def after(uci):
-        move = chess.Move.from_uci(uci)
-        piece = board.piece_type_at(move.from_square)
-        likes = (3.5 - abs(chess.square_file(move.to_square) - 3.5)) * (0.1 if piece in (chess.PAWN, chess.KNIGHT, chess.BISHOP) else 0) + 0.6 * board.is_castling(move) - 0.5 * (piece == chess.KING)
-        board.push(move)
-        worst = stands()
-        for answer in list(board.legal_moves):
-            board.push(answer)
-            worst = min(worst, -99 if board.is_checkmate() else stands())
-            board.pop()
-        won = board.is_checkmate()
-        board.pop()
-        return (99 if won else worst) + likes + 0.2 * drawn.random()
-
-    return max(can, key=after)
-
-
-def one(at, server, seed, lenders):
-    drawn = random.Random(seed)
-    run = {"at": round(time.time(), 3), "server": server.name, "seed": seed, "before": up_since(server), "looks": []}
-    code, game = ask(at, "/game", b"")
+def one(at, server, thought, after, lenders):
+    """One game. The plug of `server` is pulled in the machine's `thought`th
+    thought, so many seconds after that began; of no server: nobody pulls."""
+    run = {"at": round(time.time(), 3), "server": server and server.name, "thought": thought, "after": after, "before": server and up_since(server), "looks": []}
+    code, game = ask(at, "/game", " ".join(BEGUN).encode())
     if code != 200:
         return {**run, "failed": f"no game: {game}"}
     name = game["game"]
-    pings = Pings(server)
-    pulled, moves, after = None, 0, None
+    pings = server and Pings(server)
+    made, thinks_since, pulled, over = 0, None, None, None
     begin = time.time()
     try:
-        while time.time() - begin < 400:
+        while time.time() - begin < 300:
             now = time.time()
             (_, said), (_, plugs) = ask(at, f"/game/{name}"), ask(at, "/plugs")
             inside = said.get("machine") or {}
             run["looks"].append({
                 "t": round(now - begin, 2), "took": round(time.time() - now, 3), "error": said.get("error"), "moves": len(said.get("moves", [])), "thinks": said.get("thinks"),
-                "engines": [[one["on"], one["nodes"], one["depth"], one["of"], one["score"]] for one in inside.get("engines", [])], "running": inside.get("running"),
-                "away": plugs.get("away"), "servers": [one["state"] for one in plugs.get("servers", [])], "answers": pings.answers})
+                "engines": [[one["on"], one["nodes"], one["depth"], one["of"], one["score"]] for one in inside.get("engines", [])],
+                "away": plugs.get("away"), "servers": [one["state"] for one in plugs.get("servers", [])], "answers": pings and pings.answers})
             run["moves"] = said.get("moves") or run.get("moves")
-            if said.get("can"):
-                if pulled and moves > pulled["moves"] and after is None:
-                    after = moves
-                if after is not None and moves >= after + 1 and not plugs.get("out") and len([one for one in plugs.get("servers", []) if one["state"] == "lends"]) == lenders:
-                    break
-                moves += 1
-                ask(at, f"/game/{name}", plays(said["moves"], said["can"], drawn).encode())
-                thinks_since = time.time()
-            elif said.get("over"):
+            if said.get("over"):
+                over = over or time.time()
                 run["ended"] = said["over"]
-                break
-            elif said.get("thinks") and moves > MOVES_BEFORE and not pulled and time.time() - thinks_since > 1 + 3 * drawn.random():
+                back = not plugs.get("out") and sum(one["state"] == "lends" for one in plugs.get("servers", [])) == lenders
+                if back and time.time() - over > 2:
+                    break
+            elif said.get("can"):
+                if made == len(PLAYS) or PLAYS[made] not in said["can"]:
+                    return {**run, "failed": "the machine played otherwise than the person had thought"}
+                time.sleep(1)
+                ask(at, f"/game/{name}", PLAYS[made].encode())
+                made, thinks_since = made + 1, time.time()
+            elif server and not pulled and made == thought and time.time() - thinks_since >= after:
                 code, answer = ask(at, f"/pull/{server.name}", b"")
                 if code != 200:
                     return {**run, "failed": f"the plug was not pulled: {answer.get('said')}"}
-                pulled = {"t": round(time.time() - begin, 2), "moves": moves - 1}
-                run["pulled"] = pulled
+                pulled = run["pulled"] = round(time.time() - begin, 2)
             time.sleep(max(0, 0.1 - (time.time() - now)))
         else:
-            run["failed"] = "no end within 400 s"
+            run["failed"] = "no end within 300 s"
     finally:
-        pings.over = True
-    run["after"] = up_since(server)
-    if run["before"] and run["after"] and run["before"]["boot"] == run["after"]["boot"]:
-        run["failed"] = "the server was not reset"
+        if pings:
+            pings.over = True
+    if server:
+        run["since"] = up_since(server)
+        if not run.get("failed") and (not run["since"] or run["before"] and run["before"]["boot"] == run["since"]["boot"]):
+            run["failed"] = "the server was not reset"
     return run
 
 
@@ -141,18 +117,17 @@ def main():
     asks = argparse.ArgumentParser(description=__doc__)
     asks.add_argument("out")
     asks.add_argument("--at", default="http://127.0.0.1:8090")
-    asks.add_argument("--every-server", type=int, default=1, help="how many games for each server that lends")
-    asks.add_argument("--seed", type=int, default=random.randrange(1 << 30))
+    asks.add_argument("--times", type=int, default=1, help="how often each game is played")
     told = asks.parse_args()
     _, *lenders = servers()
     with open(told.out, "a", encoding="utf-8") as file:
-        for turn in range(told.every_server):
-            for at, server in enumerate(lenders):
-                run = one(told.at, server, told.seed + turn * len(lenders) + at, len(lenders))
+        for _ in range(told.times):
+            for server, thought in [(None, 0), *((server, thought) for thought in range(1, len(PLAYS) + 1) for server in lenders)]:
+                run = one(told.at, server, thought, round(random.uniform(1, 4), 2), len(lenders))
                 file.write(json.dumps(run) + "\n")
                 file.flush()
                 longest = max((look["took"] for look in run["looks"]), default=0)
-                print(f"{server.name}: {run.get('failed') or 'went on'}; {len(run.get('moves') or [])} moves, longest wait for an answer {longest:.2f} s", flush=True)
+                print(f"{server.name if server else 'nobody pulls'}, thought {thought}: {run.get('failed') or 'went on'}; {len(run.get('moves') or [])} moves, longest wait for an answer {longest:.2f} s", flush=True)
 
 
 if __name__ == "__main__":
