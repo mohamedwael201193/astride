@@ -42,7 +42,7 @@ server under the machine is lost. The program is told of nothing, has no point t
 
 A database with checksums is a hard judge of memory and of disks. This one is unchanged, and so is its client.
 
-<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 119,252 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on lost its power, 15 times: 15 times every transaction that a client saw confirmed was there, 1,660,878 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest<!--/-->.
+<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 119,252 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
 
 ## See it
 

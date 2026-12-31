@@ -175,6 +175,10 @@ def postgres():
     clean = "PostgreSQL's own programs found nothing wrong in any table, index or checksum" if every["clean"] == "yes" else "PostgreSQL'S OWN PROGRAMS FOUND SOMETHING WRONG"
     # That no whole second went by without a transaction needs no words.
     still = f" Nothing was confirmed for {every['not a transaction for s most']} s at the longest." if every["not a transaction for s most"] != "0" else ""
+    if under and every["clean"] == "yes" and every["connections broken"] == "0":
+        # Said after the servers of others, where what it is stands already.
+        return (f"the server {how} {every['servers lost']} times, and {every['right after a loss']} times all of {many(every['confirmed transactions'])} confirmed transactions were there. "
+                f"No connection broke, and {clean}")
     return (f"PostgreSQL {version[1] if version else ''} moved money for 16 clients outside while a server that its machine ran on {how}, {every['servers lost']} times: {every['right after a loss']} times every transaction that a client saw confirmed was there, {many(every['confirmed transactions'])} in all, "
             f"every sum was right and {every['connections broken']} connections broke. {clean}.{still}").removesuffix(".")
 
