@@ -40,7 +40,7 @@ export type EarlierSpeed = { build: Build; earlier: { seconds: number; times: nu
 export type Marathon = {
   where: string;
   real: boolean;
-  how: 'reset' | 'killed';
+  how: 'reset' | 'killed' | 'power';
   day: string;
   tree: string;
   runs: number;

@@ -1,0 +1,102 @@
+.database {
+  padding: clamp(84px, 11vw, 150px) 0;
+}
+.database__head {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 24px clamp(32px, 6vw, 88px);
+  align-items: end;
+}
+.database h2 {
+  font-size: clamp(36px, 4.6vw, 72px);
+}
+.database__head p {
+  color: var(--fg-2);
+}
+.database__two {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 40px clamp(32px, 5vw, 80px);
+  align-items: center;
+  margin-top: 56px;
+}
+.database__count {
+  display: grid;
+  gap: 26px;
+}
+.database__count div {
+  display: flex;
+  flex-direction: column;
+}
+.database__count dd {
+  font: 540 clamp(58px, 9.4vw, 142px) / 0.88 var(--lamps);
+  letter-spacing: -0.045em;
+  color: var(--wrong);
+}
+.database__count[data-good] dd {
+  color: var(--fg);
+}
+.database__count[data-good] div:last-child dd {
+  color: #ffc477;
+  text-shadow: 0 0 0.3em rgb(255 130 20 / 0.55);
+}
+.database__count dt {
+  margin-top: 10px;
+  color: var(--fg-2);
+}
+.database__says {
+  min-height: 2.4em;
+  margin-top: 28px;
+  font: 400 25px/1.2 var(--display);
+}
+.database__go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  align-items: center;
+  margin-top: 40px;
+}
+.database__go > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.database__step {
+  min-width: 48px;
+  height: 48px;
+  padding: 0 12px;
+  border: 2px solid #5b5347;
+  color: var(--fg-3);
+  font: 400 21px/1 var(--display);
+}
+.database__step[data-past] {
+  border-color: #a4631f;
+  color: var(--fg);
+}
+.database__step[aria-pressed='true'] {
+  background: var(--lit);
+  border-color: var(--lit);
+  color: var(--ink);
+}
+.database__step:hover {
+  border-color: var(--lit);
+}
+.database__foot {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px clamp(32px, 6vw, 88px);
+  margin-top: 36px;
+  padding-top: 24px;
+  border-top: 2px solid var(--rule);
+}
+.database__foot p {
+  color: var(--fg-3);
+  font-size: 16px;
+}
+@media (max-width: 900px) {
+  .database__head,
+  .database__two,
+  .database__foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

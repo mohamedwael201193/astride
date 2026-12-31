@@ -192,7 +192,7 @@ def marathons():
         end, last = json.loads((run / "end.json").read_text(encoding="utf-8")), seconds[-1]
         journals = end.get("journals")
         whole = bool(last.get("over") and isinstance(journals, dict) and journals["numbers"] == last["heard"] and not journals["twice"] and not journals["missing"] and end["nothing_lost"])
-        one = "one server" if said["where"].startswith("one server") else "Intel" if "Intel" in said["where"] else "AMD"
+        one = "one server" if said["where"].startswith("one server") else "physical" if "physical" in said["where"] else "Intel" if "Intel" in said["where"] else "AMD"
         all_ = kinds.setdefault((one, said["how"]), {"where": said["where"], "real": one != "one server", "how": said["how"], "day": said["began_utc"][:10], "tree": said["tree"][:12], "runs": 0, "failed": 0,
                                                      "losses": 0, "orders": 0, "connections": 0, "broken": 0, "wrong": 0, "hours": 0, "line": [], "lost_at": []})
         all_["runs"] += 1
@@ -222,7 +222,7 @@ def marathons():
         waits = sorted(all_.pop("waits", []))
         all_["waited"] = {"middle": waits[len(waits) // 2], "longest": waits[-1]} if waits else None
         all_["hours"] = round(all_["hours"], 1)
-    return sorted(kinds.values(), key=lambda one: (not one["real"], "Intel" in one["where"], one["how"] != "reset")) or None
+    return sorted(kinds.values(), key=lambda one: (not one["real"], RANK[one["how"]], "Intel" in one["where"])) or None
 
 
 def programs():
@@ -236,6 +236,82 @@ def programs():
         {"name": row["name"], "what": "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], ""), "queue": row["queue"], "rounds": row["rounds"], "alone": row["alone"], "many": row["all"], "times": row["times"], "expected": row["expected"],
          **({"why": [{"where": where(place), "failed": of["failed"], "other": of["other"], "of": len(of["took"]) + of["failed"] + of["other"]} for place, of in row["places"].items() if of["failed"] or of["other"]]} if row["times"] is None else {})}
         for row in rows]}
+
+
+HOW = {"without power": "power", "reset": "reset"}
+
+
+def known():
+    """The count of primes, each time that it was done: how long, whether it was right, and when a server was lost under it."""
+    every = numbers("known")
+    if not every:
+        return None
+    said = text("known")
+    alone = re.search(r"^  alone: ([\d,]+): (\w+), ([\d.]+) s, .*nproc says (\d+)$", said, re.M)
+    runs = []
+    for number, says, seconds in re.findall(r"^  (\d+), (?:no|a) loss: (.*?), ([\d.]+) s, the same boot, nproc says \d+$", said, re.M):
+        lost = re.search(r", with (\S+) (without power|reset) ([\d.]+) s after it began, on which its processors \[([\d, ]*)\] ran", says)
+        runs.append({"n": int(number), "seconds": float(seconds), "right": says.endswith(": right"), **({"lost": {"server": lost[1], "how": HOW[lost[2]], "at": float(lost[3]), "ran": [int(one) for one in lost[4].split(", ") if one]}} if lost else {})})
+    # What the last line sums up has to be what the lines are.
+    whole = alone and len([run for run in runs if "lost" in run]) == every["servers lost"] and sum(run["right"] for run in runs if "lost" in run) == every["right after a loss"]
+    if not whole:
+        print(f"data.py: {under}known.txt is left out: its lines are not what its last one says", file=sys.stderr)
+        return None
+
+    def middle(which):
+        """The run in the middle by its time; of two the slower, so that it is never the better one that is shown."""
+        some = sorted((run for run in runs if ("lost" in run) == which), key=lambda run: run["seconds"])
+        return some[len(some) // 2] if some else None
+
+    version = re.search(r"^primesieve ([\d.]+)", said, re.M)
+    return {"build": every["build"], "file": f"worker/try/halves/results/{under}known.txt", "version": version and version[1], "answer": alone[1], "alone": float(alone[3]), "each": int(alone[4]),
+            "without": middle(False), "with": middle(True), "losses": every["servers lost"], "right": every["right after a loss"], "worst": every["with a loss s most"]}
+
+
+def database():
+    """What clients of a database saw confirmed, and what was there, after each loss."""
+    every = numbers("postgres")
+    if not every:
+        return None
+    said = text("postgres")
+    rows = []
+    for name, what, done, a_second, still, there, sums, broken, failed, start in re.findall(
+            r"^  (\w+): (.*?): ([\d,]+) transactions confirmed, (\d+) in a second, none for (\d+) s at the longest; ([\d,]+ rows of [\d,]+)[^,]*, ([^,]+), (\d+) connections broken, (\d+) failed, (.+)$", said, re.M):
+        lost = re.match(r"(\S+) (without power|reset) ([\d.]+) s after it began", what)
+        rows_, of = (int(one.replace(",", "")) for one in there.split(" rows of "))
+        rows.append({"name": name, "confirmed": int(done.replace(",", "")), "a_second": int(a_second), "still": int(still), "rows": rows_, "of": of,
+                     "good": rows_ == of and sums == "all sums are one" and start == "the same start of the database" and broken == failed == "0", **({"lost": {"server": lost[1], "how": HOW[lost[2]], "at": float(lost[3])}} if lost else {})})
+    losses = [row for row in rows if "lost" in row]
+    if len(losses) != every["servers lost"] or sum(row["good"] for row in losses) != every["right after a loss"] or not losses or losses[-1]["of"] != every["confirmed transactions"]:
+        print(f"data.py: {under}postgres.txt is left out: its lines are not what its last one says", file=sys.stderr)
+        return None
+    version, clients = re.search(r"^postgres \(PostgreSQL\) (\S+)", said, re.M), re.search(r"home: (\w+) connections", said)
+    return {"build": every["build"], "file": f"worker/try/halves/results/{under}postgres.txt", "version": version and version[1], "clients": clients and clients[1], "steps": [row for row in rows if row["name"] != "alone"],
+            "alone": every["alone tps"], "without": every["without a loss tps"], "with": every["with a loss tps middle"], "confirmed": every["confirmed transactions"], "losses": every["servers lost"], "right": every["right after a loss"],
+            "broken": every["connections broken"], "still": every["not a transaction for s most"], "clean": every["clean"] == "yes"}
+
+
+def on_both(tell):
+    """What a result says of the virtual servers and of the physical ones, each if it is there."""
+    global under
+    virtual = tell()
+    under = "metal/"
+    try:
+        physical = tell()
+    finally:
+        under = ""
+    # What was done on real iron first.
+    return [one for one in (physical, virtual) if one] or None
+
+
+def iron():
+    """What the physical servers are, in the words that each result has at its top."""
+    for path in sorted((RESULTS / "metal").glob("*.txt")):
+        found = re.search(r"^# \S+?(?:, the home)?: (\d+) processors of an? (.+?), [\d.]+ GiB", path.read_text(encoding="utf-8"), re.M)
+        build = found and head(path.read_text(encoding="utf-8"))
+        if build:
+            return {"servers": build["servers"], "each": int(found[1]), "of": re.sub(r"\(R\)|\(TM\)| CPU| @.*", "", found[2])}
+    return None
 
 
 def metal():
@@ -266,12 +342,46 @@ def sentences():
             every[name] = None
         finally:
             told.under = ""
+        if every[name] is None and name in ALONE:
+            # Measured on physical servers and not yet on virtual ones.
+            physical = says_of(name, "metal/")
+            every[name] = physical and f"on {MANY[numbers_at('metal/' + name)]} physical servers, {physical}"
+    real = iron()
+    every["iron"] = real and f"{MANY[real['servers']]} physical servers of {real['each']} processors each ({real['of']})"
     return every
 
 
+MANY = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+# What each result says by itself, wherever it was measured.
+ALONE = {"known": told.known, "postgres": told.postgres, "home": told.home, "replaced": told.replaced, "goes-back": told.goes_back, "beside": told.beside, "memory": told.memory,
+         **{name: (lambda name=name: told.lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")}}
+
+
+def numbers_at(name):
+    """On how many servers a result was made."""
+    return head((RESULTS / f"{name}.txt").read_text(encoding="utf-8"))["servers"]
+
+
+def says_of(name, where=""):
+    """The sentence of the README about one result, of the virtual servers or of the physical ones alone."""
+    if name not in ALONE:
+        return None
+    told.under = where
+    try:
+        return plain(ALONE[name]())
+    except (told.Missing, KeyError, ValueError, ZeroDivisionError):
+        return None
+    finally:
+        told.under = ""
+
+
+# What is nearest to a server that dies comes first.
+RANK = {"power": 0, "reset": 1, "killed": 2}
+
+
 def the_run():
-    """The run whose losses are shown one by one: of separate servers if there is one, of servers reset before
-    vmms killed, then the one with the most losses."""
+    """The run whose losses are shown one by one: of separate servers if there is one, of servers whose power was
+    taken before those that were reset, and these before vmms killed, then the one with the most losses."""
     runs = []
     for about in sorted((RESULTS / "marathon").glob("*/about.json")):
         run = about.parent
@@ -280,7 +390,7 @@ def the_run():
         of = json.loads(about.read_text(encoding="utf-8"))
         many = sum('"loss"' in line for line in text_of(run / "losses.jsonl").splitlines())
         if many:
-            runs.append(((of["where"].startswith("one server"), of["how"] != "reset", -many, run.name), run, of))
+            runs.append(((of["where"].startswith("one server"), RANK[of["how"]], -many, run.name), run, of))
     return min(runs, key=lambda one: one[0])[1:] if runs else None
 
 
@@ -308,6 +418,9 @@ def shelf():
     about = RESULTS / "README.md"
     for names, what in re.findall(r"^\| (`.+?) \| (.+?) \|$", about.read_text(encoding="utf-8") if about.exists() else "", re.M):
         asked.append((re.findall(r"`([^`]+)`", names), plain(what)))
+    # What is measured since the list was written.
+    if not any("postgres" in names for names, _ in asked):
+        asked.append((["postgres"], "A database that is not ours, and what its clients saw confirmed, while servers are lost"))
     group = lambda name: next((at for at, (names, _) in enumerate(asked) for one in names if one == name or (one.endswith("*") and name.startswith(one[:-1]))), None)
     files = []
     for where in ("", "metal/"):
@@ -315,8 +428,11 @@ def shelf():
             lines = path.read_text(encoding="utf-8").strip().splitlines()
             last = lines[-1] if lines else ""
             pairs = [one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; ")] if last.startswith("In numbers: ") else []
-            files.append({"name": where + path.stem, "group": group(path.stem), "build": head("\n".join(lines)), "lines": len(lines), "numbers": pairs})
-    return {"asked": [what for _, what in asked], "files": files}
+            build = head("\n".join(lines))
+            files.append({"name": where + path.stem, "group": group(path.stem), "says": says_of(path.stem, where), "build": build and {**build, **({"physical": True} if where else {})}, "lines": len(lines), "numbers": pairs})
+    # What stands beside them and is no measure.
+    papers = [{"name": path.relative_to(RESULTS).as_posix(), "title": plain(path.read_text(encoding="utf-8").splitlines()[0].lstrip("# "))} for path in sorted((RESULTS / "metal").glob("*.md"))]
+    return {"asked": [what for _, what in asked], "files": files, "papers": papers}
 
 
 def asks():
@@ -385,7 +501,7 @@ def main():
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
     measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules", "known", "mistakes", "soak")}}
     stale = []
-    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("shelf", shelf()), ("faults", faults()), ("asks", asks())):
+    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("shelf", shelf()), ("faults", faults()), ("asks", asks()), ("proofs", {"known": on_both(known), "database": on_both(database)})):
         path = OUT / f"{name}.json"
         said = json.dumps(what, separators=(",", ":")) + "\n"
         if "--check" not in sys.argv:

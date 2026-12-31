@@ -16,7 +16,8 @@ It runs on the server that is to be the machine's home, and finds the others in 
 | `speed` | Programs that compute, on each server alone and on one machine over 2, 3 and more |
 | `programs` | Real programs, on each server alone and on all of them |
 | `lost`, `reset` | The vmm on one server is killed, or the whole server reset, again and again while programs run |
-| `known` | A number that everybody can look up, counted while a server is reset |
+| `known` | A number that everybody can look up, counted while a server is lost |
+| `postgres` | A database that is not ours: what its clients saw confirmed is there after a server under it is lost |
 | `home`, `goes-back` | The home is lost |
 | `replaced` | Every server under a running machine is replaced by another |
 | `beside` | Two machines on the same servers |
@@ -28,7 +29,9 @@ It runs on the server that is to be the machine's home, and finds the others in 
 
 Most of it was measured on small virtual servers of Google Cloud, so that KVM is nested there. A word went between two of them and back in {{ping}}. What was set on them is in the repository too: [`as-measured`](code:worker/try/halves/as-measured).
 
-*Reset* means `echo b > /proc/sysrq-trigger`: the server's kernel stops at once, and nothing is written out or said first. *Killed* means `kill -9` of a lender's vmm.
+Some of it was measured again on {{iron}}. Those results have files of their own and stand beside the others, never in one sum with them. [What these servers are](code:worker/try/halves/results/metal/hardware.md) is written down by the provider's word and by their own.
+
+*Reset* means `echo b > /proc/sysrq-trigger`: the server's kernel stops at once, and nothing is written out or said first. *Killed* means `kill -9` of a lender's vmm. *Without power* is said only of physical servers whose power was taken from outside, by the provider's own order: nobody on the server was asked, and it had to be given its power back before it began again.
 
 ## Hours of orders
 

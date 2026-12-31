@@ -165,9 +165,16 @@ def postgres():
     every, version = numbers("postgres"), re.search(r"^postgres \(PostgreSQL\) (\S+)", text("postgres"), re.M)
     how = "lost its power" if " without power " in text("postgres") else "was reset"
     clean = "PostgreSQL's own programs found nothing wrong in any table, index or checksum" if every["clean"] == "yes" else "PostgreSQL'S OWN PROGRAMS FOUND SOMETHING WRONG"
+    # That no whole second went by without a transaction needs no words.
+    still = f" Nothing was confirmed for {every['not a transaction for s most']} s at the longest." if every["not a transaction for s most"] != "0" else ""
     return (f"PostgreSQL {version[1] if version else ''} moved money for 16 clients outside while a server that its machine ran on {how}, {every['servers lost']} times: {every['right after a loss']} times every transaction that a client saw confirmed was there, {many(every['confirmed transactions'])} in all, "
-            f"every sum was right and {every['connections broken']} connections broke. {clean}. Nothing was confirmed for {every['not a transaction for s most']} s at the longest. "
-            f"It did {every['without a loss tps']} transactions in a second, and {every['alone tps']} on one server")
+            f"every sum was right and {every['connections broken']} connections broke. {clean}.{still}").removesuffix(".")
+
+
+def postgres_speed():
+    """How fast that database was, which is said in a place of its own: what it is measured for is whether all is there."""
+    every = numbers("postgres")
+    return f"{many(every['without a loss tps'])} transactions in a second, {many(every['with a loss tps middle'])} at the middle with a loss, and {many(every['alone tps'])} on one server"
 
 
 def beside():
@@ -342,7 +349,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "known": both("known", known), "postgres": both("postgres", postgres), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "known": both("known", known), "postgres": both("postgres", postgres), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),

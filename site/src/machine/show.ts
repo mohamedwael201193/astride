@@ -166,7 +166,7 @@ export class Show {
     const after = ramp(scrolled, CHAPTERS + 0.15, CHAPTERS + 0.85);
     const mix = (a: number, b: number) => a + (b - a) * inStory;
     // On a phone all of it is in the picture at every step.
-    if (tall) this.pose.view.far = Math.max(this.pose.view.far, 26);
+    if (tall) this.pose.view.far = Math.max(this.pose.view.far, 29);
     if (tall) machine.place = { x: 0.5, y: 0.3 + 0.08 * after, zoom: Math.min(1, (h - 360) / w) };
     else {
       // In the hero it stands in the middle, over the words. In the story it stands beside them: they end at a third of
@@ -299,7 +299,8 @@ export class Show {
     const facing = Math.cos(this.pose.view.turn + machine.turned.x);
     if (!shown || facing < 0.25) return;
     const scale = machine.scale(this.pose.view.far) * machine.place.zoom;
-    const size = Math.max(9, Math.min(30, Math.round(scale * 0.31)));
+    // On a phone all of it is as wide as the window, however far away that is.
+    const size = w < 1000 ? Math.min(24, Math.round(w * 0.042)) : Math.max(9, Math.min(30, Math.round(scale * 0.31)));
     const beside = this.scrolled > 0.3 && this.scrolled < CHAPTERS + 0.5 && w >= 1000;
     pen.textBaseline = 'middle';
     pen.font = `${size}px "Jersey 25"`;
@@ -312,6 +313,8 @@ export class Show {
       pen.fillStyle = isHome ? '#140d04' : lit > 0.4 || machine.touched === row * CPUS + cpu ? '#ffc477' : '#f1ece0';
       pen.textAlign = cpu < 0 ? 'left' : 'center';
       if (cpu >= 0) return pen.fillText(String(cpu), x, y);
+      // A phone has no room for the whole name, so it has the number, and home its own.
+      if (w < 1000) return pen.fillText(isHome ? 'home' : `w-${row}`, x, y);
       const half = isHome ? size * 0.42 : 0;
       pen.fillText(`worker-${row}`, x, y - half);
       if (isHome) pen.fillText('home', x, y + half);

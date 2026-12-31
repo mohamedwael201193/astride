@@ -2,6 +2,7 @@ import { Gains } from '../gains/Gains';
 import { Losses } from '../losses/Losses';
 import { Rules } from '../rules/Rules';
 import { Run } from '../run/Run';
+import { Database } from '../proof/Database';
 import { Backdrop } from '../ui/Backdrop';
 import { End } from '../ui/End';
 import { Frieze } from '../ui/Frieze';
@@ -18,6 +19,7 @@ export default function Landing() {
       <main id="main" tabIndex={-1} className="before-it">
         <Opening />
         <Rule />
+        <Database />
         <Try />
         <Frieze />
         <Run />

@@ -6,7 +6,7 @@ export type Lamps = {
   file: string;
   run: string;
   where: string;
-  how: 'reset' | 'killed';
+  how: 'reset' | 'killed' | 'power';
   tree: string;
   began: number;
   servers: string[];

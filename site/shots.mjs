@@ -6,7 +6,7 @@ import { chromium } from '@playwright/test';
 const at = process.argv[2] ?? 'http://localhost:5181';
 const SIZES = { wide: [1440, 900], tablet: [1024, 768], phone: [390, 844] };
 const PAGES = ['/', '/docs/start', '/docs/lots', '/docs/faults', '/results', '/404'];
-const PLACES = ['top', 'how', 'play', 'try', 'run', 'losses', 'printer', 'rules', 'gains'];
+const PLACES = ['top', 'count', 'how', 'play', 'database', 'try', 'run', 'losses', 'printer', 'rules', 'gains'];
 mkdirSync('shots', { recursive: true });
 const browser = await chromium.launch({ channel: 'chromium', args: ['--enable-gpu', '--ignore-gpu-blocklist'] });
 let wrong = 0;

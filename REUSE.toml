@@ -107,10 +107,10 @@ path = ["README.md", "docs/readme/**"]
 SPDX-FileCopyrightText = ["2026 The authors of Astride", "2026 Azin Tech Operating Company B.V."]
 SPDX-License-Identifier = "Apache-2.0"
 
-# The outlines of the letters in the pictures of the README: Big Shoulders and Red Hat Text.
+# The outlines of the letters in the pictures of the README: Bitcount and Jersey 25.
 [[annotations]]
 path = "docs/readme/letters.json"
-SPDX-FileCopyrightText = ["2019 The Big Shoulders Project Authors (https://github.com/xotypeco/big_shoulders)", "2024 The Red Hat Project Authors (https://github.com/RedHatOfficial/RedHatFont)"]
+SPDX-FileCopyrightText = ["1980 The Bitcount Project Authors (https://github.com/petrvanblokland/TYPETR-Bitcount)", "2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jersey)"]
 SPDX-License-Identifier = "OFL-1.1"
 
 [[annotations]]

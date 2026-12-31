@@ -4,6 +4,7 @@ import { Flat, rowsOf } from '../machine/Flat';
 import type { Said, Show } from '../machine/show';
 import { HOME, lenderOf, name, SERVERS, Toy } from '../machine/state';
 import { Lit } from '../ui/Lit';
+import { Race } from '../proof/Race';
 import { headline } from './proof';
 import './opening.css';
 
@@ -66,17 +67,29 @@ export function Opening() {
         made.resize();
         const size = new ResizeObserver(() => made.resize());
         size.observe(stage.current);
-        const seen = new IntersectionObserver(([one]) => made.watch(!!one?.isIntersecting));
+        let there = false;
+        let under = false;
+        const seen = new IntersectionObserver(([one]) => {
+          there = !!one?.isIntersecting;
+          made.watch(there && !under);
+        });
         seen.observe(stage.current);
         const scroll = () => {
           // Chapter n is read when its middle is in the middle of the window.
           const chapters = host.current!.querySelectorAll<HTMLElement>('.chapter');
           const middle = innerHeight / 2;
-          const at = [-host.current!.getBoundingClientRect().top, ...[...chapters].map((one) => middle - (one.getBoundingClientRect().top + one.offsetHeight / 2))];
+          // The count lies over the hall: while it covers all of it the hall rests, and the story begins where it ends.
+          const over = host.current!.querySelector('.race')?.getBoundingClientRect();
+          const covered = !!over && over.top <= 0 && over.bottom >= innerHeight;
+          if (covered !== under) {
+            under = covered;
+            made.watch(there && !under);
+          }
+          const at = [over ? innerHeight - over.bottom : -host.current!.getBoundingClientRect().top, ...[...chapters].map((one) => middle - (one.getBoundingClientRect().top + one.offsetHeight / 2))];
           let n = 0;
           while (n + 1 < at.length && at[n + 1]! >= 0) n++;
           const next = at[n + 1];
-          made.scroll(next === undefined ? n : n + at[n]! / (at[n]! - next));
+          made.scroll(next === undefined ? n : Math.max(0, n + at[n]! / (at[n]! - next)));
         };
         scroll();
         addEventListener('scroll', scroll, { passive: true });
@@ -180,6 +193,8 @@ export function Opening() {
           </div>
         </div>
       </section>
+
+      <Race />
 
       <section className="story" id="how" aria-label="How it works">
         <ol className="wrap">

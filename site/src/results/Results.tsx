@@ -4,17 +4,18 @@ import faultless from '../data/shelf.json';
 import said from '../data/said.json';
 import { type Build, day, on, which } from '../lib/build';
 import { Light } from '../docs/Docs';
-import { codeIsPublic, fileAt } from '../ui/Code';
+import { Code, codeIsPublic, fileAt } from '../ui/Code';
 import { End } from '../ui/End';
 import { Lit } from '../ui/Lit';
 import { Nav } from '../ui/Nav';
 import './results.css';
 
-type File = { name: string; group: number | null; build: Build | null; lines: number; numbers: [string, string][] };
-const { asked, files } = faultless as unknown as { asked: string[]; files: File[] };
+type File = { name: string; group: number | null; says: string | null; build: Build | null; lines: number; numbers: [string, string][] };
+const { asked, files, papers = [] } = faultless as unknown as { asked: string[]; files: File[]; papers?: { name: string; title: string }[] };
+const physical = files.filter((file) => file.build?.physical).length;
 /** Of what the README says of a result only what is a sentence by itself. */
-const sentence = (name: string) => {
-  const words = (said as Record<string, string | null>)[name];
+const sentence = (file: File) => {
+  const words = file.says ?? (said as Record<string, string | null>)[file.name];
   return words && words.length > 30 ? `${words}.` : null;
 };
 const figure = (value: string) => (/^\d{5,}$/.test(value) ? Number(value).toLocaleString('en-US') : value);
@@ -45,6 +46,17 @@ export default function Results() {
             <p>
               {files.length ? `${files.length} results, each` : 'Each is'} as the tool wrote it on the servers. A file begins with the servers and the build, has a control that had to be found, and ends with one line of numbers. Here is that line of each. <a href="/docs/measures">How to measure it again</a>.
             </p>
+            {physical > 0 && (
+              <p>
+                {physical} of them {physical > 1 ? 'are' : 'is'} from physical servers, and {physical > 1 ? 'stand' : 'stands'} beside the rest, in no sum with it.
+                {papers.map((paper) => (
+                  <span key={paper.name}>
+                    {' '}
+                    <Code at={`/blob/main/worker/try/halves/results/${paper.name}`}>What those servers are</Code>, by the provider and by themselves.
+                  </span>
+                ))}
+              </p>
+            )}
             <label>
               <span className="sr-only">Search in the results</span>
               <input type="search" placeholder="Search in all of them" value={typed} onChange={(event) => setTyped(event.target.value)} />
@@ -60,8 +72,11 @@ export default function Results() {
                 return (
                   <details key={file.name} open={!!wanted && group.files.length < 4}>
                     <summary>
-                      <b>{file.name}</b>
-                      <span>{sentence(file.name) ?? `${file.numbers.length} numbers from ${file.lines.toLocaleString('en-US')} lines`}</span>
+                      <b>
+                        {file.name.replace('metal/', '')}
+                        {file.build?.physical && <small>physical servers</small>}
+                      </b>
+                      <span>{sentence(file) ?? `${file.numbers.length} numbers from ${file.lines.toLocaleString('en-US')} lines`}</span>
                     </summary>
                     {file.build && (
                       <p>

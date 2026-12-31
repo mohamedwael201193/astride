@@ -1,0 +1,215 @@
+/* It lies over the hall, so its ground is its own. */
+.race {
+  position: relative;
+  z-index: 2;
+  padding: clamp(84px, 9vw, 140px) 0 clamp(90px, 10vw, 150px);
+  background:
+    radial-gradient(60% 46% at 74% 60%, rgb(255 130 30 / 0.1), transparent),
+    var(--bg);
+}
+/* Its end is in dots, and the hall comes through them. */
+.race::after {
+  content: '';
+  position: absolute;
+  inset: calc(100% - 1px) 0 auto;
+  height: 96px;
+  background: var(--bg);
+  mask: url('/dissolve-down.png') repeat-x 0 0 / 24px 96px;
+  pointer-events: none;
+}
+.race__head {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+  gap: 24px clamp(32px, 5vw, 80px);
+  align-items: end;
+}
+.race h2 {
+  font-size: clamp(32px, 3.95vw, 62px);
+}
+.race__head p {
+  color: var(--fg-2);
+}
+.race__head a {
+  text-decoration-color: var(--on);
+  text-underline-offset: 3px;
+}
+.race__where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 34px;
+}
+.race__where [aria-pressed='true'] {
+  --c: var(--on);
+}
+.race__lanes {
+  margin-top: clamp(36px, 4vw, 56px);
+}
+.race__lanes > li {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) 214px;
+  grid-template-areas: 'name name time' 'rack track time';
+  gap: 12px 34px;
+  align-items: end;
+  padding: 20px 0 24px;
+  border-top: 2px solid var(--rule);
+}
+.race h3 {
+  grid-area: name;
+  font-size: 26px;
+}
+.rack {
+  grid-area: rack;
+  display: grid;
+  gap: 7px;
+}
+.rack > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 5px;
+  border-bottom: 7px solid #3a3630;
+}
+.rack > [data-home] {
+  border-color: var(--home);
+}
+.rack > [data-off] {
+  border-bottom: 2px dashed var(--rule-2);
+  margin-bottom: 5px;
+  opacity: 0.55;
+}
+.rack .valve-dots {
+  display: block;
+  width: 13px;
+  height: 19px;
+  min-width: 0;
+}
+.rack .valve-dots[data-lit] {
+  filter: drop-shadow(0 0 5px rgb(255 140 30 / 0.85));
+}
+.race__track {
+  grid-area: track;
+  position: relative;
+  padding-bottom: 26px;
+}
+.race__lamps {
+  display: grid;
+  gap: 3px;
+  height: 40px;
+}
+.race__lamps i {
+  background: #26221c;
+}
+.race__lamps [data-is='on'] {
+  background: #d97c1c;
+}
+.race__lamps [data-is='now'] {
+  background: #ffe9c4;
+  box-shadow: 0 0 18px 4px rgb(255 150 40 / 0.9);
+}
+.race__lamps [data-is='none'] {
+  background: none;
+  box-shadow: inset 0 -2px var(--rule);
+}
+[data-what='with'] .race__lamps [data-is='on'] {
+  background: var(--lit);
+  box-shadow: 0 0 9px rgb(255 140 30 / 0.45);
+}
+.race__loss {
+  position: absolute;
+  bottom: 0;
+  padding: 0 0 0 9px;
+  border-left: 3px solid var(--wrong);
+  height: 72px;
+  display: flex;
+  align-items: flex-end;
+  font: 400 18px/1 var(--display);
+  color: var(--fg-3);
+  white-space: nowrap;
+  opacity: 0.35;
+}
+.race__loss[data-on] {
+  opacity: 1;
+  color: var(--wrong);
+}
+.race__time {
+  grid-area: time;
+  align-self: center;
+  text-align: right;
+}
+.race__time b {
+  display: block;
+  font: 540 58px/0.95 var(--lamps);
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+.race__time small {
+  font: 400 26px var(--display);
+  letter-spacing: 0;
+}
+.race__time span {
+  display: block;
+  margin-top: 8px;
+  color: var(--fg-3);
+  font: 400 19px/1.2 var(--display);
+  white-space: nowrap;
+}
+[data-done] .race__time span {
+  color: var(--lit-hot);
+}
+.race__foot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 6fr) minmax(0, 4fr);
+  gap: 18px 36px;
+  align-items: start;
+  padding-top: 26px;
+  border-top: 2px solid var(--rule);
+}
+.race__foot p {
+  color: var(--fg-3);
+  font-size: 15.5px;
+}
+@media (max-width: 1000px) {
+  .race__head,
+  .race__foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .race__foot .btn {
+    justify-self: start;
+  }
+  .race__lanes > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name name' 'rack time' 'track track';
+    gap: 14px 18px;
+  }
+  .race__time b {
+    font-size: 44px;
+  }
+  .race__time span {
+    font-size: 17px;
+  }
+}
+@media (max-width: 560px) {
+  .rack > div {
+    padding: 0 2px;
+  }
+  .rack .valve-dots {
+    width: calc(100% / 17);
+    height: auto;
+  }
+  .race__lanes > li {
+    grid-template-columns: minmax(0, 1fr) 128px;
+  }
+  .race__time b {
+    font-size: 38px;
+  }
+  .race__time span {
+    white-space: normal;
+  }
+  .race__lamps {
+    gap: 2px;
+    height: 34px;
+  }
+  .race__loss {
+    height: 64px;
+  }
+}
