@@ -14,7 +14,6 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `known` | A number that everybody can look up, counted by Debian's own program while a server is lost: reset, or, in `metal`, without power |
 | `postgres` | A database that is not ours: what its clients saw confirmed is there after each loss of a server under it |
 | `metal/` | The same questions, asked of two physical servers: [what these are](metal/hardware.md) |
-| `late` | A session of `vx` while the processor that takes in what comes for init is held up |
 | `beside` | Two machines on the same servers, and a server lost under both |
 | `memory` | A machine with more memory than any server |
 | `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |

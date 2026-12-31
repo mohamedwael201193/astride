@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Does a session of vx live while the one processor of a machine that takes in what comes for init is held up, and init itself runs?
-# On the home of a cluster of four: late SECONDS NAME, with a disk named deb. A result is in results/late.txt.
+# On the home of a cluster of four: late SECONDS NAME, with a disk named deb. A result is in late.txt.
 S=$1; N=$2; SRC=$(vx disk list | awk '$2=="deb"{print $1}'); D=$(vx disk copy $SRC --name stall-$N 2>&1 | grep -oE "dsk_[0-9a-f]+" | head -1); vx disk wait $D > /dev/null 2>&1
 M=$(vx machine create $D --name stall-$N --cpus 8 --memory 1024M --wait -- sleep infinity 2>&1 | grep -oE "mch_[0-9a-f]+" | head -1)
 for i in $(seq 30); do vx machine get $M 2>/dev/null | grep -q Lent && break; sleep 1; done; vx machine get $M | grep Lent; sleep 4
