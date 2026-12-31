@@ -184,9 +184,17 @@ A server that was only slow is cut off, and cannot come back with an old page. [
 | A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
 | New machines one after another | <!--soak-->19 machines, 57 jobs, 0 stood still<!--/--> |
 
-On the way twelve faults of virtax itself came up. Each was shown on virtax as released and confirmed by its authors
-([the reports](https://github.com/boxd-sh/virtax/issues?q=is%3Aissue+author%3Amohamedwael201193)). They repaired two in 0.1.29 and merged the repairs of
-nine for the release after it; those reports are open until it is out, and so is the twelfth, whose repair is written.
+On the way twelve faults of virtax itself came up. Each was shown on virtax as released, and its authors confirmed each:
+
+| Report | What went wrong | Repaired by virtax |
+|---|---|---|
+| [#3140](https://github.com/boxd-sh/virtax/issues/3140), [#3142](https://github.com/boxd-sh/virtax/issues/3142) | The first two that this work met | in 0.1.29 |
+| [#3173](https://github.com/boxd-sh/virtax/issues/3173), [#3174](https://github.com/boxd-sh/virtax/issues/3174), [#3175](https://github.com/boxd-sh/virtax/issues/3175) | Images whose user is not root, and what they keep in `/run` and `/tmp` | merged, for the next release |
+| [#3176](https://github.com/boxd-sh/virtax/issues/3176), [#3177](https://github.com/boxd-sh/virtax/issues/3177) | A followed log lost lines, and a kept one had no bound in bytes | merged |
+| [#3180](https://github.com/boxd-sh/virtax/issues/3180) | A short `dead_after` called living workers dead | merged |
+| [#3183](https://github.com/boxd-sh/virtax/issues/3183), [#3186](https://github.com/boxd-sh/virtax/issues/3186) | A slow machine, or unread input, cut or held every call into it | merged |
+| [#3190](https://github.com/boxd-sh/virtax/issues/3190) | The seventeenth name looked up at once was dropped | merged |
+| [#3141](https://github.com/boxd-sh/virtax/issues/3141) | A machine that runs KVM itself loses it as it moves | written |
 
 ## Run it
 
