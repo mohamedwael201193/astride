@@ -13,7 +13,7 @@ You need two servers, one command to install, and an image. At the end you have 
 It installs as virtax does, from this fork's own release.
 
 ```sh
-curl -fsSL -o virtax-install https://github.com/mohamedwael201193/astride/releases/download/releases/0.1.28-astride.1/virtax-install-linux-x86_64
+curl -fsSL -o virtax-install https://github.com/mohamedwael201193/astride/releases/download/releases/0.1.29-astride.1/virtax-install-linux-x86_64
 chmod +x virtax-install
 ./virtax-install init              # writes cluster.toml: put your servers and the pool in it
 ./virtax-install up cluster.toml

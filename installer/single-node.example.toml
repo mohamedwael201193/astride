@@ -32,7 +32,7 @@
 # of Virtax, so these are its own releases. Left out: what stands here.
 [release]
 url = "https://github.com/mohamedwael201193/astride/releases/download"
-version = "0.1.28-astride.1"
+version = "0.1.29-astride.1"
 
 # On a cloud that translates addresses (AWS, GCP and others), the address you
 # ssh to is not on the host's card: `ip -4 addr` on the host does not show it.

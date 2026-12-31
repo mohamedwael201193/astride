@@ -267,6 +267,21 @@ pub fn fifteenth_number(rules: u32) -> bool {
     rules >= FIFTEENTH
 }
 
+/// The sixteenth rules: the memory a worker has given counts a machine on
+/// it from the change that places it there until the worker says it has
+/// stopped or is hibernated, not only while it is wanted running or paused.
+pub const SIXTEENTH: u32 = 16;
+
+/// Whether `state` applies changes by the sixteenth rules or newer.
+pub fn sixteenth(state: &crate::state::State) -> bool {
+    sixteenth_number(crate::rules_of(state))
+}
+
+/// [`sixteenth`] for a number of rules that no state holds yet.
+pub fn sixteenth_number(rules: u32) -> bool {
+    rules >= SIXTEENTH
+}
+
 /// The number of the seventeenth rules: workers lend processors to a machine of
 /// another, so that a machine may have more than any worker has
 /// (`apply::lent`). The raise to them repairs nothing.

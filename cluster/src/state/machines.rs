@@ -32,9 +32,18 @@ impl Kind for Machines {
 /// processors there, the most that each holds of it, while it is wanted running
 /// or paused; and the one it moves to, all of it.
 pub(crate) fn given(machine: &proto::Placed) -> impl Iterator<Item = (String, u64)> {
+    given_while(machine, is_there(machine.wanted()))
+}
+
+/// Whether a machine in this phase has its memory.
+fn is_there(phase: Phase) -> bool {
+    matches!(phase, Phase::Running | Phase::Paused)
+}
+
+/// Who gives a machine memory, and how much, if it is `up` on the worker it is on.
+fn given_while(machine: &proto::Placed, up: bool) -> impl Iterator<Item = (String, u64)> {
     let memory = machine.shape.as_ref().map_or(0, |shape| shape.memory);
     let kept = machine.kept.unwrap_or(memory);
-    let up = matches!(machine.wanted(), Phase::Running | Phase::Paused);
     let on = machine.on.clone().filter(|_| up);
     let moving = machine
         .moving
@@ -54,6 +63,15 @@ pub(crate) fn given(machine: &proto::Placed) -> impl Iterator<Item = (String, u6
         .chain(lends)
 }
 
+/// The workers `machine` holds memory on from the sixteenth rules: the one
+/// it is on while it runs or is paused there, or is wanted to, which is from
+/// the change that places it there until its worker says it has stopped or
+/// is hibernated; the one it is moving to; and, as [`given`] has them, those
+/// that lend it processors where it is.
+pub(super) fn held(machine: &proto::Placed) -> impl Iterator<Item = (String, u64)> {
+    given_while(machine, is_there(machine.wanted()) || is_there(machine.phase()))
+}
+
 crate::ordered!(Machines => "machines_taken"; feeds itself);
 
 /// A machine names no layer (its regions are a kind of their own); it
@@ -64,6 +82,10 @@ impl Feeds for Machines {
         derived.given.moved(
             before.into_iter().flat_map(given),
             after.into_iter().flat_map(given),
+        );
+        derived.held.moved(
+            before.into_iter().flat_map(held),
+            after.into_iter().flat_map(held),
         );
     }
 

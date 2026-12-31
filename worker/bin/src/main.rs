@@ -18,6 +18,7 @@ mod memory;
 mod metered;
 mod names;
 mod net;
+mod onstack;
 mod oom;
 mod peers;
 mod pinned;
@@ -613,6 +614,11 @@ async fn serving(flags: &ServingFlags) -> ExitCode {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Before anything calls into Go, however this program is started.
+    if let Err(error) = onstack::handlers_on_their_own_stacks() {
+        eprintln!("listening for the child signal: {error}");
+        return ExitCode::FAILURE;
+    }
     let flags = Flags::parse();
     let ran = match (flags.started, flags.node) {
         (Some(Started::Storage(storage)), _) => return storage_server(storage).await,
@@ -705,6 +711,8 @@ async fn storage_server(flags: StorageFlags) -> ExitCode {
         ending::within(config.stopping_at_most())
             .map_err(|error| anyhow::anyhow!("listening for the signals to stop: {error}"))?;
         let stop = virtax_program::stop_on_signals()?;
+        onstack::handlers_on_their_own_stacks()
+            .map_err(|error| anyhow::anyhow!("listening for the child signal: {error}"))?;
         let sockets = virtax_storage::Sockets {
             blocks: flags.blocks,
             link: flags.link,
@@ -731,6 +739,8 @@ async fn speaker(flags: SpeakerFlags) -> ExitCode {
     };
     let ran = async {
         let stop = virtax_program::stop_on_signals()?;
+        onstack::handlers_on_their_own_stacks()
+            .map_err(|error| anyhow::anyhow!("listening for the child signal: {error}"))?;
         virtax_fabric::run::run(&flags.config, &flags.at, &flags.pins, stop).await?;
         Ok::<_, anyhow::Error>(())
     }
@@ -904,6 +914,8 @@ async fn run(flags: NodeFlags) -> ExitCode {
             .map_err(|error| anyhow::anyhow!("listening for the signals to stop: {error}"))?;
         tracing::debug!(go = %virtax_images::go_version(), "image converter linked in");
         let stop = virtax_program::stop_on_signals()?;
+        onstack::handlers_on_their_own_stacks()
+            .map_err(|error| anyhow::anyhow!("listening for the child signal: {error}"))?;
         run_loaded(flags, common, own, endpoint, vmm_telemetry, stop).await
     }
     .await;
