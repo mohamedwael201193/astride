@@ -264,6 +264,27 @@ export fn virtax_guest_seldom_sleeps(ran: u64, slept: u64) callconv(.c) bool {
     return ran >= 100 * ms and ran / (2 * ms) >= slept;
 }
 
+// Whether a thread waits for no other: each time that it gives its processor away it had
+// it for fifty milliseconds or more. Eight threads that share two processors were asked:
+// those of openssl, primesieve and stockfish have it for 370 and more, and are done sooner
+// on more servers; those of john and x265, that wait for one another, for 7 at the most.
+// Nobody said of its program that it is to spread, so the first kind goes and the other
+// stays where its threads find each other soonest.
+export fn virtax_guest_waits_for_none(ran: u64, slept: u64) callconv(.c) bool {
+    const ms = 1_000_000;
+    return ran >= 100 * ms and ran / (50 * ms) >= slept;
+}
+
+test "one that waits for others is told from one that does not" {
+    const std = @import("std");
+    const ms = 1_000_000;
+    try std.testing.expect(virtax_guest_waits_for_none(4000 * ms, 11));
+    try std.testing.expect(virtax_guest_waits_for_none(100 * ms, 2));
+    try std.testing.expect(!virtax_guest_waits_for_none(100 * ms, 3));
+    try std.testing.expect(!virtax_guest_waits_for_none(1000 * ms, 1000 / 7));
+    try std.testing.expect(!virtax_guest_waits_for_none(99 * ms, 0));
+}
+
 test "one that keeps its processor busy is told from one that waits all the time" {
     const std = @import("std");
     const ms = 1_000_000;

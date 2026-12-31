@@ -107,6 +107,7 @@ int virtax_guest_takes_free(struct virtax_page *page, const unsigned long *may, 
 bool virtax_guest_computes(u64 user, u64 in_kernel, u64 ran, u64 slept);
 bool virtax_guest_asks_kernel(u64 user, u64 in_kernel);
 bool virtax_guest_seldom_sleeps(u64 ran, u64 slept);
+bool virtax_guest_waits_for_none(u64 ran, u64 slept);
 bool virtax_guest_may_begin(const struct virtax_page *page, u32 cpu);
 bool virtax_guest_is_worth(u64 user, u64 lasts, u64 pages, u64 each);
 int virtax_guest_goes_home(bool asks, bool takes, bool ordered, bool program, bool idle);
@@ -123,15 +124,19 @@ static struct virtax_page *page;
  * The processors of the machine's own worker, as init has every program begin on them: a
  * program makes its threads by how many it sees, and is as fast then as on that server by
  * itself. One that begins more threads than those is sent for by what it does, as any other:
- * a thread that computes and has to share goes to a lent processor, and may be anywhere from
- * then on. Where somebody says otherwise (taskset), that holds. Empty: nothing was said.
+ * a thread that computes, has to share and waits for no other goes to a lent processor, and
+ * may be anywhere from then on. Where somebody says otherwise (taskset), that holds. Empty: nothing was said.
  */
 static struct cpumask own;
 
+static bool is_untold(const struct task_struct *thread)
+{
+	return !cpumask_empty(&own) && cpumask_equal(thread->cpus_ptr, &own);
+}
+
 static const struct cpumask *may_be_on(const struct task_struct *thread)
 {
-	return !cpumask_empty(&own) && cpumask_equal(thread->cpus_ptr, &own) ? cpu_possible_mask :
-									    thread->cpus_ptr;
+	return is_untold(thread) ? cpu_possible_mask : thread->cpus_ptr;
 }
 
 /*
@@ -951,6 +956,9 @@ static void go_away(const struct task_struct *thread, bool is_lent)
 
 	if (time_before(beats(), READ_ONCE(sent_last) + VIRTAX_SENT_EVERY) ||
 	    READ_ONCE((*this_cpu_ptr(&steps))[true].taken) || (kind && !is_lent && !may_scout(kind, thread)))
+		return;
+	if (is_untold(thread) &&
+	    !virtax_guest_waits_for_none(READ_ONCE(thread->se.sum_exec_runtime), READ_ONCE(thread->nvcsw)))
 		return;
 	to = virtax_guest_takes_free(page, cpumask_bits(may_be_on(thread)), BITS_TO_LONGS(nr_cpu_ids));
 	if (to < 0 || to >= ARRAY_SIZE(sent) || !cpumask_test_cpu(to, &lent) ||

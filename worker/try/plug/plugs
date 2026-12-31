@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""The plugs of the servers under one running machine, for anybody to pull.
+
+It runs on the machine's home. It hands a game to the machine and tells what
+each server does; a plug that is pulled resets that server at once, with nothing
+written out first. The home itself has no plug here: nothing else holds the
+machine, and it would end. One plug is out at a time, and the next waits until
+that server lends again."""
+
+import argparse
+import http.client
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "halves"))
+from servers import Stops, cut, run, servers  # noqa: E402
+
+RESET = "echo 1 | sudo tee /proc/sys/kernel/sysrq > /dev/null; echo b | sudo tee /proc/sysrq-trigger > /dev/null"
+GAME = re.compile(r"/(game(/[A-Za-z0-9_-]{4,40})?|machine)")
+# A plug is out for as long as a server takes to begin again; after this it is somebody's to look at.
+LATE = 300
+
+
+class Plugs:
+    def __init__(self, machine, given, kept):
+        self.machine, self.given, self.kept = machine, given, Path(kept)
+        self.home, *self.lenders = servers()
+        self.lock = threading.Lock()
+        self.look, self.at, self.boot = {}, "", ""
+        self.pulled = deque(maxlen=50)
+        self.out = None
+        self.count = sum(1 for line in self.kept.open() if json.loads(line)["what"] == "pulled") if self.kept.exists() else 0
+        self.longest = 0.0
+        threading.Thread(target=self.looks, daemon=True).start()
+        threading.Thread(target=self.listens, daemon=True).start()
+
+    def keeps(self, what, **more):
+        with self.kept.open("a") as file:
+            file.write(json.dumps({"at": round(time.time(), 3), "what": what, **more}) + "\n")
+
+    def looks(self):
+        """What the machine's vmm says of its parts, and by whom they are held."""
+        while True:
+            said, _ = run(["vx", "machine", "get", self.machine, "--json"], 10)
+            out, _ = run(["sudo", "halves", "look", self.machine], 10)
+            try:
+                state, look = json.loads(said), json.loads(out)
+                self.at = next(one["address"] for one in state["shape"]["devices"] if one["kind"] == "net")
+                lends = {one["by"]: one["cpus"] for one in state.get("lent") or []}
+            except (ValueError, KeyError, StopIteration, TypeError):
+                time.sleep(1)
+                continue
+            with self.lock:
+                self.look = {"lends": lends, "away": len(look.get("away", [])), "parted": bool(look.get("parted"))}
+                if self.out and self.out["name"] not in lends:
+                    self.out["seen"] = True
+                if self.out and self.out.get("seen") and self.out["name"] in lends:
+                    took = round(time.time() - self.out["at"], 1)
+                    self.pulled.append({**self.out, "back": took})
+                    self.keeps("lends again", server=self.out["name"], after=took)
+                    self.out = None
+            time.sleep(0.5)
+
+    def listens(self):
+        """Asks the machine ten times a second, and keeps the longest it said nothing."""
+        heard, silent = time.time(), False
+        while True:
+            try:
+                calls = http.client.HTTPConnection(self.at, 8080, timeout=1)
+                while True:
+                    calls.request("GET", "/machine")
+                    calls.getresponse().read()
+                    now = time.time()
+                    if now - heard > 0.5:
+                        self.keeps("said nothing", seconds=round(now - heard, 2), out=self.out and self.out["name"])
+                        self.longest = max(self.longest, now - heard)
+                    heard, silent = now, False
+                    time.sleep(0.1)
+            except (OSError, http.client.HTTPException):
+                if not silent and time.time() - heard > 10:
+                    self.keeps("SILENT", since=round(heard, 3))
+                    silent = True
+                time.sleep(0.05)
+
+    def says(self):
+        with self.lock:
+            lends = self.look.get("lends", {})
+            return {
+                "servers": [{"name": self.home.name, "home": True, "lends": self.home.cpus, "state": "home"}]
+                + [{"name": one.name, "home": False, "lends": lends.get(one.name, 0), "state": "out" if self.out and self.out["name"] == one.name else "lends" if one.name in lends else "comes"} for one in self.lenders],
+                "away": self.look.get("away", 0),
+                "pulled": self.count,
+                "out": self.out and {"name": self.out["name"], "for": round(time.time() - self.out["at"], 1), "late": time.time() - self.out["at"] > LATE},
+                "last": list(self.pulled)[-5:],
+                "longest": round(self.longest, 2),
+                "now": round(time.time(), 1),
+            }
+
+    def pull(self, name):
+        with self.lock:
+            server = next((one for one in self.lenders if one.name == name), None)
+            if not server:
+                return 404, "no such plug"
+            if self.out:
+                return 409, f"{self.out['name']} is out already: one at a time"
+            if len(self.look.get("lends", {})) < len(self.lenders):
+                return 409, "a server is still coming back: one at a time"
+            self.out = {"name": name, "at": time.time()}
+            self.count += 1
+            self.keeps("pulled", server=name, away=self.look.get("away", 0))
+        threading.Thread(target=self.cuts, args=(server,), daemon=True).start()
+        return 200, "pulled"
+
+    def cuts(self, server):
+        try:
+            cut(server, self.given, RESET)
+        except Stops as why:
+            self.keeps("NOT CUT", server=server.name, why=str(why))
+
+
+def handler(plugs):
+    class Asked(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 20
+
+        def answers(self, code, body):
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def hands(self, how, said=None):
+            """To the machine, and what it answers."""
+            try:
+                calls = http.client.HTTPConnection(plugs.at, 8080, timeout=8)
+                calls.request(how, self.path, said)
+                got = calls.getresponse()
+                self.answers(got.status, got.read())
+                calls.close()
+            except (OSError, http.client.HTTPException) as why:
+                self.answers(504, json.dumps({"error": f"the machine did not answer: {type(why).__name__}"}).encode())
+
+        def do_GET(self):
+            if self.path == "/plugs":
+                return self.answers(200, json.dumps(plugs.says()).encode())
+            if GAME.fullmatch(self.path):
+                return self.hands("GET")
+            return self.answers(404, b'{"error": "not here"}')
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 200:
+                self.close_connection = True
+                return self.answers(413, b'{"error": "too long"}')
+            said = self.rfile.read(length)
+            if self.path.startswith("/pull/"):
+                code, why = plugs.pull(self.path[len("/pull/"):])
+                return self.answers(code, json.dumps({"said": why, **plugs.says()}).encode())
+            if self.path != "/machine" and GAME.fullmatch(self.path):
+                return self.hands("POST", said)
+            return self.answers(404, b'{"error": "not here"}')
+
+        def log_message(self, *_):
+            pass
+
+    return Asked
+
+
+def main():
+    asks = argparse.ArgumentParser(description=__doc__)
+    asks.add_argument("machine", help="the running machine that `chess` is served in")
+    asks.add_argument("--port", type=int, default=8090)
+    asks.add_argument("--kept", default=os.path.expanduser("~/plugs.jsonl"), help="the file of all that happened, one line each")
+    asks.add_argument("--cut", help="a command that takes a server's power, given its address; none: the server is told to reset")
+    told = asks.parse_args()
+    ThreadingHTTPServer(("", told.port), handler(Plugs(told.machine, told, told.kept))).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
