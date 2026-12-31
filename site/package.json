@@ -5,17 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5180",
-    "build": "tsc --noEmit && vite build",
+    "data": "python3 data.py",
+    "build": "tsc --noEmit && vite build && node build/pages.mjs",
     "preview": "vite preview --port 5181",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@fontsource-variable/bitcount-prop-single": "6.0.2",
-    "@fontsource-variable/handjet": "6.0.2",
     "@fontsource-variable/hanken-grotesk": "6.0.2",
     "@fontsource-variable/sometype-mono": "6.0.1",
-    "framer-motion": "15.0.3",
-    "gsap": "3.15.1",
+    "@fontsource/jersey-25": "6.0.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "three": "0.188.0"

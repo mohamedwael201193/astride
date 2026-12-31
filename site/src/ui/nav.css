@@ -19,7 +19,7 @@
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  font: 700 33px/1 var(--display);
+  font: 400 33px/1 var(--display);
   text-decoration: none;
 }
 .nav nav {
@@ -34,7 +34,7 @@
   padding: 0 14px;
   border-radius: var(--r-s);
   color: var(--fg-2);
-  font: 600 21px/1 var(--display);
+  font: 400 21px/1 var(--display);
   text-decoration: none;
   transition: color 0.2s;
 }
@@ -52,7 +52,7 @@
   padding: 0 14px;
   border-radius: var(--r-s);
   box-shadow: inset 0 0 0 2px var(--rule-2);
-  font: 600 21px/1 var(--display);
+  font: 400 21px/1 var(--display);
 }
 @media (max-width: 860px) {
   .nav__in {

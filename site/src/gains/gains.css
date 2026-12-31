@@ -27,7 +27,7 @@
   height: 58px;
   border: 2px solid #5b5347;
   color: var(--fg-2);
-  font: 700 32px/1 var(--display);
+  font: 400 32px/1 var(--display);
 }
 .spread__pick button:hover {
   border-color: var(--lit);
@@ -40,7 +40,7 @@
 }
 .spread__pick span {
   margin-left: 10px;
-  font: 600 27px/1 var(--display);
+  font: 400 27px/1 var(--display);
 }
 .spread__times {
   max-width: 24em;
@@ -100,7 +100,7 @@
 }
 .curves__name b {
   display: block;
-  font: 600 28px/1 var(--display);
+  font: 400 28px/1 var(--display);
 }
 .curves input {
   position: absolute;
@@ -182,7 +182,7 @@
   white-space: nowrap;
 }
 .programs__times {
-  font: 600 24px/1.1 var(--display);
+  font: 400 24px/1.1 var(--display);
   text-align: right;
 }
 .programs__why {

@@ -37,7 +37,7 @@
   --bad-night: #ff9c8c;
 
   --lamps: 'Bitcount Prop Single Variable', 'Display Fallback', monospace;
-  --display: 'Handjet Variable', 'Display Fallback', monospace;
+  --display: 'Jersey 25', 'Display Fallback', monospace;
   --body: 'Hanken Grotesk Variable', 'Body Fallback', system-ui, sans-serif;
   --mono: 'Sometype Mono Variable', ui-monospace, Consolas, monospace;
 
@@ -103,12 +103,12 @@
   font-display: swap;
   src: url('@fontsource-variable/bitcount-prop-single/files/bitcount-prop-single-latin-wght-normal.woff2') format('woff2');
 }
-/* Letters made of squares, for names, numbers and buttons. */
+/* Letters made of squares, for names, figures and buttons. */
 @font-face {
-  font-family: 'Handjet Variable';
-  font-weight: 100 900;
+  font-family: 'Jersey 25';
+  font-weight: 400;
   font-display: swap;
-  src: url('@fontsource-variable/handjet/files/handjet-latin-wght-normal.woff2') format('woff2');
+  src: url('@fontsource/jersey-25/files/jersey-25-latin-400-normal.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Hanken Grotesk Variable';

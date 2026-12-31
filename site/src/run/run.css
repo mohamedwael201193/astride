@@ -36,7 +36,7 @@
 }
 .run__times b { font-family: var(--lamps);
   display: block;
-  font: 600 clamp(87px, 11.0vw, 161px) / 0.86 var(--display);
+  font: 400 clamp(87px, 11.0vw, 161px) / 0.86 var(--display);
 }
 .run__times {
   max-width: 17em;
@@ -50,7 +50,7 @@
   min-height: 3.2em;
   max-width: 21em;
   margin-top: 30px;
-  font: 600 28px/1.28 var(--display);
+  font: 400 28px/1.28 var(--display);
 }
 .run__about {
   max-width: 30em;

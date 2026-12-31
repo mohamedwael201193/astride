@@ -53,7 +53,7 @@ export function Opening() {
     const begin = async () => {
       try {
         const { Show } = await import('../machine/show');
-        await document.fonts.load('700 20px "Handjet Variable"');
+        await document.fonts.load('20px "Jersey 25"', 'worker 0');
         if (gone || !stage.current || !canvas.current || !host.current) return;
         const style = getComputedStyle(host.current);
         const token = (of: string) => style.getPropertyValue(`--${of}`).trim();

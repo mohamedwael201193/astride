@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
-import { DOTS } from '../machine/dots';
 import { ping } from '../sound/pings';
+import { Valve } from './Dots';
 import './frieze.css';
 
 const MANY = 40;
@@ -47,12 +47,9 @@ export function Frieze() {
   return (
     <div className="frieze" ref={ref} aria-hidden>
       {Array.from({ length: MANY }, (_, i) => (
-        <svg key={i} viewBox="-8.5 -20 17 20" shapeRendering="crispEdges">
-          <path className="frieze__in" d={DOTS.inside} />
-          <path className="frieze__glass" d={DOTS.glass} />
-          <path className="frieze__wire" d={DOTS.filament} />
-          <path className="frieze__foot" d={DOTS.foot} />
-        </svg>
+        <span key={i}>
+          <Valve />
+        </span>
       ))}
     </div>
   );

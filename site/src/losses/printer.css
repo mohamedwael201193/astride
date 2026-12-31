@@ -22,18 +22,6 @@
   width: 39px;
   height: 57px;
 }
-.printer__valves path {
-  transition: fill 0.4s steps(4);
-}
-.printer__valves [data-lit] .frieze__in {
-  fill: #c25c0a;
-}
-.printer__valves [data-lit] .frieze__glass {
-  fill: #ffa733;
-}
-.printer__valves [data-lit] .frieze__wire {
-  fill: #fff3da;
-}
 .printer__box {
   position: relative;
   z-index: 2;
@@ -48,7 +36,7 @@
     0 0 120px 6px rgb(255 130 30 / 0.4);
 }
 .printer__box b {
-  font: 700 24px/1 var(--display);
+  font: 400 24px/1 var(--display);
 }
 .printer__slot {
   position: absolute;
@@ -101,7 +89,7 @@
   border-bottom: 2px dashed #b9b1a1;
 }
 .paper header b {
-  font: 700 32px/1 var(--display);
+  font: 400 32px/1 var(--display);
 }
 .paper__n {
   display: flex;
@@ -112,7 +100,7 @@
   letter-spacing: -0.03em;
 }
 .paper__n small {
-  font: 600 25px var(--display);
+  font: 400 25px var(--display);
   letter-spacing: 0;
 }
 .paper dl {
@@ -155,7 +143,7 @@
   padding: 8px 10px 12px;
   background: #e9e2d2;
   color: #171410;
-  font: 700 32px/1 var(--display);
+  font: 400 32px/1 var(--display);
   transform: rotate(var(--turn));
   animation: falls 0.95s cubic-bezier(0.45, 0, 0.9, 0.6) backwards;
 }

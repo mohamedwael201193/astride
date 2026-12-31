@@ -122,7 +122,7 @@
 
 .sheet b {
   font-family: var(--lamps) !important;
-  font: 600 34px/1.1 var(--display);
+  font: 400 34px/1.1 var(--display);
 }
 .sheet small {
   font-size: 14px;
@@ -254,7 +254,7 @@
 }
 .rules__says {
   min-height: 2.6em;
-  font: 600 clamp(24px, 2.2vw, 30px) / 1.28 var(--display);
+  font: 400 clamp(24px, 2.2vw, 30px) / 1.28 var(--display);
 }
 .rules__says[data-wrong] {
   color: var(--wrong);
@@ -265,7 +265,7 @@
   gap: 16px;
 }
 .rules__foot dd {
-  font: 600 34px/1.1 var(--display);
+  font: 400 34px/1.1 var(--display);
 }
 .rules__foot dt {
   color: var(--fg-2);

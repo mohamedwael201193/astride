@@ -182,7 +182,7 @@ const SHOWN = {
 const PRINT = {
   vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
   fragmentShader: /* glsl */ `
-    uniform sampler2D uPicture; uniform vec2 uSize; uniform float uDot; uniform vec2 uHand; uniform float uLens; uniform float uFine; varying vec2 vAt;
+    uniform sampler2D uPicture; uniform sampler2D uSharp; uniform vec2 uSize; uniform float uDot; uniform vec2 uHand; uniform float uLens; uniform float uFine; varying vec2 vAt;
     float two(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
     float bayer(vec2 a) { return two(0.25 * a) * 0.0625 + two(0.5 * a) * 0.25 + two(a); }
     // Khronos' neutral tone mapping: what is bright keeps its colour.
@@ -192,7 +192,7 @@ const PRINT = {
       float d = 1.0 - 0.76; float now = 1.0 - d * d / (peak + d - 0.76); c *= now / peak;
       float g = 1.0 - 1.0 / (0.15 * (peak - now) + 1.0); return mix(c, vec3(now), g);
     }
-    vec3 seen(vec2 at) { return pow(max(vec3(0.0), tone(texture2D(uPicture, at).rgb)), vec3(1.0 / 2.2)); }
+    vec3 shown(vec3 c) { return pow(max(vec3(0.0), tone(c)), vec3(1.0 / 2.2)); }
     // Six inks of each kind, from the black of the page to paper.
     vec3 warm(float i) { return i < 0.5 ? vec3(0.043, 0.039, 0.035) : i < 1.5 ? vec3(0.235, 0.105, 0.03) : i < 2.5 ? vec3(0.505, 0.225, 0.04) : i < 3.5 ? vec3(0.86, 0.42, 0.07) : i < 4.5 ? vec3(1.0, 0.68, 0.23) : vec3(1.0, 0.95, 0.83); }
     vec3 cool(float i) { return i < 0.5 ? vec3(0.043, 0.039, 0.035) : i < 1.5 ? vec3(0.14, 0.135, 0.13) : i < 2.5 ? vec3(0.32, 0.31, 0.3) : i < 3.5 ? vec3(0.55, 0.535, 0.51) : i < 4.5 ? vec3(0.8, 0.78, 0.735) : vec3(0.98, 0.965, 0.92); }
@@ -200,11 +200,10 @@ const PRINT = {
       vec2 px = vAt * uSize;
       vec2 cell = floor(px / uDot);
       float b = bayer(cell);
-      vec3 glass = seen(vAt);
       float d = distance(px, uHand * uSize);
       float through = max(uFine, smoothstep(uLens, uLens * 0.62, d));
-      if (through > b * 0.96 + 0.02) { gl_FragColor = vec4(glass, 1.0); return; }
-      vec3 c = seen((cell + 0.5) * uDot / uSize);
+      if (through > b * 0.96 + 0.02) { gl_FragColor = vec4(shown(texture2D(uSharp, vAt).rgb), 1.0); return; }
+      vec3 c = shown(texture2D(uPicture, (cell + 0.5) * uDot / uSize).rgb);
       // What is nearly dark is dark: an empty wall has no dots.
       float light = pow(max(0.0, max(c.r, max(c.g, c.b)) - 0.085) / 0.915, 1.05);
       float i = min(5.0, floor(light * 5.4 + (b - 0.06) * 1.02));
@@ -239,7 +238,7 @@ const FAR = {
   fragmentShader: /* glsl */ `varying float vGlow; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(1.0, 0.34, 0.06) * vGlow * (0.42 * pow(max(0.0, 1.0 - d), 2.6) + 1.3 * smoothstep(0.24, 0.08, d)), 1.0); }`,
 };
 const SPARK = {
-  vertexShader: /* glsl */ `attribute float aLeft; varying float vLeft; void main() { vLeft = aLeft; vec4 seen = modelViewMatrix * vec4(position, 1.0); gl_PointSize = (90.0 + 160.0 * aLeft) / -seen.z * step(0.01, aLeft); gl_Position = projectionMatrix * seen; }`,
+  vertexShader: /* glsl */ `attribute float aLeft; uniform float uPart; varying float vLeft; void main() { vLeft = aLeft; vec4 seen = modelViewMatrix * vec4(position, 1.0); gl_PointSize = uPart * (90.0 + 160.0 * aLeft) / -seen.z * step(0.01, aLeft); gl_Position = projectionMatrix * seen; }`,
   fragmentShader: /* glsl */ `varying float vLeft; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(mix(vec3(1.4, 0.3, 0.03), vec3(2.6, 1.9, 1.0), vLeft) * smoothstep(1.0, 0.2, d) * min(1.0, vLeft * 2.0), 1.0); }`,
 };
 /** The floor is black glass: over the mirrored machine lies a sheet that lets less through the deeper one looks. */
@@ -291,7 +290,8 @@ export class Machine {
   private air: { scene: Scene; target: WebGLRenderTarget; uniforms: Record<string, { value: unknown }> };
   private back = new Scene();
   private picture: WebGLRenderTarget;
-  private print: { scene: Scene; uniforms: { uPicture: { value: unknown }; uSize: { value: Vector2 }; uDot: { value: number }; uHand: { value: Vector2 }; uLens: { value: number }; uFine: { value: number } } };
+  private sharp: WebGLRenderTarget;
+  private print: { scene: Scene; uniforms: { uPicture: { value: unknown }; uSharp: { value: unknown }; uSize: { value: Vector2 }; uDot: { value: number }; uHand: { value: Vector2 }; uLens: { value: number }; uFine: { value: number } } };
   /** How far the hand sees through the dots, in pixels of the page; 0 while there is none. */
   lens = 0;
   /** 1: no dots at all. */
@@ -408,8 +408,9 @@ export class Machine {
     air.add(full(new ShaderMaterial({ ...AIR, uniforms, depthTest: false, depthWrite: false })));
     this.air = { scene: air, target, uniforms };
     this.back.add(full(new ShaderMaterial({ ...SHOWN, uniforms: { uAir: { value: target.texture }, uNight: { value: this.colours.night } }, depthTest: false, depthWrite: false })));
-    this.picture = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: touch ? 0 : 2 });
-    this.print = { scene: new Scene(), uniforms: { uPicture: { value: this.picture.texture }, uSize: { value: new Vector2(1, 1) }, uDot: { value: 3 }, uHand: { value: new Vector2(-1, -1) }, uLens: { value: 0 }, uFine: { value: 0 } } };
+    this.picture = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: 2 });
+    this.sharp = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: touch ? 0 : 2 });
+    this.print = { scene: new Scene(), uniforms: { uPicture: { value: this.picture.texture }, uSharp: { value: this.picture.texture }, uSize: { value: new Vector2(1, 1) }, uDot: { value: 3 }, uHand: { value: new Vector2(-1, -1) }, uLens: { value: 0 }, uFine: { value: 0 } } };
     this.print.scene.add(full(new ShaderMaterial({ ...PRINT, uniforms: this.print.uniforms, depthTest: false, depthWrite: false, toneMapped: false })));
 
     const motes = touch ? 160 : 420;
@@ -425,7 +426,7 @@ export class Machine {
     const sparks = new BufferGeometry();
     sparks.setAttribute('position', new BufferAttribute(this.flies.at, 3));
     sparks.setAttribute('aLeft', new BufferAttribute(this.flies.left, 1));
-    this.sparks = new Points(sparks, new ShaderMaterial({ ...SPARK, transparent: true, depthWrite: false, blending: AdditiveBlending }));
+    this.sparks = new Points(sparks, new ShaderMaterial({ ...SPARK, uniforms: { uPart: { value: 1 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }));
     this.sparks.frustumCulled = false;
     this.scene.add(this.sparks);
     this.floor = new Mesh(new PlaneGeometry(400, 260), new ShaderMaterial({ ...FLOOR, uniforms: { uNight: { value: this.colours.night } }, transparent: true }));
@@ -604,7 +605,8 @@ export class Machine {
     this.camera.aspect = w / h;
     this.air.target.setSize(Math.ceil(w / 3), Math.ceil(h / 3));
     const ratio = this.renderer.getPixelRatio();
-    this.picture.setSize(Math.ceil(w * ratio), Math.ceil(h * ratio));
+    this.picture.setSize(Math.ceil((w * ratio) / 2), Math.ceil((h * ratio) / 2));
+    this.sharp.setSize(Math.ceil(w * ratio), Math.ceil(h * ratio));
     this.places();
   }
   /** How many pixels one unit of the machine takes at this distance. */
@@ -718,7 +720,7 @@ export class Machine {
   }
 
   private paints(dt: number) {
-    const { renderer, air, camera, frame, floor } = this;
+    const { renderer, air, camera } = this;
     camera.updateMatrixWorld();
     air.uniforms.uTime!.value = this.time;
     air.uniforms.uWide!.value = this.size.w / this.size.h;
@@ -732,36 +734,61 @@ export class Machine {
       lamps[cpu]!.set((this.seen.x + 1) / 2, (this.seen.y + 1) / 2, intensity / 5.2);
     });
     (this.dust.material as ShaderMaterial).uniforms.uTime!.value = this.time;
-    const { uTime, uTall } = (this.far.material as ShaderMaterial).uniforms;
-    uTime!.value = this.time;
-    uTall!.value = this.size.h * renderer.getPixelRatio();
+    (this.far.material as ShaderMaterial).uniforms.uTime!.value = this.time;
 
     renderer.setRenderTarget(air.target);
     renderer.render(air.scene, camera);
-    renderer.setRenderTarget(this.picture);
+    const { uniforms: print } = this.print;
+    const whole = this.fine > 0.01;
+    // Of each dot one point is seen, so the picture is made half as fine. Through the hand's lens one sees the glass
+    // itself: that round piece is made again, as fine as the screen is.
+    if (!whole) this.renders(this.picture, 0.5);
+    const lens = print.uLens.value;
+    if (whole || lens > 2) {
+      const { sharp } = this;
+      if (!whole) {
+        sharp.scissorTest = true;
+        const [x, y] = [this.hand.x * sharp.width, this.hand.y * sharp.height];
+        const left = Math.max(0, Math.floor(x - lens));
+        const low = Math.max(0, Math.floor(y - lens));
+        sharp.scissor.set(left, low, Math.max(1, Math.min(sharp.width - left, Math.ceil(lens * 2))), Math.max(1, Math.min(sharp.height - low, Math.ceil(lens * 2))));
+      } else sharp.scissorTest = false;
+      this.renders(sharp, 1);
+    }
+    print.uPicture.value = (whole ? this.sharp : this.picture).texture;
+    print.uSharp.value = this.sharp.texture;
+    renderer.setRenderTarget(null);
+    const ratio = renderer.getPixelRatio();
+    print.uSize.value.set(this.size.w * ratio, this.size.h * ratio);
+    print.uDot.value = Math.max(1, Math.round(2 * ratio));
+    print.uHand.value.copy(this.hand);
+    print.uLens.value += (this.lens * ratio - print.uLens.value) * (1 - Math.exp(-dt * 6));
+    print.uFine.value = this.fine;
+    renderer.render(this.print.scene, camera);
+  }
+
+  /** The hall into one picture. `part`: how fine that is against the screen. */
+  private renders(target: WebGLRenderTarget, part: number) {
+    const { renderer, camera, frame, floor } = this;
+    const ratio = renderer.getPixelRatio() * part;
+    (this.dust.material as ShaderMaterial).uniforms.uSize!.value = 110 * ratio;
+    (this.sparks.material as ShaderMaterial).uniforms.uPart!.value = ratio;
+    (this.far.material as ShaderMaterial).uniforms.uTall!.value = this.size.h * ratio;
+    renderer.setRenderTarget(target);
     renderer.clear();
     renderer.render(this.back, camera);
     // First as the floor shows it, upside down, then the floor over it, then as it is.
     frame.scale.y = -1;
     frame.position.y = -0.24;
-    this.dust.visible = false;
+    this.dust.visible = this.sparks.visible = false;
     renderer.render(this.scene, camera);
     frame.scale.y = 1;
     frame.position.y = 0;
     renderer.clearDepth();
     renderer.render(floor, camera);
     renderer.clearDepth();
-    this.dust.visible = true;
+    this.dust.visible = this.sparks.visible = true;
     renderer.render(this.scene, camera);
-    renderer.setRenderTarget(null);
-    const { uniforms } = this.print;
-    const ratio = renderer.getPixelRatio();
-    uniforms.uSize.value.set(this.size.w * ratio, this.size.h * ratio);
-    uniforms.uDot.value = Math.max(1, Math.round(2 * ratio));
-    uniforms.uHand.value.copy(this.hand);
-    uniforms.uLens.value += (this.lens * ratio - uniforms.uLens.value) * (1 - Math.exp(-dt * 6));
-    uniforms.uFine.value = this.fine;
-    renderer.render(this.print.scene, camera);
   }
 
   /** A slow screen gets fewer pixels rather than fewer pictures. */
@@ -782,6 +809,7 @@ export class Machine {
     this.scene.environment?.dispose();
     this.air.target.dispose();
     this.picture.dispose();
+    this.sharp.dispose();
     this.renderer.dispose();
   }
 }

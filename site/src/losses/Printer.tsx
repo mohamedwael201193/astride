@@ -1,9 +1,9 @@
 import { type PointerEvent as Press, useEffect, useRef, useState } from 'react';
 
 import { useSeen } from '../lib/use';
-import { DOTS } from '../machine/dots';
 import { click, ping } from '../sound/pings';
 import { codeIsPublic, fileAt } from '../ui/Code';
+import { Valve } from '../ui/Dots';
 import { Lit } from '../ui/Lit';
 import { Wiring } from '../ui/Wiring';
 import { cpus, type Lamps, longest, type Loss, utc } from './lamps';
@@ -70,12 +70,7 @@ export function Printer({ of, printed, print }: { of: Lamps; printed: number | u
         <div className="printer">
           <div className="printer__valves" aria-hidden>
             {Array.from({ length: 8 }, (_, cpu) => (
-              <svg key={cpu} viewBox="-6.5 -19 13 19" shapeRendering="crispEdges" data-lit={lost.includes(cpu) || undefined}>
-                <path className="frieze__in" d={DOTS.inside} />
-                <path className="frieze__glass" d={DOTS.glass} />
-                <path className="frieze__wire" d={DOTS.filament} />
-                <path className="frieze__foot" d={DOTS.foot} />
-              </svg>
+              <Valve key={cpu} lit={lost.includes(cpu)} />
             ))}
           </div>
           <div className="printer__box">

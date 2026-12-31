@@ -54,7 +54,7 @@
   border-radius: var(--r-s);
   background: var(--night-text);
   color: var(--ink);
-  font: 600 20px/1.2 var(--display);
+  font: 400 20px/1.2 var(--display);
   opacity: 0;
   pointer-events: none;
   will-change: transform;
@@ -192,49 +192,12 @@
   min-height: 50px;
   padding: 0 14px;
   color: var(--fg-3);
-  font: 600 21px/1 var(--display);
+  font: 400 21px/1 var(--display);
 }
 .look button[aria-pressed='true'] {
   background: var(--home);
   color: var(--ink);
 }
-/* A toggle with its lamp. */
-.switch {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 0 9px;
-  align-items: center;
-  min-height: 54px;
-  padding: 0 14px;
-  background: #0b0a09d9;
-  border: 2px solid #5b5347;
-  color: var(--fg-3);
-  font: 600 21px/1 var(--display);
-}
-.switch i {
-  width: 10px;
-  height: 10px;
-  background: #3a342b;
-}
-.switch small {
-  grid-column: 2;
-  font-size: 17px;
-  text-align: left;
-}
-.switch[aria-pressed='true'] {
-  color: var(--fg);
-}
-.switch[aria-pressed='true'] i {
-  background: var(--lit);
-  box-shadow: 0 0 12px 3px rgb(255 150 40 / 0.8);
-}
-.switch[data-home] {
-  border-color: var(--home);
-}
-.switch:hover {
-  border-color: var(--lit);
-}
-
 /* Behind the words of the story it is darker, whatever glows there. */
 .opening__stage::before {
   content: '';

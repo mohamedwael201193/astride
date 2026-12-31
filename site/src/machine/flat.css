@@ -18,7 +18,7 @@
 .flat__name,
 .valve__number,
 .flat__home {
-  font: 700 17px var(--display);
+  font: 400 17px var(--display);
   fill: #f1eee6;
 }
 .flat__home {
@@ -39,47 +39,27 @@
 .flat__column {
   fill: var(--glass);
 }
-.valve path {
-  shape-rendering: crispEdges;
-  transition: fill 0.24s steps(3);
-}
-.valve__glass {
-  fill: var(--sleep);
-}
-.valve__filament {
-  fill: color-mix(in oklab, var(--sleep) 62%, var(--bg));
-}
-.valve__inside {
-  fill: transparent;
-}
-.valve__foot {
-  fill: color-mix(in oklab, var(--sleep) 45%, var(--bg));
-}
 .valve__glow {
   fill: #ff8a14;
   opacity: 0;
   filter: blur(9px);
   transition: opacity 0.3s;
 }
-[data-is='runs'] .valve__glass {
-  fill: #ff9d2b;
-}
-[data-is='runs'] .valve__filament {
-  fill: #fff3da;
-}
-[data-is='runs'] .valve__inside {
-  fill: #c25c0a;
-}
 [data-is='runs'] .valve__glow {
   opacity: 0.5;
 }
-[data-is='told'] .valve__filament,
-[data-is='held'] .valve__filament {
-  fill: #d97706;
+[data-is='runs'] .valve-dots {
+  --in: #c25c0a;
+  --glass-of: #ff9d2b;
+  --wire: #fff3da;
 }
-[data-is='held'] .valve__inside {
-  fill: #4a2207;
+[data-is='told'] .valve-dots {
+  --wire: #d97706;
 }
-[data-is='dark'] path {
+[data-is='held'] .valve-dots {
+  --wire: #d97706;
+  --in: #4a2207;
+}
+[data-is='dark'] .valve-dots {
   opacity: 0.4;
 }

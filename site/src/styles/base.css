@@ -21,6 +21,7 @@ body {
   font: 400 17px/1.6 var(--body);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  font-synthesis: none;
 }
 [data-ground] {
   background: var(--bg);
@@ -50,7 +51,7 @@ section h2 {
 }
 h3,
 h4 {
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0;
   line-height: 1.12;
 }
@@ -151,7 +152,7 @@ pre,
   padding: 0 22px;
   background: var(--c);
   color: var(--ink);
-  font: 700 23px/1 var(--display);
+  font: 400 23px/1 var(--display);
   letter-spacing: 0.015em;
   text-decoration: none;
   text-align: center;
@@ -263,6 +264,97 @@ pre,
 }
 .link:hover {
   text-decoration-color: var(--on);
+}
+
+/* A toggle with its lamp. */
+.switch {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0 9px;
+  align-items: center;
+  min-height: 54px;
+  padding: 0 14px;
+  background: #0b0a09d9;
+  border: 2px solid #5b5347;
+  color: var(--fg-3);
+  font: 400 21px/1 var(--display);
+}
+.switch i {
+  width: 10px;
+  height: 10px;
+  background: #3a342b;
+}
+.switch small {
+  grid-column: 2;
+  font-size: 17px;
+  text-align: left;
+}
+.switch[aria-pressed='true'] {
+  color: var(--fg);
+}
+.switch[aria-pressed='true'] i {
+  background: var(--lit);
+  box-shadow: 0 0 12px 3px rgb(255 150 40 / 0.8);
+}
+.switch[data-home] {
+  border-color: var(--home);
+}
+.switch:hover {
+  border-color: var(--lit);
+}
+
+/* A button in the corner of code. */
+.copy {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-height: 44px;
+  padding: 0 14px;
+  background: var(--well);
+  color: var(--on);
+  font-weight: 600;
+  font-size: 15px;
+}
+.copy:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+/* A valve in dots: its four parts take their colours from the place that shows it. */
+.dots-once {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.dots__in,
+.dots__glass,
+.dots__wire,
+.dots__foot {
+  shape-rendering: crispEdges;
+  transition: fill 0.3s steps(4);
+}
+.dots__in {
+  fill: var(--in);
+}
+.dots__glass {
+  fill: var(--glass-of);
+}
+.dots__wire {
+  fill: var(--wire);
+}
+.dots__foot {
+  fill: var(--foot);
+}
+.valve-dots {
+  --in: transparent;
+  --glass-of: var(--sleep);
+  --wire: color-mix(in oklab, var(--sleep) 62%, var(--bg));
+  --foot: color-mix(in oklab, var(--sleep) 45%, var(--bg));
+  overflow: visible;
+}
+.valve-dots[data-lit] {
+  --in: #c25c0a;
+  --glass-of: #ffa733;
+  --wire: #fff3da;
 }
 
 @media (prefers-reduced-motion: reduce) {

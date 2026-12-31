@@ -1,7 +1,6 @@
 import { memo } from 'react';
 
 import { CPUS, HOME, name, SERVERS } from './state';
-import { DOTS } from './dots';
 import './flat.css';
 
 export type State = 'runs' | 'sleeps' | 'told' | 'dark' | 'held';
@@ -50,12 +49,7 @@ export const Flat = memo(function Flat({ of, dark = [], home = HOME, cpus = CPUS
             {row.slice(0, cpus).map((state, cpu) => (
               <g key={cpu} transform={`translate(${flat.x(cpu)} ${y})`} data-is={off ? 'dark' : state} className="valve">
                 <circle className="valve__glow" cy="-24" r="31" />
-                <g transform="scale(2.5) translate(0 2.4)">
-                  <path className="valve__inside" d={DOTS.inside} />
-                  <path className="valve__glass" d={DOTS.glass} />
-                  <path className="valve__filament" d={DOTS.filament} />
-                  <path className="valve__foot" d={DOTS.foot} />
-                </g>
+                <use className="valve-dots" href="#valve" x="-16.25" y="-41.5" width="32.5" height="47.5" />
                 <text y="22" className="valve__number">
                   {cpu}
                 </text>

@@ -21,7 +21,7 @@
   min-height: 44px;
   padding: 0 18px;
   color: var(--fg-3);
-  font: 600 21px/1 var(--display);
+  font: 400 21px/1 var(--display);
   transition: color 0.2s;
 }
 .term__tabs button:hover {
@@ -94,21 +94,6 @@
   background: var(--well);
   box-shadow: inset 0 0 0 1px var(--rule);
   font-size: 14.5px;
-}
-.copy {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  min-height: 44px;
-  padding: 0 14px;
-  background: var(--well);
-  color: var(--on);
-  font-weight: 600;
-  font-size: 15px;
-}
-.copy:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
 }
 .try__note {
   margin-top: 28px;

@@ -1,0 +1,63 @@
+# Lots and losses
+
+**Nobody sees anything of a far half that home could not go on from without it.** The rest follows from that one rule.
+
+## A lot
+
+A far half has to show what its processors did now and then: a page they wrote, an entry of a table, an access to a device, an interrupt. Whatever shows it goes out as one message, a **lot**. For that moment its processors are held out of the machine, and the lot has
+
+- what each of them is at, wherever in a program or in the kernel;
+- what every page holds that this half has alone and that was written since the last lot.
+
+::figure lot
+
+Home acts on a lot whole or not at all. It lays the bytes into its own memory under the mark that the page is elsewhere, so nothing can read them there. Only then is anybody answered.
+
+## When a server is gone
+
+The marks are taken away, and its processors go on at home from the last lot. What they had done since is done once more, and nobody had seen it. The machine that goes on is one that could have been without any loss, with those processors held still for a moment.
+
+The edges are what makes it hard:
+
+- **A device is not written twice.** Each write has a number, and home does each number once.
+- **What was read reads the same again.** Home keeps the last answer that each processor had from a device.
+- **An interrupt that was sent and not yet taken comes again.** Home keeps every interrupt that no lot has counted.
+- **A server that was only cut off runs on for seconds.** It has no way to show anybody anything: that connection is not read again, and a new one has a new key.
+
+## When a lot goes
+
+With anything that shows what was done there. Also once 8 MiB were written, and otherwise every 50 ms, or every half second where lots take long. That is as much as is ever done again.
+
+A page that is written again and again is said again in part only: the lot has the words that changed and where they are.
+
+## How long it takes
+
+If its vmm is killed or its kernel ends the connection, home knows at once. A server that is reset or without power says nothing. After 0.4 seconds of silence, four words that did not come, it is taken for gone. Until then whoever needs one of its pages waits.
+
+These were losses on purpose, on four separate servers, each held against a run without one:
+
+- One server at a time, its vmm killed: {{lost}}.
+- One server at a time, reset: {{reset}}.
+- Two at the same moment: {{lost-two}}.
+- With the kernel busy all the time: {{lost-kernel}}.
+
+And for hours, while customers outside placed orders:
+
+- Reset, two Intel servers: {{marathon-intel-reset}}.
+- Reset, AMD servers: {{marathon-reset}}.
+
+## A number that is not ours
+
+{{known}}.
+
+## A program that writes more than the line takes
+
+It cannot run at full speed away from home and be kept whole as well. So it is slowed, and it alone: the processors that wrote the most of a lot stay out of the machine until the line has taken it. The machine gains nothing by having such a program there, and brings it home, where it has its full speed again.
+
+## If home is lost
+
+Then the machine is gone, and starts again from its disks once that server is back. {{home}}.
+
+What only computes can also go on elsewhere, from a point that virtax takes of it: {{goes-back}}.
+
+To take a home out of service, move the machine off it first with `vx node drain`. {{replaced}}.

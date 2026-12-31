@@ -1,0 +1,48 @@
+.lost {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 40px clamp(32px, 6vw, 88px);
+  align-items: center;
+  min-height: 94vh;
+  padding: 110px 0 60px;
+}
+.lost button {
+  justify-self: center;
+  width: min(100%, 370px);
+  transition: filter 0.6s;
+}
+.lost button .valve-dots {
+  display: block;
+  width: 100%;
+  --in: #12100d;
+}
+.lost button .valve-dots[data-lit] {
+  --in: #c25c0a;
+}
+.lost[data-lit] button {
+  filter: drop-shadow(0 0 60px rgb(255 130 20 / 0.7));
+}
+.lost h1 {
+  font-size: clamp(50px, 8vw, 122px);
+  line-height: 0.94;
+}
+.lost p {
+  max-width: 26em;
+  margin: 26px 0 28px;
+  color: var(--fg-2);
+  font-size: 19px;
+}
+.lost div > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+@media (max-width: 800px) {
+  .lost {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lost button {
+    width: 170px;
+    justify-self: start;
+  }
+}

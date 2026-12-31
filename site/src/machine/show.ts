@@ -302,7 +302,7 @@ export class Show {
     const size = Math.max(9, Math.min(30, Math.round(scale * 0.32)));
     const beside = this.scrolled > 0.3 && this.scrolled < CHAPTERS + 0.5 && w >= 1000;
     pen.textBaseline = 'middle';
-    pen.font = `700 ${size}px "Handjet Variable"`;
+    pen.font = `${size}px "Jersey 25"`;
     machine.words((row, cpu, x, y) => {
       if (x < (beside ? w * 0.36 : 0) || x > w || y > h * (w < 1000 ? 0.56 : 1)) return;
       if (cpu >= 0 && scale < 34) return;
