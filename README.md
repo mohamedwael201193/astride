@@ -42,7 +42,7 @@ says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halve
 
 ## What a client saw confirmed is there
 
-<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 128,679 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
+<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 128,679 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and the same programs found nothing wrong<!--/-->.
 
 Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->244 transactions in a second, 309 at the middle with a loss, and 564 on one server. On 2 physical servers: 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->.
 
@@ -64,8 +64,7 @@ $ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
         Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3
 ```
 
-Inside is an unchanged Debian on virtax's Linux, with a few more options and our guest module: eight processors, one memory. Then one of these
-servers is reset:
+Inside is an unchanged Debian on virtax's Linux with our guest module: eight processors, one memory. Then a server is reset:
 
 <!--loss-->
 ```
@@ -88,13 +87,13 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 - **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.84 times (1.94 times on 2 physical servers)<!--/--> the work done once it is spread, and
   <!--speed-->3.44 times (1.87 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
 
-- **Losses that cost nothing.** Every line that every program wrote was held against a run without a loss.
-  - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. An open connection was silent for 0.5 to 0.9 s, 0.6 at the middle, and went on<!--/-->.
-  - One killed: <!--lost-->30 losses: 30 cost nothing. An open connection was silent for 0.2 to 1.0 s, 0.6 at the middle, and went on<!--/-->.
-  - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 not as they should be: 2× it answered only after 4 s. An open connection was silent for 0.2 to 1.2 s, 0.4 at the middle, and went on<!--/-->.
-  - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. An open connection was silent for 0.3 to 0.5 s, 0.4 at the middle, and went on<!--/-->.
-- **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs, sees
-  that the home is dead, starts it from the last point on another server, and sends its ports and hosts there: <!--goes-back-->on 2 physical servers, 4 homes without power for good, a point of the machine taken every 15 s: 4 went on from the last one on another server. They did 8.4 s of work again at the middle and 8.8 s at the most, and answered 26.4 s after the loss at the middle and 29.0 s at the most. 0 of 96,000 lines that their programs wrote were wrong<!--/-->.
+- **Losses that cost nothing.** Every line of every program was held against a run without a loss.
+  - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
+  - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.2 to 1.0 s, and went on<!--/-->.
+  - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 not as they should be: 2× it answered only after 4 s. Open connections were silent for 0.2 to 1.2 s, and went on<!--/-->.
+  - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.3 to 0.5 s, and went on<!--/-->.
+- **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs:
+  <!--keep-->on 2 physical servers, 4 homes were taken away for good, their power cut: every time the machine went on by itself on another server, 26.4 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong<!--/-->.
 - **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
 
 ## Hour after hour
@@ -108,7 +107,7 @@ its place would be in every answer after it. Meanwhile the servers under it are 
   <img src="docs/readme/losses.svg" width="100%" alt="Orders in each second of a long run: a level line of light, and under it a mark for every reset of a server.">
 </p>
 
-<sub>Drawn from the raw file by <a href="docs/readme/draw">a script</a>; the pale part goes down to the worst second of each stretch. <a href="https://astride-vm.vercel.app/#printer">The
+<sub><a href="docs/readme/draw">Drawn</a> from the raw file; the pale part goes down to the worst second of each stretch. <a href="https://astride-vm.vercel.app/#printer">The
 site</a> prints a receipt for each of these losses.</sub>
 
 ## Four days, build by build
@@ -250,7 +249,7 @@ is in its commits; those of the first two days were split by part afterwards.
 One machine on several servers is an old idea. [vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) did
 it on Itanium in 2009, [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) with QEMU and a changed KVM in 2020, and ScaleMP and TidalScale sold
 it. [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) moved single processors between servers in 2023, and starts again from a checkpoint when
-one fails. That nothing may be seen before the other side has it is the rule of fault tolerant pairs. As far as we know, in none of these does the
+one fails. As far as we know, in none of these does the
 machine go on with nothing lost when a server in the middle of it is gone. That is what is added here, on stock KVM and plain TCP.
 
 ## Licence

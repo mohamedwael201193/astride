@@ -186,7 +186,7 @@ def postgres():
     if under and every["clean"] == "yes" and every["connections broken"] == "0":
         # Said after the servers of others, where what it is stands already.
         return (f"the server {how} {every['servers lost']} times, and {every['right after a loss']} times all of {many(every['confirmed transactions'])} confirmed transactions were there. "
-                f"No connection broke, and {clean}")
+                "No connection broke, and the same programs found nothing wrong")
     return (f"PostgreSQL {version[1] if version else ''} moved money for 16 clients outside while a server that its machine ran on {how}, {every['servers lost']} times: {every['right after a loss']} times every transaction that a client saw confirmed was there, {many(every['confirmed transactions'])} in all, "
             f"every sum was right and {every['connections broken']} connections broke. {clean}.{still}").removesuffix(".")
 
@@ -226,7 +226,7 @@ def lost(name):
         said += [f"{bad} not as they should be: " + ", ".join(f"{why.count(one)}× {one}" for one in dict.fromkeys(why))]
     # How long nothing came over a connection that was open as the server went, in every try.
     silent = [float(one) for one in re.findall(r"^  \d+, \w+: .*?longest silence of the connections that went on ([\d.]+) s", text(name), re.M)]
-    said[-1] += f". An open connection was silent for {min(silent):.1f} to {max(silent):.1f} s, {statistics.median(silent):.1f} at the middle, and went on" if silent else ""
+    said[-1] += f". Open connections were silent for {min(silent):.1f} to {max(silent):.1f} s, and went on" if silent else ""
     return ", ".join(said) + (f"; {other} PROGRAMS SAID OTHER THAN WITHOUT A LOSS" if other != "0" else "")
 
 
