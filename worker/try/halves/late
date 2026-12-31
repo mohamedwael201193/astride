@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Does a session of vx live while the one processor of a machine that takes in what comes for init is held up, and init itself runs?
+# On the home of a cluster of four: late SECONDS NAME, with a disk named deb. A result is in results/late.txt.
+S=$1; N=$2; SRC=$(vx disk list | awk '$2=="deb"{print $1}'); D=$(vx disk copy $SRC --name stall-$N 2>&1 | grep -oE "dsk_[0-9a-f]+" | head -1); vx disk wait $D > /dev/null 2>&1
+M=$(vx machine create $D --name stall-$N --cpus 8 --memory 1024M --wait -- sleep infinity 2>&1 | grep -oE "mch_[0-9a-f]+" | head -1)
+for i in $(seq 30); do vx machine get $M 2>/dev/null | grep -q Lent && break; sleep 1; done; vx machine get $M | grep Lent; sleep 4
+echo "init $(cut -d= -f2 /usr/share/virtax/guest/manifest | cut -c1-12), a stall of $S s"
+vx machine exec $M -- sh -c 'i=0; while [ $i -lt 50 ]; do i=$((i+1)); echo $i; sleep 1; done' > ~/s-$N.lines 2> ~/s-$N.err & X=$!; sleep 3
+C=$(vx machine exec $M -- sh -c 'for d in /sys/bus/virtio/drivers/*vsock*/virtio*; do n=$(basename $d); grep "$n-.*\(rx\|input\)" /proc/interrupts; done' | awk '{m=2; for(i=3;i<=9;i++) if($i+0>$m+0) m=i; print m-2; exit}'); echo "vsock comes in on processor ${C:-?}"
+vx machine exec $M -- sh -c "echo -1 > /proc/sys/kernel/sched_rt_runtime_us; mount -t debugfs d /sys/kernel/debug 2>/dev/null; for f in /sys/kernel/debug/sched/fair_server/cpu*/runtime; do echo 0 > \$f; done; setsid chrt -f 60 timeout $S chrt -f 50 taskset -c ${C:-0} sh -c 'while :; do :; done' > /dev/null 2>&1 & sleep 0.2" > /dev/null 2>&1 & T=$(date +%s)
+wait $X; echo "the session ended with $? $(( $(date +%s) - T )) s after the stall was asked for, at line $(tail -1 ~/s-$N.lines) of 50; vx said: $(head -1 ~/s-$N.err)"
+timeout 15 vx machine exec $M -- dmesg 2>/dev/null | grep -iE "went away" | tail -3; vx machine stop $M --wait > /dev/null 2>&1; vx machine remove $M > /dev/null 2>&1; sleep 1; vx disk remove $D > /dev/null 2>&1; echo OVER

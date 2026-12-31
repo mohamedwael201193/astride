@@ -1,0 +1,16 @@
+# 2026-12-31 07:02 to 07:06 UTC, made by worker/try/halves/late 24, on four virtual servers with 2 processors each
+# init e6b4e61cdabe closes what is silent for 10 s after it asked; init 1a9cdade893c, the one that is here, gives 25 s
+
+        Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3
+init 1a9cdade893c, a stall of 24 s
+vsock comes in on processor 1
+the session ended with 0 47 s after the stall was asked for, at line 50 of 50; vx said: 
+        Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3
+init e6b4e61cdabe, a stall of 24 s
+vsock comes in on processor 1
+the session ended with 125 20 s after the stall was asked for, at line 23 of 50; vx said: error: the machine's worker, or init in the machine, does not answer
+[   29.650743] virtax-init: INFO the caller of a command run inside went away; it is asked to end pid=128
+        Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3
+init 1a9cdade893c, a stall of 24 s
+vsock comes in on processor 1
+the session ended with 0 47 s after the stall was asked for, at line 50 of 50; vx said: 
