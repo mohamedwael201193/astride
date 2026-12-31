@@ -92,6 +92,8 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
   - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.2 to 1.0 s, and went on<!--/-->.
   - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 not as they should be: 2× it answered only after 4 s. Open connections were silent for 0.2 to 1.2 s, and went on<!--/-->.
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.3 to 0.5 s, and went on<!--/-->.
+- **A home that can be left.** With `vx node drain` the machine moves off its home while it runs. Both of the servers that one began on
+  were left like that, and then reset: <!--replaced-->5 of 5 machines ran on with neither of the two servers they began on; the longest silence of an open connection was 0.26 s<!--/-->.
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs:
   <!--keep-->10 homes were taken away for good: every time the machine went on by itself on another server, 30.9 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong. On 2 physical servers: every time after the power of 4 homes was cut, 26.4 s later in the middle, and 0 lines were wrong<!--/-->.
 - **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
@@ -186,7 +188,8 @@ On the way twelve faults of virtax itself came up. Each was shown on virtax as r
 ## Run it
 
 It installs as virtax does, from this fork's own release, on two servers or more: x86-64 with KVM, Linux 6.17 or later, ssh and `sudo` without a
-password. A cluster of virtax 0.1.29 is upgraded in place by the same command. It lends once its rules are raised, [an hour after the last
+password. A cluster of virtax 0.1.29 is upgraded in place by the same
+`up`, once its file has the two lines under `[release]` that this `init` writes. It lends once its rules are raised, [an hour after the last
 node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), and stays with this fork's releases from then on.
 
 ```sh

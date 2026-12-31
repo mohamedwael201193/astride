@@ -119,8 +119,10 @@ jobs:
         include:
           - part: The cluster's rules, the seventeenth replayed against the release before
             run: cargo test -p virtax-cluster
+          # Two at a time: some of virtax's own tests say within how many milliseconds a thing is done, and four at a time on a
+          # runner of four processors had one of 1,309 fail in each of two runs, another one each time.
           - part: The worker
-            run: cargo test -p virtax-worker --bin virtax-worker
+            run: cargo test -p virtax-worker --bin virtax-worker -- --test-threads 2
           - part: The command line, the clients and init
             run: |
               cargo test -p virtax-cli -p virtax -p virtax-client -p virtax-control-api
