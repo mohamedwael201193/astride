@@ -18,6 +18,6 @@ The machine sees most of this by itself and has such threads home: [how it decid
 
 ## The home
 
-One server is the machine's home. Its memory, its disks and its network are there, and it is the one that has to live. While the machine runs its home can be left: `vx node drain` moves it to a server that has room.
+One server is the machine's home. Its memory, its disks and its network are there, and nothing is lost as long as it lives. If it dies, [`vx machine keep`](/docs/commands) has the machine go on from its last point. While the machine runs its home can be left: `vx node drain` moves it to a server that has room.
 
 For a loss to cost nothing, home needs room for all of the machine's memory. A machine with more memory than any server has can be made too, but part of it is then on one server only, and `halves look` says that it would end with that one.

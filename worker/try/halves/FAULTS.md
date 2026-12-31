@@ -41,7 +41,7 @@ measure looks for it since. The words in quotes are the title of the commit. [LE
 
 ## Things that are not repaired
 
-They are limits, and the README says so: the home has to live; programs bound to lent processors that write all the time can hold up a command for
+They are what [HALVES.md](../../../HALVES.md#its-limits) calls its limits: nothing is lost as long as the home lives; programs bound to lent processors that write all the time can hold up a command for
 tens of seconds; the disk reading straight from memory that programs keep writing is up to hundreds of times slower; a lender that fails again and again
 is asked again and again; many programs gain nothing on several servers, and some are slower.
 

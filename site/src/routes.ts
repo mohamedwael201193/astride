@@ -4,7 +4,7 @@ import { PAGES } from './docs/pages';
 const NAME = 'Astride';
 const landing: Route = {
   title: 'Astride: four servers, one way to die',
-  about: 'One running Linux machine, spread over several servers. Any server it borrows can vanish, and every program goes on. Only its home has to live.',
+  about: 'One running Linux machine, spread over several servers. Any server it borrows can vanish, and every program goes on. If its home dies, it goes on from its last point.',
   load: () => import('./landing/Landing'),
 };
 const results: Route = { title: `Results, ${NAME}`, about: 'Every number of this site, with the raw file that it is from.', load: () => import('./results/Results') };

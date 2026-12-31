@@ -21,3 +21,7 @@ They are in no sum. Each is here as it was written.
 - `intel-full-disk`, 30 December 2026, two Intel servers: after 525 losses and 72,504,744 confirmed orders nobody was answered for 24 seconds and the tool gave up. No
   answer was wrong and no connection broke. The home's own disk had 20,476 MiB free, 4 less than virtax keeps on any worker, and `virtax-storage` says at that second
   (02:13:58 UTC) that this disk's writes wait for room. The journals of so many orders had filled it. Its journals were not read at the end, so it is in no sum.
+- `metal-rehearsal`, 31 December 2026, two physical servers: after the third power cut and 87,833,792 confirmed orders nobody was answered for 48.5 seconds, the tool gave up, and
+  the machine did not say its log. That was build `986c9cd7`. At that hour it was found that where a kernel guards itself against Meltdown, as on these Intel processors, each
+  program has two top tables and only one was known; that was repaired in "halves: both top tables of a program are known where the machine's kernel guards itself against
+  Meltdown". That this was the reason here is likely and was not shown. The later builds went through forty power cuts on the same two servers, and it did not come again.

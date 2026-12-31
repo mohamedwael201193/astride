@@ -1,0 +1,1 @@
+{"began_utc": "2026-12-31 01:24:43", "where": "two physical servers (Intel Xeon E3-1270, 4 cores), the power of one taken by the provider's own order", "how": "reset", "tree": "986c9cd7", "servers_lost_at_most_at_once": 1}

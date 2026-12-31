@@ -33,6 +33,7 @@ BUILDS = {
     "900ae61c": ("30 December, 02:19 UTC", "Nothing was lost on it. Virtax 0.1.27 came out, and three hostile reviews of the merged code found faults that no run had met."),
     "37d4e41a": ("30 December, 06:34 UTC", "The merge of virtax 0.1.27, before those reviews."),
     "429626d3": ("30 December, 08:31 UTC", "Virtax 0.1.28 came out. On physical servers two faults were found that Google's had never shown, and threads of one program gained nothing on two of them."),
+    "986c9cd7": ("30 December, 21:05 UTC", "The first on physical servers. It hung there after the third power cut, and where a kernel guards itself against Meltdown it knew one of a program's two top tables only."),
     "9dbd8a9c": ("31 December, 03:36 UTC", "**The build that is here.**"),
 }
 
@@ -105,7 +106,7 @@ def page():
         said.append(f"{what}, all builds: {sum(one['losses'] for one in of):,} losses ({sum(one['losses'] for one in of if one['reset']):,} of them resets of a whole server), {sum(one['orders'] for one in of):,} orders confirmed, "
                     f"{sum(one['wrong'] for one in of)} wrong, {sum(one['broken'] for one in of)} connections broken, in {len(of)} runs of which {sum(not one['whole'] for one in of)} ended before their time.")
         said.append("")
-    said += ["Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): one was a fault of this fork, one hid another, and the rest were the tools' or the disk's.", "",
+    said += ["Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): one was a fault of this fork, one hid another, the machine of one hung on physical servers, and the rest were the tools' or the disk's.", "",
              "## Losses one at a time, each held against a run without", "", "| Build | Losses | Cost nothing | Cost a connection | Cost a program | Cost the machine |", "|---|---|---|---|---|---|"]
     for tree in BUILDS:
         sums = {what: 0 for what in ("losses", "cost nothing", "cost connections", "cost programs", "cost the machine")}

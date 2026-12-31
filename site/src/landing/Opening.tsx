@@ -28,7 +28,7 @@ function tells({ off, gone, valve, runs, row, losses, storm }: Said) {
   }
   if (storm) return `${losses} switched off so far. The machine runs.`;
   if (off.length) return `${list(off.map(name))} ${off.length > 1 ? 'are' : 'is'} dark. ${off.length === 3 ? 'All eight processors' : `Processors ${list(off.flatMap((one) => [`${one * 2}`, `${one * 2 + 1}`]))}`} go on at home.`;
-  if (row === HOME) return 'This one is its home. It is the one that has to live.';
+  if (row === HOME) return 'This one is its home. If it dies, the machine goes on elsewhere from its last point.';
   if (row > 0) return `Press to switch ${name(row)} off.`;
   return losses ? 'All four are back. Another?' : 'Each glowing valve is a processor of one machine. Touch one, or turn it all with your hand.';
 }
@@ -168,7 +168,7 @@ export function Opening() {
         <Lit as="h1" id="hero-title" lines={['Four servers.', 'One way to die.']} warm now />
         <div className="hero__foot">
           <div>
-            <p className="hero__about">One running Linux machine, spread over all four. Any server that it borrows can vanish, and every program in it goes on. Only its home has to live.</p>
+            <p className="hero__about">One running Linux machine, spread over all four. Any server that it borrows can vanish, and every program in it goes on. If its home dies, it goes on from its last point.</p>
             {headline && (
               <p className="hero__proof">
                 <a className="link" href="#losses">

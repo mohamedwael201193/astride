@@ -21,11 +21,6 @@ nothing is lost, and while it lives the machine can leave it.
 **[Switch a server off yourself](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
 works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
 
-**In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
-says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
-
-And for the day on which the home itself dies there is `vx machine keep`: <!--keep-->on 2 physical servers, 4 homes were taken away for good, their power cut: every time the machine went on by itself on another server, 26.4 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong<!--/-->.
-
 ## A server is lost, and the count comes out right
 
 Debian's own `primesieve` counts the primes below 10^12 in one machine. There are [37,607,912,018](https://oeis.org/A006880). In the middle of it a
@@ -40,11 +35,18 @@ server under the machine is lost. The program is told of nothing, has no point t
 | Two physical servers of 8 processors, **the power of one cut** | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
 | Four virtual servers of 2 processors, one reset | <!--known:alone s-->115.6<!--/--> s | <!--known:without a loss s middle-->34.9<!--/--> s | <!--known:with a loss s middle-->47.4<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
+**In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
+says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
+
+And for the day on which the home itself dies there is `vx machine keep`: <!--keep-->on 2 physical servers, 4 homes were taken away for good, their power cut: every time the machine went on by itself on another server, 26.4 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong<!--/-->.
+
 ## What a client saw confirmed is there
 
 A database with checksums is a hard judge of memory and of disks. This one is unchanged, and so is its client.
 
 <!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 119,252 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
+
+Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->241 transactions in a second, 282 at the middle with a loss, and 593 on one server. On 2 physical servers: 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->. It is here because nothing is a harder test of what is lost.
 
 ## See it
 
@@ -103,7 +105,7 @@ This was built many times, and each build was made to fail. What a build has sho
 <!--history-->
 | All long runs of all builds | Losses | Orders confirmed | Wrong | Connections broken |
 |---|---|---|---|---|
-| Between separate servers | 3,056 | 709,119,600 | 0 | 0 |
+| Between separate servers | 3,059 | 796,953,392 | 0 | 0 |
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
@@ -120,8 +122,7 @@ What was hard, and what became of it (all of it, with the commits, is in [FAULTS
 
 ## Real programs
 
-It is made for long computations that share little between their threads and need more processors than their server has. Each program here was
-[named before it was run](worker/try/halves/programs), and none was left out after. "All at once" is one server with as much begun as on all.
+It is made for long computations that share little between their threads and need more processors than their server has.
 
 Nobody tells the machine what to send away. It decides that for each thread by itself, ten times a second:
 

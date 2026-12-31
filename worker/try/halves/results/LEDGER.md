@@ -27,6 +27,7 @@ names the other. Nothing was thrown away: all of it is here, the runs that faile
 | `900ae61c` | 30 December, 02:19 UTC | Nothing was lost on it. Virtax 0.1.27 came out, and three hostile reviews of the merged code found faults that no run had met. | [home](earlier-builds/900ae61c/home.txt), [lost-kernel](earlier-builds/900ae61c/lost-kernel.txt), [lost-two](earlier-builds/900ae61c/lost-two.txt), [lost](earlier-builds/900ae61c/lost.txt), [memory](earlier-builds/900ae61c/memory.txt), [replaced](earlier-builds/900ae61c/replaced.txt), [reset](earlier-builds/900ae61c/reset.txt), [speed](earlier-builds/900ae61c/speed.txt), [intel-killed](marathon/intel-killed), [intel-reset-1](marathon/intel-reset-1) |
 | `37d4e41a` | 30 December, 06:34 UTC | The merge of virtax 0.1.27, before those reviews. | [made](earlier-builds/37d4e41a/made.txt), [ordinary](earlier-builds/37d4e41a/ordinary.txt) |
 | `429626d3` | 30 December, 08:31 UTC | Virtax 0.1.28 came out. On physical servers two faults were found that Google's had never shown, and threads of one program gained nothing on two of them. | [asked](earlier-builds/429626d3/asked.txt), [daily](earlier-builds/429626d3/daily.txt), [flight](earlier-builds/429626d3/flight.txt), [home](earlier-builds/429626d3/home.txt), [lost-everywhere](earlier-builds/429626d3/lost-everywhere.txt), [lost-flood](earlier-builds/429626d3/lost-flood.txt), [lost-held](earlier-builds/429626d3/lost-held.txt), [lost-kernel](earlier-builds/429626d3/lost-kernel.txt), [lost-two](earlier-builds/429626d3/lost-two.txt), [lost](earlier-builds/429626d3/lost.txt), [memory](earlier-builds/429626d3/memory.txt), [moves](earlier-builds/429626d3/moves.txt), [order](earlier-builds/429626d3/order.txt), [programs](earlier-builds/429626d3/programs.txt), [replaced](earlier-builds/429626d3/replaced.txt), [reset](earlier-builds/429626d3/reset.txt), [rules](earlier-builds/429626d3/rules.txt), [safe](earlier-builds/429626d3/safe.txt), [secret](earlier-builds/429626d3/secret.txt), [soak](earlier-builds/429626d3/soak.txt), [speed](earlier-builds/429626d3/speed.txt), [waits](earlier-builds/429626d3/waits.txt) |
+| `986c9cd7` | 30 December, 21:05 UTC | The first on physical servers. It hung there after the third power cut, and where a kernel guards itself against Meltdown it knew one of a program's two top tables only. | [metal-rehearsal](marathon-ended-early/metal-rehearsal) |
 | `9dbd8a9c` | 31 December, 03:36 UTC | **The build that is here.** | [known](known.txt), [lost](lost.txt), [made](made.txt), [postgres](postgres.txt), [speed](speed.txt) |
 
 ## Hours of losses, with customers outside
@@ -50,12 +51,13 @@ Every order has to be confirmed once, in its place, over a connection that never
 | [intel-full-disk](marathon-ended-early/intel-full-disk) | `bc53f8e6` | separate | vmm killed | 525 | 72,504,744 | 0 | 1,000 | 0 | 42 | no |
 | [intel-killed](marathon/intel-killed) | `900ae61c` | separate | vmm killed | 752 | 108,652,260 | 0 | 1,000 | 0 | 60 | yes |
 | [intel-reset-1](marathon/intel-reset-1) | `900ae61c` | separate | reset | 203 | 305,542,808 | 0 | 1,000 | 0 | 120 | yes |
+| [metal-rehearsal](marathon-ended-early/metal-rehearsal) | `986c9cd7` | separate | reset | 3 | 87,833,792 | 0 | 1,000 | 0 | 19 | no |
 
-Between separate servers, all builds: 3,056 losses (323 of them resets of a whole server), 709,119,600 orders confirmed, 0 wrong, 0 connections broken, in 7 runs of which 1 ended before their time.
+Between separate servers, all builds: 3,059 losses (326 of them resets of a whole server), 796,953,392 orders confirmed, 0 wrong, 0 connections broken, in 8 runs of which 2 ended before their time.
 
 Halves in one server, all builds: 14,633 losses (0 of them resets of a whole server), 697,211,336 orders confirmed, 0 wrong, 0 connections broken, in 8 runs of which 7 ended before their time.
 
-Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): one was a fault of this fork, one hid another, and the rest were the tools' or the disk's.
+Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): one was a fault of this fork, one hid another, the machine of one hung on physical servers, and the rest were the tools' or the disk's.
 
 ## Losses one at a time, each held against a run without
 
