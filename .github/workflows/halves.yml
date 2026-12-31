@@ -47,7 +47,9 @@ jobs:
           VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load
           built=$(cargo test -p virtax-vmm --lib --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
           sudo "$built" --ignored --test-threads 1 halves::two
+          # What the build wrote is on the disk first: these tests put pages away into a file there, and wait ten seconds for it at most.
           built=$(cargo test -p virtax-host-module --test memory --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
+          sync
           sudo "$built" --ignored --test-threads 1 parted
   guest:
     name: The guest's kernel

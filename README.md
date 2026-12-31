@@ -11,7 +11,7 @@ moment to the next, and every program in it goes on. One server is its home and 
 nothing is lost, and while it lives the machine can leave it.
 
 <p>
-  <a href=".github/workflows/halves.yml"><img src="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml/badge.svg" height="28" alt="The check that kills halves of a real Linux on every push"></a>
+  <a href="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml"><img src="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml/badge.svg?branch=main" height="28" alt="The check that kills halves of a real Linux on every push"></a>
   <img src="docs/readme/badge-kvm.svg" height="28" alt="Stock KVM">
   <img src="docs/readme/badge-tcp.svg" height="28" alt="Plain TCP">
   <img src="docs/readme/badge-linux.svg" height="28" alt="x86-64, Linux 6.17 or later">

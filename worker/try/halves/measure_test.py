@@ -402,7 +402,7 @@ class Counted(unittest.TestCase):
         with mock.patch.multiple(goes_back, STEPS=10, LINES=30, Machine=lambda *_, **__: machine("a"), Kept=kept, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
                                  until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: machine(boots[next(number)]),
                                  run=lambda words, *_, **__: ("\n".join(goes_back.chain(int(words[3]), 30)) if words[0] == "perl" else "", 0)):
-            return self.said("goes-back", goes_back.goes_back, types.SimpleNamespace(memory="1G", each_s=60, times=3, after=None, cut=None), every)
+            return self.said("goes-back", goes_back.goes_back, types.SimpleNamespace(memory="1G", each_s=60, times=3, after=None, cut=None, primes=False), every)
 
     def test_homes_that_are_gone_are_counted_from_their_lines(self):
         good, path = self.goes_back()

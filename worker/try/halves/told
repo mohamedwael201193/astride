@@ -168,6 +168,14 @@ def known():
             f"It took {every['with a loss s middle']} s at the middle, {every['without a loss s middle']} s without a loss, and {every['alone s']} s on one server")
 
 
+def known_home():
+    """The same count, and it is its home that is lost."""
+    every = numbers("known-home")
+    right = len(re.findall(r"primesieve came to its end by itself and said 37,607,912,018: right\.", text("known-home")))
+    return (f"{every['homes lost']} times the home itself was taken away in the middle of that count, and `vx machine keep` had the machine go on from a point {every['went back s middle']} s old: "
+            f"{right} times the number was right, {every['in all s middle']} s after the count began at the middle, with the {every['ran again after s middle']} s that it took to go on")
+
+
 def postgres():
     """A database that is not ours, while servers are lost."""
     every, version = numbers("postgres"), re.search(r"^postgres \(PostgreSQL\) (\S+)", text("postgres"), re.M)
@@ -385,7 +393,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "postgres": both("postgres", postgres), "history": history, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),

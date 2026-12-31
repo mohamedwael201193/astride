@@ -19,9 +19,10 @@ import random
 import subprocess
 import time
 
+import known
 from killed import is_back
 from replaced import looks
-from servers import SSH, Machine, Stops, asked, cut, run, tried, until, vx
+from servers import SSH, Machine, Stops, asked, cut, named, run, tried, until, vx
 
 # A line for each tenth of a second or so: a program that enters the kernel all the time stays at home.
 LINES, STEPS = 3000, 2000000
@@ -44,6 +45,46 @@ def chain(seed, lines):
         x = (x * a + b) % size
         all_.append(f"{line} {x}")
     return all_
+
+
+class Chains:
+    """Our own programs, one on each processor, and every line that they write."""
+
+    def __init__(self, reference):
+        self.reference = reference
+
+    def begin(self, machine):
+        for seed in range(1, machine.processors + 1):
+            machine.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} {LINES} {STEPS} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
+
+    def is_over(self, machine):
+        return min(far(machine) or [0]) == LINES
+
+    def so_far(self, machine):
+        return f"its programs {{}} {far(machine)} lines"
+
+    def ends(self, machine):
+        lines = {seed: machine.do("cat", f"/var/tmp/chain.{seed}", seconds=60)[0].splitlines() for seed in range(1, machine.processors + 1)}
+        wrong = sum(one != two for seed, all_ in lines.items() for one, two in zip(all_, self.reference[seed])) + sum(abs(len(all_) - LINES) for all_ in lines.values())
+        return wrong, f"They came to their end by themselves: {sum(map(len, lines.values()))} lines, {wrong} of them wrong."
+
+
+class Primes:
+    """Debian's primesieve, which nobody here wrote, and the number that everybody can look up."""
+
+    def begin(self, machine):
+        machine.do("sh", "-c", f"rm -f /var/tmp/primes; setsid sh -c 'primesieve {known.BELOW} --count --quiet --threads={machine.processors} > /var/tmp/primes 2>&1; echo ended >> /var/tmp/primes; sync' > /dev/null 2>&1 < /dev/null &")
+
+    def is_over(self, machine):
+        return "ended" in machine.do("cat", "/var/tmp/primes", seconds=5)[0]
+
+    def so_far(self, machine):
+        out, code = machine.do("pgrep", "-c", "primesieve", seconds=5)
+        return f"primesieve {{}} {'counting' if code == 0 and out.strip() != '0' else 'NOT THERE'}"
+
+    def ends(self, machine):
+        found = known.said(machine.do("cat", "/var/tmp/primes")[0].replace("ended", ""))
+        return int(found != known.RIGHT), f"primesieve came to its end by itself and said {found if found is None else format(found, ',')}: {'right' if found == known.RIGHT else 'WRONG'}."
 
 
 class Kept:
@@ -92,23 +133,24 @@ def as_it_is(machine, went):
     return other
 
 
-def once(say, every, number, given, reference):
+def once(say, every, number, given, programs):
     _, home, *_ = every
     # With two servers in all, the other one has to have room for all of it when the home is gone.
     pair = len(every) == 2
-    machine = Machine(home.cpus * (1 if pair else len(every) - 1), given.memory, on=home, name=f"goes-back-{number}")
+    machine = Machine(home.cpus * (1 if pair else len(every) - 1), given.memory, on=home, name=f"goes-back-{number}", disk=named("disk", os.environ.get("PROGRAMS_DISK", "programs")) if given.primes else None)
     other, kept = None, None
     try:
         if pair:
             vx("machine", "lend", machine.id, home.cpus // 2)
         until(120, lambda: looks(home, machine).get("lenders", 0) >= 1, "nobody lends to it", 0.3)
         boot, began = machine.boot(), time.time()
-        for seed in range(1, machine.processors + 1):
-            machine.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} {LINES} {STEPS} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
+        programs.begin(machine)
         kept = Kept(machine, given.each_s)
         until(240, kept.ready, "no point of it is ready", 0.5)
         time.sleep(random.uniform(1, given.each_s))
-        was, at = far(machine), time.time()
+        if given.primes and programs.is_over(machine):
+            raise Stops("the programs came to their end before the loss")
+        was, at = programs.so_far(machine).format("had written" if not given.primes else "was"), time.time()
         if given.cut:
             home.do(AWAY, 20)
         cut(home, given, GONE)
@@ -122,17 +164,16 @@ def once(say, every, number, given, reference):
         other = as_it_is(machine, went)
         other.up(120)
         runs = since()
-        now, same = far(other), other.boot() == boot
+        now, same = programs.so_far(other).format("at" if not given.primes else "is"), other.boot() == boot
         if not pair:
             until(120, lambda: len(other.lent()) >= 1, "nobody lends to it again", 0.5)
-        until(1200, lambda: (far(other) or [0]) and min(far(other) or [0]) == LINES, "the programs do not come to their end", 2)
+        until(1200, lambda: programs.is_over(other), "the programs do not come to their end", 2)
         took = time.time() - began
-        lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}", seconds=60)[0].splitlines() for seed in range(1, machine.processors + 1)}
-        wrong = sum(one != two for seed, all_ in lines.items() for one, two in zip(all_, reference[seed])) + sum(abs(len(all_) - LINES) for all_ in lines.values())
+        wrong, end = programs.ends(other)
         numbers = {"dead": dead, "runs": runs, "back": at - taken_at, "same": same, "wrong": wrong, "took": took}
-        say(f"  {number}: {home.name} is gone for good, with the machine's memory, disks and {home.cpus} of its {machine.processors} processors; its programs had written {was} lines. The last point was asked for {at - taken_at:.1f} s before. "
-            f"The cluster said so after {dead:.1f} s, and {runs:.1f} s after the loss the machine answered on {other.state()['on']}, {'with the same boot of its kernel' if same else 'WITH ANOTHER BOOT'}, its programs at {now} lines. "
-            f"They came to their end by themselves: {sum(map(len, lines.values()))} lines, {wrong} of them wrong.")
+        say(f"  {number}: {home.name} is gone for good, with the machine's memory, disks and {home.cpus} of its {machine.processors} processors, {at - began:.1f} s after they began; {was}. The last point was asked for {at - taken_at:.1f} s before. "
+            f"The cluster said so after {dead:.1f} s, and {runs:.1f} s after the loss the machine answered on {other.state()['on']}, {'with the same boot of its kernel' if same else 'WITH ANOTHER BOOT'}, {now}. "
+            f"{end} {took:.1f} s in all.")
         return numbers
     finally:
         if kept:
@@ -159,9 +200,11 @@ def goes_back(given, say, every):
     if any(lines != reference[seed][:50] for seed, lines in run_here.items()):
         raise Stops("this server's own run of the programs says other lines than arithmetic does")
     say(f"\nA point every {given.each_s:g} s.")
-    all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]
+    programs = Primes() if given.primes else Chains(reference)
+    all_ = [once(say, every, number, given, programs) for number in range(1, (given.times or 10) + 1)]
     good = all(one["same"] and not one["wrong"] for one in all_)
     middle = lambda what: sorted(one[what] for one in all_)[len(all_) // 2]
     say.ends(homes_lost=len(all_), went_on_from_a_point=sum(one["same"] for one in all_), lines_wrong=sum(one["wrong"] for one in all_), a_point_every_s=f"{given.each_s:g}",
-             went_back_s_middle=f"{middle('back'):.1f}", went_back_s_most=f"{max(one['back'] for one in all_):.1f}", said_dead_after_s=f"{middle('dead'):.1f}", ran_again_after_s_middle=f"{middle('runs'):.1f}", ran_again_after_s_most=f"{max(one['runs'] for one in all_):.1f}")
+             went_back_s_middle=f"{middle('back'):.1f}", went_back_s_most=f"{max(one['back'] for one in all_):.1f}", said_dead_after_s=f"{middle('dead'):.1f}", ran_again_after_s_middle=f"{middle('runs'):.1f}", ran_again_after_s_most=f"{max(one['runs'] for one in all_):.1f}",
+             in_all_s_middle=f"{middle('took'):.1f}", in_all_s_most=f"{max(one['took'] for one in all_):.1f}", programs="primesieve" if given.primes else "ours")
     return good

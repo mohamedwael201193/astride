@@ -1079,6 +1079,7 @@ def main():
     words.add_argument("--stop-others", action="store_true", help="stop every machine of the cluster that runs, before: nothing may run beside what is measured")
     words.add_argument("--memory", help="of each machine (1G; programs: 4G)")
     words.add_argument("--minutes", type=float, default=10, help="order, moves, soak")
+    words.add_argument("--primes", action="store_true", help="goes-back: Debian's primesieve counts to 10^12, in place of our own programs")
     words.add_argument("--each-s", type=float, default=60, help="goes-back: how long from one point to the next")
     words.add_argument("--rounds", type=int, default=3, help="speed, programs")
     words.add_argument("--seconds", type=int, default=30, help="speed: how long the programs compute")
