@@ -41,14 +41,21 @@ export function thoughtAt(games: Games, look: Look) {
   return Math.max(1, Math.ceil((made + (look.thinks ? 0 : 1)) / 2));
 }
 
-/** Positions in a second, by the looks of the last second and a half of this thought. */
-export function speedAt(game: Game, t: number) {
+const sum = (look: Look) => look.engines.reduce((all, [, nodes]) => all + nodes, 0);
+
+/** How many positions it has looked at in this thought, or had in the last one once that is over. */
+export function seenAt(game: Game, t: number) {
   const now = lookAt(game, t);
-  if (!now.thinks) return null;
-  const from = game.looks.find((look) => look.t >= t - 1.5 && look.moves === now.moves && look.thinks);
-  if (!from || now.t - from.t < 0.5) return null;
-  const sum = (look: Look) => look.engines.reduce((all, [, nodes]) => all + nodes, 0);
-  return (sum(now) - sum(from)) / (now.t - from.t);
+  if (now.thinks) return sum(now);
+  const last = [...game.looks].reverse().find((look) => look.t <= now.t && look.thinks);
+  return last ? sum(last) : 0;
+}
+
+/** How many it had looked at by the end of its nth thought. */
+export function seenIn(game: Game, begun: number, thought: number) {
+  const moves = begun + thought * 2 - 1;
+  const last = [...game.looks].reverse().find((look) => look.moves === moves && look.thinks);
+  return last ? sum(last) : 0;
 }
 
 /** The recorded game in which this plug was pulled in this thought. */

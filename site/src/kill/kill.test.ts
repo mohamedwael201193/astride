@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { after, begins, boardAt, lampsOf } from './board';
-import { type Game, type Games, gameOf, lookAt, speedAt, thoughtAt } from './games';
+import { type Game, type Games, gameOf, lookAt, seenAt, seenIn, thoughtAt } from './games';
 
 const looks = [0, 1, 2, 3].map((t) => ({ t, moves: 9, thinks: true, engines: [[0, t * 100, 'g5g2'], [1, t * 50, null]] as [number, number, string | null][], servers: 'hlll' }));
 const game: Game = { server: 1, thought: 1, pulled: 2, longest: 0.1, back: 40, up: null, looks: [...looks, { ...looks[0]!, t: 4, moves: 10, thinks: false }, { ...looks[0]!, t: 5, moves: 11 }] };
@@ -35,10 +35,10 @@ describe('a recorded game', () => {
     expect(thoughtAt(games, game.looks[4]!)).toBe(2);
     expect(thoughtAt(games, game.looks[5]!)).toBe(2);
   });
-  it('counts positions in a second within one thought only', () => {
-    expect(speedAt(game, 3)).toBe(150);
-    expect(speedAt(game, 4)).toBeNull();
-    expect(speedAt(game, 5)).toBeNull();
+  it('counts the positions of one thought, and keeps the count until the next', () => {
+    expect([0, 1, 3, 4, 5].map((t) => seenAt(game, t))).toEqual([0, 150, 450, 450, 0]);
+    expect(seenIn(game, 8, 1)).toBe(450);
+    expect(seenIn(game, 8, 3)).toBe(0);
   });
   it('is found by its plug and its thought', () => {
     expect(gameOf(games, 1, 1)).toBe(game);

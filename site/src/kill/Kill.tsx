@@ -4,12 +4,12 @@ import json from '../data/games.json';
 import { day } from '../lib/build';
 import { Lit } from '../ui/Lit';
 import { boardAt, lampsOf, place } from './board';
-import { type Game, type Games, gameOf, type Look, lookAt, nobodys, speedAt, thoughtAt } from './games';
+import { type Game, type Games, gameOf, type Look, lookAt, nobodys, seenAt, seenIn, thoughtAt } from './games';
 import './kill.css';
 
 const games = json as unknown as Games | null;
 const quiet = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const thousands = (many: number) => `${Math.round(many / 1000).toLocaleString('en')},000`;
+const millions = (many: number) => `${(many / 1e6).toFixed(1)} million`;
 /** After the mate nothing is left to see but the server coming back: that goes by faster, and the page says so. */
 const FASTER = 8;
 
@@ -47,7 +47,6 @@ function Table({ games }: { games: Games }) {
   }, [begun, last.t, mated]);
 
   const look = lookAt(game, t);
-  const speed = speedAt(game, t);
   const pulled = game.pulled !== null && t >= game.pulled;
   const isMate = look.moves === games.moves.length;
   const pull = (server: number) => {
@@ -85,7 +84,7 @@ function Table({ games }: { games: Games }) {
             {says}
           </p>
           <p className="kill__speed num">
-            {speed === null ? (isMate ? 'It has won.' : 'Your move is being made.') : <><b>{thousands(speed)}</b> positions looked at in a second</>}
+            <b>{millions(seenAt(game, t))}</b> positions looked at for this move{pulled && !look.thinks && whole(games, game, look)}
           </p>
           {isMate && (
             <button className="btn btn--live" onClick={again}>
@@ -139,7 +138,14 @@ function tells(games: Games, game: Game, look: Look, pulled: boolean, isMate: bo
   if (isMate) return `Checkmate, with ${name} dark. ${name} is starting again.`;
   if (since < 1) return `${name} has no power.`;
   const had = lookAt(game, game.pulled! - 0.2).engines.filter(([on]) => on === game.server).length;
-  return look.thinks ? `${name} is dark. ${['What it kept is', 'Its engine is', 'Its two engines are', 'Its three engines are'][had] ?? 'Its engines are'} at home now, and go on from where they were.` : `${name} is dark. It made its move.`;
+  const go = ['No engine was there: all of them go on.', 'Its engine is at home now, and goes on from where it was.', 'Its two engines are at home now, and go on from where they were.'][had] ?? 'Its engines are at home now, and go on from where they were.';
+  return look.thinks ? `${name} is dark. ${go}` : `${name} is dark. It made its move.`;
+}
+/** The same thought in the game that nobody disturbed, to hold it against. */
+function whole(games: Games, game: Game, look: Look) {
+  const thought = Math.floor((look.moves - games.begun) / 2);
+  const usual = seenIn(nobodys(games), games.begun, thought);
+  return thought >= game.thought && usual ? `, and ${millions(usual)} where nobody pulled a plug` : '';
 }
 const clock = (seconds: number) => (seconds < 120 ? `${Math.round(seconds)} s` : seconds < 7200 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`);
 

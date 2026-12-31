@@ -397,6 +397,20 @@ def the_run():
     return min(runs, key=lambda one: one[0])[1:] if runs else None
 
 
+def fresh(looks):
+    """An engine says what it counted in the last thought until it begins to count in this one: that is nothing yet."""
+    for at in range(max((len(look["engines"]) for look in looks), default=0)):
+        after = None
+        for look in reversed(looks):
+            one = look["engines"][at]
+            if not look["thinks"] or after is None or after[0] != look["moves"]:
+                after = (look["moves"], one[1]) if look["thinks"] else None
+            elif one[1] > after[1]:
+                one[1], one[2] = 0, None
+            else:
+                after = (look["moves"], one[1])
+
+
 def games():
     """The games of chess that `try/plug/record` kept, a server lost in each but one, as the page plays them: five looks a second, and where an engine runs is the server that has its processor."""
     path = RESULTS / "games.jsonl.gz"
@@ -421,6 +435,7 @@ def games():
             before = look["t"]
             looks.append({"t": look["t"], "moves": look["moves"], "thinks": bool(look["thinks"]), "servers": states,
                           "engines": [[on // each if on in away else 0, nodes, of] for on, nodes, _, of, _ in look["engines"]]})
+        fresh(looks)
         out = [look["t"] for look in run["looks"] if "out" in (look["servers"] or [])]
         kept.append({
             "server": names.index(run["server"]) if run["server"] else None, "thought": run["thought"], "pulled": run.get("pulled"), "longest": round(max(look["took"] for look in run["looks"]), 2),
