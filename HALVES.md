@@ -110,6 +110,10 @@ Exactly:
 
 - **When a lot goes.** With anything that shows what was done there; once 8 MiB were written; and otherwise every 50 ms, or every
   half second where lots take long. That is as much as is ever done again.
+- **How long the processors there stand still for it.** Until all that they did is in its place, which as many threads as the server has
+  processors compare and write down; not until it is sealed and sent. Nothing overtakes it, as the line stays locked. One of them may wait
+  for a page of home's just then, inside KVM, and that page comes over the same line: so a lot that not all come out for is given up after 2 ms
+  and tried again 1 ms later, for up to a second.
 - **What is in it.** Beside the pages: for each processor the read of a device that it waits for, by its number, and what it wrote to one
   that home has not been told of; and how many of the interrupts sent there its half had taken. What changed in a twin goes in
   the same message, ahead of the rest.
@@ -245,7 +249,7 @@ of them has ticked.
 A program's threads share one more thing, the map of its memory, and each change of that map takes its one lock. C's allocator
 gives a larger piece back to the kernel as it is freed and asks for another a moment later. Threads on four servers took that
 lock from each other two thousand times a second, and stood still for it. So init tells the programs of such a machine to keep what
-they free (`GLIBC_TUNABLES`, in `guest/init/src/environment.rs`), unless whoever starts them says something of the allocator. Such
+they free, and to have the addresses for each thread's part at once (`GLIBC_TUNABLES`, in `guest/init/src/environment.rs`), unless whoever starts them says something of the allocator. Such
 a program stays as large as it once was. Programs with another allocator, or none of glibc, are as they were.
 
 ## More memory than any server has
@@ -267,6 +271,9 @@ while it runs all of these are refused, with that reason.
 
 - A program whose threads write the same memory all the time, or that starts processes all the time, gains nothing. It ends up
   at home and has what home has.
+- A program of many threads gains by so much less as they tell one another something more often, and as they write more between two such
+  words: each has all that its server changed go home first. Primesieve's sixteen take a number from one counter some forty times in a second and
+  rewrite 6 MB meanwhile: on two servers of 8 processors they are done in four fifths of the time, not in half of it.
 - A program that forks all the time with much memory of its own is slow away, and is brought home.
 - While all processors at home are busy, a program that writes all over a large memory stays away and gets next to nothing done
   there, until there is room for it.
