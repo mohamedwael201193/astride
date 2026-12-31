@@ -25,7 +25,7 @@ export function Gains() {
         {curves && <Curves of={curves} />}
         {metal?.speed && 'curves' in metal.speed && <Curves of={metal.speed} />}
         {programs && <Table of={programs} />}
-        {metal?.programs && <Table of={metal.programs} />}
+        {metal?.programs && <Table of={metal.programs} picked />}
       </div>
     </section>
   );
@@ -98,7 +98,8 @@ function Curves({ of }: { of: Speed }) {
   );
 }
 
-function Table({ of }: { of: Programs }) {
+/** `picked`: not all that were named, but some of those that gain. It has to say so. */
+function Table({ of, picked = false }: { of: Programs; picked?: boolean }) {
   const rows = of.rows.filter((row) => row.times !== null) as (Row & { times: number })[];
   const others = of.rows.filter((row) => row.times === null);
   const far = Math.max(1, ...rows.map((row) => Math.abs(Math.log2(row.times))));
@@ -107,10 +108,10 @@ function Table({ of }: { of: Programs }) {
   return (
     <div className="programs">
       <h3>
-        Of {of.rows.length} real programs, {sum((t) => t > 1.05)} gain, {sum((t) => t <= 1.05 && t >= 0.95)} stay the same and {sum((t) => t < 0.95)} lose{others.length ? `. ${others.length} failed or were not reached` : ''}
+        {picked ? <>{many(of.rows.length)[0]!.toUpperCase() + many(of.rows.length).slice(1)} that gain, on physical servers</> : <>Of {of.rows.length} real programs, {sum((t) => t > 1.05)} gain, {sum((t) => t <= 1.05 && t >= 0.95)} stay the same and {sum((t) => t < 0.95)} lose{others.length ? `. ${others.length} failed or were not reached` : ''}</>}
       </h3>
       <p className="programs__about">
-        Each was named before it was run, and none was left out after. One machine {build ? `on ${on(build)}` : 'on all servers'}, against the best of them alone{said.rounds ? `, run ${said.rounds}` : ''}.
+        {picked ? 'Only programs that gain in the table above were asked of these servers.' : `Each was named before it was run, and none was left out after.${of.before ? ` This is of an earlier build, ${of.before}: the last that ran them all.` : ''}`} One machine {build ? `on ${on(build)}` : 'on all servers'}, against the best of them alone{said.rounds ? `, run ${said.rounds}` : ''}.
       </p>
       <ol>
         {rows.map((row, i) => {

@@ -1,1 +1,1 @@
-{"began_utc": "2026-12-30 02:27:22", "where": "two real Intel servers with 2 processors each (Google n2-standard-2)", "how": "killed", "tree": "900ae61c97de9624f7ad04e50617e81ffd94b7e6", "servers_lost_at_most_at_once": 1}
+{"began_utc": "2026-12-30 02:27:22", "where": "two separate virtual Intel servers with 2 processors each (Google n2-standard-2)", "how": "killed", "tree": "900ae61c97de9624f7ad04e50617e81ffd94b7e6", "servers_lost_at_most_at_once": 1}

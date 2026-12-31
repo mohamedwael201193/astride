@@ -142,6 +142,23 @@ def programs():
     return "\n".join([*lines, ""])
 
 
+# The last build that all of the named programs were run on, which speaks until the one that is here has its own.
+ALL_PROGRAMS = "earlier-builds/429626d3/programs"
+
+
+def programs_in_short():
+    """How many of the named programs gain and how many lose, in a sentence: from this build, or else from the last one that ran them all, by its name."""
+    here = (HERE / "results/programs.txt").exists()
+    name = "programs" if here else ALL_PROGRAMS
+    every, ran_ = numbers(name), [row for row in rows_of(text(name)) if row["times"] is not None]
+    best, worst = max(ran_, key=lambda row: row["times"]), min(ran_, key=lambda row: row["times"])
+    called = lambda row: f"{row['name']}{', a queue of jobs,' if row['queue'] else ''} with {row['times']:.2f} times what one server did"
+    failed = f" and {every['failed']} failed" if every["failed"] != "0" else ""
+    return (f"Of {every['programs']} programs, [named before they were run](worker/try/halves/programs), {every['gain']} gained on {every['servers']} servers"
+            f"{'' if here else ' (build ' + ALL_PROGRAMS.split('/')[1] + ')'}, {every['the same']} stayed within 5%, {every['lose']} were slower{failed}. "
+            f"The best was {called(best)}, the worst {called(worst)} ([all of them](worker/try/halves/results/{name}.txt))")
+
+
 def goes_back():
     """A home that is gone for good, and what goes on from the last point of the machine."""
     every = numbers("goes-back")
@@ -409,7 +426,7 @@ NUMBERS = {
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
     "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
-    "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github,
+    "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
     "moves": both("moves", lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(

@@ -18,7 +18,7 @@ nothing is lost, and while it lives the machine can leave it.
   <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.29"></a>
 </p>
 
-**[Switch a server off yourself](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
+**[Switch a server off in a recorded run](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
 works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
 
 ## A server is lost, and the count comes out right
@@ -136,6 +136,8 @@ What was hard (all of it, with the commits, is in [FAULTS.md](worker/try/halves/
 It is made for long computations that share little between their threads and need more processors than their server has. **It is no gain** where threads
 write the same memory, as a database's do, and it can be far slower than one server where a disk reads straight from memory that programs keep writing.
 [Its limits](HALVES.md#its-limits) are measured too.
+
+<!--programs-in-short-->Of 23 programs, [named before they were run](worker/try/halves/programs), 4 gained on 4 servers (build 429626d3), 4 stayed within 5%, 13 were slower and 2 failed. The best was openssl with 3.56 times what one server did, the worst openblas with 0.10 times what one server did ([all of them](worker/try/halves/results/earlier-builds/429626d3/programs.txt))<!--/-->.
 
 Nobody tells the machine what to send away. It decides by itself for each thread, ten times a second:
 

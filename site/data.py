@@ -228,11 +228,14 @@ def marathons():
 def programs():
     """The programs of both results, with how often each was run, and the ones that failed or were not reached."""
     there = [name for name in ("programs", "programs-science", "programs-long") if numbers(name)]
+    # Until this build has run all that were named, the last one that did speaks, by its name: two that gain say nothing of the rest.
+    before = not under and "programs" not in there
+    there = [told.ALL_PROGRAMS] if before else there
     rows = told.in_order([row for name in there for row in told.rows_of(text(name))])
     if not rows:
         return None
     where = lambda place: "as one machine on all servers" if place == "all" else f"on one server with {place}" if " at once" in place else f"on {place} alone"
-    return {"builds": [head(text(name)) for name in there], "of": "the best server", "rows": [
+    return {"builds": [head(text(name)) for name in there], "of": "the best server", **({"before": there[0].split("/")[1]} if before else {}), "rows": [
         {"name": row["name"], "what": "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], ""), "queue": row["queue"], "rounds": row["rounds"], "alone": row["alone"], "many": row["all"], "times": row["times"], "expected": row["expected"],
          **({"why": [{"where": where(place), "failed": of["failed"], "other": of["other"], "of": len(of["took"]) + of["failed"] + of["other"]} for place, of in row["places"].items() if of["failed"] or of["other"]]} if row["times"] is None else {})}
         for row in rows]}
@@ -334,7 +337,7 @@ def sentences():
     """The sentences that `told` puts into the README, so that the page and the README say the same. The tables are not among them."""
     every = {}
     for name, tell in told.NUMBERS.items():
-        if name in ("programs", "daily", "curve", "loss"):
+        if name in ("programs", "programs-in-short", "daily", "curve", "loss"):
             continue
         try:
             every[name] = plain(str(tell()))
