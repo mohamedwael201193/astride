@@ -169,6 +169,16 @@ def goes_back():
             f"{many(every['lines wrong'])} of {many(sum(lines))} lines that their programs wrote were wrong")
 
 
+def held():
+    """A home that is gone for good with connections open to the machine."""
+    every = numbers("held")
+    all_ = "all" if every["connections went on"] == every["connections open"] else every["connections went on"]
+    return (f"{every['homes lost']} homes were taken away for good{', their power cut,' if ' --cut ' in text('held') else ''} with {every['connections open']} connections open to the machine: {all_} of them went on. "
+            f"Of {many(every['answers'])} answers {many(every['answers wrong'])} were wrong, and {many(every['confirmed missing'])} writes that a client saw confirmed were missing. "
+            f"The machine ran again on another server {every['ran again after s middle']} s after the loss at the middle, and the longest that a client waited for one answer was {every['waited s most']} s. "
+            f"With a point every {every['a point every s']} s an answer took {every['an answer after s middle']} s")
+
+
 def keep():
     """The same in one sentence, for a place that has just said what `vx machine keep` does."""
     every = numbers("goes-back")
@@ -424,7 +434,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "held": both("held", held), "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),

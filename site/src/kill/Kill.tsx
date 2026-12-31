@@ -19,7 +19,8 @@ export const isThere = !!games;
 
 function Table({ games }: { games: Games }) {
   const [game, setGame] = useState<Game>(() => nobodys(games));
-  const [t, setT] = useState(0);
+  // A link may begin later in the game: /?at=19 is its last thought.
+  const [t, setT] = useState(() => Number(new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('at')) || 0);
   const [begun, setBegun] = useState(false);
   const host = useRef<HTMLElement>(null);
   const seen = useRef(false);
@@ -86,11 +87,10 @@ function Table({ games }: { games: Games }) {
           <p className="kill__speed num">
             <b>{millions(seenAt(game, t))}</b> positions looked at for this move{pulled && !look.thinks && whole(games, game, look)}
           </p>
-          {isMate && (
-            <button className="btn btn--live" onClick={again}>
-              {game.server === null ? 'Again, and pull one' : 'Pull another'}
-            </button>
-          )}
+          {/* Its place is kept, so that nothing moves as the game ends. */}
+          <button className="btn btn--live" onClick={again} data-hidden={!isMate || undefined} disabled={!isMate}>
+            {game.server === null ? 'Again, and pull one' : 'Pull another'}
+          </button>
           <p className="kill__note">
             Ten real games on {games.where}, and a server really reset in nine of them. Your press picks the game in which that plug was pulled.{' '}
             {isMate && !over && t > mated + 2 && <b>Shown {FASTER} times as fast now.</b>} <a className="link" href="#losses">All other losses</a>

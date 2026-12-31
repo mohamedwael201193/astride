@@ -318,6 +318,8 @@ class Checks:
             self.say(f"  {self.called(path)}: {rounds} rounds, {without} of them with none of the servers it began on")
         for path in self.files("goes-back"):
             self.goes_back(path)
+        for path in self.files("held"):
+            self.held(path)
         for path in self.files("known"):
             self.known(path)
         for path in self.files("postgres"):
@@ -377,6 +379,25 @@ class Checks:
         self.sums(path, {"homes lost": len(ones), "went on from a point": sum(one[6].startswith("with the same") for one in ones), "lines wrong": sum(int(one[8]) for one in ones), "a point every s": every_s[1],
                          "went back s middle": middle(2), "went back s most": most(2), "said dead after s": middle(3), "ran again after s middle": middle(4), "ran again after s most": most(4)})
         self.say(f"  {self.called(path)}: {len(ones)} homes gone for good, {sum(int(one[7]) for one in ones):,} lines of programs that went on from a point, each home with its line")
+
+    def held(self, path):
+        """Homes gone for good with connections open: each has a line, and the sums are of these."""
+        text = path.read_text(encoding="utf-8")
+        ones = re.findall(r"^  (\d+): (\S+) is gone for good, with (\d+) of the machine's \d+ processors at other servers and (\d+) connections open\. ([\d.]+) s after, the machine answered on (\S+), "
+                          r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. (\d+) connections went on(?: \(ENDED: [^)]*\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, one at the middle after ([\d.]+) s; "
+                          r"files with a confirmed number missing: (\d+)\. Of (\d+) lines computed (\d+) wrong\.$", text, re.M)
+        every_s = re.search(r"^A point every (\S+) s\.$", text, re.M)
+        if not self.holds(bool(ones and every_s), f"{self.called(path)}: does not say what came of each home, or how often a point was taken"):
+            return
+        self.holds([int(one[0]) for one in ones] == list(range(1, len(ones) + 1)), f"{self.called(path)}: its homes are not numbered one after another")
+        for number, gone, _, _, _, on, *_ in ones:
+            self.holds(gone != on, f"{self.called(path)}: {number}: the machine went on at {on}, which is gone")
+        total = lambda at: sum(int(one[at]) for one in ones)
+        middle = lambda at: sorted(float(one[at]) for one in ones)[len(ones) // 2]
+        self.sums(path, {"homes lost": len(ones), "went on": sum(one[6].startswith("with the same") for one in ones), "connections open": total(3), "connections went on": total(8), "answers": total(9), "answers wrong": total(10),
+                         "confirmed missing": total(13), "lines wrong": total(15), "a point every s": every_s[1], "an answer after s middle": f"{middle(12):.2f}", "ran again after s middle": f"{middle(4):.1f}",
+                         "waited s middle": f"{middle(11):.1f}", "waited s most": f"{max(float(one[11]) for one in ones):.1f}", "processors away": total(2)})
+        self.say(f"  {self.called(path)}: {len(ones)} homes gone for good with {total(3)} connections open, of which {total(8)} went on, {total(9):,} answers, each home with its line")
 
     def besides(self, path):
         """Two machines on the same servers: each round has a line."""
@@ -479,6 +500,8 @@ def controls():
         "how many states a model went through": replaces("rules.txt", r"(\d) states, every one", r"\g<1>0 states, every one"),
         "how long one program took": replaces("programs.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
         "how long a program that scientists measure with took": replaces("programs-science.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
+        "a connection that ended with its home": replaces("held.txt", r"4 connections went on: ", "3 connections went on (ENDED: it was closed): "),
+        "a confirmed number that is missing": replaces("held.txt", r"number missing: 0", "number missing: 1"),
         "a machine that went on from a point with another boot": replaces("goes-back.txt", r"with the same boot of its kernel", "WITH ANOTHER BOOT"),
         "a transaction that was confirmed and is not there": replaces("postgres.txt", r"rows of (\d)", r"rows of 9\1"),
         "a count that did not come to the number that is known": replaces("known.txt", r"37,607,912,018, with", "37,607,912,019, with"),

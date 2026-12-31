@@ -22,7 +22,6 @@
 .kill__board {
   grid-column: 2;
   grid-row: 1 / 3;
-  align-self: center;
 }
 .kill__board figcaption {
   margin-top: 8px;
@@ -144,6 +143,7 @@
   line-height: 1.45;
 }
 .kill__speed {
+  min-height: 3.1em;
   color: var(--fg-2);
   font-size: 16px;
 }
@@ -153,6 +153,9 @@
 }
 .kill .btn {
   margin-top: 14px;
+}
+.kill .btn[data-hidden] {
+  visibility: hidden;
 }
 .kill__note {
   max-width: 44em;
