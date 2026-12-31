@@ -46,7 +46,7 @@ export function Try() {
         <div className="try__ways">
           <Way title="Count our numbers again" words="With Python only, in some seconds. It counts every raw result line by line, and says where a number differs." code={`git clone ${brand.source} && cd astride\n./verify`} />
           <Way title="Kill a lender yourself" words="On one server with KVM and Linux 6.17: a real Linux on three halves, some of them killed. The halves are processes there, not servers." code="./try-it" />
-          <Way title="Put it on your servers" words="Two or more. It installs as virtax does, and upgrades a cluster of virtax 0.1.28 in place. After that there is no way back to virtax’s own releases." code="./virtax-install up cluster.toml" to="/docs/start" />
+          <Way title="Put it on your servers" words="Two or more. It installs as virtax does, and upgrades a cluster of virtax 0.1.29 in place. After that there is no way back to virtax’s own releases." code="./virtax-install up cluster.toml" to="/docs/start" />
         </div>
         {!codeIsPublic && <p className="try__note">The code opens when the work is handed in. Until then these commands have nothing to fetch.</p>}
       </div>
