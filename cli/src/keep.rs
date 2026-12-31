@@ -33,6 +33,9 @@ use crate::out::{Out, Status, View};
 
 /// How a point that was taken for this is told from others of the machine.
 const NAME: &str = "kept";
+/// The name is for people. By this label it is known, and removed once it is old: whoever takes
+/// points of the same machine may call one as they like.
+const MARK: &str = "kept-point";
 /// On a machine that went on: which one it was before.
 const FROM: &str = "kept-from";
 /// On a machine that is to go on, before anything is done to it: the home that died. Whoever keeps it may
@@ -143,7 +146,7 @@ impl Keeper {
         Ok(points
             .into_iter()
             .filter(|point| {
-                point.name == NAME
+                point.labels.contains_key(MARK)
                     && point.doubtful.is_none()
                     && matches!(point.state, PointState::Ready)
             })
@@ -181,7 +184,7 @@ impl Keeper {
         if handle.get().await?.phase != Phase::Running {
             return Ok(());
         }
-        let point = handle.capture().name(NAME).await?;
+        let point = handle.capture().name(NAME).label(MARK, "yes").await?;
         self.client.point(point.id).ready().await?;
         for old in spare(self.ready(machine).await?) {
             // Its layers go once nothing needs them. If it cannot go now, it does the next time.

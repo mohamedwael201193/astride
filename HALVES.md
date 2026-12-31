@@ -267,7 +267,11 @@ unless given), it tells the machine that was to stop, so that its server does no
 starts the machine from there on whichever worker has room, has it lent its processors again, and sends its public ports, its hosts and its
 names on its networks to where it is. The kernel and every program go on in the middle of what they did (`cli/src/keep.rs`).
 
-It keeps nothing itself: what it needs is in the cluster, so it may run on any computer that reaches the API, and be started again at any time.
+It keeps nothing itself: what it needs is in the cluster, so it may run on any computer that reaches the API, but not on the home, and be started
+again at any time, also in the middle: the machine has a label by then that says what is being done with it. One is enough for a machine; two
+would make two of it. It goes by the cluster's word for the *server*: a home that is alive and only cut off runs its machine on until it is heard
+again, and is told to stop then. The machine that was, its disks and the last two points stay until you remove them. Leave `dead_after` as it is:
+a worker is heard about every ten seconds, and with 5 living ones were called dead.
 What the machine did since the last point is done once more. What it sent to the world since is not taken back, and its connections end and
 have to be made again: for a computation that is a pause, for a database whose clients count on every answer it is not enough.
 
