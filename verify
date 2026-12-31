@@ -285,21 +285,22 @@ class Checks:
     def postgres(self, path):
         """A database that is not ours: each run has a line with what its clients saw confirmed and what is there."""
         text = path.read_text(encoding="utf-8")
-        ones = re.findall(r"^  (\w+): (no loss|(\S+) (?:reset|without power) [\d.]+ s after it began \(lenders \d+, then \d+\)): ([\d,]+) transactions confirmed, (\d+) in a second, none for (\d+) s at the longest; ([\d,]+) rows of ([\d,]+)( NOT AS MANY)?, "
+        ones = re.findall(r"^  (\w+): (no loss|(\S+) (?:reset|without power) [\d.]+ s after it began(?: with (\d+) of its \d+ processes there)? \(lenders \d+, then \d+\)): ([\d,]+) transactions confirmed, (\d+) in a second, none for (\d+) s at the longest; ([\d,]+) rows of ([\d,]+)( NOT AS MANY)?, "
                           r"(all sums are one|THE SUMS DIFFER), (\d+) connections broken, (\d+) failed, (the same start of the database|IT STARTED AGAIN)$", text, re.M)
         if not self.holds(bool(ones), f"{self.called(path)}: does not say what came of any run"):
             return
         self.holds(len(ones) == len(re.findall(r"^  \w+: ", text, re.M)), f"{self.called(path)}: a run did not come to its end")
         number, rows = lambda word: int(word.replace(",", "")), 0
-        for name, _, _, done, _, _, there, of, few, *_ in ones:
+        for name, _, _, _, done, _, _, there, of, few, *_ in ones:
             # The machine of all servers begins with a database of its own.
             rows = number(done) + (0 if name in ("alone", "before") else rows)
             self.holds(number(of) == rows, f"{self.called(path)}: {name}: {of} rows are asked for where {rows:,} transactions were confirmed")
             self.holds((there == of) != bool(few), f"{self.called(path)}: {name}: {there} rows of {of} are said to be {'too few' if few else 'as many'}")
         losses = [one for one in ones if one[2]]
         self.holds([int(one[0]) for one in losses] == list(range(1, len(losses) + 1)), f"{self.called(path)}: its losses are not numbered one after another")
-        good = lambda one: not one[8] and one[9] == "all sums are one" and one[10] == one[11] == "0" and one[12].startswith("the same")
-        self.sums(path, {"servers lost": len(losses), "right after a loss": sum(map(good, losses)), "confirmed transactions": rows, "connections broken": sum(int(one[10]) for one in losses), "not a transaction for s most": max((int(one[5]) for one in losses), default=0)})
+        good = lambda one: not one[9] and one[10] == "all sums are one" and one[11] == one[12] == "0" and one[13].startswith("the same")
+        self.sums(path, {"servers lost": len(losses), "right after a loss": sum(map(good, losses)), "confirmed transactions": rows, "connections broken": sum(int(one[11]) for one in losses), "not a transaction for s most": max((int(one[6]) for one in losses), default=0),
+                         **({"processes that ran there": sum(int(one[3]) for one in losses)} if all(one[3] for one in losses) else {})})
         self.say(f"  {self.called(path)}: {rows:,} transactions of a database, each confirmed to a client outside and there after {len(losses)} servers were lost")
 
     def goes_back(self, path):

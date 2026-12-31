@@ -383,10 +383,10 @@ class Counted(unittest.TestCase):
             return types.SimpleNamespace(id="mch_1", processors=6, boot=lambda: boot, do=does, up=lambda _: None, lent=lambda: {"worker-2": [2, 3]}, state=lambda: {"on": "worker-3"}, __exit__=lambda *_: None)
 
         asked = lambda *words: {"members": [{"name": "worker-1", "health": "dead"}]} if words[0] == "node" else {"points": []}
-        points = lambda *_: types.SimpleNamespace(ready=[(time.time() - 20, "p")], took=[3.0], failed=0, ends=lambda: None)
+        kept = lambda *_: types.SimpleNamespace(ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, time.time() - 20), ends=lambda: None)
         clock = types.SimpleNamespace(time=time.time, sleep=lambda _: None)
-        with mock.patch.multiple(goes_back, STEPS=10, LINES=30, Machine=lambda *_, **__: machine("a"), Points=points, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
-                                 until=lambda _, what, *__, **___: what(), taken_over=lambda *_: (machine(boots[next(number)]), time.time() - 20 - 5 * boots.index("a")),
+        with mock.patch.multiple(goes_back, STEPS=10, LINES=30, Machine=lambda *_, **__: machine("a"), Kept=kept, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
+                                 until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: machine(boots[next(number)]),
                                  run=lambda words, *_, **__: ("\n".join(goes_back.chain(int(words[3]), 30)) if words[0] == "perl" else "", 0)):
             return self.said("goes-back", goes_back.goes_back, types.SimpleNamespace(memory="1G", each_s=60, times=3, after=None, cut=None), every)
 
@@ -440,6 +440,8 @@ class Counted(unittest.TestCase):
             if words[0] == "hostname":
                 return "10.0.0.2 \n", 0
             asked = words[3] if len(words) > 3 else ""
+            if words[2] == postgres.RAN_ON:
+                return "0\n2\n3\n4\n", 0
             if words[2] == postgres.ENDS:
                 return checks, 0
             if "postmaster" in asked:
@@ -465,7 +467,7 @@ class Counted(unittest.TestCase):
         self.assertEqual(self.wrong("postgres", path), [])
         self.assertIn("2 times every transaction that a client saw confirmed was there, 2,100 in all, every sum was right and 0 connections broke", self.told.postgres())
         self.assertIn("Nothing was confirmed for 2 s at the longest", self.told.postgres())
-        for change, found in ((("1,400 rows of 1,400", "1,399 rows of 1,400"), "are said to be as many"), (("2,100 rows of 2,100", "2,099 rows of 2,099"), "where 2,100 transactions were confirmed"), (("servers lost: 2", "servers lost: 3"), "servers lost: 2 by its lines"),
+        for change, found in ((("1,400 rows of 1,400", "1,399 rows of 1,400"), "are said to be as many"), (("2,100 rows of 2,100", "2,099 rows of 2,099"), "where 2,100 transactions were confirmed"), (("servers lost: 2", "servers lost: 3"), "servers lost: 2 by its lines"), (("with 2 of its 4 processes", "with 3 of its 4 processes"), "processes that ran there: 4 by its lines"),
                               (("  2: worker-2", "  4: worker-2"), "not numbered"), (("  1: worker-1", "  1: NO END, worker-1"), "did not come to its end")):
             with self.subTest(found):
                 self.assertTrue(any(found in one for one in self.wrong("postgres", path, *change)), self.wrong("postgres", path, *change))

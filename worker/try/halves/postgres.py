@@ -60,6 +60,15 @@ def adds_up(line):
     return rows, len(set(sums)) == 1
 
 
+RAN_ON = 'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = postgres ] && cut -d" " -f39 $p/stat; done 2>/dev/null; true'
+
+
+def there(machine, processors):
+    """How many of the database's processes ran last on these processors, and how many there are."""
+    ran = [int(word) for word in machine.do("sh", "-c", RAN_ON, seconds=10)[0].split() if word.isdigit()]
+    return sum(one in processors for one in ran), len(ran)
+
+
 class Client:
     """pgbench from the same image, with the libraries it is linked to, as a program of this server."""
 
@@ -111,10 +120,12 @@ def once(say, number, home, database, client, lost, given):
         if program.poll() is not None:
             say(f"  {number}: IT ENDED before the loss: {program.communicate()[0].strip()[-200:]!r}")
             return None
-        before, at = looks(home, machine), time.time() - began
+        before = looks(home, machine)
+        ran, all_ = there(machine, set(lent[lost.name]))
+        at = time.time() - began
         cut(lost, given, RESETS)
         time.sleep(3)
-        words = f"{lost.name} {'without power' if getattr(given, 'cut', None) else 'reset'} {at:.1f} s after it began (lenders {before.get('lenders')}, then {looks(home, machine).get('lenders')})"
+        words = f"{lost.name} {'without power' if getattr(given, 'cut', None) else 'reset'} {at:.1f} s after it began with {ran} of its {all_} processes there (lenders {before.get('lenders')}, then {looks(home, machine).get('lenders')})"
     out, _ = program.communicate(timeout=LONG + 120)
     did = counted(out)
     if did["done"] is None:
@@ -126,7 +137,7 @@ def once(say, number, home, database, client, lost, given):
     good = rows == database.rows and is_even and not did["failed"] and not did["broken"] and same
     say(f"  {number}: {words}: {int(did['done']):,} transactions confirmed, {did['tps']:.0f} in a second, none for {did['still']} s at the longest; {rows:,} rows of {database.rows:,}{'' if rows == database.rows else ' NOT AS MANY'}, "
         f"{'all sums are one' if is_even else 'THE SUMS DIFFER'}, {did['broken']} connections broken, {int(did['failed'] or 0)} failed, {'the same start of the database' if same else 'IT STARTED AGAIN'}")
-    return {**did, "good": good, "lost": bool(lost)}
+    return {**did, "good": good, "lost": bool(lost), "ran": ran if lost else 0}
 
 
 def ends(say, database):
@@ -185,6 +196,6 @@ def postgres(given, say, every):
                 machine.__exit__()
     losses = [row for row in rows if row]
     middle = lambda what: f"{statistics.median(row[what] for row in losses):.0f}" if losses else "none"
-    say.ends(servers_lost=len(losses), right_after_a_loss=sum(row["good"] for row in losses), confirmed_transactions=database.rows, connections_broken=sum(row["broken"] for row in losses), not_a_transaction_for_s_most=max((row["still"] for row in losses), default=0),
+    say.ends(servers_lost=len(losses), processes_that_ran_there=sum(row["ran"] for row in losses), right_after_a_loss=sum(row["good"] for row in losses), confirmed_transactions=database.rows, connections_broken=sum(row["broken"] for row in losses), not_a_transaction_for_s_most=max((row["still"] for row in losses), default=0),
              alone_tps=f"{alone['tps']:.0f}" if alone else "none", without_a_loss_tps=f"{calm['tps']:.0f}" if calm else "none", with_a_loss_tps_middle=middle("tps"), clean="yes" if clean else "NO", control="found" if control else "NOT FOUND", servers=len(every))
     return bool(control and clean and alone and alone["good"] and calm and calm["good"] and len(losses) == given.times and all(row["good"] for row in losses))
