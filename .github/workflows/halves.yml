@@ -138,6 +138,8 @@ jobs:
           cat /sys/devices/system/clocksource/clocksource0/current_clocksource
           sudo dmesg | grep -i 'tsc' || true
           [ -d "/lib/modules/$(uname -r)/build" ] || { sudo apt-get update -qq; sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null; }
+      # Init's tests make namespaces of their own, which this image leaves to root alone (Ubuntu's AppArmor).
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: ./setup
       - run: ${{ matrix.run }}
   site:
