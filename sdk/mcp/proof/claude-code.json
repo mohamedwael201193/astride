@@ -1,0 +1,283 @@
+{
+ "claude_code": "2.1.358",
+ "model": "claude-opus-5-6",
+ "repository": "a fresh clone of this repository at 5c7ce9b7; the server was started by the command of its .mcp.json, against four servers",
+ "calls": [
+  {
+   "at": "2026-12-31T08:00:42.439Z",
+   "tool": "where_it_runs",
+   "arguments": {},
+   "answered": "2026-12-31T08:00:44.166Z",
+   "answer": [
+    {
+     "machine": "pgt",
+     "id": "mch_494bb4ad8eeeac76d670",
+     "phase": "stopped",
+     "processors": 2,
+     "home": {
+      "server": "",
+      "processors": 2,
+      "if_it_dies": "the machine"
+     },
+     "lent_by": []
+    },
+    {
+     "machine": "sim",
+     "id": "mch_a433c7244173dc549b68",
+     "phase": "running",
+     "processors": 2,
+     "home": {
+      "server": "worker-0",
+      "processors": 2,
+      "if_it_dies": "the machine"
+     },
+     "lent_by": []
+    },
+    {
+     "machine": "web",
+     "id": "mch_488bd057f1d6c082c44b",
+     "phase": "running",
+     "processors": 1,
+     "home": {
+      "server": "worker-1",
+      "processors": 1,
+      "if_it_dies": "the machine"
+     },
+     "lent_by": []
+    }
+   ]
+  },
+  {
+   "at": "2026-12-31T08:00:42.629Z",
+   "tool": "what_a_drain_moves",
+   "arguments": {
+    "server": "worker-1"
+   },
+   "answered": "2026-12-31T08:00:44.371Z",
+   "answer": {
+    "server": "worker-1",
+    "move_to_another_home": [
+     {
+      "machine": "web",
+      "id": "mch_488bd057f1d6c082c44b",
+      "phase": "running"
+     }
+    ],
+    "lose_this_lender": []
+   }
+  },
+  {
+   "at": "2026-12-31T08:00:46.276Z",
+   "tool": "is_it_kept",
+   "arguments": {
+    "machine": "sim"
+   },
+   "answered": "2026-12-31T08:00:48.913Z",
+   "answer": {
+    "machine": "sim",
+    "id": "mch_a433c7244173dc549b68",
+    "home": "worker-0",
+    "kept": false,
+    "to_keep_it": "vx machine keep mch_a433c7244173dc549b68",
+    "where": "on any computer that reaches the API, but not on its home"
+   }
+  },
+  {
+   "at": "2026-12-31T08:00:46.384Z",
+   "tool": "is_it_kept",
+   "arguments": {
+    "machine": "web"
+   },
+   "answered": "2026-12-31T08:00:49.056Z",
+   "answer": {
+    "machine": "web",
+    "id": "mch_488bd057f1d6c082c44b",
+    "home": "worker-1",
+    "kept": true,
+    "newest_point_s_ago": 4
+   }
+  },
+  {
+   "at": "2026-12-31T08:00:51.545Z",
+   "tool": "lend",
+   "arguments": {
+    "machine": "sim",
+    "processors": 1
+   },
+   "answered": "2026-12-31T08:00:54.731Z",
+   "answer": {
+    "machine": "sim",
+    "id": "mch_a433c7244173dc549b68",
+    "phase": "running",
+    "processors": 2,
+    "home": {
+     "server": "worker-0",
+     "processors": 1,
+     "if_it_dies": "the machine"
+    },
+    "lent_by": [
+     {
+      "server": "worker-1",
+      "processors": 1,
+      "if_it_dies": "nothing"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-12-31T08:00:57.417Z",
+   "tool": "where_it_runs",
+   "arguments": {
+    "machine": "sim"
+   },
+   "answered": "2026-12-31T08:00:59.917Z",
+   "answer": {
+    "machine": "sim",
+    "id": "mch_a433c7244173dc549b68",
+    "phase": "running",
+    "processors": 2,
+    "home": {
+     "server": "worker-0",
+     "processors": 1,
+     "if_it_dies": "the machine"
+    },
+    "lent_by": [
+     {
+      "server": "worker-1",
+      "processors": 1,
+      "if_it_dies": "nothing"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-12-31T08:00:57.740Z",
+   "tool": "what_a_drain_moves",
+   "arguments": {
+    "server": "worker-1"
+   },
+   "answered": "2026-12-31T08:00:59.995Z",
+   "answer": {
+    "server": "worker-1",
+    "move_to_another_home": [
+     {
+      "machine": "web",
+      "id": "mch_488bd057f1d6c082c44b",
+      "phase": "running"
+     }
+    ],
+    "lose_this_lender": [
+     {
+      "machine": "sim",
+      "id": "mch_a433c7244173dc549b68",
+      "phase": "running"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-12-31T08:01:02.549Z",
+   "tool": "drain",
+   "arguments": {
+    "server": "worker-1"
+   },
+   "answered": "2026-12-31T08:01:25.538Z",
+   "answer": {
+    "server": "worker-1",
+    "move_to_another_home": [
+     {
+      "machine": "web",
+      "id": "mch_488bd057f1d6c082c44b",
+      "phase": "running"
+     }
+    ],
+    "lose_this_lender": [
+     {
+      "machine": "sim",
+      "id": "mch_a433c7244173dc549b68",
+      "phase": "running"
+     }
+    ],
+    "membership": "draining"
+   }
+  },
+  {
+   "at": "2026-12-31T08:01:27.364Z",
+   "tool": "where_it_runs",
+   "arguments": {},
+   "answered": "2026-12-31T08:01:28.920Z",
+   "answer": [
+    {
+     "machine": "pgt",
+     "id": "mch_494bb4ad8eeeac76d670",
+     "phase": "stopped",
+     "processors": 2,
+     "home": {
+      "server": "",
+      "processors": 2,
+      "if_it_dies": "the machine"
+     },
+     "lent_by": []
+    },
+    {
+     "machine": "sim",
+     "id": "mch_a433c7244173dc549b68",
+     "phase": "running",
+     "processors": 2,
+     "home": {
+      "server": "worker-0",
+      "processors": 1,
+      "if_it_dies": "the machine"
+     },
+     "lent_by": [
+      {
+       "server": "worker-2",
+       "processors": 1,
+       "if_it_dies": "nothing"
+      }
+     ]
+    },
+    {
+     "machine": "web",
+     "id": "mch_488bd057f1d6c082c44b",
+     "phase": "running",
+     "processors": 1,
+     "home": {
+      "server": "worker-3",
+      "processors": 1,
+      "if_it_dies": "the machine"
+     },
+     "lent_by": []
+    }
+   ]
+  },
+  {
+   "at": "2026-12-31T08:01:27.797Z",
+   "tool": "what_a_drain_moves",
+   "arguments": {
+    "server": "worker-1"
+   },
+   "answered": "2026-12-31T08:01:29.411Z",
+   "answer": {
+    "server": "worker-1",
+    "move_to_another_home": [],
+    "lose_this_lender": []
+   }
+  },
+  {
+   "at": "2026-12-31T08:01:27.892Z",
+   "tool": "is_it_kept",
+   "arguments": {
+    "machine": "web"
+   },
+   "answered": "2026-12-31T08:01:29.492Z",
+   "answer": {
+    "machine": "web",
+    "id": "mch_488bd057f1d6c082c44b",
+    "home": "worker-3",
+    "kept": true,
+    "newest_point_s_ago": 15
+   }
+  }
+ ]
+}

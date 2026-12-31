@@ -72,10 +72,16 @@ test("a drain says what moves, and one asks before what it would", async () => {
   const moves = (await calls("what_a_drain_moves", { server: on })).said;
   expect(moves.move_to_another_home).toEqual([{ machine: "web", id, phase: "running" }]);
   expect(moves.lose_this_lender).toEqual([]);
+  expect(moves).toMatchObject({ membership: "serving", may_be_turned_off: false });
   expect((await calls("what_a_drain_moves", { server: lender })).said.lose_this_lender).toHaveLength(1);
   expect(cluster.server.calls.some((call) => call.method === "Cluster.Drain")).toBe(false);
   const { said } = await calls("drain", { server: lender });
   expect(["draining", "drained"]).toContain(said.membership);
+  // It says itself when that server may be turned off, and not before.
+  const until = Date.now() + 5_000;
+  let now = (await calls("what_a_drain_moves", { server: lender })).said;
+  while (now.membership !== "drained" && Date.now() < until) now = (await calls("what_a_drain_moves", { server: lender })).said;
+  expect(now).toMatchObject({ membership: "drained", may_be_turned_off: true });
   expect((await calls("drain", { server: lender, back: true })).said.membership).toBe("serving");
 });
 

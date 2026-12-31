@@ -29,7 +29,8 @@ export function runsOn(machine: Machine) {
     id: machine.id,
     phase: machine.phase,
     processors: machine.cpus,
-    home: { server: machine.on, processors: machine.cpus - lent, if_it_dies: lossOf(machine, machine.on) },
+    // One that is stopped is on no server.
+    home: machine.on ? { server: machine.on, processors: machine.cpus - lent, if_it_dies: lossOf(machine, machine.on) } : null,
     lent_by: machine.lent.map((one) => ({ server: one.by, processors: one.cpus, if_it_dies: lossOf(machine, one.by) })),
     ...(machine.lacks ? { lacks: "it is lent fewer processors than it was to be; others are looked for" } : {}),
   };
