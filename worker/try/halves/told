@@ -176,7 +176,7 @@ def held():
     return (f"{every['homes lost']} homes were taken away for good{', their power cut,' if ' --cut ' in text('held') else ''} with {every['connections open']} connections open to the machine: {all_} of them went on. "
             f"Of {many(every['answers'])} answers {many(every['answers wrong'])} were wrong, and {many(every['confirmed missing'])} writes that a client saw confirmed were missing. "
             f"The machine ran again on another server {every['ran again after s middle']} s after the loss at the middle, and the longest that a client waited for one answer was {every['waited s most']} s. "
-            f"With a point every {every['a point every s']} s an answer took {every['an answer after s middle']} s")
+            f"With a point every {every['a point every s']} s an answer took {every['an answer after s middle']} s, and the machine was on several servers {every['spread percent middle']}% of the time")
 
 
 def keep():

@@ -10,7 +10,10 @@ sends is written to a file there, the file is made to reach the disk, and only t
 comes back, with how many it is. The client sends the next one after that. So a connection that
 ends, an answer that is lost, comes twice or says another count, and a number that was confirmed
 and is not in the file are all seen. Meanwhile programs compute on every processor of the machine,
-the borrowed ones too, and each line that they write has to be the one that arithmetic says."""
+the borrowed ones too, and each line that they write has to be the one that arithmetic says.
+
+A point brings the machine together for a moment, and it is spread again after. How much of the
+time it was is looked at for a while, and the home is lost while processors are at other servers."""
 
 import json
 import os
@@ -99,12 +102,18 @@ def once(say, every, number, given, reference):
         for seed in reference:
             machine.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} {LINES} {STEPS} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
         boot, address = machine.boot(), machine.address()
-        time.sleep(3)
-        asks = client.start("python3", "/program.py", address)
         kept = Holds(machine, given.each_s)
         until(60, kept.ready, "no point of it is ready", 0.2)
-        time.sleep(random.uniform(10, 20))
-        away = looks(home, machine).get("away", [])
+        # From here on every answer waits for a point.
+        asks = client.start("python3", "/program.py", address)
+        seen, end = [], time.time() + max(20, 4 * given.each_s) + random.uniform(0, given.each_s)
+        while time.time() < end:
+            seen.append(len(looks(home, machine).get("away", [])))
+            time.sleep(0.2)
+        away, spread = [], sum(map(bool, seen)) / max(len(seen), 1)
+        end = time.time() + 3 * given.each_s + 5
+        while not away and time.time() < end:
+            away = looks(home, machine).get("away", [])
         if given.cut:
             home.do(AWAY, 20)
         at = time.time()
@@ -125,12 +134,13 @@ def once(say, every, number, given, reference):
         lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}")[0].splitlines() for seed in reference}
         wrong = sum(one != two for seed, found in lines.items() for one, two in zip(found, reference[seed])) + sum(abs(len(found) - LINES) for found in lines.values())
         answers, ended = sum(one["answers"] for one in all_), [one["ended"] for one in all_ if one["ended"]]
-        sealed = middle([took for one in all_ for took in one["took"] if took < 20])
+        # The longest was the one that the home was lost in: what came before that waited for points.
+        sealed = middle([took for one in all_ for took in one["took"][: one["took"].index(max(one["took"]))]] or [0])
         numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
-                   "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "runs": runs, "back": at - taken_at, "away": len(away)}
-        say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
+                   "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "runs": runs, "back": at - taken_at, "away": len(away), "spread": 100 * spread}
+        say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
             f"{'with the same boot of its kernel' if numbers['same'] else 'WITH ANOTHER BOOT'} and {'the same address' if numbers['address'] else 'ANOTHER ADDRESS'}. "
-            f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, one at the middle after {sealed:.2f} s; "
+            f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, and before the loss one at the middle after {sealed:.2f} s; "
             f"files with a confirmed number missing: {missing}. Of {LINES * len(reference)} lines computed {wrong} wrong.")
         return numbers
     finally:
@@ -160,5 +170,5 @@ def held(given, say, every):
     good = all(one["open"] == CONNECTIONS and one["same"] and one["address"] and not (one["bad"] or one["missing"] or one["lines"]) for one in all_)
     say.ends(homes_lost=len(all_), went_on=sum(one["same"] for one in all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("open"), answers=total("answers"), answers_wrong=total("bad"), confirmed_missing=total("missing"),
              lines_wrong=total("lines"), a_point_every_s=f"{given.each_s:g}", an_answer_after_s_middle=f"{middle([one['each'] for one in all_]):.2f}", ran_again_after_s_middle=f"{middle([one['runs'] for one in all_]):.1f}",
-             waited_s_middle=f"{middle([one['waited'] for one in all_]):.1f}", waited_s_most=f"{max(one['waited'] for one in all_):.1f}", processors_away=total("away"))
+             waited_s_middle=f"{middle([one['waited'] for one in all_]):.1f}", waited_s_most=f"{max(one['waited'] for one in all_):.1f}", processors_away=total("away"), spread_percent_middle=f"{middle([one['spread'] for one in all_]):.0f}")
     return good
