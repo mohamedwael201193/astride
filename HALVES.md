@@ -275,6 +275,35 @@ a worker is heard about every ten seconds, and with 5 living ones were called de
 What the machine did since the last point is done once more. What it sent to the world since is not taken back, and its connections end and
 have to be made again: for a computation that is a pause, for a database whose clients count on every answer it is not enough.
 
+### With its connections open
+
+```sh
+vx machine keep MACHINE --hold --every 1
+```
+
+A connection ends with its home for one reason: the other side has heard something that the last point does not know. So nobody is told
+before a point knows it. What the machine sends to other servers waits in a queue at its home, a queue of the kernel's made for this
+(`sch_plug`; `worker/network/src/held_back.rs`). Just before a point is taken a mark goes into the queue. All that came before the mark was
+sent before the point, so the point has it as sent, and once the point is ready in the pool that goes out (`worker/bin/src/work/unseen.rs`).
+If the home dies in between, nobody has heard it. The machine goes on from the point, on another server and under the address that it had, and
+says it again. TCP on the other side has only waited.
+
+The machine stays on several servers all the while. A point brings it together for a moment, and it is lent its processors again right after.
+
+What it costs, and where it ends:
+
+- An answer to another server waits for the next point to be ready. Points one after another bring the machine home each time, so it
+  computes less on what it borrows the more often they are taken: `--every` says how often.
+- Whoever is on the same server as the machine hears it at once, and is lost with it. What the home sends out by its own address, to
+  somebody outside the cluster, does not wait either.
+- A home that is cut off is not a dead one, and may run its machine on. Nothing that it says is heard: the points do not get ready, so its queue
+  stays shut. If no point has been taken for a minute the queue is opened, as nobody seems to keep the machine any more, but only once the
+  cluster's leader has said that the machine is still this worker's. What waits of a machine that went on elsewhere is dropped.
+- The machine that was is removed before the next one begins, as two cannot have one address. If whoever keeps it is stopped in
+  just that second, start it by hand: `vx machine create --point`, with the address.
+- It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home. Without them `vx machine get` says that what
+  the machine sends does not wait.
+
 ## More memory than any server has
 
 A machine that is shown nodes to its kernel gives a program memory of the node it runs on. Each node's part has its house on

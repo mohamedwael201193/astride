@@ -11077,9 +11077,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         });
     }
 
+    /// Has what the machine sends wait for its points, if it is kept so.
+    async fn holds_back(&self, id: &MachineId, wanted: &Machine) {
+        let (cluster, here) = (&self.parts.cluster, self.shared.node());
+        self.shared.unseen.begins(cluster, here, id, wanted).await;
+    }
+
     /// Tells the machine's init what it runs, and has its lenders run what they
     /// are to of it: these first, when only a part of the machine is here.
     async fn tell_and_lend(&mut self, id: &MachineId, wanted: &Machine) {
+        self.holds_back(id, wanted).await;
         if wanted.kept.is_some() {
             self.lend(id, wanted).await;
         }
@@ -11670,6 +11677,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             None => durable::Keeping::Synced,
         };
         let mut window = window;
+        self.holds_back(id, wanted).await;
         let started = self
             .start_now(state, id, wanted, keeping, &mut window)
             .await;
@@ -12958,11 +12966,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             self.still = Some(self.shared.gate.hold(id)?);
         }
         if held_for == HeldFor::Point && *kept == Kept::ForCallers {
-            let cluster = &self.parts.cluster;
-            let unseen = &self.shared.unseen;
-            unseen
-                .marks(cluster, self.node(), id, &found, point)
-                .await;
+            self.shared.unseen.marks(id, point).await;
         }
         let running = self
             .running

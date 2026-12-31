@@ -78,13 +78,15 @@ impl HeldBack {
                 is_marked: false,
             },
         );
+        // One that was opened for the machine before it would stay open.
+        let _ = tc(&no_plug(&self.device, band));
         let made = tc(&plug(&self.device, band, "add", &["limit", WAITS])).and_then(|()| {
             addresses
                 .iter()
                 .try_for_each(|address| tc(&filter(&self.device, band, *address)))
         });
         if made.is_err() {
-            self.ends(machine);
+            self.ends(machine, true);
         }
         made
     }
@@ -113,23 +115,31 @@ impl HeldBack {
         Ok(())
     }
 
-    /// Nothing of `machine` is held back any more, and what waited goes.
-    pub fn ends(&mut self, machine: &str) {
+    /// Nothing of `machine` is held back any more. What waited goes, or it is dropped: the
+    /// machine went on elsewhere, and what it said here since was never so.
+    pub fn ends(&mut self, machine: &str, goes: bool) {
         let Some(queue) = self.machines.remove(machine) else {
             return;
         };
-        let _ = tc(&plug(
-            &self.device,
-            queue.band,
-            "change",
-            &["release_indefinite"],
-        ));
+        if goes {
+            let opens = plug(&self.device, queue.band, "change", &["release_indefinite"]);
+            let _ = tc(&opens);
+        } else {
+            let _ = tc(&no_plug(&self.device, queue.band));
+        }
         let band = queue.band.to_string();
         let _ = tc(&words(&[
-            "filter", "del", "dev", &self.device, "parent", "1:", "pref", &band,
+            "filter",
+            "del",
+            "dev",
+            &self.device,
+            "parent",
+            "1:",
+            "pref",
+            &band,
         ]));
-        // A queue that is taken away loses what is in it: it stays for the next machine
-        // that gets the band, and goes with the last.
+        // A queue that is taken away loses what is in it: one that was opened stays until
+        // another machine gets the band, or no machine is held back any more.
         if self.machines.is_empty() {
             std::thread::sleep(std::time::Duration::from_millis(20));
             let _ = tc(&words(&["qdisc", "del", "dev", &self.device, "root"]));
@@ -158,12 +168,18 @@ fn everybodys(device: &str) -> Vec<String> {
 fn plug(device: &str, band: u8, does: &str, what: &[&str]) -> Vec<String> {
     // Classes are written in hexadecimal, and counted from one.
     let (parent, handle) = (format!("1:{:x}", band + 1), format!("{:x}:", 16 + band));
-    let does = if does == "add" { "replace" } else { does };
     let mut all = words(&[
         "qdisc", does, "dev", device, "parent", &parent, "handle", &handle, "plug",
     ]);
     all.extend(words(what));
     all
+}
+
+fn no_plug(device: &str, band: u8) -> Vec<String> {
+    let (parent, handle) = (format!("1:{:x}", band + 1), format!("{:x}:", 16 + band));
+    words(&[
+        "qdisc", "del", "dev", device, "parent", &parent, "handle", &handle,
+    ])
 }
 
 fn filter(device: &str, band: u8, address: Ipv4Addr) -> Vec<String> {
@@ -198,11 +214,15 @@ mod tests {
     fn each_machine_has_a_class_and_a_queue_of_its_own() {
         assert_eq!(
             plug("tun", 1, "add", &["limit", "9"]).join(" "),
-            "qdisc replace dev tun parent 1:2 handle 11: plug limit 9"
+            "qdisc add dev tun parent 1:2 handle 11: plug limit 9"
         );
         assert_eq!(
             plug("tun", 15, "change", &["block"]).join(" "),
             "qdisc change dev tun parent 1:10 handle 1f: plug block"
+        );
+        assert_eq!(
+            no_plug("tun", 1).join(" "),
+            "qdisc del dev tun parent 1:2 handle 11:"
         );
         assert_eq!(
             filter("tun", 9, Ipv4Addr::new(10, 64, 0, 7)).join(" "),

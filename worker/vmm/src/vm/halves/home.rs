@@ -390,6 +390,10 @@ impl Half {
                 return Ok(false);
             }
         };
+        // Two may say it of one half: who hears from it, and who lets it go ([`Half::lets_go`]).
+        if self.line.lock().ways[way].is_seen_to {
+            return Ok(true);
+        }
         let turn = SeesTo::takes(&self.sees_to_a_loss);
         // One that is leaving for it at this moment has left, or stays, after this. It
         // may need a page of that half's for it, which would only come later.

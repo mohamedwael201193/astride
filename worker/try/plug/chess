@@ -32,6 +32,7 @@ class Engine:
         self.score, self.best = None, None
         self.tell("uci")
         self.until("uciok")
+        self.tell("setoption name Threads value 1")
         self.tell(f"setoption name Hash value {hash_mb}")
         self.tell("isready")
 
@@ -41,10 +42,12 @@ class Engine:
 
     def until(self, begins):
         for line in self.runs.stdout:
-            if line.startswith("info ") and " pv " in line:
-                said = dict(re.findall(r"\b(nodes|nps|depth) (\d+)", line))
-                self.nodes, self.speed, self.depth = (int(said.get(what, 0)) for what in ("nodes", "nps", "depth"))
-                kind, score = re.search(r"score (cp|mate) (-?\d+)", line).groups()
+            if not line.startswith("info "):
+                pass
+            elif said := dict(re.findall(r"\b(nodes|nps|depth) (\d+)", line)):
+                self.nodes, self.speed, self.depth = (int(said.get(what, was)) for what, was in (("nodes", self.nodes), ("nps", self.speed), ("depth", self.depth)))
+            if line.startswith("info ") and " pv " in line and (found := re.search(r"score (cp|mate) (-?\d+)", line)):
+                kind, score = found.groups()
                 # A mate counts for more the sooner it comes, on either side.
                 self.score = int(score) if kind == "cp" else (100_000 - abs(int(score))) * (1 if int(score) > 0 else -1)
                 self.best = line.split(" pv ")[1].split()[0]
@@ -231,9 +234,9 @@ def handler(table):
 def main():
     asks = argparse.ArgumentParser(description=__doc__)
     asks.add_argument("--port", type=int, default=8080)
-    asks.add_argument("--engine", default="/usr/games/stockfish")
+    asks.add_argument("--engine", default="/usr/games/glaurung", help="one that speaks UCI. A small one: an engine that carries 300 MB of weights is not worth sending away for some seconds, and stays at home")
     asks.add_argument("--engines", type=int, default=0, help="none: as many as the machine shows processors")
-    asks.add_argument("--hash", type=int, default=16, help="MiB of positions that each engine remembers")
+    asks.add_argument("--hash", type=int, default=4, help="MiB of positions that each engine remembers")
     asks.add_argument("--seconds", type=float, default=6.0, help="how long it thinks of a move")
     told = asks.parse_args()
     many = told.engines or len(open("/proc/stat").read().split("\ncpu")) - 1

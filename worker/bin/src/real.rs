@@ -2694,6 +2694,20 @@ impl Cluster for Real {
             })
     }
 
+    async fn is_sure(&self) -> bool {
+        let Ok(agreed) = self.cluster.agreed_up_to().await else {
+            return false;
+        };
+        let by = std::time::Instant::now() + Duration::from_secs(2);
+        while self.position() < agreed.0 {
+            if std::time::Instant::now() > by {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.held().is_none()
+    }
+
     fn is_held_back(&self, id: &MachineId) -> bool {
         let light = self.cluster.repository().merged_light();
         light

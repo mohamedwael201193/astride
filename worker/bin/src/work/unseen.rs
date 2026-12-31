@@ -8,7 +8,11 @@
 //! between, nobody has heard it, and the machine says it again from the point.
 //!
 //! Whoever keeps the machine takes the points, on another server. If none comes any more, the
-//! machine would never be heard again: then its frames go as those of any other, and that is said.
+//! machine would never be heard again: then its frames go as those of any other, and that is
+//! said. But only once the cluster's leader has said that the machine is still here. A worker that
+//! is cut off cannot know: the machine may be on another by now, under the same address, and
+//! nothing that it says here may be heard. What waits here of a machine that went on elsewhere
+//! is dropped: its point has not said it.
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -19,7 +23,8 @@ use virtax_network::HeldBack;
 
 use super::{Cluster, lock};
 use crate::names::{MachineId, NodeName, PointId};
-use crate::state::{Machine, Phase};
+use crate::state::{Machine, Phase, Point};
+use crate::waiting::{self, Source};
 
 /// The label of a machine that is so.
 pub(crate) const LABEL: &str = "kept-held";
@@ -28,84 +33,120 @@ pub(crate) const LABEL: &str = "kept-held";
 const LOOKS: Duration = Duration::from_millis(10);
 /// With no new point for so long nobody keeps the machine any more.
 const NO_POINT: Duration = Duration::from_secs(60);
+/// For how long nothing goes out of a machine that is not this worker's any more: its vmm may
+/// run for a moment yet.
+const LEAVES_WITHIN: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone)]
+struct Queue {
+    /// The point that has what came before the mark, until that has gone.
+    point: Option<PointId>,
+    /// When the last one was taken, or this began.
+    last: Instant,
+}
 
 #[derive(Debug, Default)]
 struct Held {
     queues: HeldBack,
-    /// By machine, the point that has what came before the mark, until that has gone; and when
-    /// the last one was taken.
-    points: BTreeMap<MachineId, (Option<PointId>, Instant)>,
+    machines: BTreeMap<MachineId, Queue>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Unseen(Arc<Mutex<Held>>);
 
 /// What is to be done about a machine whose frames are held back.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
     /// The point that is waited for has what came before the mark.
     Goes,
     /// The point will never be one: the mark is the next one's.
     NoPoint,
     Waits,
-    /// It is not here, or not to be held back any more.
-    Ends,
-    /// Nobody takes points of it.
+    /// It is here, and is not to be held back any more.
+    Opens,
+    /// It is not this worker's any more.
+    Leaves,
+    /// Nobody takes points of it, as it seems from here.
     NobodyKeepsIt,
 }
 
-fn next(
-    is_held: bool,
-    waits_for: Option<Option<&crate::state::Point>>,
-    since_the_last: Duration,
-) -> Next {
-    match waits_for {
-        _ if !is_held => Next::Ends,
+/// `point`: the one that is waited for, if any is, as the cluster has it, if it does.
+fn next(is_here: bool, is_held: bool, point: Option<Option<&Point>>, last: Duration) -> Next {
+    match point {
+        _ if !is_here => Next::Leaves,
+        _ if !is_held => Next::Opens,
         Some(Some(point)) if point.ready => Next::Goes,
         Some(Some(point)) if point.failed => Next::NoPoint,
         Some(None) => Next::NoPoint,
-        _ if since_the_last > NO_POINT => Next::NobodyKeepsIt,
+        _ if last > NO_POINT => Next::NobodyKeepsIt,
         _ => Next::Waits,
     }
 }
 
 impl Unseen {
-    /// A point of the machine is about to be taken: a mark goes into what it sends, and what
-    /// came before goes once the point is ready. From its first point on it is held back.
-    pub(super) async fn marks<C: Cluster>(
+    /// From now on nobody hears anything of the machine that no point has, if it is one of
+    /// those: before it starts here, and at each pass.
+    pub(super) async fn begins<C: Cluster>(
         &self,
         cluster: &Arc<C>,
         here: NodeName,
         id: &MachineId,
         machine: &Machine,
-        point: &PointId,
     ) {
-        if !cluster.is_held_back(id) {
+        if !cluster.is_held_back(id) || lock(&self.0).machines.contains_key(id) {
             return;
         }
         let nets = machine.shape.nets.iter();
         let addresses: Vec<Ipv4Addr> = nets.filter_map(|net| net.address.parse().ok()).collect();
-        let (held, of, point) = (Arc::clone(&self.0), id.clone(), point.clone());
-        let marked = tokio::task::spawn_blocking(move || {
+        let (held, of) = (Arc::clone(&self.0), id.clone());
+        let begun = tokio::task::spawn_blocking(move || {
             let mut held = lock(&held);
             held.queues.begins(&of.0, &addresses)?;
+            let queue = Queue {
+                point: None,
+                last: Instant::now(),
+            };
+            Ok::<_, virtax_network::Error>(held.machines.insert(of, queue).is_none())
+        });
+        match begun.await {
+            Ok(Ok(is_new)) => {
+                waiting::over(id, Source::HeldBack);
+                if is_new {
+                    tracing::info!(%id, "what the machine sends waits for its points from now on");
+                    let (held, cluster) = (Arc::clone(&self.0), Arc::clone(cluster));
+                    tokio::spawn(follows(held, cluster, here, id.clone()));
+                }
+            }
+            Ok(Err(error)) => {
+                let why = format!("what it sends does not wait for its points: {error}");
+                if waiting::reason(id, Source::HeldBack).as_ref() != Some(&why) {
+                    tracing::warn!(%id, "{why}");
+                }
+                waiting::says(id, Source::HeldBack, why);
+            }
+            Err(error) => tracing::warn!(%id, "what the machine sends is not held back: {error}"),
+        }
+    }
+
+    /// A point of the machine is about to be taken: a mark goes into what it sends, and what
+    /// came before goes once the point is ready.
+    pub(super) async fn marks(&self, id: &MachineId, point: &PointId) {
+        let (held, of, point) = (Arc::clone(&self.0), id.clone(), point.clone());
+        if !lock(&held).machines.contains_key(id) {
+            return;
+        }
+        let marked = tokio::task::spawn_blocking(move || {
+            let mut held = lock(&held);
             // One that waits still, as its point came to nothing, is this one's: what came before
             // it came before this point too.
             held.queues.marks(&of.0)?;
-            let before = held.points.insert(of, (Some(point), Instant::now()));
-            Ok::<_, virtax_network::Error>(before.is_none())
+            if let Some(queue) = held.machines.get_mut(&of) {
+                (queue.point, queue.last) = (Some(point), Instant::now());
+            }
+            Ok::<_, virtax_network::Error>(())
         });
-        match marked.await {
-            Ok(Ok(false)) => {}
-            Ok(Ok(true)) => {
-                tracing::info!(%id, "what the machine sends waits for its points from now on");
-                let (held, cluster) = (Arc::clone(&self.0), Arc::clone(cluster));
-                tokio::spawn(follows(held, cluster, here, id.clone()));
-            }
-            Ok(Err(error)) => {
-                tracing::warn!(%id, "what the machine sends does not wait for its points: {error}");
-            }
-            Err(error) => tracing::warn!(%id, "what the machine sends is not marked: {error}"),
+        if let Ok(Err(error)) = marked.await {
+            tracing::warn!(%id, "what the machine sent waits for the point after this one: {error}");
         }
     }
 }
@@ -117,50 +158,82 @@ async fn follows<C: Cluster>(
     here: NodeName,
     id: MachineId,
 ) {
+    let (mut leaves, mut is_cut_off) = (None::<Instant>, false);
     loop {
         tokio::time::sleep(LOOKS).await;
-        let Some((point, last)) = lock(&held).points.get(&id).cloned() else {
+        let Some(queue) = lock(&held).machines.get(&id).cloned() else {
             return;
         };
-        let state = cluster.state();
-        let is_held = cluster.is_held_back(&id)
-            && (state.machines.get(&id)).is_some_and(|machine| {
-                machine.on.as_ref() == Some(&here) && machine.wanted == Phase::Running
+        let looks = || {
+            let state = cluster.state();
+            let is_here = (state.machines.get(&id)).is_some_and(|machine| {
+                machine.on.as_ref() == Some(&here) && machine.wanted != Phase::Stopped
             });
-        let found = point.as_ref().map(|point| state.points.get(point));
-        let does = next(is_held, found, last.elapsed());
-        if does == Next::Waits {
-            continue;
+            let point = queue.point.as_ref().map(|point| state.points.get(point));
+            next(
+                is_here,
+                cluster.is_held_back(&id),
+                point,
+                queue.last.elapsed(),
+            )
+        };
+        let mut does = looks();
+        if does != Next::Leaves {
+            leaves = None;
         }
         if does == Next::NobodyKeepsIt {
-            tracing::warn!(
-                %id,
-                "no point of the machine was taken for {} s: what it sends goes out at once, and is taken back if this worker dies",
-                NO_POINT.as_secs()
-            );
+            // What this worker has seen may be old: whoever leads the cluster knows.
+            if !cluster.is_sure().await {
+                if !std::mem::replace(&mut is_cut_off, true) {
+                    tracing::warn!(%id, "no point of the machine is taken, and nobody says that it is still this worker's: what it sends waits");
+                }
+                tokio::time::sleep(LOOKS * 50).await;
+                continue;
+            }
+            does = looks();
         }
-        let (held, of) = (Arc::clone(&held), id.clone());
-        let ends = matches!(does, Next::Ends | Next::NobodyKeepsIt);
+        is_cut_off = false;
+        let ends = match does {
+            Next::Waits => continue,
+            Next::Goes | Next::NoPoint => None,
+            Next::Opens => Some(true),
+            Next::NobodyKeepsIt => {
+                tracing::warn!(
+                    %id,
+                    "no point of the machine was taken for {} s: what it sends goes out at once, and connections end if this worker dies",
+                    NO_POINT.as_secs()
+                );
+                Some(true)
+            }
+            Next::Leaves if leaves.get_or_insert_with(Instant::now).elapsed() < LEAVES_WITHIN => {
+                continue;
+            }
+            Next::Leaves => Some(false),
+        };
+        let (of_all, of) = (Arc::clone(&held), id.clone());
         let done = tokio::task::spawn_blocking(move || {
-            let mut held = lock(&held);
-            if ends {
-                held.queues.ends(&of.0);
-                held.points.remove(&of);
+            let mut held = lock(&of_all);
+            if let Some(goes) = ends {
+                held.queues.ends(&of.0, goes);
+                held.machines.remove(&of);
                 return;
             }
-            if let Some(waits) = held.points.get_mut(&of)
-                // Another point may have been taken since it was looked: the mark is that one's.
-                && waits.0 == point
+            // Another point may have been taken since it was looked: the mark is that one's then.
+            let Some(waits) = held.machines.get_mut(&of) else {
+                return;
+            };
+            if waits.point != queue.point {
+                return;
+            }
+            waits.point = None;
+            if does == Next::Goes
+                && let Err(error) = held.queues.goes(&of.0)
             {
-                waits.0 = None;
-                if does == Next::Goes
-                    && let Err(error) = held.queues.goes(&of.0)
-                {
-                    tracing::warn!(id = %of, "what the machine sent waits still: {error}");
-                }
+                tracing::warn!(id = %of, "what the machine sent waits for the next point: {error}");
             }
         });
-        if done.await.is_err() || ends {
+        if done.await.is_err() || ends.is_some() {
+            tracing::info!(%id, "what the machine sends waits for no point any more");
             return;
         }
     }
@@ -170,12 +243,25 @@ async fn follows<C: Cluster>(
 mod tests {
     use super::*;
 
+    const SOON: Duration = Duration::from_secs(1);
+
     #[test]
-    fn it_ends_with_the_label_and_opens_when_nobody_takes_points() {
-        let soon = Duration::from_secs(1);
-        assert_eq!(next(false, None, soon), Next::Ends);
-        assert_eq!(next(true, None, soon), Next::Waits);
-        assert_eq!(next(true, Some(None), soon), Next::NoPoint, "it was removed");
-        assert_eq!(next(true, None, NO_POINT + soon), Next::NobodyKeepsIt);
+    fn it_opens_with_the_label_gone_and_drops_what_waits_once_it_is_elsewhere() {
+        assert_eq!(next(true, false, None, SOON), Next::Opens);
+        assert_eq!(next(false, false, None, SOON), Next::Leaves);
+        assert_eq!(next(false, true, Some(None), SOON), Next::Leaves);
+    }
+
+    #[test]
+    fn a_point_that_was_removed_leaves_its_mark_to_the_next() {
+        assert_eq!(next(true, true, Some(None), SOON), Next::NoPoint);
+        assert_eq!(next(true, true, None, SOON), Next::Waits);
+    }
+
+    #[test]
+    fn with_no_point_for_a_minute_it_is_asked_whether_it_is_this_workers_still() {
+        let long = NO_POINT + SOON;
+        assert_eq!(next(true, true, None, long), Next::NobodyKeepsIt);
+        assert_eq!(next(false, true, None, long), Next::Leaves);
     }
 }

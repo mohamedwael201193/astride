@@ -43,6 +43,8 @@ pub enum Source {
     /// Other workers do not run the processors they are to lend the machine
     /// yet: they run here meanwhile.
     Lent,
+    /// What the machine sends was to wait for its points, and does not.
+    HeldBack,
     /// Init could not set some of the variables of the machine's command.
     Variables,
     /// A disk's writes wait for room on this worker's own disk, which keeps

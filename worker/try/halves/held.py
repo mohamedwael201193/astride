@@ -1,0 +1,164 @@
+"""A machine's home dies with connections open to it: `measure held`.
+
+`vx machine keep --hold` keeps a machine that runs on several servers. What it sends to others
+waits at its home until a point is ready that has it. So nobody has heard what no point knows,
+and when the home is gone for good the machine goes on elsewhere, under its own address, with
+nothing to take back.
+
+A client on another server has connections open to a program in the machine. Each number that it
+sends is written to a file there, the file is made to reach the disk, and only then the number
+comes back, with how many it is. The client sends the next one after that. So a connection that
+ends, an answer that is lost, comes twice or says another count, and a number that was confirmed
+and is not in the file are all seen. Meanwhile programs compute on every processor of the machine,
+the borrowed ones too, and each line that they write has to be the one that arithmetic says."""
+
+import json
+import os
+import random
+import subprocess
+import time
+
+from goes_back import AWAY, BACK, CHAIN, GONE, STEPS, Kept, as_it_is, chain
+from killed import is_back
+from replaced import looks
+from servers import SSH, Machine, Stops, asked, cut, named, run, tried, until
+
+PORT, CONNECTIONS, LINES = 7070, 4, 400
+ANSWERS = f"""
+import os, socket, threading
+def one(c):
+    c.setsockopt(6, 1, 1)
+    name = c.recv(8, socket.MSG_WAITALL).decode()
+    file, count = os.open("/var/tmp/said." + name, os.O_CREAT | os.O_WRONLY | os.O_APPEND), 0
+    while len(said := c.recv(8, socket.MSG_WAITALL)) == 8:
+        count += 1
+        os.write(file, said + b"\\n")
+        os.fsync(file)
+        c.sendall(said + b"%08d" % count)
+s = socket.create_server(("", {PORT}))
+while True:
+    threading.Thread(target=one, args=(s.accept()[0],), daemon=True).start()
+"""
+# It ends when it is told to by a file, and says all in one line.
+ASKS = f"""
+import json, os, socket, sys, threading, time
+all_ = []
+def one(name):
+    did = dict(name=name, answers=0, wrong=0, longest=0.0, ended=None, took=[])
+    all_.append(did)
+    try:
+        c = socket.create_connection((sys.argv[1], {PORT}), 30)
+        c.setsockopt(6, 1, 1)
+        c.settimeout(300)
+        c.sendall(b"%08d" % name)
+        while not os.path.exists("/over"):
+            n, began, got = did["answers"] + 1, time.time(), b""
+            c.sendall(b"%08d" % n)
+            while len(got) < 16:
+                more = c.recv(16 - len(got))
+                if not more:
+                    raise OSError("it was closed")
+                got += more
+            took = time.time() - began
+            did["wrong"] += got != b"%08d%08d" % (n, n)
+            did["answers"] = n
+            did["longest"] = max(did["longest"], took)
+            did["took"].append(round(took, 4))
+    except OSError as why:
+        did["ended"] = str(why)
+threads = [threading.Thread(target=one, args=(i,)) for i in range({CONNECTIONS})]
+[t.start() for t in threads]
+[t.join() for t in threads]
+print(json.dumps(all_))
+"""
+
+
+class Holds(Kept):
+    """The product, as whoever has such a machine would run it. Nothing of its work is done here."""
+
+    def __init__(self, machine, every):
+        self.machine, self.began = machine, time.time()
+        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", "--every", str(round(every)), "--once", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def middle(all_):
+    return sorted(all_)[len(all_) // 2]
+
+
+def once(say, every, number, given, reference):
+    here, home, *_ = every
+    disk = named("disk", os.environ.get("PROGRAMS_DISK", "programs"))
+    machine = Machine(2 * home.cpus, given.memory, on=home, name=f"held-{number}", disk=disk)
+    client, kept, other = None, None, None
+    try:
+        client = Machine(1, "512M", on=here, name=f"asks-{number}", disk=disk, spreads=False)
+        until(120, lambda: looks(home, machine).get("lenders", 0) >= 1, "nobody lends to it", 0.3)
+        for one, program in ((machine, ANSWERS), (client, ASKS)):
+            one.do("python3", "-c", "import sys; open('/program.py', 'w').write(sys.argv[1])", program)
+        machine.do("sh", "-c", "setsid python3 /program.py > /answers.out 2>&1 < /dev/null &")
+        for seed in reference:
+            machine.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} {LINES} {STEPS} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
+        boot, address = machine.boot(), machine.address()
+        time.sleep(3)
+        asks = client.start("python3", "/program.py", address)
+        kept = Holds(machine, given.each_s)
+        until(60, kept.ready, "no point of it is ready", 0.2)
+        time.sleep(random.uniform(10, 20))
+        away = looks(home, machine).get("away", [])
+        if given.cut:
+            home.do(AWAY, 20)
+        at = time.time()
+        cut(home, given, GONE)
+        if given.cut:
+            at = time.time()
+        went, taken_at = kept.went_on(240)
+        other = as_it_is(machine, went)
+        other.up(120)
+        runs = time.time() - at
+        time.sleep(15)
+        client.do("touch", "/over")
+        said, _ = asks.communicate(timeout=330)
+        all_ = json.loads(said.strip().splitlines()[-1])
+        files = {one["name"]: other.do("cat", f"/var/tmp/said.{one['name']:08d}")[0].split() for one in all_}
+        missing = sum(files[one["name"]][: one["answers"]] != [f"{n:08d}" for n in range(1, one["answers"] + 1)] for one in all_)
+        until(900, lambda: other.do("sh", "-c", "pgrep -c perl; true")[0].strip() == "0", "the programs do not come to their end", 2)
+        lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}")[0].splitlines() for seed in reference}
+        wrong = sum(one != two for seed, found in lines.items() for one, two in zip(found, reference[seed])) + sum(abs(len(found) - LINES) for found in lines.values())
+        answers, ended = sum(one["answers"] for one in all_), [one["ended"] for one in all_ if one["ended"]]
+        sealed = middle([took for one in all_ for took in one["took"] if took < 20])
+        numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
+                   "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "runs": runs, "back": at - taken_at, "away": len(away)}
+        say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
+            f"{'with the same boot of its kernel' if numbers['same'] else 'WITH ANOTHER BOOT'} and {'the same address' if numbers['address'] else 'ANOTHER ADDRESS'}. "
+            f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, one at the middle after {sealed:.2f} s; "
+            f"files with a confirmed number missing: {missing}. Of {LINES * len(reference)} lines computed {wrong} wrong.")
+        return numbers
+    finally:
+        if kept:
+            kept.ends()
+        for one in (client, other):
+            if one:
+                one.__exit__()
+        run([*SSH, "-O", "exit", home.at])
+        until(240, lambda: run([*SSH, home.at, "true"], 8)[1] == 0, f"{home.name} does not come back", 2)
+        home.do(BACK, 60)
+        is_back(home, given.after)
+        machine.__exit__()
+        for one in asked("point", "list")["points"]:
+            if (one.get("name") or "").startswith("kept"):
+                until(20, lambda one=one: tried("point", "remove", one["id"])[1] == 0, every=1)
+
+
+def held(given, say, every):
+    if len(every) < 4:
+        raise Stops("it takes four servers: this one, which looks on, a home, one that lends, and room for the machine once the home is gone")
+    say(__doc__.split("\n\n", 1)[1].strip())
+    say(f"\nA point every {given.each_s:g} s.")
+    reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
+    all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]
+    total = lambda what: sum(one[what] for one in all_)
+    good = all(one["open"] == CONNECTIONS and one["same"] and one["address"] and not (one["bad"] or one["missing"] or one["lines"]) for one in all_)
+    say.ends(homes_lost=len(all_), went_on=sum(one["same"] for one in all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("open"), answers=total("answers"), answers_wrong=total("bad"), confirmed_missing=total("missing"),
+             lines_wrong=total("lines"), a_point_every_s=f"{given.each_s:g}", an_answer_after_s_middle=f"{middle([one['each'] for one in all_]):.2f}", ran_again_after_s_middle=f"{middle([one['runs'] for one in all_]):.1f}",
+             waited_s_middle=f"{middle([one['waited'] for one in all_]):.1f}", waited_s_most=f"{max(one['waited'] for one in all_):.1f}", processors_away=total("away"))
+    return good

@@ -251,6 +251,12 @@ pub trait Cluster: Send + Sync + 'static {
         false
     }
 
+    /// Whether this worker's view has all that the cluster has agreed by now, by the word of who
+    /// leads it: false where that cannot be known, as on a worker that is cut off.
+    fn is_sure(&self) -> impl Future<Output = bool> + Send {
+        async { true }
+    }
+
     /// What this node's view says of the point `point`, when it knows it:
     /// answered without making a view where it can be.
     fn point_facts(&self, point: &crate::names::PointId) -> Option<PointFacts> {

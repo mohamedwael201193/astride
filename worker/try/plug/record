@@ -3,7 +3,7 @@
 ten times a second what the engine said, what each server did, and from outside
 the machine whether the pulled server was up and since when it had been.
 
-    record OUT.jsonl [--times TIMES]
+    record OUT.jsonl --where "four servers of ..." [--times TIMES]
 
 One game that nobody disturbs, and one for each server that lends in each of the
 machine's three thoughts. It talks to `plugs` as any visitor does, and nothing is left
@@ -11,6 +11,7 @@ out: a run that goes wrong is a line as well."""
 
 import argparse
 import json
+import os
 import random
 import subprocess
 import sys
@@ -117,10 +118,14 @@ def main():
     asks = argparse.ArgumentParser(description=__doc__)
     asks.add_argument("out")
     asks.add_argument("--at", default="http://127.0.0.1:8090")
+    asks.add_argument("--where", required=True, help="what servers these are, as a person would say it")
     asks.add_argument("--times", type=int, default=1, help="how often each game is played")
     told = asks.parse_args()
-    _, *lenders = servers()
-    with open(told.out, "a", encoding="utf-8") as file:
+    home, *lenders = servers()
+    with open(told.out, "w", encoding="utf-8") as file:
+        # Of the sources and not of a commit, as `measure` says it.
+        tree = os.environ.get("TREE") or subprocess.run(["git", "-C", str(Path(__file__).parent), "rev-parse", "HEAD:worker/vmm"], capture_output=True, text=True, check=False).stdout.strip()
+        file.write(json.dumps({"day": time.strftime("%Y-%m-%d", time.gmtime()), "tree": tree[:12], "where": told.where, "each": home.cpus, "names": [one.name for one in (home, *lenders)]}) + "\n")
         for _ in range(told.times):
             for server, thought in [(None, 0), *((server, thought) for thought in range(1, len(PLAYS) + 1) for server in lenders)]:
                 run = one(told.at, server, thought, round(random.uniform(1, 4), 2), len(lenders))

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 use clap::Args;
 use virtax::{
     Block, Class, Client, Device, Health, Host, HostTarget, Machine, MachineId, Member, Net, Node,
-    NodeName, Phase, PointId, PointState, Port, Target,
+    NodeName, Phase, PointId, PointState, PublicPort, Target,
 };
 
 use crate::Ran;
@@ -159,7 +159,7 @@ struct Keeper {
 /// What found a machine from outside: it is written down before the machine is removed, as the
 /// cluster forgets it with it.
 struct Ways {
-    ports: Vec<Port>,
+    ports: Vec<PublicPort>,
     hosts: Vec<Host>,
 }
 
@@ -201,7 +201,12 @@ impl Keeper {
             }
             let rests = self.every.saturating_sub(began.elapsed());
             // While it is held back somebody waits for the next one.
-            tokio::time::sleep(if self.hold && said.is_empty() { rests } else { rests.max(AGAIN) }).await;
+            tokio::time::sleep(if self.hold && said.is_empty() {
+                rests
+            } else {
+                rests.max(AGAIN)
+            })
+            .await;
         }
     }
 
@@ -372,9 +377,11 @@ impl Keeper {
                 match device {
                     Device::Net(net) => {
                         let same = Net::new(&net.name, net.network.clone());
-                        new = new.net(match self.hold {
-                            true => same.address(net.address.to_string()),
-                            false => same,
+                        // Whoever is connected to it knows it by its address.
+                        let address = net.address.as_ref().filter(|_| self.hold);
+                        new = new.net(match address {
+                            Some(address) => same.address(address.clone()),
+                            None => same,
                         });
                     }
                     Device::Block(block) => {
@@ -492,12 +499,17 @@ impl Keeper {
 
     async fn keeps(&self, machine: MachineId, once: bool) -> Result<u8, Failure> {
         let mut machine = machine;
-        until_done(self.out, "Its worker is told whether to hold it back", || {
-            self.holds(machine.clone(), self.hold)
-        })
+        until_done(
+            self.out,
+            "Its worker is told whether to hold it back",
+            || self.holds(machine.clone(), self.hold),
+        )
         .await?;
         loop {
-            self.now.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&machine);
+            self.now
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone_from(&machine);
             let gone = tokio::select! {
                 gone = self.dies(&machine) => gone?,
                 failure = self.takes(&machine) => return Err(failure),
