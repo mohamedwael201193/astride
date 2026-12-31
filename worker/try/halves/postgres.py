@@ -5,8 +5,8 @@ and where it runs. By itself much of it stays at the machine's home, as it asks 
 so much. Here all of it is bound to the processors that other servers run, so that whatever it
 does is done on a server that will be lost. Its client is pgbench, which comes with it, outside
 of the machine, on the server that is its home: sixteen connections that each move money
-between accounts, one transaction after another. In the middle of that one of those servers is
-lost. The database is not told and not started again.
+between accounts, one transaction after another. In the middle of that the one of those servers
+is lost on which most of it runs at that moment. The database is not told and not started again.
 
 What a client saw confirmed has to be there: each transaction leaves one row in a table of its
 own, so there are as many rows as pgbench counted. And what was moved has to add up: the sums
@@ -128,7 +128,10 @@ def once(say, number, home, database, client, lost, given):
             say(f"  {number}: IT ENDED before the loss: {program.communicate()[0].strip()[-200:]!r}")
             return None
         before = looks(home, machine)
-        ran, all_ = there(machine, set(lent[lost.name]))
+        # Where the kernel of the machine puts them is not known before.
+        found = {name: there(machine, set(processors)) for name, processors in lent.items()}
+        lost = max((one for one in given.others if one.name in found), key=lambda one: (found[one.name][0], one is lost), default=lost)
+        ran, all_ = found[lost.name]
         at = time.time() - began
         cut(lost, given, RESETS)
         time.sleep(3)
