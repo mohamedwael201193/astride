@@ -228,7 +228,8 @@ git clone https://github.com/mohamedwael201193/astride && cd astride
 ```
 
 `./try-it` takes one x86-64 server with KVM, Linux 6.17 or later, 4 processors, 16 GB of memory and `sudo`. The halves are processes there, not
-servers. The same runs [on every push](.github/workflows/halves.yml).
+servers. The same runs [on every push](.github/workflows/halves.yml). And [by hand](.github/workflows/losses.yml):
+<!--on-github-->20 runners of GitHub with 7 kinds of processor killed a half 6,000 times: 1,044,400,044 numbers were written to a device and read back meanwhile, 0 wrong<!--/--> ([their lines](worker/try/halves/results/on-github/losses.txt)).
 
 ## Built in the hackathon
 

@@ -230,6 +230,16 @@ def lost(name):
     return ", ".join(said) + (f"; {other} PROGRAMS SAID OTHER THAN WITHOUT A LOSS" if other != "0" else "")
 
 
+def on_github():
+    """What the runners of GitHub said of the halves that were killed in them, added up from the line of each."""
+    lines = re.findall(r"^server \d+, (.*?), SEVERAL_TIMES (\d+): a half is killed ten times .*?: (\d+) numbers .*?, (\d+) wrong$", text("on-github/losses"), re.M)
+    if not lines:
+        raise Missing("results/on-github/losses.txt has no server")
+    losses, words, wrong = (sum(int(one[at]) for one in lines) for at in (1, 2, 3))
+    return (f"{len(lines)} runners of GitHub with {len({one[0] for one in lines})} kinds of processor killed a half {many(10 * losses)} times: {many(words)} numbers were written to a device and "
+            f"read back meanwhile, {wrong} wrong")
+
+
 def daily():
     """The table of what is done every day, on one server and on all: while nothing else runs, and while as many compute as the machine has processors."""
     every = numbers("daily")
@@ -395,7 +405,7 @@ NUMBERS = {
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
     "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
-    "memory": both("memory", memory), "ordinary": ordinary,
+    "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
     "moves": both("moves", lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(
