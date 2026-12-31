@@ -284,9 +284,14 @@ vx machine keep MACHINE --hold --every 1
 A connection ends with its home for one reason: the other side has heard something that the last point does not know. So nobody is told
 before a point knows it. What the machine sends to other servers waits in a queue at its home, a queue of the kernel's made for this
 (`sch_plug`; `worker/network/src/held_back.rs`). Just before a point is taken a mark goes into the queue. All that came before the mark was
-sent before the point, so the point has it as sent, and once the point is ready in the pool that goes out (`worker/bin/src/work/unseen.rs`).
+sent before the point, so the point has it as sent, and once the cluster has agreed that the point is ready that goes out
+(`worker/bin/src/work/unseen.rs`). The home's own word for it would not do: it may be lost with the home.
 If the home dies in between, nobody has heard it. The machine goes on from the point, on another server and under the address that it had, and
 says it again. TCP on the other side has only waited.
+
+Nor has it to wait until the cluster is sure that the home is dead, which takes half a minute. A home that is alive and only cut off does
+no harm: nothing that the machine says there is heard. So it goes on elsewhere once its home has said nothing for 3 seconds. The cluster lets
+go of a machine that is held back without a word of its worker, by the eighteenth of its rules (`cluster/src/rules.rs`).
 
 The machine stays on several servers all the while. A point brings it together for a moment, and it is lent its processors again right after.
 
@@ -353,7 +358,7 @@ while it runs all of these are refused, with that reason.
   stay at home and share what home has: it is virtax's guest module that says which threads may leave. Tried once, with Debian 13's own kernel.
 - A server lends only to one whose KVM keeps the same registers of a processor, which is the same kernel and kind of processor as a rule: what
   only one of them knows could not come home. It says so, and another is asked.
-- Lending is the seventeenth of the cluster's rules, so that every control node and worker needs this build before it can be asked for.
+- Lending is the seventeenth of the cluster's rules, and `keep --hold` needs the eighteenth, so that every control node and worker needs this build before it can be asked for.
   A cluster that is upgraded raises its rules [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), unless `raise_after` says otherwise. Lending
   begins then, and from then on the cluster cannot go back to virtax's own releases. A later release of virtax may mean something else by
   the seventeenth rules, so do not put this on a cluster that has to follow virtax.
