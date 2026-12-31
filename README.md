@@ -15,7 +15,7 @@ nothing is lost, and while it lives the machine can leave it.
   <img src="docs/readme/badge-kvm.svg" height="28" alt="Stock KVM">
   <img src="docs/readme/badge-tcp.svg" height="28" alt="Plain TCP">
   <img src="docs/readme/badge-linux.svg" height="28" alt="x86-64, Linux 6.17 or later">
-  <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.28"></a>
+  <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.29"></a>
 </p>
 
 **[Switch a server off yourself](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
@@ -32,8 +32,8 @@ server under the machine is lost. The program is told of nothing, has no point t
 
 | | One server alone | All of them | All, and one lost on the way | Right |
 |---|---|---|---|---|
-| Two physical servers of 8 processors, **the power of one cut** | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
-| Four virtual servers of 2 processors, one reset | <!--known:alone s-->115.6<!--/--> s | <!--known:without a loss s middle-->34.9<!--/--> s | <!--known:with a loss s middle-->47.4<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
+| Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before the merge of virtax 0.1.29) | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
+| Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.0<!--/--> s | <!--known:without a loss s middle-->35.0<!--/--> s | <!--known:with a loss s middle-->49.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
 **In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
 says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
@@ -44,13 +44,13 @@ And for the day on which the home itself dies there is `vx machine keep`: <!--ke
 
 A database with checksums is a hard judge of memory and of disks. This one is unchanged, and so is its client.
 
-<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 119,252 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
+<!--postgres-->on 2 physical servers, the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
 
-Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->241 transactions in a second, 282 at the middle with a loss, and 593 on one server. On 2 physical servers: 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->. It is here because nothing is a harder test of what is lost.
+Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->on 2 physical servers, 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->. It is here because nothing is a harder test of what is lost.
 
 ## See it
 
-Four servers of two processors each. [Virtax 0.1.28](worker/try/halves/results/refused.txt), and then [this
+Four servers of two processors each. [Virtax as it is released](worker/try/halves/results/refused.txt), and then [this
 fork](worker/try/halves/results/made.txt), asked for the same machine:
 
 ```console
@@ -74,13 +74,13 @@ servers is reset:
 
 ## What it gives
 
-Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.12 to 0.15 ms<!--/--> apart, and held against the best of them alone:
+Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.08 to 0.14 ms<!--/--> apart, and held against the best of them alone:
 
 - **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.84 times (1.94 times on 2 physical servers)<!--/--> the work done once it is spread, and
   <!--speed-->3.44 times (1.87 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
 
 - **Losses that cost nothing.** Every line that every program wrote was held against a run without a loss.
-  - One killed: <!--lost-->30 losses: 30 cost nothing. An open connection was silent for 0.2 to 1.0 s, 0.4 at the middle, and went on<!--/-->.
+  - One killed: <!--lost-->30 losses: 30 cost nothing. An open connection was silent for 0.2 to 1.0 s, 0.6 at the middle, and went on<!--/-->.
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs, sees
   that the home is dead, starts it from the last point on another server, and sends its ports and hosts there: <!--goes-back-->on 2 physical servers, 4 homes without power for good, a point of the machine taken every 15 s: 4 went on from the last one on another server. They did 8.4 s of work again at the middle and 8.8 s at the most, and answered 26.4 s after the loss at the middle and 29.0 s at the most. 0 of 96,000 lines that their programs wrote were wrong<!--/-->.
 
@@ -167,21 +167,22 @@ back with an old page.
 
 | Tried | Came of it |
 |---|---|
-| Files confirmed with fsync as servers that lend died | <!--files-->9,659 files it had confirmed, 0 lost<!--/--> |
+| Files confirmed with fsync as servers that lend died | <!--files-->8,179 files it had confirmed, 0 lost<!--/--> |
 
 Then AI agents read the code, each a part of it, to break it. What they and the runs found is in
-[FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way three faults of virtax itself came up, and its authors
-confirmed each: [#3140](https://github.com/boxd-sh/virtax/issues/3140), [#3141](https://github.com/boxd-sh/virtax/issues/3141),
-[#3142](https://github.com/boxd-sh/virtax/issues/3142).
+[FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way faults of virtax itself came up, and its authors
+confirmed these: [#3140](https://github.com/boxd-sh/virtax/issues/3140) and [#3142](https://github.com/boxd-sh/virtax/issues/3142), repaired in 0.1.29,
+[#3141](https://github.com/boxd-sh/virtax/issues/3141), and [#3173](https://github.com/boxd-sh/virtax/issues/3173),
+[#3180](https://github.com/boxd-sh/virtax/issues/3180) and [#3183](https://github.com/boxd-sh/virtax/issues/3183), repaired for the next release.
 
 ## Run it
 
 It installs as virtax does, from this fork's own release, on two servers or more: x86-64 with KVM, Linux 6.17 or later, ssh and `sudo` without a
-password. A cluster of virtax 0.1.28 is upgraded in place by the same command. It lends once its rules are raised, [an hour after the last
+password. A cluster of virtax 0.1.29 is upgraded in place by the same command. It lends once its rules are raised, [an hour after the last
 node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), and stays with this fork's releases from then on.
 
 ```sh
-curl -fsSL -o virtax-install https://github.com/mohamedwael201193/astride/releases/download/releases/0.1.28-astride.1/virtax-install-linux-x86_64
+curl -fsSL -o virtax-install https://github.com/mohamedwael201193/astride/releases/download/releases/0.1.29-astride.1/virtax-install-linux-x86_64
 chmod +x virtax-install && ./virtax-install init     # writes cluster.toml: put your servers and the pool in it
 ./virtax-install up cluster.toml
 ```
@@ -201,7 +202,8 @@ sudo halves look "$M"                                                       # on
 ## Ask an agent
 
 Claude Code finds [`sdk/mcp`](sdk/mcp) in a clone of this repository, and any other client of the Model Context Protocol can be given it. An agent can
-say where a machine runs and what each server's death would cost it, lend it processors, see whether it is kept, and empty a server, which asks a person each time.
+say where a machine runs and what each server's death would cost it, lend it processors, see whether it is kept, and empty a server, which asks a person each time. [Claude Code did all of it](sdk/mcp#asked-by-claude-code-on-a-real-cluster) on four servers, and
+every call is there with its answer.
 
 ```sh
 (cd sdk/typescript && bun install) && (cd sdk/mcp && bun install)
@@ -223,7 +225,7 @@ servers. The same runs [on every push](.github/workflows/halves.yml).
 
 ## Built in the hackathon
 
-All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.28](https://github.com/mohamedwael201193/astride/compare/v0.1.28...main)
+All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.29](https://github.com/mohamedwael201193/astride/compare/v0.1.29...main)
 is in its commits; those of the first two days were split by part afterwards.
 
 | Part | What virtax has, and we use as it is | What is new |
@@ -245,5 +247,5 @@ machine go on with nothing lost when a server in the middle of it is gone. That 
 
 ## Licence
 
-It is based on virtax 0.1.28, by [Boxd](https://boxd.sh), under [its licences](LICENSE), which this fork keeps.
+It is based on virtax 0.1.29, by [Boxd](https://boxd.sh), under [its licences](LICENSE), which this fork keeps.
 [REUSE.toml](REUSE.toml) says which one is for which file.

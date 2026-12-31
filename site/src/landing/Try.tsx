@@ -25,7 +25,7 @@ export function Try() {
           <div className="term frame" data-mine={mine || undefined}>
             <div className="term__tabs" role="group" aria-label="Who is asked">
               <button aria-pressed={!mine} onClick={() => setMine(false)}>
-                virtax 0.1.28
+                virtax 0.1.29
               </button>
               <button aria-pressed={mine} onClick={() => setMine(true)}>
                 this fork

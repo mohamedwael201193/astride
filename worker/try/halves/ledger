@@ -34,7 +34,8 @@ BUILDS = {
     "37d4e41a": ("30 December, 06:34 UTC", "The merge of virtax 0.1.27, before those reviews."),
     "429626d3": ("30 December, 08:31 UTC", "Virtax 0.1.28 came out. On physical servers two faults were found that Google's had never shown, and threads of one program gained nothing on two of them."),
     "986c9cd7": ("30 December, 21:05 UTC", "The first on physical servers. It hung there after the third power cut, and where a kernel guards itself against Meltdown it knew one of a program's two top tables only."),
-    "9dbd8a9c": ("31 December, 03:36 UTC", "**The build that is here.**"),
+    "9dbd8a9c": ("31 December, 03:36 UTC", "Virtax 0.1.29 came out, and took the sixteenth rules for itself. What was asked of the physical servers was asked of this one."),
+    "bf902120": ("31 December, 07:41 UTC", "**The build that is here.**"),
 }
 
 
