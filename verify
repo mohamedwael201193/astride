@@ -53,7 +53,20 @@ def since(tree):
     asks = "".join(f"{commit}:worker/vmm\n" for commit, _ in commits)
     trees = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], input=asks.encode(), capture_output=True, cwd=ROOT).stdout.decode().splitlines()
     of = [(commit, int(at)) for (commit, at), its in zip(commits, trees) if its.startswith(tree)]
-    return None if any(commit in cut for commit, _ in of) else min((at for _, at in of), default=None)
+    if of and not any(commit in cut for commit, _ in of):
+        return min(at for _, at in of)
+    # A clone of one commit has no history: the list of that vmm's files says it too, and where there is a history the two have to agree.
+    return kept_list(tree)[1]
+
+
+@functools.lru_cache(maxsize=None)
+def kept_list(tree):
+    """The files of a vmm as `builds` keeps them, and when it was committed; ({}, None) if none is kept or if they do not come to its name."""
+    path = next(iter((ROOT / HALVES / "builds").glob(f"{tree[:8]}*.txt")), None)
+    said = path.read_text(encoding="utf-8") if path else ""
+    at = re.match(r"# first committed at (\d+) ", said)
+    was = listed("\n".join(line for line in said.splitlines() if not line.startswith("#")))
+    return (was, at and int(at[1])) if was and tree_of(was).startswith(tree) else ({}, None)
 
 
 # These hold tests alone.
@@ -84,9 +97,8 @@ def listed(said):
 def changed_by_list(tree, here):
     """The same without the history, which a clone of one commit does not have: from the list of files of that vmm, which is kept in `builds`.
     The list has to come to the very name that the result gives, so it cannot be another one. None if none is kept."""
-    kept = next(iter((ROOT / HALVES / "builds").glob(f"{tree[:8]}*.txt")), None)
-    was = listed(kept.read_text(encoding="utf-8")) if kept else {}
-    if not was or not tree_of(was).startswith(tree):
+    was = kept_list(tree)[0]
+    if not was:
         return None
     now = listed(git("ls-tree", "-r", here))
     return [name for name in sorted({*was, *now}) if was.get(name) != now.get(name) and not re.search(TESTS_ALONE, name)]
@@ -410,6 +422,8 @@ class Checks:
                 continue
             # Nothing can have been measured with a vmm before there was one.
             made = since(tree)
+            if made and kept_list(tree)[1]:
+                self.holds(made == kept_list(tree)[1], f"builds/{tree[:8]}.txt: says another time than the history")
             for name in names if made else ():
                 at = began[name] and calendar.timegm(time.strptime(began[name], "%Y-%m-%d %H:%M:%S"))
                 dated += 1
@@ -485,6 +499,9 @@ def controls():
                 source = ROOT / part
                 (root / part).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(source, root / part) if source.is_dir() else shutil.copy(source, root / part)
+            if what == "a result that is older than the vmm it names" and not git("rev-parse", "HEAD:worker/vmm").strip():
+                print(f"not tried  {what}: this is no clone, so nothing says when that vmm was committed")
+                continue
             where = change(root)
             if where is None:
                 # There is no such result of this build yet: nothing can be changed in it, and nothing is claimed by it.
