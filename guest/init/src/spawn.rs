@@ -142,7 +142,9 @@ fn prepare(plan: &Plan, null: Option<&OwnedFd>) -> Prepared {
         terminal,
         spreads: crate::lent::is_on_several().then(|| {
             let said = plan.envp.iter().find_map(|pair| {
-                let rest = pair.as_bytes().strip_prefix(crate::lent::SPREADS.as_bytes())?;
+                let rest = pair
+                    .as_bytes()
+                    .strip_prefix(crate::lent::SPREADS.as_bytes())?;
                 rest.strip_prefix(b"=")
             });
             crate::lent::spreads(said)
