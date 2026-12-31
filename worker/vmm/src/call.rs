@@ -278,10 +278,14 @@ async fn watch(
             _ => continue,
         };
         let asked = tokio::time::Instant::now();
-        // The machine may be on one worker alone again while init is asked.
+        // The machine may come onto several workers while init is asked, or be
+        // brought together for a moment: what it waits for then began before,
+        // so the longest that was right in the meantime is what it has.
         let silent = async {
-            while asked.elapsed() < patience() {
+            let mut within = patience();
+            while asked.elapsed() < within {
                 tokio::time::sleep(PING / 5).await;
+                within = within.max(patience());
             }
         };
         tokio::select! {
@@ -1001,6 +1005,25 @@ mod paused_tests {
             "cut within twice the bound of running time"
         );
         assert!(open.await.expect("the call ends").is_err());
+    }
+
+    /// A lender is lost and the machine is together for some seconds, while init waits
+    /// for what it asked of the others before: that ends no call.
+    #[tokio::test(start_paused = true)]
+    async fn an_init_slow_on_several_workers_keeps_its_calls_as_the_machine_is_brought_together() {
+        let machine = machine();
+        let first = which(machine.watched.channel())
+            .await
+            .expect("init answers");
+        machine.on_several.send_replace(true);
+        machine.freeze.send_replace(true);
+        let open = tokio::spawn(which(machine.watched.channel()));
+        tokio::time::sleep(PING * 3).await;
+        machine.on_several.send_replace(false);
+        tokio::time::sleep(PING).await;
+        machine.on_several.send_replace(true);
+        machine.freeze.send_replace(false);
+        assert_eq!(open.await.expect("it ends").expect("answered late"), first);
     }
 
     /// One whose machine is on several workers may be slow to answer: the calls

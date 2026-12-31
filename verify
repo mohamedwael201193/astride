@@ -32,7 +32,10 @@ sys.dont_write_bytecode = True
 # These are measured on virtax as it was released.
 RELEASED = {"refused.txt", "ordinary-virtax.txt"}
 # What takes hours is said of the build that it was made with, in the README too.
-HOURS = "marathon/"
+# What was asked of the physical servers, which are gone: it is true of the build that it names, and the README names it.
+METAL = "metal/"
+# These run the tests in this directory of the vmm and nothing else: they are of every vmm that has it as it is.
+HALVES_ALONE, OF = {"rules.txt", "mistakes.txt"}, "src/vm/halves/"
 
 
 def git(*words):
@@ -354,13 +357,14 @@ class Checks:
         for path in self.files("*"):
             said = path.read_text(encoding="utf-8")
             found, at = re.search(r"worker/vmm is the git tree ([\w.-]+)", said), re.search(r"^# (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC", said, re.M)
-            with_.setdefault(found[1] if found else None, []).append(self.called(path))
+            kind = "halves alone" if path.name in HALVES_ALONE else "earlier" if self.called(path).startswith(METAL) else ""
+            with_.setdefault((found[1] if found else None, kind), []).append(self.called(path))
             began[self.called(path)] = at and at[1]
         for path in sorted((self.results / "marathon").glob("*/about.json")):
             said = json.loads(path.read_text(encoding="utf-8"))
-            with_.setdefault(said["tree"], []).append(f"marathon/{path.parent.name}")
+            with_.setdefault((said["tree"], "earlier"), []).append(f"marathon/{path.parent.name}")
             began[f"marathon/{path.parent.name}"] = said["began_utc"]
-        for tree, names in with_.items():
+        for (tree, kind), names in with_.items():
             if tree is None:
                 self.holds(False, f"{', '.join(names)}: no build is named")
                 continue
@@ -375,9 +379,11 @@ class Checks:
                 dated += 1
                 self.holds(at and at >= made, f"{name}: was begun {began[name] or 'at a time that it does not say'}, and the vmm it names ({tree[:12]}) is of {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(made))} UTC")
             changed = None if tree == here else changed_since(tree, here)
+            if changed and kind == "halves alone":
+                changed = [name for name in changed if OF in name]
             said = "that is here" if tree == here else "that is here but for tests that came after" if changed == [] else "that is not here"
             self.say(f"  with the vmm {said} ({tree[:12]}): {', '.join(names)}")
-            if tree != here and changed != [] and all(name.startswith(HOURS) for name in names):
+            if tree != here and changed != [] and kind == "earlier":
                 self.holds(f"build {tree[:8]}" in (self.root / "README.md").read_text(encoding="utf-8"), f"{', '.join(names)}: made with another vmm ({tree[:12]}), and the README does not say so")
                 continue
             self.holds(tree == here or changed == [], f"{', '.join(names)}: made with another vmm ({tree[:12]})" + (f", which differs in {', '.join(changed[:3])}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}" if changed else ""))
