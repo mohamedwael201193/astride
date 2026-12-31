@@ -114,6 +114,11 @@ say "packaging the host module's source for DKMS (.deb and .rpm)"
 host_module_source=$("$here/build-host-dkms" "$version" "$out" "$scratch/module-sources")
 host_module_source_arm64=$(sed -n 's/^arm64 //p' "$scratch/module-sources")
 say "the host module's source is sha256 $host_module_source"
+# The packages' versions have a ~ where the release's has a -. GitHub, where this fork's releases are, makes a . of every ~
+# in a file's name, so the files are named with one here: a host asks for them by the name in manifest.json and SHA256SUMS.
+for package in "$out"/virtax-host-dkms[-_]*~*; do
+    [ ! -e "$package" ] || mv "$package" "$out/$(basename "$package" | tr '~' .)"
+done
 host_module_deb=$(cd "$out" && ls virtax-host-dkms_*_all.deb)
 package_digest=$("$here/package-digest" "$host_module_source" ${host_module_source_arm64:+"$host_module_source_arm64"})
 passed=$(awk -v package="package=$package_digest" '$1 == package' "$here/module-passed")
