@@ -29,7 +29,7 @@ names the other. Nothing was thrown away: all of it is here, the runs that faile
 | `429626d3` | 30 December, 08:31 UTC | Virtax 0.1.28 came out. On physical servers two faults were found that Google's had never shown, and threads of one program gained nothing on two of them. | [asked](earlier-builds/429626d3/asked.txt), [daily](earlier-builds/429626d3/daily.txt), [flight](earlier-builds/429626d3/flight.txt), [home](earlier-builds/429626d3/home.txt), [lost-everywhere](earlier-builds/429626d3/lost-everywhere.txt), [lost-flood](earlier-builds/429626d3/lost-flood.txt), [lost-held](earlier-builds/429626d3/lost-held.txt), [lost-kernel](earlier-builds/429626d3/lost-kernel.txt), [lost-two](earlier-builds/429626d3/lost-two.txt), [lost](earlier-builds/429626d3/lost.txt), [memory](earlier-builds/429626d3/memory.txt), [moves](earlier-builds/429626d3/moves.txt), [order](earlier-builds/429626d3/order.txt), [programs](earlier-builds/429626d3/programs.txt), [replaced](earlier-builds/429626d3/replaced.txt), [reset](earlier-builds/429626d3/reset.txt), [rules](earlier-builds/429626d3/rules.txt), [safe](earlier-builds/429626d3/safe.txt), [secret](earlier-builds/429626d3/secret.txt), [soak](earlier-builds/429626d3/soak.txt), [speed](earlier-builds/429626d3/speed.txt), [waits](earlier-builds/429626d3/waits.txt) |
 | `986c9cd7` | 30 December, 21:05 UTC | The first on physical servers. It hung there after the third power cut, and where a kernel guards itself against Meltdown it knew one of a program's two top tables only. | [metal-rehearsal](marathon-ended-early/metal-rehearsal) |
 | `9dbd8a9c` | 31 December, 03:36 UTC | Virtax 0.1.29 came out, and took the sixteenth rules for itself. What was asked of the physical servers was asked of this one. | [known](earlier-builds/9dbd8a9c/known.txt), [lost](earlier-builds/9dbd8a9c/lost.txt), [made](earlier-builds/9dbd8a9c/made.txt), [postgres](earlier-builds/9dbd8a9c/postgres.txt), [speed](earlier-builds/9dbd8a9c/speed.txt) |
-| `bf902120` | 31 December, 07:41 UTC | **The build that is here.** | [known-home](known-home.txt), [known](known.txt), [lost](lost.txt), [made](made.txt), [postgres](postgres.txt), [reset](reset.txt), [speed](speed.txt) |
+| `bf902120` | 31 December, 07:41 UTC | **The build that is here.** | [asked](asked.txt), [known-home](known-home.txt), [known](known.txt), [lost-kernel](lost-kernel.txt), [lost-two](lost-two.txt), [lost](lost.txt), [made](made.txt), [memory](memory.txt), [postgres](postgres.txt), [reset](reset.txt), [secret](secret.txt), [speed](speed.txt) |
 
 ## Hours of losses, with customers outside
 
@@ -68,7 +68,7 @@ Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): on
 | `900ae61c` | 52 | 52 | 0 | 0 | 0 |
 | `429626d3` | 76 | 76 | 0 | 0 | 0 |
 | `9dbd8a9c` | 30 | 30 | 0 | 0 | 0 |
-| `bf902120` | 40 | 40 | 0 | 0 | 0 |
+| `bf902120` | 60 | 60 | 0 | 0 | 0 |
 
 ## The model of all orders
 

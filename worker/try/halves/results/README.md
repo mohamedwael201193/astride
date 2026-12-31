@@ -31,3 +31,5 @@ by `echo b > /proc/sysrq-trigger`, as in `killed.py`.
 **Every run of every build** is in [LEDGER.md](LEDGER.md), and the files of earlier builds are in [`earlier-builds`](earlier-builds). [What went wrong](../FAULTS.md) says what each repair was for.
 
 **What failed is kept too:** [`marathon-ended-early`](marathon-ended-early) and [`marathon-earlier-builds`](marathon-earlier-builds) say why each run is in no sum.
+[`not-passed/lost-held.txt`](not-passed/lost-held.txt) is a whole run of this build that did not pass. In its 16 losses nothing was lost. But where the disk reads
+straight from memory that programs write (`direct`), the machine on four servers was so slow with nothing lost that 3 of 8 programs did not end in their time.

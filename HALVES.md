@@ -218,8 +218,8 @@ Each can seem to gain while all of them together lose. So home also reckons what
 its own processors did alone. If that is not a tenth more for three seconds, everything comes home, and nothing is sent for eight
 seconds, then sixteen, up to two minutes. A lender with nothing to do gives back what programs wrote there, in the
 background, so that home is then as fast as a server by itself. What such a machine loses is meant to be the tries, and is not always. Eight programs that each write
-24 MiB and have the disk read straight from that memory (`O_DIRECT`) did a round in 0.9 s on one server alone, and in up to 236 s on four
-([`lost-held`](worker/try/halves/results/lost-held.txt)); programs whose threads share what they write can be several times slower as well.
+24 MiB and have the disk read straight from that memory (`O_DIRECT`) did a round in 0.9 s on one server alone, and in up to 174 s on four
+with nothing lost: 3 of the 8 had not ended after 244 s ([the run, which did not pass](worker/try/halves/results/not-passed/lost-held.txt)); programs whose threads share what they write can be several times slower as well.
 
 A program with much memory has more to move. It goes once it has computed for a tenth of a millisecond for each of its
 pages: a program of 100 MB after two and a half seconds.

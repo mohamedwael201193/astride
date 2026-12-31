@@ -95,8 +95,11 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 - **Losses that cost nothing.** Every line that every program wrote was held against a run without a loss.
   - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. An open connection was silent for 0.5 to 0.9 s, 0.6 at the middle, and went on<!--/-->.
   - One killed: <!--lost-->30 losses: 30 cost nothing. An open connection was silent for 0.2 to 1.0 s, 0.6 at the middle, and went on<!--/-->.
+  - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 not as they should be: 2× it answered only after 4 s. An open connection was silent for 0.2 to 1.2 s, 0.4 at the middle, and went on<!--/-->.
+  - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. An open connection was silent for 0.3 to 0.5 s, 0.4 at the middle, and went on<!--/-->.
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs, sees
   that the home is dead, starts it from the last point on another server, and sends its ports and hosts there: <!--goes-back-->on 2 physical servers, 4 homes without power for good, a point of the machine taken every 15 s: 4 went on from the last one on another server. They did 8.4 s of work again at the middle and 8.8 s at the most, and answered 26.4 s after the loss at the middle and 29.0 s at the most. 0 of 96,000 lines that their programs wrote were wrong<!--/-->.
+- **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
 
 ## Hour after hour
 
@@ -182,6 +185,7 @@ back with an old page.
 | Tried | Came of it |
 |---|---|
 | Files confirmed with fsync as servers that lend died | <!--files-->8,179 files it had confirmed, 0 lost<!--/--> |
+| A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
 
 Then AI agents read the code, each a part of it, to break it. What they and the runs found is in
 [FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way twelve faults of virtax itself came up. Each was
