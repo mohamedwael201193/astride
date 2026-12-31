@@ -329,6 +329,20 @@ def marathon(where, how):
     return f"{said}. Made with build {' and '.join(builds)}"
 
 
+def history():
+    """What all builds went through together, by the ledger: servers of their own and halves in one server apart."""
+    page = (HERE / "results/LEDGER.md").read_text(encoding="utf-8")
+    rows = {}
+    for where in ("Between separate servers", "Halves in one server"):
+        found = re.search(rf"^{where}, all builds: ([\d,]+) losses \(([\d,]+) of them resets of a whole server\), ([\d,]+) orders confirmed, (\d+) wrong, (\d+) connections broken, in (\d+) runs", page, re.M)
+        if not found:
+            raise Missing(f"LEDGER.md does not add up what was {where.lower()}")
+        rows[where] = found.groups()
+    lines = ["\n| All long runs of all builds | Losses | Orders confirmed | Wrong | Connections broken |", "|---|---|---|---|---|"]
+    lines += [f"| {where} | {losses} | {orders} | {wrong} | {broken} |" for where, (losses, _, orders, wrong, broken, _) in rows.items()]
+    return "\n".join(lines) + "\n"
+
+
 PLAIN = "{0}. On {1} physical servers: {2}"
 
 
@@ -367,7 +381,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "postgres": both("postgres", postgres), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "keep": both("goes-back", keep), "known": both("known", known), "postgres": both("postgres", postgres), "history": history, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
