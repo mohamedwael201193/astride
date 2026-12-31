@@ -48,7 +48,7 @@ def since(tree):
     commits = [line.split() for line in git("log", "--format=%H %at", "--", "worker/vmm").splitlines()]
     asks = "".join(f"{commit}:worker/vmm\n" for commit, _ in commits)
     trees = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], input=asks.encode(), capture_output=True, cwd=ROOT).stdout.decode().splitlines()
-    of = [(commit, int(at)) for (commit, at), its in zip(commits, trees) if its == tree]
+    of = [(commit, int(at)) for (commit, at), its in zip(commits, trees) if its.startswith(tree)]
     return None if any(commit in cut for commit, _ in of) else min((at for _, at in of), default=None)
 
 
