@@ -170,10 +170,10 @@ back with an old page.
 | Files confirmed with fsync as servers that lend died | <!--files-->8,179 files it had confirmed, 0 lost<!--/--> |
 
 Then AI agents read the code, each a part of it, to break it. What they and the runs found is in
-[FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way faults of virtax itself came up, and its authors
-confirmed these: [#3140](https://github.com/boxd-sh/virtax/issues/3140) and [#3142](https://github.com/boxd-sh/virtax/issues/3142), repaired in 0.1.29,
-[#3141](https://github.com/boxd-sh/virtax/issues/3141), and [#3173](https://github.com/boxd-sh/virtax/issues/3173),
-[#3180](https://github.com/boxd-sh/virtax/issues/3180) and [#3183](https://github.com/boxd-sh/virtax/issues/3183), repaired for the next release.
+[FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way twelve faults of virtax itself came up. Each was
+shown on virtax as released, and its authors confirmed each. In 0.1.29 are the repairs of [#3140](https://github.com/boxd-sh/virtax/issues/3140) and [#3142](https://github.com/boxd-sh/virtax/issues/3142). After it came
+[#3141](https://github.com/boxd-sh/virtax/issues/3141), [#3173](https://github.com/boxd-sh/virtax/issues/3173), [#3174](https://github.com/boxd-sh/virtax/issues/3174), [#3175](https://github.com/boxd-sh/virtax/issues/3175), [#3176](https://github.com/boxd-sh/virtax/issues/3176), [#3177](https://github.com/boxd-sh/virtax/issues/3177),
+[#3180](https://github.com/boxd-sh/virtax/issues/3180), [#3183](https://github.com/boxd-sh/virtax/issues/3183), [#3186](https://github.com/boxd-sh/virtax/issues/3186) and [#3190](https://github.com/boxd-sh/virtax/issues/3190).
 
 ## Run it
 
