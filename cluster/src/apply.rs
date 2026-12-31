@@ -3927,7 +3927,11 @@ fn on_its_way(machine: &proto::Placed) -> Refusal {
 
 fn remove_machine(state: &mut State, change: proto::RemoveMachine) -> Applied {
     let machine = machine_at(state, &change.machine)?;
-    if !worker_gone(state, machine.on.as_deref()) {
+    let is_unheard = crate::rules::eighteenth(state)
+        && machine.labels.contains_key(crate::rules::HELD_BACK)
+        && machine.wanted() == Phase::Stopped
+        && machine.moving.is_none();
+    if !is_unheard && !worker_gone(state, machine.on.as_deref()) {
         settled(state, &change.machine)?;
     }
     let machine = machine_at(state, &change.machine)?;

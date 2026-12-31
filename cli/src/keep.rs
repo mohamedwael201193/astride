@@ -21,13 +21,14 @@
 //! machine that was is told to stop before the other one begins, so that its server, once it is
 //! back, does not run it again.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use clap::Args;
 use virtax::{
     Block, Class, Client, Device, Health, Host, HostTarget, Machine, MachineId, Member, Net, Node,
-    NodeName, Phase, PointId, PointState, PublicPort, Target,
+    NodeName, Phase, PointId, PointState, PublicPort, Target, Worker,
 };
 
 use crate::Ran;
@@ -58,6 +59,10 @@ const LOOKS: Duration = Duration::from_millis(500);
 /// control node was on that server too, or no worker with room.
 const AGAIN: Duration = Duration::from_secs(1);
 const IN_THE_WAY: Duration = Duration::from_secs(60);
+/// How long a home may say nothing before a machine that is held back goes on elsewhere.
+const SILENT: Duration = Duration::from_secs(3);
+/// Where a worker listens for the others (`virtax_cluster::ports::WORKERS`).
+const WORKERS: u16 = 7403;
 /// So many points are left: the last one, and the one before it until the next is ready.
 const LEFT: usize = 2;
 
@@ -225,46 +230,90 @@ impl Keeper {
         Ok(())
     }
 
-    /// Waits until the cluster says that the machine's home is dead.
+    /// Waits until the machine is to go on elsewhere: the cluster says that its home is dead, or,
+    /// if nobody hears what it does there, that home says nothing any more.
     async fn dies(&self, machine: &MachineId) -> Result<Gone, Failure> {
+        let mut heard: Option<(NodeName, Instant)> = None;
         loop {
-            match self.is_dead(machine).await {
-                Ok(Some(gone)) => return Ok(gone),
-                Ok(None) => {}
-                Err(failure) if passes(&failure) => {}
+            match self.home_of(machine).await {
+                Ok(Some((gone, worker))) => {
+                    let is_told = gone.machine.labels.contains_key(GOES);
+                    if is_told || worker.health == Health::Dead {
+                        return Ok(gone);
+                    }
+                    if self.hold && self.is_silent(&gone.home, &worker.at, &mut heard).await {
+                        return Ok(gone);
+                    }
+                }
+                Ok(None) => heard = None,
+                // It may be this one that nobody reaches.
+                Err(failure) if passes(&failure) => heard = None,
                 Err(failure) => return Err(failure.into()),
             }
             tokio::time::sleep(LOOKS).await;
         }
     }
 
-    async fn is_dead(&self, machine: &MachineId) -> Result<Option<Gone>, virtax::Error> {
-        let machine = self.client.machine(machine.clone()).get().await?;
-        let gone = |machine: Machine, home| {
-            Some(Gone {
-                machine,
-                home,
-                since: Instant::now(),
-            })
+    /// Whether `home`, which was heard before, has not been for [`SILENT`]. It may be alive all the same:
+    /// what the machine does there is heard by nobody, so it does no harm if it goes on elsewhere
+    /// too soon. Without that only the cluster can say so.
+    async fn is_silent(
+        &self,
+        home: &NodeName,
+        at: &str,
+        heard: &mut Option<(NodeName, Instant)>,
+    ) -> bool {
+        let at = at
+            .parse::<SocketAddr>()
+            .map(|at| at.ip())
+            .or_else(|_| at.parse::<IpAddr>());
+        let Ok(at) = at else { return false };
+        let knock = tokio::net::TcpStream::connect((at, WORKERS));
+        let answers = match tokio::time::timeout(LOOKS, knock).await {
+            Ok(Ok(_)) => true,
+            // Its kernel says that nobody listens: a worker that is being replaced.
+            Ok(Err(error)) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+            Err(_) => false,
         };
-        if let Some(home) = machine.labels.get(GOES) {
-            let home = NodeName::from(home.as_str());
-            return Ok(gone(machine, home));
+        if answers {
+            *heard = Some((home.clone(), Instant::now()));
         }
+        matches!(heard, Some((known, last)) if known == home && last.elapsed() > SILENT)
+    }
+
+    /// Whether the machine's home is dead, as the cluster says.
+    async fn is_dead(&self, machine: &MachineId) -> Result<bool, virtax::Error> {
+        Ok((self.home_of(machine).await?).is_some_and(|(_, worker)| worker.health == Health::Dead))
+    }
+
+    /// The machine with its home, as if that were gone; none while it has none, or is not to run.
+    async fn home_of(
+        &self,
+        machine: &MachineId,
+    ) -> Result<Option<(Gone, Box<Worker>)>, virtax::Error> {
+        let machine = self.client.machine(machine.clone()).get().await?;
+        let told = machine
+            .labels
+            .get(GOES)
+            .map(|home| NodeName::from(home.as_str()));
         // One that somebody stopped is not to run again by this.
-        if machine.wanted != Phase::Running && machine.wanted != Phase::Paused {
+        if told.is_none() && !matches!(machine.wanted, Phase::Running | Phase::Paused) {
             return Ok(None);
         }
-        let Some(home) = machine.on.clone() else {
+        let Some(home) = told.or_else(|| machine.on.clone()) else {
             return Ok(None);
         };
         let Node::Member(Member::Worker(worker)) = self.client.node(home.clone()).get().await?
         else {
             return Ok(None);
         };
-        Ok((worker.health == Health::Dead)
-            .then(|| gone(machine, home))
-            .flatten())
+        let since = Instant::now();
+        let gone = Gone {
+            machine,
+            home,
+            since,
+        };
+        Ok(Some((gone, worker)))
     }
 
     /// The one that goes on from it already, if whoever kept it before got so far.
@@ -317,7 +366,7 @@ impl Keeper {
                     })
                     .await?;
                 }
-                self.begins(was, &point).await?
+                self.begins(gone, &point).await?
             }
         };
         if let Some(cpus) = was.lend.filter(|cpus| *cpus > 0) {
@@ -337,8 +386,8 @@ impl Keeper {
     }
 
     /// A new machine from the point, with copies of its disks, like the one that was.
-    async fn begins(&self, was: &Machine, point: &Taken) -> Result<Machine, Failure> {
-        let out = self.out;
+    async fn begins(&self, gone: &Gone, point: &Taken) -> Result<Machine, Failure> {
+        let (was, out) = (&gone.machine, self.out);
         let held = until_done(out, "Its point is read", || {
             let point = self.client.point(point.id.clone());
             async move { point.get().await }
@@ -357,49 +406,98 @@ impl Keeper {
             .iter()
             .find_map(|(name, disk)| (name == "boot").then(|| disk.clone()))
             .ok_or_else(|| Failure::invalid("the point has no boot disk"))?;
-        until_done(out, "It is placed", || {
-            let mut new = self
-                .client
-                .machines()
-                .create_from_point(point.id.clone(), boot.clone())
-                .name(was.name.clone())
-                .label(FROM, was.id.as_str());
-            for (key, value) in was
-                .labels
-                .iter()
-                .filter(|(key, _)| ![FROM, GOES].contains(&key.as_str()))
-                // Nobody takes points of it after this: nothing is to wait for one.
-                .filter(|(key, _)| !(self.once && *key == HELD))
-            {
-                new = new.label(key, value);
+        until_done(out, "It is placed", || async {
+            if !self.hold {
+                return self.like(was, point, &boot, &disks).await;
             }
-            for tag in &was.tags {
-                new = new.tag(tag);
-            }
-            for device in &was.shape.devices {
-                match device {
-                    Device::Net(net) => {
-                        let same = Net::new(&net.name, net.network.clone());
-                        // Whoever is connected to it knows it by its address.
-                        let address = net.address.as_ref().filter(|_| self.hold);
-                        new = new.net(match address {
-                            Some(address) => same.address(address.clone()),
-                            None => same,
-                        });
+            // The cluster may take the one that is gone for alive still.
+            let mut refused = None;
+            for on in self.others(&gone.home).await? {
+                match self.like(was, point, &boot, &disks).on(on).await {
+                    Err(failure) if failure.class() == Some(Class::Exhausted) => {
+                        refused = Some(failure);
                     }
-                    Device::Block(block) => {
-                        let copy = disks.iter().find(|(name, _)| *name == block.name);
-                        if let Some((name, disk)) = copy.filter(|(name, _)| name != "boot") {
-                            let mut block_ = Block::new(name, disk.clone());
-                            block_.mount_at.clone_from(&block.mount_at);
-                            new = new.block(block_);
-                        }
+                    done => return done,
+                }
+            }
+            match refused {
+                Some(failure) => Err(failure),
+                None => self.like(was, point, &boot, &disks).await,
+            }
+        })
+        .await
+    }
+
+    /// The workers that may take the machine in the place of `home`, those with the most memory
+    /// left first.
+    async fn others(&self, home: &NodeName) -> Result<Vec<NodeName>, virtax::Error> {
+        let nodes = self.client.nodes().await?;
+        let mut others: Vec<_> = nodes
+            .members
+            .into_iter()
+            .filter_map(|member| match member {
+                Member::Worker(worker) => Some(worker),
+                Member::Ingress(_) => None,
+            })
+            .filter(|worker| worker.name != *home && worker.health != Health::Dead)
+            .collect();
+        others.sort_by_key(|worker| {
+            let bytes = |of: Option<virtax::Bytes>| of.map_or(0, u64::from);
+            std::cmp::Reverse(
+                bytes(worker.memory_total).saturating_sub(bytes(worker.memory_in_use)),
+            )
+        });
+        Ok(others.into_iter().map(|worker| worker.name).collect())
+    }
+
+    /// What to ask for: a machine from the point, like the one that was.
+    fn like(
+        &self,
+        was: &Machine,
+        point: &Taken,
+        boot: &DiskId,
+        disks: &[(String, DiskId)],
+    ) -> CreateMachine {
+        let mut new = self
+            .client
+            .machines()
+            .create_from_point(point.id.clone(), boot.clone())
+            .name(was.name.clone())
+            .label(FROM, was.id.as_str());
+        for (key, value) in was
+            .labels
+            .iter()
+            .filter(|(key, _)| ![FROM, GOES].contains(&key.as_str()))
+            // Nobody takes points of it after this: nothing is to wait for one.
+            .filter(|(key, _)| !(self.once && *key == HELD))
+        {
+            new = new.label(key, value);
+        }
+        for tag in &was.tags {
+            new = new.tag(tag);
+        }
+        for device in &was.shape.devices {
+            match device {
+                Device::Net(net) => {
+                    let same = Net::new(&net.name, net.network.clone());
+                    // Whoever is connected to it knows it by its address.
+                    let address = net.address.as_ref().filter(|_| self.hold);
+                    new = new.net(match address {
+                        Some(address) => same.address(address.clone()),
+                        None => same,
+                    });
+                }
+                Device::Block(block) => {
+                    let copy = disks.iter().find(|(name, _)| *name == block.name);
+                    if let Some((name, disk)) = copy.filter(|(name, _)| name != "boot") {
+                        let mut block_ = Block::new(name, disk.clone());
+                        block_.mount_at.clone_from(&block.mount_at);
+                        new = new.block(block_);
                     }
                 }
             }
-            async { new.await }
-        })
-        .await
+        }
+        new
     }
 
     async fn ways(&self, was: &Machine) -> Result<Ways, Failure> {
@@ -530,11 +628,7 @@ impl Keeper {
                         Status::Doing,
                         &format!("Its home {} is dead, and no point of it is ready: it runs again once that is back", gone.home),
                     );
-                    while self
-                        .is_dead(&machine)
-                        .await
-                        .is_ok_and(|dead| dead.is_some())
-                    {
+                    while self.is_dead(&machine).await.unwrap_or(false) {
                         tokio::time::sleep(LOOKS).await;
                     }
                 }

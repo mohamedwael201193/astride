@@ -297,6 +297,21 @@ pub fn seventeenth_number(rules: u32) -> bool {
     rules >= SEVENTEENTH
 }
 
+/// The label of a machine whose worker holds back all that it sends to others until a point has
+/// it (`vx machine keep --hold`).
+pub const HELD_BACK: &str = "kept-held";
+
+/// The number of the eighteenth rules: a machine with [`HELD_BACK`] that is wanted stopped may be
+/// removed whatever its worker says of it, so that it goes on from a point under its own
+/// address as soon as its worker is silent. That worker may be alive, and only cut off: nothing
+/// that the machine says there is heard by anybody. The raise to them repairs nothing.
+pub const EIGHTEENTH: u32 = 18;
+
+/// Whether `state` applies changes by the eighteenth rules or newer.
+pub fn eighteenth(state: &crate::state::State) -> bool {
+    crate::rules_of(state) >= EIGHTEENTH
+}
+
 /// Whether a node whose build said `applies` can apply `rules`: one that
 /// said nothing cannot.
 pub fn can(applies: Option<Applies>, rules: u32) -> bool {

@@ -27,7 +27,7 @@ use crate::state::{Machine, Phase, Point};
 use crate::waiting::{self, Source};
 
 /// The label of a machine that is so.
-pub(crate) const LABEL: &str = "kept-held";
+pub(crate) const LABEL: &str = virtax_cluster::rules::HELD_BACK;
 /// How often it is looked whether a point can be gone on from: all that waits, waits for this
 /// as well.
 const LOOKS: Duration = Duration::from_millis(10);
@@ -59,7 +59,7 @@ pub(crate) struct Unseen(Arc<Mutex<Held>>);
 /// What is to be done about a machine whose frames are held back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
-    /// The point that is waited for has what came before the mark.
+    /// The point that is waited for has what came before the mark, and the cluster knows it.
     Goes,
     /// The point will never be one: the mark is the next one's.
     NoPoint,
@@ -181,7 +181,11 @@ async fn follows<C: Cluster>(
             let is_here = (state.machines.get(&id)).is_some_and(|machine| {
                 machine.on.as_ref() == Some(&here) && machine.wanted != Phase::Stopped
             });
-            let point = queue.point.as_ref().map(|point| state.points.get(point));
+            // As the cluster has agreed it, and not as this worker has just reported it: whoever has
+            // the machine go on knows no more than that. Were it let go by a report that is
+            // lost with this worker, a client would have heard what the last point has not.
+            let agreed = cluster.agreed();
+            let point = queue.point.as_ref().map(|point| agreed.points.get(point));
             next(
                 is_here,
                 cluster.is_held_back(&id),

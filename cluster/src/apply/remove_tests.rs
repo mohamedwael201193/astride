@@ -154,3 +154,69 @@ fn removing_a_machine_whose_worker_is_dead_leaves_its_disks_open_nowhere() {
     ));
     assert_eq!(crate::apply::listed_volumes(&state)[0].open, None);
 }
+
+/// `m1`, which its worker runs, was told to stop, and has said nothing of that yet.
+fn told_to_stop(rules: u32, labels: &[&str]) -> State {
+    let mut state = cluster();
+    state.set_rules(rules);
+    disk(&mut state, "d1");
+    let mut made = efi_machine("m1", "d1", "10.1.0.2");
+    if let Some(Change::CreateMachine(new)) = &mut made.change {
+        new.described = Some(model::Described {
+            labels: Some(model::Labels {
+                labels: labels
+                    .iter()
+                    .map(|label| (String::from(*label), String::from("yes")))
+                    .collect(),
+            }),
+            ..Default::default()
+        });
+    }
+    done::<proto::Placed>(apply(&mut state, made));
+    transition(&mut state, "m1", Phase::Running);
+    done::<proto::Wanted>(apply(
+        &mut state,
+        change(Change::StopMachine(proto::StopMachine {
+            machine: String::from("m1"),
+            force: true,
+            grace: 0,
+        })),
+    ));
+    state
+}
+
+fn remove(state: &mut State) -> Outcome {
+    apply(
+        state,
+        change(Change::RemoveMachine(proto::RemoveMachine {
+            machine: String::from("m1"),
+        })),
+    )
+}
+
+#[test]
+fn a_machine_that_nobody_hears_is_removed_before_its_worker_says_that_it_stopped() {
+    use crate::rules::{EIGHTEENTH, HELD_BACK, SEVENTEENTH};
+    let mut state = told_to_stop(EIGHTEENTH, &[HELD_BACK]);
+    done::<proto::Removed>(remove(&mut state));
+    // Its address is free for the one that goes on from a point of it.
+    disk(&mut state, "d2");
+    done::<proto::Placed>(apply(&mut state, efi_machine("m2", "d2", "10.1.0.2")));
+    // Its worker may be heard again, and speak of what is gone.
+    assert!(matches!(
+        report(
+            &mut state,
+            Reported::Transition(proto::Transition {
+                machine: String::from("m1"),
+                to: Phase::Stopped as i32,
+                on: String::from("w1"),
+            }),
+        ),
+        Outcome::Refused(_)
+    ));
+    // Any other is waited for, and so is this one by the rules before.
+    for (rules, labels) in [(EIGHTEENTH, &["other"]), (SEVENTEENTH, &[HELD_BACK])] {
+        let mut state = told_to_stop(rules, labels);
+        assert!(matches!(remove(&mut state), Outcome::Refused(_)));
+    }
+}
