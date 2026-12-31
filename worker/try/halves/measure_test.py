@@ -269,7 +269,7 @@ class Told(unittest.TestCase):
         self.told.main()
         self.assertIn("was reset, 3 times: 3 times every transaction that a client saw confirmed was there, 70,469 in all", self.now())
         self.assertIn("found nothing wrong in any table, index or checksum<!--/-->. b", self.now())
-        self.assertIn("b <!--postgres-speed-->507 transactions in a second, 406 at the middle with a loss, and 1,613 on one server<!--/-->.", self.now())
+        self.assertIn("b <!--postgres-speed-->507 transactions in a second, against 1,613 on one server<!--/-->.", self.now())
         # What is worse is said without being asked for.
         self.result("postgres", numbers.format(4, "NO"), text.format("without power"))
         self.assertIn("lost its power", self.told.postgres())

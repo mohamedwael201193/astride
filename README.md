@@ -24,7 +24,7 @@ works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of e
 ## A server is lost, and the count comes out right
 
 Debian's own `primesieve` counts the primes below 10^12 in one machine. There are [37,607,912,018](https://oeis.org/A006880). In the middle of it a
-server under the machine is lost. The program is told of nothing, has no point to go back to, and is not started again.
+server under the machine is lost. The program is told of nothing and is not started again.
 
 <p align="center">
   <img src="docs/readme/count.svg" width="100%" alt="Three rows of lamps, one lamp for each second. The count on one server takes longest. On all servers it is done first. On all servers with one of them lost on the way it takes a little longer than that, and is still done before the one server. All three say 37,607,912,018.">
@@ -145,8 +145,8 @@ Nobody tells the machine what to send away. It decides by itself for each thread
 
 ## How it works
 
-It is a live move that stops halfway, and may stay there. Every server has all of the machine's memory and all of its processors. A processor
-runs on one of them, and on the others a stand-in sleeps in its place.
+It is a live move that stops halfway, and may stay there. Every server has all of the machine's processors: each runs on one of them, and a
+stand-in sleeps in its place on the others.
 
 ```mermaid
 %%{init: {'theme':'base','themeVariables':{'primaryColor':'#171411','primaryTextColor':'#F5F1E8','primaryBorderColor':'#E2AB6B','lineColor':'#D97C1C','clusterBkg':'#0B0A09','clusterBorder':'#6B6358','titleColor':'#FFC477','edgeLabelBackground':'#0B0A09','textColor':'#FFC477'}}}%%
@@ -239,7 +239,7 @@ servers. The same runs [on every push](.github/workflows/halves.yml). And [by ha
 ## Built in the hackathon
 
 All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.29](https://github.com/mohamedwael201193/astride/compare/v0.1.29...main)
-is in its commits; those of the first two days were split by part afterwards.
+is in its commits; those of the first two days were split afterwards.
 
 | Part of virtax | What it can do now |
 |---|---|
