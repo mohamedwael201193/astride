@@ -112,8 +112,11 @@ fn logs() {
 
 /// How often init pings a connection's far end, and how long it waits for
 /// the answer before it closes it: a far end gone is let go within twice
-/// this, well within a minute.
-const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(10);
+/// this, within a minute. It is no shorter because init itself may be what is
+/// late: in a machine on several workers a processor waits for pages that
+/// others have, for as long as 15 s where all of them write as fast as they
+/// can, and at 10 s every session of a machine that was well was closed.
+const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// Raises init's own soft limit of open files to its hard limit: as PID 1 it
 /// starts with the kernel's 1,024, and every connection, file and command's
