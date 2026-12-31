@@ -273,10 +273,10 @@ pub fn spreads(said: Option<&[u8]>) -> bool {
 }
 
 /// The processors of the machine's own worker, or all while nothing may be lent.
-static OWN: [AtomicU64; MOST / 64] = [const { AtomicU64::new(u64::MAX) }; MOST / 64];
+static ITS_WORKERS: [AtomicU64; MOST / 64] = [const { AtomicU64::new(u64::MAX) }; MOST / 64];
 
 fn are_its_own(own: Processors) {
-    for (kept, word) in OWN.iter().zip(own.0) {
+    for (kept, word) in ITS_WORKERS.iter().zip(own.0) {
         kept.store(word, Ordering::SeqCst);
     }
 }
@@ -308,7 +308,7 @@ fn begins() {
 pub fn runs(spreads: bool) {
     let mut every = Processors::EVERY;
     if !spreads {
-        for (word, own) in every.0.iter_mut().zip(&OWN) {
+        for (word, own) in every.0.iter_mut().zip(&ITS_WORKERS) {
             *word = own.load(Ordering::SeqCst);
         }
     }
