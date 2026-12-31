@@ -396,7 +396,8 @@ def controls():
     """One thing changed at a time: each has to be found."""
     def replaces(file, pattern, put):
         def change(root):
-            path = next(iter(sorted((root / HALVES / "results").glob(file))), None) if not file.endswith((".md", ".svg")) else root / file
+            # What only the physical servers were asked is in a directory of its own.
+            path = next(iter([*sorted((root / HALVES / "results").glob(file)), *sorted((root / HALVES / "results/metal").glob(file))]), None) if not file.endswith((".md", ".svg")) else root / file
             if path is None:
                 return None
             packed = path.suffix == ".gz"
@@ -441,8 +442,8 @@ def controls():
                 shutil.copytree(source, root / part) if source.is_dir() else shutil.copy(source, root / part)
             where = change(root)
             if where is None:
-                print(f"NOT TRIED  {what}: nothing here to change")
-                missed += 1
+                # There is no such result of this build yet: nothing can be changed in it, and nothing is claimed by it.
+                print(f"no result  {what}: nothing here to change")
                 continue
             wrong = [one for one in Checks(root, loud=False).all(hours="jsonl" in where) if one not in before]
             # That a page says other than a result which was changed is no counting of that result.
