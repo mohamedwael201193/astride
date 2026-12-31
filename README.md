@@ -37,8 +37,8 @@ server under the machine is lost. The program is told of nothing, has no point t
 
 **And if it is the home that is lost?** On the same four servers, <!--known-home-->10 times the home itself was taken away in the middle of that count, and `vx machine keep` had the machine go on from a point 9.1 s old: 10 times the number was right, 81.8 s after the count began at the middle, with the 27.2 s that it took to go on<!--/-->.
 
-**In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
-says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
+**Three files to read:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), what a lender may
+show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
 
 ## What a client saw confirmed is there
 
@@ -77,8 +77,8 @@ $ worker/try/halves/measure reset
 ```
 <!--/-->
 
-*Reset* means `echo b > /proc/sysrq-trigger`: the server's kernel stops at once, and nothing is written out or said first. *Killed* means
-`kill -9` of a lender's vmm. The power of the [physical servers](worker/try/halves/results/metal/hardware.md) was cut by their provider's own order.
+*Reset* is `echo b > /proc/sysrq-trigger`: the kernel stops at once. *Killed* is `kill -9` of a lender's vmm. The power of the
+[physical servers](worker/try/halves/results/metal/hardware.md) was cut by their provider's own order.
 
 ## What it gives
 
@@ -205,7 +205,7 @@ ssh worker-1 'echo b | sudo tee /proc/sysrq-trigger'                        # a 
 sudo halves look "$M"                                                       # on the home: the machine runs on
 ```
 
-`vx machine keep "$M"`, on any computer but the home, has the machine go on elsewhere if the home itself dies. `vx machine lend "$M" 2` lends to a machine that runs already, and `halves look` says beforehand what the loss of each server would cost.
+`vx machine keep "$M"`, on any computer but the home, has the machine go on if the home dies. `vx machine lend "$M" 2` lends to one that runs already.
 
 ## Ask an agent
 
