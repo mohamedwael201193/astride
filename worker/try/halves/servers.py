@@ -107,6 +107,17 @@ class Result:
         self.file.close()
 
 
+def cut(server, given, order):
+    """The server is lost: by an order on it that has nothing written out first, or from outside, by a command of whoever can
+    take its power. That one is given the server's address, and the server is silent when it comes back."""
+    by = getattr(given, "cut", None)
+    if not by:
+        server.do(order, 5)
+        return
+    run([*by.split(), server.at], 60, check=True)
+    until(60, lambda: run(["ping", "-c", "1", "-W", "1", server.at], 3)[1] != 0, f"{server.name} still answers after its power was taken", 0.1)
+
+
 class Server:
     def __init__(self, member, is_here):
         self.name, self.at, self.cpus, self.memory, self.is_here = member["name"], member["at"], member["cpus"], member["memoryTotal"], is_here

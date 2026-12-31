@@ -265,7 +265,7 @@ class Checks:
     def known(self, path):
         """A number that is known, counted by a program that is not ours: each count has a line, with what it said."""
         text = path.read_text(encoding="utf-8")
-        ones = re.findall(r"^  (\w+)(?:, (no loss|a loss))?: ([\d,]+)(?:, with (\S+) reset [\d.]+ s after it began, on which its processors \[([\d, ]*)\] ran \(lenders \d+, then \d+\))?: (right|WRONG), ([\d.]+) s, (the same boot|ANOTHER BOOT), nproc says (\d+)$", text, re.M)
+        ones = re.findall(r"^  (\w+)(?:, (no loss|a loss))?: ([\d,]+)(?:, with (\S+) (?:reset|without power) [\d.]+ s after it began, on which its processors \[([\d, ]*)\] ran \(lenders \d+, then \d+\))?: (right|WRONG), ([\d.]+) s, (the same boot|ANOTHER BOOT), nproc says (\d+)$", text, re.M)
         if not self.holds(bool(ones), f"{self.called(path)}: does not say what came of any count"):
             return
         self.holds(len(ones) == len(re.findall(r"^  \w+(?:, (?:no|a) loss)?: ", text, re.M)), f"{self.called(path)}: a count did not come to a number")

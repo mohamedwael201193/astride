@@ -387,7 +387,7 @@ class Counted(unittest.TestCase):
         with mock.patch.multiple(goes_back, STEPS=10, LINES=30, Machine=lambda *_, **__: machine("a"), Points=points, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
                                  until=lambda _, what, *__, **___: what(), taken_over=lambda *_: (machine(boots[next(number)]), time.time() - 20 - 5 * boots.index("a")),
                                  run=lambda words, *_, **__: ("\n".join(goes_back.chain(int(words[3]), 30)) if words[0] == "perl" else "", 0)):
-            return self.said("goes-back", goes_back.goes_back, types.SimpleNamespace(memory="1G", each_s=60, times=3, after=None), every)
+            return self.said("goes-back", goes_back.goes_back, types.SimpleNamespace(memory="1G", each_s=60, times=3, after=None, cut=None), every)
 
     def test_homes_that_are_gone_are_counted_from_their_lines(self):
         good, path = self.goes_back()
@@ -419,7 +419,7 @@ class Counted(unittest.TestCase):
 
         clock = types.SimpleNamespace(time=lambda: 10.0 * next(took), sleep=lambda _: None)
         with mock.patch.multiple(known, Machine=machine, named=lambda *_: "d", vx=lambda *_: "", run=lambda *_: ("", 0), is_back=lambda *_: None, looks=lambda *_: {"lenders": 3, "away": [2, 3, 4, 5]}, time=clock):
-            return self.said("known", known.known, types.SimpleNamespace(memory="2G", times=2, after=None), every)
+            return self.said("known", known.known, types.SimpleNamespace(memory="2G", times=2, after=None, cut=None), every)
 
     def test_a_number_that_is_known_is_held_against_what_each_count_says(self):
         good, path = self.known()

@@ -1087,6 +1087,7 @@ def main():
     words.add_argument("--at-once", type=int, default=1, help="lost, reset: how many servers are lost at the same moment")
     words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
     words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
+    words.add_argument("--cut", help="known, goes-back: a command, run here with the server's address behind it, that takes its power from outside")
     words.add_argument("--mib", type=int, help="memory: of the machine (half as much again as the largest server); secret: where the word is written (32)")
     words.add_argument("--hours", type=float, help="programs: no further round is begun that would not end within so many; all: how long all of it may take (12)")
     words.add_argument("--into", type=Path, help="all: the directory for the results (results/)")

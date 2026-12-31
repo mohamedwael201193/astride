@@ -15,7 +15,7 @@ import time
 
 from killed import is_back
 from replaced import RESETS, looks
-from servers import SSH, Machine, named, run, vx
+from servers import SSH, Machine, cut, named, run, vx
 
 BELOW, RIGHT = 10**12, 37607912018
 
@@ -46,7 +46,7 @@ def once(say, number, home, machine, lost, given):
             return None
         before, at = looks(home, machine), time.time() - began
         ran = sorted(set(before.get("away", [])) & set(lent[lost.name]))
-        lost.do(RESETS, 5)
+        cut(lost, given, RESETS)
         time.sleep(3)
         after = looks(home, machine)
     out, _ = program.communicate(timeout=900)
@@ -55,7 +55,7 @@ def once(say, number, home, machine, lost, given):
     good = found == RIGHT and same and sees == str(machine.processors)
     words = f"  {number}: {found:,}" if found is not None else f"  {number}: NO NUMBER ({out.strip()[-200:]!r})"
     if lost:
-        words += f", with {lost.name} reset {at:.1f} s after it began, on which its processors {ran} ran (lenders {before.get('lenders')}, then {after.get('lenders')})"
+        words += f", with {lost.name} {'without power' if getattr(given, "cut", None) else 'reset'} {at:.1f} s after it began, on which its processors {ran} ran (lenders {before.get('lenders')}, then {after.get('lenders')})"
     say(f"{words}: {'right' if found == RIGHT else 'WRONG'}, {took:.1f} s, {'the same boot' if same else 'ANOTHER BOOT'}, nproc says {sees}")
     return {"took": took, "good": good, "lost": bool(lost), "ran": len(ran) if lost else 0}
 

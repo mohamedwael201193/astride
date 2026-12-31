@@ -21,7 +21,7 @@ import time
 
 from killed import is_back
 from replaced import looks
-from servers import SSH, Machine, Stops, asked, named, run, tried, until, vx
+from servers import SSH, Machine, Stops, asked, cut, named, run, tried, until, vx
 
 # A line for each tenth of a second or so: a program that enters the kernel all the time stays at home.
 LINES, STEPS = 3000, 2000000
@@ -29,7 +29,8 @@ CHAIN = ("$| = 1; use integer; my ($seed, $lines, $steps) = @ARGV; my $x = $seed
          "for my $line (1 .. $lines) { for (1 .. $steps) { $x = ($x * 1103515245 + 12345) & 0x7fffffff } print \"$line $x\\n\" }")
 # Its virtax does not come back with the server: to the cluster it is as one without power for good. That is written
 # down before the reset, and with it whatever its disk had to write; nothing of that disk is used after.
-GONE = "sudo systemctl disable virtax-worker virtax-storage; sudo sync -f /etc; sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'"
+AWAY = "sudo systemctl disable virtax-worker virtax-storage; sudo sync -f /etc"
+GONE = AWAY + "; sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'"
 BACK = "sudo systemctl enable --now virtax-storage virtax-worker"
 
 
@@ -97,9 +98,13 @@ def taken_over(machine, points):
 
 def once(say, every, number, given, reference):
     _, home, *_ = every
-    machine = Machine(home.cpus * (len(every) - 1), given.memory, on=home, name=f"goes-back-{number}")
+    # With two servers in all, the other one has to have room for all of it when the home is gone.
+    pair = len(every) == 2
+    machine = Machine(home.cpus * (1 if pair else len(every) - 1), given.memory, on=home, name=f"goes-back-{number}")
     other, points = None, None
     try:
+        if pair:
+            vx("machine", "lend", machine.id, home.cpus // 2)
         until(120, lambda: looks(home, machine).get("lenders", 0) >= 1, "nobody lends to it", 0.3)
         boot, began = machine.boot(), time.time()
         for seed in range(1, machine.processors + 1):
@@ -108,7 +113,10 @@ def once(say, every, number, given, reference):
         until(240, lambda: points.ready, "no point of it is ready")
         time.sleep(random.uniform(1, given.each_s))
         was, at = far(machine), time.time()
-        home.do(GONE, 5)
+        if given.cut:
+            home.do(AWAY, 20)
+            at = time.time()
+        cut(home, given, GONE)
         since = lambda: time.time() - at
         until(180, lambda: next((one["health"] for one in asked("node", "list")["members"] if one["name"] == home.name), "") == "dead", "the cluster does not say that the home is dead", 0.5)
         dead = since()
@@ -117,7 +125,8 @@ def once(say, every, number, given, reference):
         other.up(120)
         runs = since()
         now, same = far(other), other.boot() == boot
-        until(120, lambda: len(other.lent()) >= 1, "nobody lends to it again", 0.5)
+        if not pair:
+            until(120, lambda: len(other.lent()) >= 1, "nobody lends to it again", 0.5)
         until(1200, lambda: (far(other) or [0]) and min(far(other) or [0]) == LINES, "the programs do not come to their end", 2)
         took = time.time() - began
         lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}", seconds=60)[0].splitlines() for seed in range(1, machine.processors + 1)}
@@ -143,10 +152,10 @@ def once(say, every, number, given, reference):
 
 
 def goes_back(given, say, every):
-    if len(every) < 4:
-        raise Stops("it takes four servers: this one, which looks on, a home, and others that still have room for all of the machine when that is gone")
+    if len(every) < 4 and len(every) != 2:
+        raise Stops("it takes two servers, or four: this one, which looks on, a home, and others that still have room for all of the machine when that is gone")
     say(__doc__.split("\n\n", 1)[1].strip())
-    most = every[0].cpus * (len(every) - 1)
+    most = every[0].cpus * (1 if len(every) == 2 else len(every) - 1)
     reference = {seed: chain(seed, LINES) for seed in range(1, most + 1)}
     run_here = {seed: run(["perl", "-e", CHAIN, str(seed), "50", str(STEPS)], 300, check=True)[0].splitlines() for seed in reference}
     if any(lines != reference[seed][:50] for seed, lines in run_here.items()):
