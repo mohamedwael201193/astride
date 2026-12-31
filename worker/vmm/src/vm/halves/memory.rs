@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::time::Instant;
 
-use super::ahead::{Around, Runs};
+use super::ahead::{Around, Runs, Used};
 use super::pages::{Has, Need, Page, Says};
 use super::*;
 
@@ -164,9 +164,11 @@ impl Half {
                         None => talk.habit.stays(page),
                     }
                 }
-                // What is waited for is asked for first.
+                // What is waited for is asked for first. And a guess takes nothing from whoever
+                // reads the page with this half: that costs the other one a way there and back,
+                // and as the page is here all along it never shows that the guess was wrong.
                 for (page, need) in chained.drain(..) {
-                    if !talk.twins.is_twin(page) && !talk.pages.has(page)?.allows(need) {
+                    if !talk.twins.is_twin(page) && talk.pages.has(page)? == Has::Nothing {
                         self.counts.chained.fetch_add(1, Ordering::Relaxed);
                         self.need(talk, page, need)?;
                     }
@@ -517,7 +519,7 @@ impl Half {
         talk: &mut Talk,
         page: u64,
         room: &mut PageBuffer,
-    ) -> anyhow::Result<Option<bool>> {
+    ) -> anyhow::Result<Option<Used>> {
         if talk.twins.is_twin(page) {
             return Ok(None);
         }
@@ -552,7 +554,12 @@ impl Half {
             true => talk.ways[HOME].tells_again(head, body),
             false => talk.ways[HOME].tell(head, body),
         }
-        Ok(Some(used))
+        // What is sent as home has it already was not written.
+        Ok(Some(match (used, how, is_known) {
+            (false, ..) => Used::Not,
+            (true, Holds::Sole, false) => Used::Wrote,
+            (true, ..) => Used::Read,
+        }))
     }
 
     /// The page goes from here. If it came for a guess, that was right if

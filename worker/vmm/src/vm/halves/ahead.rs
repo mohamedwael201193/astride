@@ -170,9 +170,22 @@ struct Use {
     /// Up with each tick that used it, down with each that did not: a page
     /// that fewer than two ticks in five use is not worth its way.
     sure: i32,
+    /// How many ticks have used it since one wrote it.
+    unwritten: u8,
+}
+
+/// What a tick did with a page that was here for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Used {
+    Not,
+    Read,
+    Wrote,
 }
 
 impl Habit {
+    /// After so many ticks that only read a page it is asked for to be read. To have it to
+    /// write is to take it from all of home's processors, which read it at each of theirs.
+    const READS: u8 = 4;
     const MOST: i32 = 12;
     const USED: i32 = 3;
     const UNUSED: i32 = 2;
@@ -236,17 +249,34 @@ impl Habit {
         if self.known.len() >= Self::MANY && !self.known.contains_key(&page) {
             self.known.retain(|_, known| known.sure > Self::USED);
         }
-        let known = self.known.entry(page).or_insert(Use { need, sure: 0 });
+        let known = self.known.entry(page).or_insert(Use {
+            need,
+            sure: 0,
+            unwritten: 0,
+        });
         known.need = known.need.max(need);
+        known.unwritten = 0;
         known.sure = (known.sure + Self::USED + 1).min(Self::MOST);
         true
     }
 
     /// The page was here for a tick, which used it or did not.
-    pub fn was(&mut self, page: u64, used: bool) {
+    pub fn was(&mut self, page: u64, used: Used) {
         if let Some(known) = self.known.get_mut(&page) {
-            known.sure =
-                (known.sure + if used { Self::USED } else { -Self::UNUSED }).min(Self::MOST);
+            known.sure = (known.sure
+                + match used {
+                    Used::Not => -Self::UNUSED,
+                    Used::Read | Used::Wrote => Self::USED,
+                })
+            .min(Self::MOST);
+            match used {
+                Used::Not => {}
+                Used::Read => known.unwritten = known.unwritten.saturating_add(1),
+                Used::Wrote => known.unwritten = 0,
+            }
+            if known.unwritten >= Self::READS {
+                known.need = Need::Read;
+            }
             if known.sure <= 0 {
                 self.known.remove(&page);
             }
@@ -331,10 +361,10 @@ mod tests {
         assert!(habit.missed(5, Need::Read) && habit.missed(5, Need::Write));
         assert_eq!(habit.pages(), [(5, Need::Write)]);
         for _ in 0..20 {
-            habit.was(5, true);
+            habit.was(5, Used::Wrote);
         }
         let unused = (1..60).find(|_| {
-            habit.was(5, false);
+            habit.was(5, Used::Not);
             habit.pages().is_empty()
         });
         assert_eq!(unused, Some(6));
@@ -351,5 +381,26 @@ mod tests {
         habit.next();
         habit.wanted(6);
         assert!(habit.missed(6, Need::Read), "home wants it each time");
+    }
+
+    #[test]
+    fn a_page_that_ticks_wrote_once_and_only_read_since_is_not_taken_from_home() {
+        let mut habit = Habit::default();
+        habit.wanted(5);
+        habit.missed(5, Need::Write);
+        for _ in 0..3 * Habit::READS {
+            habit.was(5, Used::Wrote);
+            habit.was(5, Used::Read);
+        }
+        assert_eq!(
+            habit.pages(),
+            [(5, Need::Write)],
+            "every other one writes it"
+        );
+        (1..Habit::READS).for_each(|_| habit.was(5, Used::Read));
+        assert_eq!(habit.pages(), [(5, Need::Read)]);
+        habit.missed(5, Need::Write);
+        habit.was(5, Used::Read);
+        assert_eq!(habit.pages(), [(5, Need::Write)], "it is written again");
     }
 }

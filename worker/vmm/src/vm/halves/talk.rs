@@ -39,7 +39,7 @@ const TAKES_WITHIN: Duration = Duration::from_secs(5);
 /// So much is given to the connection at a time.
 const TAKES: usize = 1 << 20;
 /// How soon a lot is tried again that no processor came out for.
-const TRIES_AGAIN: Duration = Duration::from_millis(10);
+const TRIES_AGAIN: Duration = Duration::from_millis(1);
 
 /// A line of its own for what a far half asks for. An ask shows nothing of what the
 /// machine did there, so it need not wait for the lot that is on its way: with one of ten
@@ -239,6 +239,8 @@ pub struct Way {
     pub shows: bool,
     /// What goes with it, for home to go on without this half.
     lot: Option<Vec<u8>>,
+    /// Where a lot was put together the last time.
+    whole: Vec<u8>,
     /// The writer has what was before, and takes what is in the queue next.
     behind: bool,
     /// When the other half last took all that was left to the writer, or that
@@ -315,6 +317,7 @@ impl Way {
             moved_out: false,
             shows: false,
             lot: None,
+            whole: Vec::new(),
             behind: false,
             took: std::time::Instant::now(),
             stream: Some(stream),
@@ -431,10 +434,19 @@ impl Way {
             self.queue.clear();
             return false;
         };
-        if let Some(mut lot) = lot {
-            let mut all = std::mem::take(&mut self.queue);
-            all.append(&mut lot);
-            wire::put(&mut self.queue, Head::new(Kind::Lot), &all);
+        if let Some(lot) = lot {
+            let bytes = self.queue.len() + lot.len();
+            let head = Head {
+                bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
+                ..Head::new(Kind::Lot)
+            };
+            // A lot is some megabytes, many times in a second: the room is kept.
+            self.whole.clear();
+            self.whole.reserve(bytes + wire::HEAD);
+            self.whole.extend_from_slice(&head.encode());
+            self.whole.extend_from_slice(&self.queue);
+            self.whole.extend_from_slice(&lot);
+            std::mem::swap(&mut self.queue, &mut self.whole);
         }
         let sealed = self.seals.seal(&self.queue, &mut self.sealed);
         self.queue.clear();
@@ -470,8 +482,8 @@ impl Way {
         true
     }
 
-    /// Whether no more than `most` bytes are on their way: what is said now is
-    /// heard soon.
+    /// Whether no more than `most` bytes are on their way, with what goes at the end of
+    /// this step: what is said now is heard soon.
     pub fn has_room(&self, most: usize) -> bool {
         let Some(stream) = &self.stream else {
             return true;
@@ -479,13 +491,16 @@ impl Way {
         let mut waits: libc::c_int = 0;
         // SAFETY: the order writes one int, which lives through the call.
         let asked = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &raw mut waits) };
-        !self.behind
-            && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.sealed.len() <= most)
+        !self.behind && (asked != 0 || usize::try_from(waits).unwrap_or(0) + self.goes() <= most)
     }
 
     /// How many bytes wait here for the connection to take them.
     pub fn waits(&self) -> usize {
-        self.sealed.len()
+        self.goes()
+    }
+
+    fn goes(&self) -> usize {
+        self.sealed.len() + self.queue.len() + self.lot.as_ref().map_or(0, Vec::len)
     }
 
     /// So much waits for the line, in a test.
@@ -618,25 +633,29 @@ impl Talk {
         self.ways[way].compose(Vec::new());
     }
 
-    /// Ends the step. Whether any of it is left to a writer.
-    fn ends(&mut self) -> bool {
+    /// All that is said in this step is in its place, with the last news of the twins:
+    /// whatever changes from here on is of the next one.
+    pub fn is_whole(&mut self) {
         if self.ways.iter().any(|way| way.tells) {
             self.twins.look();
         }
-        let mut left = false;
         for at in 0..self.ways.len() {
-            let news = match self.ways[at].tells {
+            let news = match std::mem::take(&mut self.ways[at].tells) {
                 true => self.news(at),
                 false => Vec::new(),
             };
-            let way = &mut self.ways[at];
-            let is_nothing =
-                news.is_empty() && way.said.is_empty() && way.queue.is_empty() && way.lot.is_none();
-            if !is_nothing {
-                way.compose(news);
+            self.ways[at].compose(news);
+        }
+    }
+
+    /// Ends the step. Whether any of it is left to a writer.
+    fn ends(&mut self) -> bool {
+        self.is_whole();
+        let mut left = false;
+        for way in &mut self.ways {
+            if !way.queue.is_empty() || way.lot.is_some() {
                 left |= way.flush();
             }
-            way.tells = false;
             if let Some(asks) = &mut way.asks
                 && let Err(error) = asks.flush()
             {

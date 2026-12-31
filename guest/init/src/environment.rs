@@ -22,8 +22,11 @@ fn set(variables: &mut Variables, pairs: impl IntoIterator<Item = (&'static str,
 /// write. On one worker nobody notices. With threads on four, primesieve's took that word
 /// from each other two thousand times a second and stood still for it, and its count took
 /// more than twice as long. A program's memory so stays as large as it once was.
-const KEEPS_ITS_MEMORY: &str =
-    "glibc.malloc.trim_threshold=1073741824:glibc.malloc.mmap_threshold=1073741824";
+///
+/// And each thread's part of it is had at once, 64 MB of addresses and no memory: by itself
+/// the allocator asks the kernel for some more pages at a time, each time with the lock of
+/// all the program's memory, that every processor of the machine reads at each of its ticks.
+const KEEPS_ITS_MEMORY: &str = "glibc.malloc.trim_threshold=1073741824:glibc.malloc.mmap_threshold=1073741824:glibc.malloc.top_pad=67000000";
 
 /// What programs are told besides on a machine that is on several workers. Whoever says
 /// anything of the allocator by themselves is left with that alone.

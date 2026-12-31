@@ -599,6 +599,19 @@ fn make(
     })
 }
 
+/// A lot is put together in some megabytes, up to a hundred times in a second. The allocator
+/// would have them of the kernel anew each time, page by page, and give them back.
+fn keeps_its_buffers() {
+    #[cfg(target_env = "gnu")]
+    for (what, bytes) in [
+        (libc::M_MMAP_THRESHOLD, 32 << 20),
+        (libc::M_TRIM_THRESHOLD, 256 << 20),
+    ] {
+        // SAFETY: it sets a number of the allocator's, under its own lock.
+        unsafe { libc::mallopt(what, bytes) };
+    }
+}
+
 impl Made {
     /// Has the machine's processors come and go until it is whole at home.
     fn runs(self, line: Sealed) -> anyhow::Result<()> {
@@ -653,6 +666,7 @@ impl Made {
             }
         }
         half.say(memory::HOME, Head::first(Kind::Welcome), &[]);
+        keeps_its_buffers();
         if !half.is_housed() {
             let _ = half.keeper.set(held.keeper(again)?);
             half.line.lock().is_kept = true;

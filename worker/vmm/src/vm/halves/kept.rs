@@ -49,9 +49,12 @@ use super::*;
 /// lot, and nothing is lost by it. It is longer than that for this reason alone.
 const OUT_WITHIN: Duration = Duration::from_secs(1);
 /// And for how long at once: whoever waits for them has the line, and one of them may
-/// wait for a page that comes over it. What was said goes with a later lot then.
-const TRIES_FOR: Duration = Duration::from_millis(50);
-/// From when on it is said in the log that one took long.
+/// wait for a page that comes over it, which nothing cuts short where KVM itself reads or
+/// writes it for the processor. What was said goes with a later lot then. They come out in
+/// some microseconds, so this is for a worker that is busy; with fifty milliseconds here
+/// both workers stood still that long, some times in a second.
+const TRIES_FOR: Duration = Duration::from_millis(2);
+/// From when on it is said in the log that a lot was put off for long.
 const LONG_OUT: Duration = Duration::from_millis(20);
 /// How soon their waits for pages are cut short.
 const HURRIES_AFTER: Duration = Duration::from_micros(15);
@@ -77,8 +80,9 @@ const SOON: Duration = Duration::from_millis(1);
 /// The lender has a second copy of each, as home was told it. With more than that all are
 /// protected.
 const LOOKED_AT: usize = 32_768;
-/// So many pages are worth a thread of their own to compare them.
-const WORTH_A_THREAD: usize = 2048;
+/// So many pages are worth a thread of their own to compare them, or to say what changed:
+/// all processors of the machine wait for it, and leave the worker's to these meanwhile.
+const WORTH_A_THREAD: usize = if cfg!(test) { 4 } else { 192 };
 /// What the next write to a page costs that is protected, a fault of the machine's and of
 /// this worker's, while that has not been measured here ([`super::faults`]).
 const FAULT: Duration = Duration::from_micros(30);
@@ -281,6 +285,15 @@ struct Knows {
     at_hand: bool,
 }
 
+impl Default for Knows {
+    fn default() -> Self {
+        Self {
+            holds: [0; parts::WORDS],
+            at_hand: false,
+        }
+    }
+}
+
 impl Told {
     /// The page goes to another half: what it holds is not this one's to know.
     pub fn leaves(&mut self, page: u64) {
@@ -362,12 +375,7 @@ impl Told {
             self.pages.clear();
             self.forgot = true;
         }
-        self.pages.entry(page).or_insert_with(|| {
-            Box::new(Knows {
-                holds: [0; parts::WORDS],
-                at_hand: false,
-            })
-        })
+        self.pages.entry(page).or_insert_with(|| Box::default())
     }
 
     /// Home is told now, behind what is in the lot: of what changed, if it has the page at
@@ -379,7 +387,63 @@ impl Told {
             true => parts::AT_HAND_ALONE,
             false => parts::AT_HAND,
         };
-        let told = self.of(page);
+        self.of(page).says(page, how, holds, lot);
+    }
+
+    /// The same for all of these, by as many threads as this host has processors, in their
+    /// order.
+    fn all_now(
+        &mut self,
+        pages: &[(u64, &parts::Shared)],
+        cpus: usize,
+        lot: &mut Vec<u8>,
+    ) -> anyhow::Result<()> {
+        let each = pages.len().div_ceil(cpus.max(1)).max(WORTH_A_THREAD);
+        let is_new = |(page, _): &&(u64, &parts::Shared)| !self.pages.contains_key(page);
+        let is_full = self.pages.len() + pages.iter().filter(is_new).count() > REMEMBERED;
+        if pages.len() <= each || self.forgot || is_full {
+            for (page, holds) in pages {
+                self.now(*page, holds, lot);
+            }
+            return Ok(());
+        }
+        let mut all: Vec<(u64, &parts::Shared, Box<Knows>)> = pages
+            .iter()
+            .map(|(page, holds)| (*page, *holds, self.pages.remove(page).unwrap_or_default()))
+            .collect();
+        let of = |some: &mut [(u64, &parts::Shared, Box<Knows>)]| {
+            let mut lot = Vec::with_capacity(some.len() * (wire::PAGE + wire::HEAD));
+            for (page, holds, knows) in some {
+                knows.says(*page, parts::AT_HAND, holds, &mut lot);
+            }
+            lot
+        };
+        let said = std::thread::scope(|threads| {
+            let mut chunks = all.chunks_mut(each);
+            let first = chunks.next().unwrap_or_default();
+            let others: Vec<_> = chunks.map(|some| threads.spawn(move || of(some))).collect();
+            let mut said = vec![of(first)];
+            for other in others {
+                said.push(
+                    other
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("a thread of a lot failed"))?,
+                );
+            }
+            anyhow::Ok(said)
+        })?;
+        lot.reserve(said.iter().map(Vec::len).sum());
+        said.iter().for_each(|said| lot.extend_from_slice(said));
+        self.pages
+            .extend(all.into_iter().map(|(page, _, knows)| (page, knows)));
+        Ok(())
+    }
+}
+
+impl Knows {
+    /// Puts into the lot what the page holds now, and remembers it: as [`Told::now`].
+    fn says(&mut self, page: u64, how: u32, holds: &parts::Shared, lot: &mut Vec<u8>) {
+        let told = self;
         let from = lot.len();
         let head = Head {
             at: page,
@@ -467,15 +531,20 @@ impl Half {
     }
 
     pub(super) fn ends(&self, mut talk: std::sync::MutexGuard<'_, Talk>) {
-        // They are held out until what they did is on its way.
-        let held = match self.makes_lot(&mut talk) {
+        match self.makes_lot(&mut talk) {
             Lot::Later => return,
-            Lot::Made(held) => Some(held),
-            Lot::None => None,
-        };
+            Lot::Made(held) => {
+                // They are held out until all that they did is in its place, the tables' last
+                // changes too: nothing of what they do from then on is in this lot, or can be
+                // ahead of it. To seal and send it takes longer than to make it, and they
+                // need not wait for that.
+                talk.is_whole();
+                self.slows_writers(&talk);
+                drop(held);
+            }
+            Lot::None => {}
+        }
         self.line.end(talk);
-        self.slows_writers();
-        drop(held);
     }
 
     fn makes_lot(&self, talk: &mut Talk) -> Lot<'_> {
@@ -496,6 +565,9 @@ impl Half {
             talk.asks();
             return Lot::Later;
         }
+        // What a processor here waits for is asked for now: that tells of nothing, and a lot
+        // takes ten times as long as the way there and back.
+        talk.asks();
         let began = Instant::now();
         // One that is passed on from here on is counted after this lot, and one
         // that was before is in what the processors are at.
@@ -523,7 +595,11 @@ impl Half {
                 None
             }
         };
-        talk.put_off = None;
+        if let Some((since, _)) = talk.put_off.take()
+            && since.elapsed() > LONG_OUT
+        {
+            tracing::info!(took = ?since.elapsed(), good = left.is_some(), "the processors here took long to come out for a lot");
+        }
         // Nothing changes any more: what did in the tables goes ahead of all.
         talk.settle(HOME);
         let good = left.is_some() && !keeper.broken.load(Ordering::Acquire);
@@ -626,15 +702,12 @@ impl Half {
 
     /// Those that wrote much of what has just been said wait until the line has taken
     /// it: whatever they compute meanwhile would only be further from what home has.
-    fn slows_writers(&self) {
+    fn slows_writers(&self, talk: &Talk) {
         let Some(keeper) = self.keeper.get() else {
             return;
         };
         let mut writers = std::mem::take(&mut *lock(&keeper.writers));
-        let (has_room, waits) = {
-            let talk = self.line.lock();
-            (talk.ways[HOME].has_room(ROOM), talk.ways[HOME].waits())
-        };
+        let (has_room, waits) = (talk.ways[HOME].has_room(ROOM), talk.ways[HOME].waits());
         if waits > TOO_MUCH {
             writers = (0..self.seats.len()).collect();
         }
@@ -792,9 +865,6 @@ impl Half {
         if hurries {
             let _ = self.memory.hurry(false);
         }
-        if since.elapsed() > LONG_OUT {
-            tracing::info!(took = ?since.elapsed(), left = inside.len(), "the processors here took long to come out for a lot");
-        }
         for seat in &inside {
             let task = seat.task.load(Ordering::Acquire);
             let at = std::fs::read_to_string(format!("/proc/self/task/{task}/stack"));
@@ -852,10 +922,11 @@ impl Half {
         if differ > MUCH {
             *lock(&keeper.writers) = self.writers(talk, &alone, left)?;
         }
+        let mut tells = Vec::with_capacity(differ);
         for page in &alone {
-            let holds = self.map.table(*page).context("a page of no memory")?;
-            talk.told.now(*page, holds, lot);
+            tells.push((*page, self.map.table(*page).context("a page of no memory")?));
         }
+        talk.told.all_now(&tells, self.cpus, lot)?;
         if differ > MUCH {
             tracing::debug!(
                 written = many,
@@ -1304,6 +1375,46 @@ mod tests {
             parts_said > 500 && wholes > 500,
             "{parts_said} and {wholes}"
         );
+    }
+
+    #[test]
+    fn many_threads_say_of_a_lot_what_one_says() {
+        const PAGES: usize = 64;
+        let mut state = 11u64;
+        let mut some = |of: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % of
+        };
+        let pages: Vec<parts::Shared> = (0..PAGES)
+            .map(|_| std::array::from_fn(|_| AtomicU64::new(0)))
+            .collect();
+        let (mut one, mut many) = (Told::default(), Told::default());
+        let mut at_once = 0;
+        for round in 0..400 {
+            // Few enough to remember all, and then more.
+            let of = if round / 50 % 2 == 0 { 30 } else { PAGES };
+            for _ in 0..some(200) {
+                pages[some(of)][some(parts::WORDS)].store(some(5) as u64, Ordering::Relaxed);
+            }
+            let from = some(4);
+            let written: Vec<_> = (from..of).map(|at| (at as u64, &pages[at])).collect();
+            let differ = one.differ(&written, 1);
+            assert_eq!(many.differ(&written, 4), differ, "round {round}");
+            let tells: Vec<_> = (differ.iter())
+                .map(|at| (*at, &pages[*at as usize]))
+                .collect();
+            at_once += usize::from(tells.len() > WORTH_A_THREAD && !many.forgot);
+            let (mut by_one, mut by_many) = (Vec::new(), Vec::new());
+            for (page, holds) in &tells {
+                one.now(*page, holds, &mut by_one);
+            }
+            many.all_now(&tells, 4, &mut by_many).expect("a lot");
+            assert!(by_one == by_many, "round {round}");
+            assert!(one.pages.len() == many.pages.len() && many.pages.len() <= REMEMBERED);
+        }
+        assert!(at_once > 200, "{at_once} by many threads");
     }
 
     #[test]

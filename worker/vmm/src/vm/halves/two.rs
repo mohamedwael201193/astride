@@ -679,7 +679,7 @@ fn a_lot_does_not_keep_away_the_page_that_a_processor_waits_for() {
         step.expect("a step");
         waits.join().expect("the page comes")
     });
-    assert!(took < Duration::from_millis(300), "the page took {took:?}");
+    assert!(took < Duration::from_millis(30), "the page took {took:?}");
     let since = Instant::now();
     while count().0 == before.0 {
         assert!(since.elapsed() < PATIENCE, "no lot is made any more");

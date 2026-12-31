@@ -459,8 +459,15 @@ static void lasts_for(const struct task_struct *thread, u64 user)
 {
 	struct virtax_kind *kind = thread->mm ? kind_of(thread->mm) : NULL;
 
+	u64 lasts;
+
+	if (!kind)
+		return;
 	/* Now and then is enough: whoever writes it takes the page from the others. */
-	if (kind && user > READ_ONCE(kind->lasts) + 200 * NSEC_PER_MSEC)
+	lasts = READ_ONCE(kind->lasts);
+	/* Threads that began together have computed for as long, so not all at one time. */
+	if (user > lasts + max_t(u64, 200 * NSEC_PER_MSEC, lasts / 8) +
+			   (raw_smp_processor_id() % 16) * 20 * NSEC_PER_MSEC)
 		WRITE_ONCE(kind->lasts, user);
 }
 
@@ -622,6 +629,21 @@ static struct virtax_place {
 } places[256];
 
 #define VIRTAX_SEEN_WITHIN (3 * HZ)
+/*
+ * How often that is said again. Every tick of every thread that computes comes by here, on
+ * all workers: sixteen threads of one program that each wrote it down had the page go to
+ * and fro all the time, and whoever ticked meanwhile waited for it.
+ */
+#define VIRTAX_SAID_EVERY HZ
+
+/*
+ * And each processor a little later than the one before it: they tick at one time, and all
+ * would find it due together and write it, when one of them is enough.
+ */
+static unsigned long said_after(unsigned int cpu)
+{
+	return VIRTAX_SAID_EVERY + (cpu % 16) * (HZ / 16);
+}
 
 /*
  * The programs that live on other workers, by their memory: those that began there, and
@@ -664,18 +686,25 @@ static bool is_same_place(unsigned int one, unsigned int other)
 static void computes_at(const struct task_struct *thread, unsigned int cpu)
 {
 	struct virtax_place *place = place_of(thread->mm);
+	unsigned long now = beats(), seen = READ_ONCE(place->seen);
 	bool is_known = READ_ONCE(place->mm) == thread->mm &&
-			time_before(beats(), READ_ONCE(place->seen) + VIRTAX_SEEN_WITHIN);
+			time_before(now, seen + VIRTAX_SEEN_WITHIN);
 	bool is_other = is_known && READ_ONCE(place->thread) != thread;
 
 	if (is_other && !is_same_place(READ_ONCE(place->cpu), cpu)) {
-		WRITE_ONCE(place->apart, beats() + VIRTAX_SEEN_WITHIN);
+		if (time_before(READ_ONCE(place->apart),
+				now + VIRTAX_SEEN_WITHIN - said_after(raw_smp_processor_id())))
+			WRITE_ONCE(place->apart, now + VIRTAX_SEEN_WITHIN);
 	} else if (cpumask_test_cpu(cpu, &lent)) {
+		/* It is there already, or another of its program is where this one is. */
+		if (is_known && time_before(now, seen + said_after(cpu)) &&
+		    (is_other || READ_ONCE(place->cpu) == cpu))
+			return;
 		if (!is_known)
-			WRITE_ONCE(place->apart, beats());
+			WRITE_ONCE(place->apart, now);
 		WRITE_ONCE(place->thread, thread);
 		WRITE_ONCE(place->cpu, cpu);
-		WRITE_ONCE(place->seen, beats());
+		WRITE_ONCE(place->seen, now);
 		WRITE_ONCE(place->mm, thread->mm);
 	}
 }
@@ -999,7 +1028,13 @@ static int home_of(const struct task_struct *thread)
 }
 
 /* Whether it has nothing to run, by its last switch: one at home. */
-static DEFINE_PER_CPU(bool, idles);
+/*
+ * Whether a processor has nothing to run. Every tick of the lent ones looks at those at home,
+ * so it lies apart from what each writes at its own ticks, and is written when it changes.
+ */
+static struct {
+	bool is[NR_CPUS];
+} __aligned(PAGE_SIZE) idles;
 
 /* One at home that has nothing to do: -1 for none. */
 static int idle_home_of(const struct task_struct *thread)
@@ -1007,7 +1042,7 @@ static int idle_home_of(const struct task_struct *thread)
 	unsigned int cpu;
 
 	for_each_cpu_andnot(cpu, cpu_online_mask, &lent)
-		if (cpumask_test_cpu(cpu, thread->cpus_ptr) && READ_ONCE(per_cpu(idles, cpu)))
+		if (cpumask_test_cpu(cpu, thread->cpus_ptr) && READ_ONCE(idles.is[cpu]))
 			return cpu;
 	return -1;
 }
@@ -1076,12 +1111,17 @@ static void ask_home(void)
 	}
 }
 
-/* How often the vmm had asked by the last tick at home. */
-static u64 asked_home;
+/*
+ * How often the vmm had asked by the last tick at home. It lies by itself: what is beside
+ * it is read by every tick of the lent processors, and home would have to have it back.
+ */
+static struct {
+	u64 seen;
+} __aligned(PAGE_SIZE) asked_home;
 
 static void hears_home(void)
 {
-	if (virtax_guest_asks_home(page, &asked_home))
+	if (virtax_guest_asks_home(page, &asked_home.seen))
 		ask_home();
 }
 
@@ -1175,7 +1215,7 @@ static void on_exec(void *data, struct task_struct *thread, pid_t before, struct
 	for_each_cpu_and(cpu, &lent, thread->cpus_ptr) {
 		if (cpu >= ARRAY_SIZE(sent) || !virtax_guest_may_begin(page, cpu) ||
 		    time_before(beats(), READ_ONCE(sent[cpu]) + VIRTAX_SENT_WITHIN) ||
-		    !READ_ONCE(per_cpu(idles, cpu)))
+		    !READ_ONCE(idles.is[cpu]))
 			continue;
 		if (has_to_step(cpu, false)) {
 			lives_there_now(thread->mm);
@@ -1245,7 +1285,8 @@ static void on_switch(void *data, bool preempt, struct task_struct *before,
 	unsigned int cpu = smp_processor_id();
 	bool is_lent = cpumask_test_cpu(cpu, &lent);
 
-	__this_cpu_write(idles, is_idle_task(after));
+	if (READ_ONCE(idles.is[cpu]) != is_idle_task(after))
+		WRITE_ONCE(idles.is[cpu], is_idle_task(after));
 	if (!preempt && state && !is_idle_task(before) && !computes(before)) {
 		has_short_turns(before);
 		wakes_where_it_belongs(before, is_lent);
