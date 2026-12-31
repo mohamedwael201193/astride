@@ -596,11 +596,11 @@ impl Keeper {
             .env_clear()
             .env("PATH", PATH)
             .stdin(Stdio::null());
-        if crate::lent::is_kept() {
+        if crate::lent::is_on_several() {
             // SAFETY: the child makes one system call, which neither allocates nor locks.
             unsafe {
                 command.pre_exec(|| {
-                    crate::lent::everywhere();
+                    crate::lent::runs(false);
                     Ok(())
                 })
             };

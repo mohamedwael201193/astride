@@ -12,14 +12,20 @@
 //! program that starts or wakes finds an idle processor at once all the same,
 //! on either worker.
 //!
-//! Nothing is done to the machine's programs. They run where the scheduler has
-//! them and see every processor the machine has; which of those are away is
-//! for the vmm to judge, by what they do. Once none is lent, all is as it was.
+//! A program makes as many threads as it sees processors, once, as it begins, and
+//! has them wait for one another in the way that suits that number. In a machine of
+//! eight whose own worker has two, eight threads that share what they write are up to
+//! sixteen times slower than two are, wherever they run. So a program that this init
+//! starts sees the processors of the machine's own worker, as on that server by itself,
+//! and all of them only if it is told to spread, by `VIRTAX_SPREAD=1` among its
+//! variables. It is the affinity that every program inherits and may change
+//! (`taskset`), and nothing more: which of those that are away run something is for the
+//! vmm to judge, by what the programs do. Once none is lent, all is as it was.
 
 use std::collections::HashSet;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use tokio::sync::watch;
@@ -106,6 +112,8 @@ trait Kernel: Send {
     /// Says whether init's threads are kept off some processors: a program
     /// that one of them starts is to run on all.
     fn keeps_init(&self, kept: bool);
+    /// The processors that a program which is not told to spread begins on.
+    fn programs_run_on(&self, own: Processors);
     fn runs_on(&self, id: i32) -> Option<Processors>;
     fn have_run_on(&self, id: i32, on: Processors) -> bool;
     /// Has the devices' interrupts and the work queues on these from now on, or none:
@@ -175,6 +183,8 @@ impl<K: Kernel> Keeper<K> {
             return;
         }
         let own = if none { Processors::EVERY } else { own };
+        // One that comes to be later is its worker's too.
+        self.kernel.programs_run_on(Processors::EVERY.without(off));
         if none != self.off.is_empty() {
             self.kernel.share_out(!none);
         }
@@ -254,10 +264,54 @@ fn is_made_for_it(line: &str) -> bool {
         .any(|word| word == "relax_domain_level=2")
 }
 
-/// Has a child of init run on every processor there is, or comes to be, as
-/// the machine's programs do. It calls nothing that allocates or locks.
-pub fn everywhere() {
-    let every = Processors::EVERY;
+/// Among the variables of a program: whether it sees every processor of the machine.
+pub const SPREADS: &str = "VIRTAX_SPREAD";
+
+/// Whether a program with this among its variables is to spread.
+pub fn spreads(said: Option<&[u8]>) -> bool {
+    said.is_some_and(|said| !matches!(said, b"" | b"0" | b"no" | b"false"))
+}
+
+/// The processors of the machine's own worker, or all while nothing may be lent.
+static OWN: [AtomicU64; MOST / 64] = [const { AtomicU64::new(u64::MAX) }; MOST / 64];
+
+fn are_its_own(own: Processors) {
+    for (kept, word) in OWN.iter().zip(own.0) {
+        kept.store(word, Ordering::SeqCst);
+    }
+}
+
+/// A machine that is made for several workers is told by its kernel's command line which
+/// processors are to be lent, before the vmm says anything and before its first program.
+fn made_for(line: &str) -> Option<Processors> {
+    let away = is_made_for_it(line)
+        .then(|| line.split_ascii_whitespace())?
+        .find_map(|word| word.strip_prefix("nohz_full="))?;
+    let (first, last) = away.split_once('-').unwrap_or((away, away));
+    let (first, last) = (first.parse::<u32>().ok()?, last.parse::<u32>().ok()?);
+    (first > 0).then(|| Processors::EVERY.without(Processors::of(first..=last)))
+}
+
+/// Said once, as init begins.
+fn begins() {
+    if let Some(own) = std::fs::read_to_string("/proc/cmdline")
+        .ok()
+        .and_then(|line| made_for(&line))
+    {
+        are_its_own(own);
+    }
+}
+
+/// Has a child of init run on every processor there is, or comes to be, if it is to
+/// spread, and else on those of the machine's own worker. It calls nothing that allocates or
+/// locks.
+pub fn runs(spreads: bool) {
+    let mut every = Processors::EVERY;
+    if !spreads {
+        for (word, own) in every.0.iter_mut().zip(&OWN) {
+            *word = own.load(Ordering::SeqCst);
+        }
+    }
     // SAFETY: the kernel reads the size it is told, of a value that lives until then.
     unsafe {
         libc::syscall(
@@ -293,6 +347,7 @@ impl Lent {
     /// Begins with the processors that were lent as the library before this one
     /// handed over.
     pub fn start(first: Said) -> Arc<Self> {
+        begins();
         let (said, mut says) = watch::channel((0, first));
         let (does, done) = watch::channel(0);
         let keeper = Arc::new(Mutex::new(Keeper::new(Here::new())));
@@ -534,6 +589,10 @@ fn listed(list: &str) -> Processors {
 }
 
 impl Kernel for Here {
+    fn programs_run_on(&self, own: Processors) {
+        are_its_own(own);
+    }
+
     fn keeps_init(&self, kept: bool) {
         KEPT.store(kept, Ordering::SeqCst);
     }
@@ -666,6 +725,49 @@ mod tests {
         shared: Vec<bool>,
         said: RefCell<String>,
         kept: Cell<bool>,
+        /// Those that a program begins on, once anything was said of it.
+        programs: Cell<Option<Processors>>,
+    }
+
+    #[test]
+    fn a_program_sees_its_own_workers_processors_from_the_first_one_on() {
+        let line = "console=hvc0 relax_domain_level=2 nohz_full=2-7 rcutree.rcu_nocb_gp_stride=1";
+        let own = made_for(line).expect("made for several");
+        assert_eq!(set(0..8).without(own), set(2..8));
+        // One that is its worker's too, though it came later.
+        assert_eq!(set([8]).without(own), Processors::NONE);
+        let one = made_for("relax_domain_level=2 nohz_full=3-3").expect("made for several");
+        assert_eq!(set(0..4).without(one), set([3]));
+        for other in [
+            "console=hvc0",
+            "relax_domain_level=2",
+            "nohz_full=2-7",
+            "relax_domain_level=2 nohz_full=0-7",
+            "relax_domain_level=2 nohz_full=x",
+        ] {
+            assert_eq!(made_for(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_told_to_spread_by_a_word_that_says_so() {
+        for yes in ["1", "yes", "all"] {
+            assert!(spreads(Some(yes.as_bytes())), "{yes}");
+        }
+        for no in ["", "0", "no", "false"] {
+            assert!(!spreads(Some(no.as_bytes())), "{no}");
+        }
+        assert!(!spreads(None));
+    }
+
+    #[test]
+    fn programs_begin_on_what_is_not_lent_and_on_all_once_nothing_is() {
+        let mut keeper = keeper();
+        keeper.lent(true, set([2]), set([3]));
+        let own = keeper.kernel.programs.get().expect("said");
+        assert_eq!(set(0..4).without(own), set([2, 3]));
+        keeper.lent(false, Processors::NONE, Processors::NONE);
+        assert_eq!(keeper.kernel.programs.get(), Some(Processors::EVERY));
     }
 
     #[test]
@@ -700,6 +802,9 @@ mod tests {
         }
         fn keeps_init(&self, kept: bool) {
             self.kept.set(kept);
+        }
+        fn programs_run_on(&self, own: Processors) {
+            self.programs.set(Some(own));
         }
         fn runs_on(&self, id: i32) -> Option<Processors> {
             self.threads.borrow().get(&id).copied()

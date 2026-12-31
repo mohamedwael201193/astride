@@ -99,8 +99,8 @@ struct Prepared {
     groups: Vec<libc::gid_t>,
     stdio: [RawFd; 3],
     terminal: bool,
-    /// It is to run on every processor, where init does not.
-    everywhere: bool,
+    /// The machine is on several workers: whether this one is to spread over them.
+    spreads: Option<bool>,
 }
 
 fn prepare(plan: &Plan, null: Option<&OwnedFd>) -> Prepared {
@@ -140,7 +140,13 @@ fn prepare(plan: &Plan, null: Option<&OwnedFd>) -> Prepared {
         groups: plan.identity.groups.clone(),
         stdio,
         terminal,
-        everywhere: crate::lent::is_kept(),
+        spreads: crate::lent::is_on_several().then(|| {
+            let said = plan.envp.iter().find_map(|pair| {
+                let rest = pair.as_bytes().strip_prefix(crate::lent::SPREADS.as_bytes())?;
+                rest.strip_prefix(b"=")
+            });
+            crate::lent::spreads(said)
+        }),
     }
 }
 
@@ -217,8 +223,8 @@ unsafe fn become_it(prepared: &Prepared, failures: RawFd) -> ! {
         };
         libc::setrlimit(libc::RLIMIT_NOFILE, &raw const files);
         libc::setsid();
-        if prepared.everywhere {
-            crate::lent::everywhere();
+        if let Some(spreads) = prepared.spreads {
+            crate::lent::runs(spreads);
         }
         for (to, from) in prepared.stdio.iter().enumerate() {
             if *from >= 0 {
