@@ -346,8 +346,6 @@ def sentences():
             # Measured on physical servers and not yet on virtual ones.
             physical = says_of(name, "metal/")
             every[name] = physical and f"on {MANY[numbers_at('metal/' + name)]} physical servers, {physical}"
-    # That it never stood still for a whole second needs no words.
-    every["postgres"] = every["postgres"] and every["postgres"].replace(" Nothing was confirmed for 0 s at the longest.", "")
     real = iron()
     every["iron"] = real and f"{MANY[real['servers']]} physical servers of {real['each']} processors each ({real['of']})"
     return every

@@ -96,7 +96,7 @@ function Steps({ of }: { of: Of }) {
           {of.still ? `For ${of.still} s at the longest nothing was confirmed.` : 'No whole second went by without a confirmed transaction.'}
         </p>
         <p>
-          This is about what survives, not about speed. One server alone did {thousands(of.alone)} transactions in a second. On {many(build.servers)} it was {thousands(of.without)}, and {thousands(of.with)} at the middle with a loss. <Raw file={of.file} />.
+          Each transaction leaves one row in a table of its own, so there have to be as many rows as clients counted, and the sums of all accounts, tellers and branches have to be one number. With one row taken out by hand the check says so. <Raw file={of.file} />.
         </p>
       </div>
     </>

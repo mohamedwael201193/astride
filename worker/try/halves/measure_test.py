@@ -261,6 +261,20 @@ class Told(unittest.TestCase):
         self.result("curve", "servers: 3; on 2 times after the ramp: 1.90; on 2 percent: 95; on 3 times after the ramp: 2.80; on 3 percent: 93")
         self.assertIn("| Work done once spread | 1 | 1.90× | 2.80× |", self.told.curve())
 
+    def test_how_fast_a_database_was_is_said_in_its_own_place(self):
+        numbers = "servers lost: 3; right after a loss: 3; confirmed transactions: 70469; connections broken: 0; not a transaction for s most: {}; alone tps: 1613; without a loss tps: 507; with a loss tps middle: 406; clean: {}"
+        text = "postgres (PostgreSQL) 17.12 (Debian)\n  1: worker-1 {} 10.4 s after it began"
+        self.result("postgres", numbers.format(0, "yes"), text.format("reset"))
+        self.readme("a <!--postgres--><!--/-->. b <!--postgres-speed--><!--/-->.")
+        self.told.main()
+        self.assertIn("was reset, 3 times: 3 times every transaction that a client saw confirmed was there, 70,469 in all", self.now())
+        self.assertIn("found nothing wrong in any table, index or checksum<!--/-->. b", self.now())
+        self.assertIn("b <!--postgres-speed-->507 transactions in a second, 406 at the middle with a loss, and 1,613 on one server<!--/-->.", self.now())
+        # What is worse is said without being asked for.
+        self.result("postgres", numbers.format(4, "NO"), text.format("without power"))
+        self.assertIn("lost its power", self.told.postgres())
+        self.assertIn("FOUND SOMETHING WRONG. Nothing was confirmed for 4 s at the longest", self.told.postgres())
+
     def test_what_is_slower_every_day_is_in_the_table(self):
         ms = {"exec": (20, 30, 40, 60000), "processes": (300, 500, 1000, 900), "file": (800, 200, 1300, 300), "lines": (9, 11, 50, 400)}
         self.result("daily", "; ".join(f"{thing} {loads} on {on} ms: {of[at]}" for thing, of in ms.items() for at, (loads, on) in enumerate(((0, "one"), (0, "all"), (8, "one"), (8, "all")))) + "; bound on one ms: 45; bound on all ms: 24104")

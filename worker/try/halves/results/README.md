@@ -11,7 +11,9 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `flight` | What its processors did, looked at from outside every tenth of a second while one server is lost and another takes its place |
 | `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
 | `home`, `replaced`, `goes-back` | The home is lost; the home is left; the home is gone for good, and the machine goes on from its last point |
-| `known` | A number that everybody can look up, counted by Debian's own program while a server is reset |
+| `known` | A number that everybody can look up, counted by Debian's own program while a server is lost: reset, or, in `metal`, without power |
+| `postgres` | A database that is not ours: what its clients saw confirmed is there after each loss of a server under it |
+| `metal/` | The same questions, asked of two physical servers: [what these are](metal/hardware.md) |
 | `beside` | Two machines on the same servers, and a server lost under both |
 | `memory` | A machine with more memory than any server |
 | `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |
