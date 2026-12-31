@@ -60,7 +60,10 @@ fn found(last: Option<Instant>, since: Instant, allowed: Duration, now: Instant)
 }
 
 pub async fn check(api: Api, stop: CancellationToken) {
-    let allowed = Duration::from_secs(api.cluster.common().dead_after.0);
+    // A worker is heard about every ten seconds, so a shorter `dead_after` would find living ones
+    // dead between two of their words: never less than three of them, as for a raise.
+    let allowed =
+        crate::build::heard_within(Duration::from_secs(api.cluster.common().dead_after.0));
     let mut judging = Judging::default();
     loop {
         tokio::select! {
@@ -105,6 +108,23 @@ pub async fn check(api: Api, stop: CancellationToken) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker says how it is every ten seconds. With `dead_after = 5` it was dead for half of
+    /// the time, a drain of it was over while it held disks, and `vx machine keep` had its
+    /// machines go on elsewhere while they ran.
+    #[test]
+    fn a_worker_that_is_heard_every_ten_seconds_is_never_dead_whatever_dead_after_says() {
+        let begun = Instant::now();
+        for said in [1, 5, 9, 10, 30] {
+            let allowed = crate::build::heard_within(Duration::from_secs(said));
+            for since_its_word in 0..=12 {
+                let now = begun + Duration::from_secs(since_its_word);
+                assert_eq!(found(Some(begun), begun, allowed, now), Found::Alive);
+            }
+            let gone = begun + allowed + EVERY;
+            assert_eq!(found(Some(begun), begun, allowed, gone), Found::Dead);
+        }
+    }
 
     /// Issue 2416: the leader's host stands still for 60 s between two of
     /// its checks, the worker last heard just before. At the check after the
