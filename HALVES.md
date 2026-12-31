@@ -252,6 +252,25 @@ lock from each other two thousand times a second, and stood still for it. So ini
 they free, and to have the addresses for each thread's part at once (`GLIBC_TUNABLES`, in `guest/init/src/environment.rs`), unless whoever starts them says something of the allocator. Such
 a program stays as large as it once was. Programs with another allocator, or none of glibc, are as they were.
 
+## When the home itself dies
+
+Nothing above needs a server that lends. The home it does need, and virtax leaves a dead worker's machines with it until the server is
+back. But a point of virtax is all of a machine at one instant, and it lies in the pool. A machine on several servers is captured like any
+other, in two or three seconds and while its programs run on. So:
+
+```sh
+vx machine keep MACHINE --every 15
+```
+
+takes one point after another and leaves the last two. Once the cluster says that the home is dead (`dead_after` in `cluster.toml`, 30 seconds
+unless given), it tells the machine that was to stop, so that its server does not run it again, copies the disks of the newest point,
+starts the machine from there on whichever worker has room, has it lent its processors again, and sends its public ports, its hosts and its
+names on its networks to where it is. The kernel and every program go on in the middle of what they did (`cli/src/keep.rs`).
+
+It keeps nothing itself: what it needs is in the cluster, so it may run on any computer that reaches the API, and be started again at any time.
+What the machine did since the last point is done once more. What it sent to the world since is not taken back, and its connections end and
+have to be made again: for a computation that is a pause, for a database whose clients count on every answer it is not enough.
+
 ## More memory than any server has
 
 A machine that is shown nodes to its kernel gives a program memory of the node it runs on. Each node's part has its house on
@@ -286,7 +305,7 @@ while it runs all of these are refused, with that reason.
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
 - Home is the one server that must not be lost: its processors, its memory, its network and the newest writes to its disks are
   there. The disks themselves are in virtax's pool, and the machine starts again from them once that server is back; virtax
-  [starts it on no other](https://docs.virtax.dev/setup/worker-failure). A flush is answered before the write is on any disk, so a home
+  [starts it on no other](https://docs.virtax.dev/setup/worker-failure), and `vx machine keep` has it [go on from a point](#when-the-home-itself-dies). A flush is answered before the write is on any disk, so a home
   without power can lose the last of them, [up to 2 GiB for each disk](https://docs.virtax.dev/internals/storage). None of that is
   changed here.
 - After a move, a connection that the machine opened itself still [leaves through its old home](https://docs.virtax.dev/build/move) for up
@@ -296,7 +315,7 @@ while it runs all of these are refused, with that reason.
 - The Linux of every machine is built for this, lent or not: `NO_HZ_FULL` with time counted at each entry of the kernel, huge pages for
   those who ask, and `MEMORY_FAILURE` (`guest/linux/configs`), beside a probe in the scheduler.
 - A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
-- x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind, and virtual ones.
+- x86-64 with KVM. Tried on AMD, and for less long on Intel. The servers under one machine were always of one kind; two were physical ones, all others virtual.
 - A machine that boots a system of its own (`--kind efi`) can be made larger than its server too, and runs, but all of its processors
   stay at home and share what home has: it is virtax's guest module that says which threads may leave. Tried once, with Debian 13's own kernel.
 - A server lends only to one whose KVM keeps the same registers of a processor, which is the same kernel and kind of processor as a rule: what

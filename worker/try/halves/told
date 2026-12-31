@@ -146,7 +146,8 @@ def goes_back():
     """A home that is gone for good, and what goes on from the last point of the machine."""
     every = numbers("goes-back")
     lines = [int(one) for one in re.findall(r"They came to their end by themselves: (\d+) lines", text("goes-back"))]
-    return (f"{every['homes lost']} homes gone for good, a point of the machine taken every {every['a point every s']} s: {every['went on from a point']} went on from the last one on another server. "
+    how = "without power for good" if " --cut " in text("goes-back") else "gone for good"
+    return (f"{every['homes lost']} homes {how}, a point of the machine taken every {every['a point every s']} s: {every['went on from a point']} went on from the last one on another server. "
             f"They did {every['went back s middle']} s of work again at the middle and {every['went back s most']} s at the most, and answered {every['ran again after s middle']} s after the loss at the middle and {every['ran again after s most']} s at the most. "
             f"{many(every['lines wrong'])} of {many(sum(lines))} lines that their programs wrote were wrong")
 

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/*  */
 /*
  * Included before everything else. The kernel is built by GCC, and its configuration says
  * that the compiler knows how to name what is a processor's own (`__seg_gs`). Clang does in

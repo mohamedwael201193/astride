@@ -13,6 +13,7 @@ mod gateways;
 mod inert;
 mod inside;
 mod json;
+mod keep;
 mod license;
 mod machine;
 mod making;

@@ -2,9 +2,9 @@
 
 Nothing is lost with a server that lends. With the home all is, and `measure home` says so.
 But a point of virtax is all of a machine at one instant, on however many servers it is, and
-it lies in the pool, which outlives the server. So points are taken of a machine that
-computes, one after another, and when the cluster says that its home is dead, the machine
-goes on from the last of them with another home: with the same kernel, the same programs in
+it lies in the pool, which outlives the server. `vx machine keep` takes points of a machine
+that computes, one after another, and once the cluster says that its home is dead it has the
+machine go on from the last of them with another home, and nobody does anything for it: with the same kernel, the same programs in
 the middle of what they did, and the disk as it was then. What was computed since that point
 is computed again. What was sent to the world since is not taken back, and connections end:
 this is for computations.
@@ -16,12 +16,12 @@ program is held against first."""
 import json
 import os
 import random
-import threading
+import subprocess
 import time
 
 from killed import is_back
 from replaced import looks
-from servers import SSH, Machine, Stops, asked, cut, named, run, tried, until, vx
+from servers import SSH, Machine, Stops, asked, cut, run, tried, until, vx
 
 # A line for each tenth of a second or so: a program that enters the kernel all the time stays at home.
 LINES, STEPS = 3000, 2000000
@@ -46,34 +46,36 @@ def chain(seed, lines):
     return all_
 
 
-class Points:
-    """Points of a machine, one after another: the newest that is ready is known, and the one before it is kept until then."""
+class Kept:
+    """`vx machine keep`, as whoever has such a machine would run it: it takes the points, sees that the home is dead and
+    has the machine go on. Nothing of that is done here."""
 
     def __init__(self, machine, every):
-        self.machine, self.every, self.ready, self.took, self.failed, self.over = machine, every, [], [], 0, False
-        self.thread = threading.Thread(target=self.takes, daemon=True)
-        self.thread.start()
+        self.machine = machine
+        self.began = time.time()
+        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--every", str(round(every)), "--once", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def takes(self):
-        while not self.over:
-            began = time.time()
-            out, code = tried("machine", "capture", self.machine.id, "--name", f"back-{self.machine.id[-6:]}", "--json")
-            if code == 0:
-                point = json.loads(out)["id"]
-                _, code = tried("point", "wait", point, seconds=240)
-                if code == 0 and not self.over:
-                    self.ready.append((began, point))
-                    self.took.append(time.time() - began)
-                    for _, old in self.ready[:-2]:
-                        tried("point", "remove", old)
-                    self.ready = self.ready[-2:]
-            self.failed += code != 0
-            while not self.over and time.time() < began + self.every:
-                time.sleep(0.2)
+    def ready(self):
+        """Whether there is a point that it could go on from."""
+        return any(one.get("name") == "kept" and one.get("state", "ready") == "ready" or one.get("ready") is True for one in asked("point", "list", "--of", self.machine.id)["points"])
+
+    def went_on(self, seconds):
+        """What it says of the machine that went on, and when the point was taken."""
+        try:
+            out, said = self.program.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            self.program.kill()
+            raise Stops(f"`vx machine keep` did not have it go on within {seconds} s: {self.program.communicate()[1][-400:]}") from None
+        now = time.time()
+        if self.program.returncode or not out.strip():
+            raise Stops(f"`vx machine keep` ended with {self.program.returncode}: {said[-400:]}")
+        went = json.loads(out.strip().splitlines()[-1])
+        return went, now - went["point_age_s"]
 
     def ends(self):
-        self.over = True
-        self.thread.join(1)
+        if self.program.poll() is None:
+            self.program.kill()
+        self.program.wait()
 
 
 def far(machine):
@@ -82,18 +84,12 @@ def far(machine):
     return [int(line.split()[0]) for line in out.splitlines()] if code == 0 else None
 
 
-def taken_over(machine, points):
-    """The machine from its newest point, on whichever server has room. The one that was is told to stop, so that its
-    server, should it come back, does not start it."""
-    asked_at, point = points.ready[-1]
-    tried("machine", "stop", machine.id, "--force", seconds=20)
-    frozen = next(one["disk"] for one in asked("point", "get", point)["disks"] if one["name"] == "boot")
-    copy = asked("disk", "copy", frozen, "--name", f"measure-{random.randrange(1 << 30)}")["id"]
-    vx("disk", "wait", copy)
+def as_it_is(machine, went):
+    """The machine that went on, as this looks at machines."""
     other = Machine.__new__(Machine)
-    other.processors, other.disk = machine.processors, copy
-    other.id = json.loads(vx("machine", "create", copy, "--point", point, "--name", "went-back", "--net", f"eth0={named('network', os.environ['NETWORK'])}", "--json", seconds=120))["id"]
-    return other, asked_at
+    other.processors, other.id = machine.processors, went["now"]
+    other.disk = next(one["disk"] for one in asked("machine", "get", went["now"])["shape"]["devices"] if one["name"] == "boot")
+    return other
 
 
 def once(say, every, number, given, reference):
@@ -101,7 +97,7 @@ def once(say, every, number, given, reference):
     # With two servers in all, the other one has to have room for all of it when the home is gone.
     pair = len(every) == 2
     machine = Machine(home.cpus * (1 if pair else len(every) - 1), given.memory, on=home, name=f"goes-back-{number}")
-    other, points = None, None
+    other, kept = None, None
     try:
         if pair:
             vx("machine", "lend", machine.id, home.cpus // 2)
@@ -109,8 +105,8 @@ def once(say, every, number, given, reference):
         boot, began = machine.boot(), time.time()
         for seed in range(1, machine.processors + 1):
             machine.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} {LINES} {STEPS} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
-        points = Points(machine, given.each_s)
-        until(240, lambda: points.ready, "no point of it is ready")
+        kept = Kept(machine, given.each_s)
+        until(240, kept.ready, "no point of it is ready", 0.5)
         time.sleep(random.uniform(1, given.each_s))
         was, at = far(machine), time.time()
         if given.cut:
@@ -120,8 +116,8 @@ def once(say, every, number, given, reference):
         since = lambda: time.time() - at
         until(180, lambda: next((one["health"] for one in asked("node", "list")["members"] if one["name"] == home.name), "") == "dead", "the cluster does not say that the home is dead", 0.5)
         dead = since()
-        points.ends()
-        other, asked_at = taken_over(machine, points)
+        went, taken_at = kept.went_on(180)
+        other = as_it_is(machine, went)
         other.up(120)
         runs = since()
         now, same = far(other), other.boot() == boot
@@ -131,14 +127,14 @@ def once(say, every, number, given, reference):
         took = time.time() - began
         lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}", seconds=60)[0].splitlines() for seed in range(1, machine.processors + 1)}
         wrong = sum(one != two for seed, all_ in lines.items() for one, two in zip(all_, reference[seed])) + sum(abs(len(all_) - LINES) for all_ in lines.values())
-        numbers = {"dead": dead, "runs": runs, "back": at - asked_at, "same": same, "wrong": wrong, "point": max(points.took), "took": took}
-        say(f"  {number}: {home.name} is gone for good, with the machine's memory, disks and {home.cpus} of its {machine.processors} processors; its programs had written {was} lines. The last point was asked for {at - asked_at:.1f} s before. "
+        numbers = {"dead": dead, "runs": runs, "back": at - taken_at, "same": same, "wrong": wrong, "took": took}
+        say(f"  {number}: {home.name} is gone for good, with the machine's memory, disks and {home.cpus} of its {machine.processors} processors; its programs had written {was} lines. The last point was asked for {at - taken_at:.1f} s before. "
             f"The cluster said so after {dead:.1f} s, and {runs:.1f} s after the loss the machine answered on {other.state()['on']}, {'with the same boot of its kernel' if same else 'WITH ANOTHER BOOT'}, its programs at {now} lines. "
-            f"They came to their end by themselves: {sum(map(len, lines.values()))} lines, {wrong} of them wrong. A point took {max(points.took):.1f} s at the longest until it was ready, {points.failed} failed")
+            f"They came to their end by themselves: {sum(map(len, lines.values()))} lines, {wrong} of them wrong.")
         return numbers
     finally:
-        if points:
-            points.ends()
+        if kept:
+            kept.ends()
         if other:
             other.__exit__()
         run([*SSH, "-O", "exit", home.at])
@@ -147,7 +143,7 @@ def once(say, every, number, given, reference):
         is_back(home, given.after)
         machine.__exit__()
         for one in asked("point", "list")["points"]:
-            if (one.get("name") or "").startswith("back-"):
+            if (one.get("name") or "").startswith("kept"):
                 until(20, lambda one=one: tried("point", "remove", one["id"])[1] == 0, every=1)
 
 

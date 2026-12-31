@@ -1,0 +1,522 @@
+//! A machine that goes on without its home: `vx machine keep`.
+//!
+//! What a machine borrows of other workers may be lost with nothing. Its home may not: the
+//! cluster leaves what was there assigned to it until somebody brings the server back. But a
+//! point of a machine is all of it at one instant, on however many workers it is, and lies in
+//! the pool, which outlives the server. So this takes points of it, one after another, and once
+//! the cluster says that its home is dead, the machine goes on from the last of them where there
+//! is room: with the same kernel and the same programs in the middle of what they did. Its public
+//! ports and hosts are then sent to where it is, under the addresses that they had.
+//!
+//! What was done since that point is done again. What was sent to the world since is not taken
+//! back, and connections end: they have to be made once more. So it is for what computes.
+//!
+//! Nothing is kept here: whoever is told to keep the machine finds its points in the cluster. The
+//! machine that was is told to stop before the other one begins, so that its server, once it is
+//! back, does not run it again.
+
+use std::time::{Duration, Instant, SystemTime};
+
+use clap::Args;
+use virtax::{
+    Block, Class, Client, Device, Health, HostTarget, Machine, MachineId, Member, Net, Node,
+    NodeName, Phase, PointId, PointState, Target,
+};
+
+use crate::Ran;
+use crate::completion::{self, Thing};
+use crate::cx::Cx;
+use crate::failure::Failure;
+use crate::inside::INTERRUPTED;
+use crate::json::Json;
+use crate::out::{Out, Status, View};
+
+/// How a point that was taken for this is told from others of the machine.
+const NAME: &str = "kept";
+/// On a machine that went on: which one it was before.
+const FROM: &str = "kept-from";
+/// On a machine that is to go on, before anything is done to it: the home that died. Whoever keeps it may
+/// end in the middle, and be started again: the machine is told to stop by then, and has to be told from one
+/// that somebody stopped.
+const GOES: &str = "kept-lost-home";
+/// How often it is asked whether the home is there. The cluster itself says so only once it has
+/// heard nothing of it for `dead_after`.
+const LOOKS: Duration = Duration::from_millis(500);
+/// How soon what the cluster could not do is asked for again: there may be no leader yet, if a
+/// control node was on that server too, or no worker with room.
+const AGAIN: Duration = Duration::from_secs(1);
+const IN_THE_WAY: Duration = Duration::from_secs(60);
+/// So many points are left: the last one, and the one before it until the next is ready.
+const LEFT: usize = 2;
+
+#[derive(Args)]
+pub struct Keep {
+    #[arg(help = "the machine", add = completion::thing(Thing::Machine))]
+    pub machine: String,
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 15,
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "how often a point of it is taken: so much is done again at the most, and what a point takes to be ready"
+    )]
+    pub every: u32,
+    #[arg(
+        long,
+        help = "end once it went on, rather than keep the machine that it is then"
+    )]
+    pub once: bool,
+}
+
+/// A point that was taken for this, as far as the choice of one goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Taken {
+    id: PointId,
+    made: Option<SystemTime>,
+}
+
+/// The newest of them.
+fn newest(points: &[Taken]) -> Option<&Taken> {
+    points.iter().max_by_key(|point| point.made)
+}
+
+/// Those that no machine will go on from any more: all but the newest ones.
+fn spare(mut points: Vec<Taken>) -> Vec<PointId> {
+    points.sort_by_key(|point| std::cmp::Reverse(point.made));
+    points.drain(..LEFT.min(points.len()));
+    points.into_iter().map(|point| point.id).collect()
+}
+
+/// A home that is gone, with the machine as it was there.
+struct Gone {
+    machine: Machine,
+    home: NodeName,
+    since: Instant,
+}
+
+/// Whether asking once more may help: what was wrong with the question stays wrong.
+fn passes(failure: &virtax::Error) -> bool {
+    matches!(
+        failure.class(),
+        None | Some(Class::Unavailable | Class::Exhausted | Class::Conflict)
+    )
+}
+
+/// Asks until it is done, and says once why it is not. What is in the way of it for so long
+/// ([`IN_THE_WAY`]) will not go by itself; no room and no leader may.
+async fn until_done<T, F>(out: Out, what: &str, mut ask: impl FnMut() -> F) -> Result<T, Failure>
+where
+    F: Future<Output = Result<T, virtax::Error>>,
+{
+    let (mut said, began) = (String::new(), Instant::now());
+    loop {
+        match ask().await {
+            Ok(done) => return Ok(done),
+            Err(failure)
+                if failure.class() == Some(Class::Conflict) && began.elapsed() > IN_THE_WAY =>
+            {
+                return Err(failure.into());
+            }
+            Err(failure) if passes(&failure) => {
+                let why = failure.to_string();
+                if why != said {
+                    out.status(Status::Doing, &format!("{what}, still: {why}"));
+                    said = why;
+                }
+                tokio::time::sleep(AGAIN).await;
+            }
+            Err(failure) => return Err(failure.into()),
+        }
+    }
+}
+
+struct Keeper {
+    client: Client,
+    out: Out,
+    every: Duration,
+}
+
+impl Keeper {
+    /// The points of the machine that it could go on from now.
+    async fn ready(&self, machine: &MachineId) -> Result<Vec<Taken>, virtax::Error> {
+        let points = self.client.points().list().of(machine.clone()).await?;
+        Ok(points
+            .into_iter()
+            .filter(|point| {
+                point.name == NAME
+                    && point.doubtful.is_none()
+                    && matches!(point.state, PointState::Ready)
+            })
+            .map(|point| Taken {
+                id: point.id,
+                made: point.made,
+            })
+            .collect())
+    }
+
+    /// Takes one point after another, for ever. One that cannot be taken now, as while the
+    /// machine moves, is left out.
+    async fn takes(&self, machine: &MachineId) -> Failure {
+        let mut said = String::new();
+        loop {
+            let began = Instant::now();
+            match self.take(machine).await {
+                Ok(()) => said.clear(),
+                Err(failure) if passes(&failure) => {
+                    let why = failure.to_string();
+                    if why != said {
+                        self.out
+                            .status(Status::Doing, &format!("No point was taken: {why}"));
+                        said = why;
+                    }
+                }
+                Err(failure) => return failure.into(),
+            }
+            tokio::time::sleep(self.every.saturating_sub(began.elapsed()).max(AGAIN)).await;
+        }
+    }
+
+    async fn take(&self, machine: &MachineId) -> Result<(), virtax::Error> {
+        let handle = self.client.machine(machine.clone());
+        if handle.get().await?.phase != Phase::Running {
+            return Ok(());
+        }
+        let point = handle.capture().name(NAME).await?;
+        self.client.point(point.id).ready().await?;
+        for old in spare(self.ready(machine).await?) {
+            // Its layers go once nothing needs them. If it cannot go now, it does the next time.
+            let _ = self.client.point(old).remove().await;
+        }
+        Ok(())
+    }
+
+    /// Waits until the cluster says that the machine's home is dead.
+    async fn dies(&self, machine: &MachineId) -> Result<Gone, Failure> {
+        loop {
+            match self.is_dead(machine).await {
+                Ok(Some(gone)) => return Ok(gone),
+                Ok(None) => {}
+                Err(failure) if passes(&failure) => {}
+                Err(failure) => return Err(failure.into()),
+            }
+            tokio::time::sleep(LOOKS).await;
+        }
+    }
+
+    async fn is_dead(&self, machine: &MachineId) -> Result<Option<Gone>, virtax::Error> {
+        let machine = self.client.machine(machine.clone()).get().await?;
+        let gone = |machine: Machine, home| {
+            Some(Gone {
+                machine,
+                home,
+                since: Instant::now(),
+            })
+        };
+        if let Some(home) = machine.labels.get(GOES) {
+            let home = NodeName::from(home.as_str());
+            return Ok(gone(machine, home));
+        }
+        // One that somebody stopped is not to run again by this.
+        if machine.wanted != Phase::Running && machine.wanted != Phase::Paused {
+            return Ok(None);
+        }
+        let Some(home) = machine.on.clone() else {
+            return Ok(None);
+        };
+        let Node::Member(Member::Worker(worker)) = self.client.node(home.clone()).get().await?
+        else {
+            return Ok(None);
+        };
+        Ok((worker.health == Health::Dead)
+            .then(|| gone(machine, home))
+            .flatten())
+    }
+
+    /// The one that goes on from it already, if whoever kept it before got so far.
+    async fn begun(&self, was: &MachineId) -> Result<Option<Machine>, virtax::Error> {
+        let all = self
+            .client
+            .machines()
+            .list()
+            .label(FROM, was.as_str())
+            .await?;
+        Ok(all.into_iter().next())
+    }
+
+    /// The machine from its newest point, on whichever worker has room; none if there is no such
+    /// point: it is its home's then, as ever.
+    async fn goes_on(&self, gone: &Gone) -> Result<Option<(Machine, Taken)>, Failure> {
+        let (was, out) = (&gone.machine, self.out);
+        let points = until_done(out, "Its points are looked for", || self.ready(&was.id)).await?;
+        let Some(point) = newest(&points).cloned() else {
+            return Ok(None);
+        };
+        until_done(out, "It is written down that it goes on", || {
+            let mut update = self
+                .client
+                .machine(was.id.clone())
+                .update()
+                .label(GOES, gone.home.as_str());
+            for (key, value) in was.labels.iter().filter(|(key, _)| *key != GOES) {
+                update = update.label(key, value);
+            }
+            async { update.await }
+        })
+        .await?;
+        // From here on its server does not run it, should it come back.
+        until_done(out, "The machine that was is told to stop", || {
+            let stop = self.client.machine(was.id.clone()).stop().force();
+            async { stop.await }
+        })
+        .await?;
+        let begun = until_done(out, "Whether it goes on already", || self.begun(&was.id)).await?;
+        let machine = match begun {
+            Some(machine) => machine,
+            None => self.begins(was, &point).await?,
+        };
+        if let Some(cpus) = was.lend.filter(|cpus| *cpus > 0) {
+            // It goes on without them, if nobody has any to lend.
+            let _ = self.client.machine(machine.id.clone()).lend(cpus).await;
+        }
+        let machine = until_done(out, "It starts", || {
+            let machine = self.client.machine(machine.id.clone());
+            async move { machine.until(Phase::Running).await }
+        })
+        .await?;
+        if let Err(failure) = self.sends_there(was, &machine).await {
+            // It runs, and is kept: what finds it from outside is for whoever reads this.
+            out.problem(&failure);
+        }
+        Ok(Some((machine, point)))
+    }
+
+    /// A new machine from the point, with copies of its disks, like the one that was.
+    async fn begins(&self, was: &Machine, point: &Taken) -> Result<Machine, Failure> {
+        let out = self.out;
+        let held = until_done(out, "Its point is read", || {
+            let point = self.client.point(point.id.clone());
+            async move { point.get().await }
+        })
+        .await?;
+        let mut disks = Vec::new();
+        for disk in &held.disks {
+            let copy = until_done(out, "Its disks are copied", || {
+                let disk = self.client.disk(disk.disk.clone());
+                async move { disk.copy().wait().await }
+            })
+            .await?;
+            disks.push((disk.name.clone(), copy.id));
+        }
+        let boot = disks
+            .iter()
+            .find_map(|(name, disk)| (name == "boot").then(|| disk.clone()))
+            .ok_or_else(|| Failure::invalid("the point has no boot disk"))?;
+        until_done(out, "It is placed", || {
+            let mut new = self
+                .client
+                .machines()
+                .create_from_point(point.id.clone(), boot.clone())
+                .name(was.name.clone())
+                .label(FROM, was.id.as_str());
+            for (key, value) in was
+                .labels
+                .iter()
+                .filter(|(key, _)| ![FROM, GOES].contains(&key.as_str()))
+            {
+                new = new.label(key, value);
+            }
+            for tag in &was.tags {
+                new = new.tag(tag);
+            }
+            for device in &was.shape.devices {
+                match device {
+                    Device::Net(net) => new = new.net(Net::new(&net.name, net.network.clone())),
+                    Device::Block(block) => {
+                        let copy = disks.iter().find(|(name, _)| *name == block.name);
+                        if let Some((name, disk)) = copy.filter(|(name, _)| name != "boot") {
+                            let mut block_ = Block::new(name, disk.clone());
+                            block_.mount_at.clone_from(&block.mount_at);
+                            new = new.block(block_);
+                        }
+                    }
+                }
+            }
+            async { new.await }
+        })
+        .await
+    }
+
+    /// Whatever found the machine from outside finds it where it is now: its ports, its hosts, and
+    /// the names it has for others on its networks.
+    async fn sends_there(&self, was: &Machine, now: &Machine) -> Result<(), Failure> {
+        let (client, out) = (&self.client, self.out);
+        for device in &was.shape.devices {
+            if let Device::Net(net) = device
+                && !net.names.is_empty()
+            {
+                until_done(out, "Its names go over", || async {
+                    let none: [String; 0] = [];
+                    client
+                        .machine(was.id.clone())
+                        .names(&net.name, none)
+                        .await?;
+                    client
+                        .machine(now.id.clone())
+                        .names(&net.name, net.names.clone())
+                        .await
+                })
+                .await?;
+            }
+        }
+        let ports = until_done(out, "Its ports are looked for", || {
+            let list = client.ports().list().machine(was.id.clone());
+            async { list.await }
+        })
+        .await?;
+        for port in ports {
+            if let Some(to) = port.to {
+                let to = Target::new(now.id.clone(), to.net, to.port);
+                until_done(out, "A port is sent there", || async {
+                    client.port(port.id.clone()).point(Some(to.clone())).await
+                })
+                .await?;
+            }
+        }
+        let hosts = until_done(out, "Its hosts are looked for", || {
+            let list = client.hosts().list().machine(was.id.clone());
+            async { list.await }
+        })
+        .await?;
+        for host in hosts {
+            if let Some(to) = host.to {
+                let to = HostTarget::new(now.id.clone(), to.port);
+                until_done(out, "A host is sent there", || async {
+                    client.host(host.id.clone()).point(to.clone()).await
+                })
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Says that it went on: one line, or one object with `--json`.
+    fn says(&self, gone: &Gone, now: &Machine, point: &Taken) {
+        let after = gone.since.elapsed().as_secs_f64();
+        let back = point
+            .made
+            .and_then(|made| SystemTime::now().duration_since(made).ok())
+            .map_or(0.0, |since| since.as_secs_f64());
+        let on = now.on.as_ref().map_or("a worker", NodeName::as_str);
+        let text = format!(
+            "Its home {} is dead. The machine {} went on as {} on {on}, {after:.1} s after the cluster said so, from the point {}, taken {back:.1} s ago.",
+            gone.home, gone.machine.id, now.id, point.id
+        );
+        self.out.item(
+            Json::from(serde_json::json!({
+                "was": gone.machine.id.as_str(), "home": gone.home.as_str(), "now": now.id.as_str(), "on": on,
+                "point": point.id.as_str(), "point_age_s": back, "went_on_after_s": after,
+            })),
+            View::Text(text),
+        );
+    }
+
+    async fn keeps(&self, machine: MachineId, once: bool) -> Result<u8, Failure> {
+        let mut machine = machine;
+        loop {
+            let gone = tokio::select! {
+                gone = self.dies(&machine) => gone?,
+                failure = self.takes(&machine) => return Err(failure),
+            };
+            match self.goes_on(&gone).await? {
+                Some((now, point)) => {
+                    self.says(&gone, &now, &point);
+                    if once {
+                        return Ok(0);
+                    }
+                    machine = now.id;
+                }
+                None => {
+                    self.out.status(
+                        Status::Doing,
+                        &format!("Its home {} is dead, and no point of it is ready: it runs again once that is back", gone.home),
+                    );
+                    while self
+                        .is_dead(&machine)
+                        .await
+                        .is_ok_and(|dead| dead.is_some())
+                    {
+                        tokio::time::sleep(LOOKS).await;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Keep {
+    pub async fn run(self, cx: &mut Cx) -> Ran {
+        let client = cx.client().await?.clone();
+        let machine = client.machine(self.machine).get().await?;
+        let keeper = Keeper {
+            client,
+            out: cx.out,
+            every: Duration::from_secs(self.every.into()),
+        };
+        cx.out.status(
+            Status::Doing,
+            &format!(
+                "Keeping machine {}: a point of it every {} s, and it goes on from the last one if its home dies",
+                machine.id, self.every
+            ),
+        );
+        tokio::select! {
+            ended = keeper.keeps(machine.id, self.once) => ended,
+            _ = tokio::signal::ctrl_c() => Ok(INTERRUPTED),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken(id: &str, seconds: Option<u64>) -> Taken {
+        Taken {
+            id: id.parse().expect("an id"),
+            made: seconds.map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+        }
+    }
+
+    #[test]
+    fn it_goes_on_from_the_newest_point_in_whatever_order_they_are_said() {
+        let points = [
+            taken("b", Some(2)),
+            taken("c", Some(3)),
+            taken("a", Some(1)),
+        ];
+        assert_eq!(newest(&points).map(|point| point.id.as_str()), Some("c"));
+        assert_eq!(newest(&[]), None);
+        assert_eq!(
+            newest(&[taken("no-time", None), taken("a", Some(1))]).map(|point| point.id.as_str()),
+            Some("a"),
+            "one that says no time is the oldest"
+        );
+    }
+
+    #[test]
+    fn the_last_point_and_the_one_before_it_stay() {
+        let points = vec![
+            taken("d", Some(4)),
+            taken("a", Some(1)),
+            taken("c", Some(3)),
+            taken("b", Some(2)),
+        ];
+        let gone: Vec<_> = spare(points)
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(gone, ["b", "a"]);
+        assert!(spare(vec![taken("a", Some(1)), taken("b", Some(2))]).is_empty());
+        assert!(spare(Vec::new()).is_empty());
+    }
+}

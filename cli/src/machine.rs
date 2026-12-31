@@ -15,6 +15,7 @@ use crate::failure::Failure;
 use crate::files::Fs;
 use crate::inside::{self, Call, Env, Exec, GuestServices, INTERRUPTED, Logs, Raw, Tunnel};
 use crate::json::{self, Json};
+use crate::keep::Keep;
 use crate::making::{self, Kind, Making, Start, described, filtered, redescribed};
 use crate::out::{self, Item, Passed, Shown, Side, Status, Table, View};
 use crate::shown;
@@ -66,6 +67,10 @@ pub enum Machine {
         about = "Have another worker run some of a running machine's processors, or bring them back"
     )]
     Lend(Lend),
+    #[command(
+        about = "Keep a machine through the loss of its home: it goes on from a point, a moment old, on another worker"
+    )]
+    Keep(Keep),
     #[command(about = "Give a machine one more disk or net")]
     Plug(Plug),
     #[command(about = "Take a disk or a net away from a machine; the disk stays")]
@@ -128,6 +133,7 @@ impl Machine {
             Self::Back(command) => command.run(cx).await,
             Self::Resize(command) => command.run(cx).await,
             Self::Lend(command) => command.run(cx).await,
+            Self::Keep(command) => command.run(cx).await,
             Self::Plug(command) => command.run(cx).await,
             Self::Unplug(command) => command.run(cx).await,
             Self::Egress(command) => command.run(cx).await,
