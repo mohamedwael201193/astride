@@ -420,6 +420,31 @@ fn held_unnamed(
         .collect()
 }
 
+/// The places this worker's own give-backs on their way (`own`) name, of
+/// any layer: free in the agreed state, perhaps, but not to be granted
+/// while such a give-back may still be applied, for it would free the
+/// place under whatever the layer granted it writes there.
+fn given_back_on_the_way(own: &[cluster::Change], node: &NodeName) -> Places {
+    use cluster::reported::Reported as R;
+    let mut places = Places::default();
+    for change in own {
+        let Some(cluster::change::Change::Reported(reported)) = &change.change else {
+            continue;
+        };
+        if let Some(R::GivenBack(given)) = &reported.reported
+            && given.node == node.0
+        {
+            for segment in &given.segments {
+                places.insert(PoolVolumeName::from(segment.on.as_str()), segment.at);
+            }
+            for (on, at) in virtax_cluster::state::runs::places_of(&given.runs) {
+                places.insert(PoolVolumeName::from(on), at);
+            }
+        }
+    }
+    places
+}
+
 /// The places of `pieces` that some listing of `agreed` holds or seals: the
 /// places listed in them read, no other of the pool.
 /// How long answering a storage server's ask for room may take before it is
@@ -2256,9 +2281,30 @@ impl Real {
             let free = self.free();
             checked_against(granted, &free);
             let places = &granted.places;
-            let taken =
-                |on: &PoolVolumeName, at: u64| free.taken.holds(on, at) || places.holds(on, at);
-            let left = free.free.saturating_sub(granted.unagreed);
+            // A place this worker's own give-back on its way names is not
+            // granted: applied after a grant of it, the give-back would free
+            // it under what its layer writes there.
+            let returning = self
+                .cluster
+                .repository()
+                .with_own(|own| given_back_on_the_way(own, &self.node));
+            let returning_free = returning
+                .0
+                .iter()
+                .flat_map(|(on, ats)| ats.iter().map(move |at| (on, *at)))
+                .filter(|(on, at)| {
+                    !free.taken.holds(on, *at)
+                        && !places.holds(on, *at)
+                        && free.view.places_of_node(&self.node, on, *at)
+                })
+                .count() as u64;
+            let taken = |on: &PoolVolumeName, at: u64| {
+                free.taken.holds(on, at) || places.holds(on, at) || returning.holds(on, at)
+            };
+            let left = free
+                .free
+                .saturating_sub(granted.unagreed)
+                .saturating_sub(returning_free);
             let found = free
                 .view
                 .place_for(layer, &self.node, granted.from, left, &taken, lending);

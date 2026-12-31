@@ -198,3 +198,37 @@ async fn a_place_whose_grant_is_being_made_is_never_found() {
     assert!(held_for(&pool.agreed(), &(placed.on, placed.at)));
     pool.down().await;
 }
+
+/// A place of the live layer this worker gave back, freed, and given back
+/// once more by a word still on its way (as a storage server that took the
+/// volume over tells the places of a slot it did not take): granted again
+/// to the layer meanwhile, that word would free it under what the storage
+/// server writes there next. A place this worker's own give-back on its way
+/// names is never granted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_whose_give_back_is_still_on_its_way_is_never_granted_again() {
+    let (pool, writer) = up(18).await;
+    let place = granted(&writer).await;
+    writer.register(Change::GivenBack {
+        layer: live(),
+        segments: vec![place.clone()],
+        by: "worker-1".into(),
+    });
+    pool.until("the give-back is agreed", |pool| {
+        !held_for(&pool.agreed(), &place)
+    })
+    .await;
+    writer.hold_reports_back(true);
+    writer.register(Change::GivenBack {
+        layer: live(),
+        segments: vec![place.clone()],
+        by: "worker-1".into(),
+    });
+    let next = granted(&writer).await;
+    writer.hold_reports_back(false);
+    assert_ne!(
+        next, place,
+        "a place this worker's give-back on its way names is not granted"
+    );
+    pool.down().await;
+}
