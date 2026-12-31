@@ -85,7 +85,8 @@ def known(given, say, every):
                 rows.append(once(say, f"{number}, a loss", home, all_, lost, given))
             finally:
                 for server in given.others:
-                    if run([*SSH, server.at, "true"], 8)[1]:
+                    # It may run again by now, and be no worker yet.
+                    if server is lost or run([*SSH, server.at, "true"], 8)[1]:
                         is_back(server, given.after)
     finally:
         for machine in (one, all_):

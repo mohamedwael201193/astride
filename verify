@@ -261,6 +261,8 @@ class Checks:
             self.goes_back(path)
         for path in self.files("known"):
             self.known(path)
+        for path in self.files("postgres"):
+            self.postgres(path)
 
     def known(self, path):
         """A number that is known, counted by a program that is not ours: each count has a line, with what it said."""
@@ -279,6 +281,26 @@ class Checks:
         self.sums(path, {"servers lost": len(kinds["a loss"]), "processors that ran there": sum(len(one[4].split(",")) for one in kinds["a loss"] if one[4]), "right after a loss": whole("a loss"), "right without": whole("no loss"),
                          "alone s": middle(""), "without a loss s middle": middle("no loss"), "with a loss s middle": middle("a loss"), "with a loss s most": f"{max(float(one[6]) for one in kinds['a loss']):.1f}"})
         self.say(f"  {self.called(path)}: {len(ones)} counts of a number that is known, {len(kinds['a loss'])} of them with a server lost in it")
+
+    def postgres(self, path):
+        """A database that is not ours: each run has a line with what its clients saw confirmed and what is there."""
+        text = path.read_text(encoding="utf-8")
+        ones = re.findall(r"^  (\w+): (no loss|(\S+) (?:reset|without power) [\d.]+ s after it began \(lenders \d+, then \d+\)): ([\d,]+) transactions confirmed, (\d+) in a second, none for (\d+) s at the longest; ([\d,]+) rows of ([\d,]+)( NOT AS MANY)?, "
+                          r"(all sums are one|THE SUMS DIFFER), (\d+) connections broken, (\d+) failed, (the same start of the database|IT STARTED AGAIN)$", text, re.M)
+        if not self.holds(bool(ones), f"{self.called(path)}: does not say what came of any run"):
+            return
+        self.holds(len(ones) == len(re.findall(r"^  \w+: ", text, re.M)), f"{self.called(path)}: a run did not come to its end")
+        number, rows = lambda word: int(word.replace(",", "")), 0
+        for name, _, _, done, _, _, there, of, few, *_ in ones:
+            # The machine of all servers begins with a database of its own.
+            rows = number(done) + (0 if name in ("alone", "before") else rows)
+            self.holds(number(of) == rows, f"{self.called(path)}: {name}: {of} rows are asked for where {rows:,} transactions were confirmed")
+            self.holds((there == of) != bool(few), f"{self.called(path)}: {name}: {there} rows of {of} are said to be {'too few' if few else 'as many'}")
+        losses = [one for one in ones if one[2]]
+        self.holds([int(one[0]) for one in losses] == list(range(1, len(losses) + 1)), f"{self.called(path)}: its losses are not numbered one after another")
+        good = lambda one: not one[8] and one[9] == "all sums are one" and one[10] == one[11] == "0" and one[12].startswith("the same")
+        self.sums(path, {"servers lost": len(losses), "right after a loss": sum(map(good, losses)), "confirmed transactions": rows, "connections broken": sum(int(one[10]) for one in losses), "not a transaction for s most": max((int(one[5]) for one in losses), default=0)})
+        self.say(f"  {self.called(path)}: {rows:,} transactions of a database, each confirmed to a client outside and there after {len(losses)} servers were lost")
 
     def goes_back(self, path):
         text = path.read_text(encoding="utf-8")
@@ -386,6 +408,7 @@ def controls():
         "how long one program took": replaces("programs.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
         "how long a program that scientists measure with took": replaces("programs-science.txt", r"(^round \d+, \S+, all: )", r"\g<1>9"),
         "a machine that went on from a point with another boot": replaces("goes-back.txt", r"with the same boot of its kernel", "WITH ANOTHER BOOT"),
+        "a transaction that was confirmed and is not there": replaces("postgres.txt", r"rows of (\d)", r"rows of 9\1"),
         "a count that did not come to the number that is known": replaces("known.txt", r"37,607,912,018, with", "37,607,912,019, with"),
         "a wrong line of two machines side by side": replaces("beside.txt", r"lines 0 are wrong", "lines 1 are wrong"),
         "a result that is older than the vmm it names": replaces("lost.txt", r"^# (\d{4})-", lambda found: f"# {int(found[1]) - 1}-"),

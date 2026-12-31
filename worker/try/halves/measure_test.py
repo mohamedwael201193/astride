@@ -22,6 +22,7 @@ import goes_back  # noqa: E402
 import known  # noqa: E402
 import killed  # noqa: E402
 import night  # noqa: E402
+import postgres  # noqa: E402
 import servers  # noqa: E402
 
 
@@ -430,6 +431,51 @@ class Counted(unittest.TestCase):
                               (("2, a loss: 37,607,912,018", "2, a loss: NO NUMBER"), "did not come to a number")):
             with self.subTest(found):
                 self.assertTrue(any(found in one for one in self.wrong("known", path, *change)), self.wrong("known", path, *change))
+
+    def postgres(self, loses=0, breaks="", checks="amcheck 0\nChecksum operation completed\nBad checksums:  0"):
+        every = [types.SimpleNamespace(name=f"worker-{at}", at=f"at-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(3)]
+        there = {"rows": 0}
+
+        def does(*words, **_):
+            if words[0] == "hostname":
+                return "10.0.0.2 \n", 0
+            asked = words[3] if len(words) > 3 else ""
+            if words[2] == postgres.ENDS:
+                return checks, 0
+            if "postmaster" in asked:
+                return "2000-01-01", 0
+            return (f"{there['rows'] - (asked == postgres.CONTROL)}|5|5|5|5" if asked else "postgres (PostgreSQL) 17.12", 0)
+
+        def machine(processors, *_, **__):
+            there["rows"] = 0
+            return types.SimpleNamespace(id="mch_1", processors=processors, boot=lambda: "a", spread=lambda _: None, lent=lambda: {"worker-1": [2, 3], "worker-2": [4, 5]}, do=does, __exit__=lambda *_: None)
+
+        def begins(_):
+            there["rows"] += 700 - loses
+            said = f"progress: 1.0 s, 20.0 tps\nprogress: 2.0 s, 0.0 tps\nprogress: 3.0 s, 0.0 tps\n{breaks}\nnumber of transactions actually processed: 700\nnumber of failed transactions: 0 (0.000%)\ntps = 17.5 (without)\n"
+            return types.SimpleNamespace(poll=lambda: None, communicate=lambda **_: (said, None))
+
+        clock = types.SimpleNamespace(time=lambda: 10.0, sleep=lambda _: None)
+        with mock.patch.multiple(postgres, Machine=machine, Client=lambda _: types.SimpleNamespace(begins=begins), named=lambda *_: "d", run=lambda *_: ("", 0), cut=lambda *_: None, is_back=lambda *_: None, looks=lambda *_: {"lenders": 2}, time=clock):
+            return self.said("postgres", postgres.postgres, types.SimpleNamespace(memory="4G", times=2, after=None, cut=None), every)
+
+    def test_what_a_client_saw_confirmed_has_to_be_in_the_database(self):
+        good, path = self.postgres()
+        self.assertTrue(good)
+        self.assertEqual(self.wrong("postgres", path), [])
+        self.assertIn("2 times every transaction that a client saw confirmed was there, 2,100 in all, every sum was right and 0 connections broke", self.told.postgres())
+        self.assertIn("Nothing was confirmed for 2 s at the longest", self.told.postgres())
+        for change, found in ((("1,400 rows of 1,400", "1,399 rows of 1,400"), "are said to be as many"), (("2,100 rows of 2,100", "2,099 rows of 2,099"), "where 2,100 transactions were confirmed"), (("servers lost: 2", "servers lost: 3"), "servers lost: 2 by its lines"),
+                              (("  2: worker-2", "  4: worker-2"), "not numbered"), (("  1: worker-1", "  1: NO END, worker-1"), "did not come to its end")):
+            with self.subTest(found):
+                self.assertTrue(any(found in one for one in self.wrong("postgres", path, *change)), self.wrong("postgres", path, *change))
+
+    def test_a_database_that_lost_something_is_a_failure(self):
+        for how in ({"loses": 1}, {"breaks": "pgbench: error: client 3 aborted in command 5"}, {"checks": "amcheck 2\nBad checksums:  0"}, {"checks": "amcheck 0\nBad checksums:  1"}):
+            with self.subTest(how):
+                good, path = self.postgres(**how)
+                self.assertFalse(good)
+                self.assertEqual(self.wrong("postgres", path), [])
 
     def test_a_number_that_came_out_wrong_is_a_failure(self):
         for how in ({"says": known.RIGHT - 1}, {"boots": ("a",) * 5 + ("b",)}):
