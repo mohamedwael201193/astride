@@ -15,7 +15,7 @@ import time
 
 from killed import is_back
 from replaced import RESETS, looks
-from servers import SSH, Machine, cut, named, run, vx
+from servers import SSH, Machine, Stops, cut, named, run, vx
 
 BELOW, RIGHT = 10**12, 37607912018
 
@@ -68,7 +68,9 @@ def known(given, say, every):
     try:
         one = Machine(home.cpus, given.memory, on=home, disk=disk, name="known-one")
         out, _ = counts(one, BELOW + 1000, one.processors).communicate(timeout=900)
-        control = said(out) not in (None, RIGHT)
+        if said(out) is None:
+            raise Stops("primesieve says no number: is it on the disk that PROGRAMS_DISK names?")
+        control = said(out) != RIGHT
         say(f"\n{one.do('sh', '-c', 'primesieve --version | head -1')[0].strip()}\ncontrol: {'found' if control else 'NOT FOUND'}: asked for the primes below 10^12 + 1000 it says {said(out):,}, which is not the number")
         say(f"\n{home.name} alone, {one.processors} processors:")
         alone = once(say, "alone", home, one, None, given)
