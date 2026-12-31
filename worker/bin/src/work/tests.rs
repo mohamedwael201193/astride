@@ -1405,7 +1405,8 @@ impl Vmm for FakeVmm {
         &self,
         _: Request<vmm::LendRequest>,
     ) -> Result<Response<vmm::LendAnswer>, Status> {
-        match *self.10.lock().unwrap() {
+        let lends_not = *self.10.lock().unwrap();
+        match lends_not {
             Some(true) => Err(virtax_program::failure(
                 tonic::Code::FailedPrecondition,
                 "this vmm already has a machine",
