@@ -299,7 +299,8 @@ export class Show {
     const facing = Math.cos(this.pose.view.turn + machine.turned.x);
     if (!shown || facing < 0.25) return;
     const scale = machine.scale(this.pose.view.far) * machine.place.zoom;
-    const size = Math.max(9, Math.min(30, Math.round(scale * 0.31)));
+    // On a phone all of it is as wide as the window, however far away that is.
+    const size = w < 1000 ? Math.min(20, Math.round(w * 0.03)) : Math.max(9, Math.min(30, Math.round(scale * 0.31)));
     const beside = this.scrolled > 0.3 && this.scrolled < CHAPTERS + 0.5 && w >= 1000;
     pen.textBaseline = 'middle';
     pen.font = `${size}px "Jersey 25"`;
