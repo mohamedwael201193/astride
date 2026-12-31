@@ -1,0 +1,51 @@
+# 2026-12-31 15:51:36 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.01
+# there and back, ms: worker-0 worker-1 0.141, worker-0 worker-2 0.126, worker-0 worker-3 0.130, worker-1 worker-2 0.155, worker-1 worker-3 0.122, worker-2 worker-3 0.151
+# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure lost --times 4 --kinds counts --beside everywhere --stop-others --out results/lost-everywhere.txt
+
+One machine of 8 processors on 4 servers, a program on each processor. Beside them run a program on each server that sends back what a connection from
+outside says, ten times a second; one that writes files and says the number of each that is confirmed to be on the disk; and one that writes a running count to the
+serial port, a device. One other server is lost in each try: which is drawn by lot, and when: in every other try in the first second of the programs. The lots are
+those of seed 3247778320. All processors that may be away are sent there by order before.
+The machine itself would leave at home what does not compute. Here such programs are put on the other servers on purpose, which is the harder case: each message to
+one of them has pages of the network's cross, and that keeps the processors at home from other work.
+Whether anything was lost: every word that a program writes comes of all that it did before, and so does each line that it says. The same programs were run on this
+server itself, in no machine, and once in the machine with no loss; after a loss every line has to be the same as there, each once and in its turn.
+What a loss cost: nothing, when every program, connection, file and number is there as if there had been none; connections, when a session of vx or a connection broke
+and no program ended; programs that ended, which is right only for so many as the vmm had foretold, and only for ones that ran on the lost server; or the machine,
+which then has to say why and start again with every file it had confirmed. What the vmm at home said last is written down before each loss.
+
+The programs, on this server itself, in no machine:
+  counts, each program computes on 64 KiB of its own, and says after each round how far it is and what it has: 150 rounds, 1200 lines, the longest round 0.24 s; the last sum of program 0 is fae50f06ffaf2dc4
+
+Controls: each of these has to be found, or the tries below find nothing.
+  The connection from outside goes over the machine's net.
+  found: the machine is held still for 1.5 s: the longest silence of the connection is 1.56 s, and 0.10 s before
+  found: of 277 confirmed files one byte of one is changed and another is removed: 1 differ and 1 missing, and 0 and 0 before
+  found: of 4 programs that say some rounds twice and others not at all and change a word of their memory, 4 are found to say other than they should: line 8 is (8, '8523148cfd9d44c9') and not (8, '2cd2dde7683518cf')
+  found: 20 numbers written to the serial port come out of it, each once and in its turn; with the last one added once more that is seen
+  found: the vmm at the machine's home is killed: the machine ended 0.2 s after, as "the host ended the machine's process (SIGKILL); the host may have run out of memory"; started again, 35 files it had confirmed: 0 missing, 0 differ
+
+counts: each program computes on 64 KiB of its own, and says after each round how far it is and what it has.
+  in the machine with no loss: the same, line by line; 13 s in all, the longest round 0.27 s
+  with all that runs beside them and NO LOSS, counts: it cost NOTHING; within 54 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 1.90, 1: 8.27, 2: 1.04, 3: 0.75, 4: 0.84, 5: 0.89, 6: 1.08, 7: 0.74 (0.24 on this server alone); longest silence of the connections that went on 0.49 s (0.68 before the loss); 68 numbers out of the serial port; 13 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel
+  1, counts: worker-3 loses its vmm 0.97 s after the programs began, with processors [6, 7] there. Foretold 27 ms before: nothing is lost. It cost NOTHING; within 41 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 2.84, 1: 2.85, 2: 0.89, 3: 0.90, 4: 1.03, 5: 1.03, 6: 0.87, 7: 0.78 (0.24 on this server alone); longest silence of the connections that went on 0.68 s (0.33 before the loss); 102 numbers out of the serial port; 105 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel; on all servers again after 9.3 s
+    the vmm at home: 2026-12-31T15:54:08.119377Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=49887 took=19.242494ms
+    the vmm at home: 2026-12-31T15:54:08.127507Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: Connection reset by peer (os error 104)" last=false
+  2, counts: worker-1 loses its vmm 2.96 s after the programs began, with processors [2, 3] there. Foretold 38 ms before: nothing is lost. It cost NOTHING; within 39 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 2.48, 1: 6.33, 2: 1.01, 3: 0.77, 4: 0.84, 5: 0.93, 6: 0.82, 7: 0.86 (0.24 on this server alone); longest silence of the connections that went on 0.75 s (0.38 before the loss); 96 numbers out of the serial port; 96 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel; on all servers again after 11.7 s
+    the vmm at home: 2026-12-31T15:54:57.976382Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=31882 took=27.63335ms
+    the vmm at home: 2026-12-31T15:54:57.984901Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: it is not reached: Broken pipe (os error 32)" last=false
+  3, counts: worker-2 loses its vmm 0.48 s after the programs began, with processors [4, 5] there. Foretold 18 ms before: nothing is lost. It cost NOTHING; within 46 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 2.03, 1: 4.49, 2: 1.44, 3: 1.14, 4: 1.41, 5: 1.14, 6: 1.26, 7: 1.12 (0.24 on this server alone); longest silence of the connections that went on 1.08 s (0.28 before the loss); 118 numbers out of the serial port; 196 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel; on all servers again after 8.6 s
+    the vmm at home: 2026-12-31T15:55:41.417839Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=49860 took=41.070987ms
+    the vmm at home: 2026-12-31T15:55:41.424740Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: Connection reset by peer (os error 104)" last=false
+  4, counts: worker-1 loses its vmm 1.80 s after the programs began, with processors [2, 3] there. Foretold 30 ms before: nothing is lost. It cost NOTHING; within 46 s 8 of 8 programs went on to their end, and each of their 1200 lines and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; the longest round of each, s: 0: 1.71, 1: 2.63, 2: 0.92, 3: 0.67, 4: 0.95, 5: 0.73, 6: 1.08, 7: 0.72 (0.24 on this server alone); longest silence of the connections that went on 0.75 s (0.42 before the loss); 127 numbers out of the serial port; 171 files it had confirmed: 0 missing, 0 differ; 0 faults of its kernel; on all servers again after 12.2 s
+    the vmm at home: 2026-12-31T15:56:34.874956Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=7062 took=6.81323ms
+    the vmm at home: 2026-12-31T15:56:34.882418Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: Connection reset by peer (os error 104)" last=false
+
+counts: of 4 losses 4 cost nothing, 0 connections, 0 programs, 0 the machine
+In numbers: counts losses: 4; counts cost nothing: 4; counts cost connections: 0; counts cost programs: 0; counts cost the machine: 0; counts not known: 0; counts came as foretold: 4; counts longest round s: 6.33; counts longest silence s: 1.08; counts latest end s: 0.0; beside them: everywhere; servers at once: 1; programs that said other than without a loss: 0; words wrong: 0; numbers out of turn: 0; files confirmed: 568; files lost: 0; blocks not whole: 0; not as they should be: 0; controls found: all; servers: 4

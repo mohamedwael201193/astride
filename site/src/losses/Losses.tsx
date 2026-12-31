@@ -45,7 +45,7 @@ function Of({ lamps }: { lamps: Lamps }) {
       <div className="lamps__head">
         <Lit id="losses-title" lines={[`${thousands(losses.length)} ${HOW[how][1]}.`, clean ? 'No order lost.' : `${thousands(lamps.wrong)} answers wrong, ${thousands(lamps.broken)} connections broken.`]} />
         <p>
-          Customers outside placed {thousands(lamps.orders)} orders over {thousands(lamps.connections)} connections while the servers under the machine were lost, one after another. Each lamp is one loss. The higher it hangs, the longer the machine took to go on.
+          Customers outside placed {thousands(lamps.orders)} orders over {thousands(lamps.connections)} connections while the servers under the machine were lost, one after another. Each lamp is one loss. The higher it hangs, the longer the machine took to go on. Made with build {lamps.tree.slice(0, 8)}, on {lamps.where}.
         </p>
       </div>
       <Field losses={losses} at={at} pick={setAt} print={(i) => {

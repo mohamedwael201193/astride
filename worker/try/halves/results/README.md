@@ -35,3 +35,5 @@ by `echo b > /proc/sysrq-trigger`, as in `killed.py`.
 **What failed is kept too:** [`marathon-ended-early`](marathon-ended-early) and [`marathon-earlier-builds`](marathon-earlier-builds) say why each run is in no sum.
 [`not-passed/lost-held.txt`](not-passed/lost-held.txt) is a whole run of this build that did not pass. In its 16 losses nothing was lost. But where the disk reads
 straight from memory that programs write (`direct`), the machine on four servers was so slow with nothing lost that 3 of 8 programs did not end in their time. [`lost-held.txt`](lost-held.txt) is its other half (`forks`), asked again alone.
+[`not-passed/waits.txt`](not-passed/waits.txt) says what a lent server waits for. Its control, a program that should wait for next to nothing, waited for 0.14 s in a second, so nothing is
+claimed from it.

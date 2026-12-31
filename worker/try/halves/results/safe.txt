@@ -1,0 +1,21 @@
+# 2026-12-31 15:26:53 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.30
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.05
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
+# there and back, ms: worker-0 worker-1 0.152, worker-0 worker-2 0.114, worker-0 worker-3 0.156, worker-1 worker-2 0.154, worker-1 worker-3 0.134, worker-2 worker-3 0.156
+# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure safe --stop-others --out results/safe.txt
+
+The vmm at home says at any time what would come of the machine if one of the other servers were lost now: so many programs, or the end of the
+machine and why. It is asked fifty times a second for 20 s with each kind of programs, one on every processor, and all processors that may be away are
+sent there first. The control has every processor at home: then no loss may cost anything. Whether what is foretold comes so, `lost` tries.
+
+control, every processor is at home: 1001 looks at 3 servers. The loss of one would cost nothing in 100.0% of them, and nothing or programs alone in 100.0%, 0 at the most; that holds for every server at once in 100.0%
+    control: as it should be
+nothing, nothing runs in it: 1001 looks at 3 servers. The loss of one would cost nothing in 100.0% of them, and nothing or programs alone in 100.0%, 0 at the most; that holds for every server at once in 100.0%
+counts, each program computes on 64 KiB of its own, and says after each round how far it is and what it has: 1001 looks at 3 servers. The loss of one would cost nothing in 100.0% of them, and nothing or programs alone in 100.0%, 0 at the most; that holds for every server at once in 100.0%
+compute, each program computes on 64 KiB of its own and says nothing until its end: 1001 looks at 3 servers. The loss of one would cost nothing in 100.0% of them, and nothing or programs alone in 100.0%, 0 at the most; that holds for every server at once in 100.0%
+holds, each program writes 24 MiB, sleeps half a second and finds it as it was: 1001 looks at 3 servers. The loss of one would cost nothing in 100.0% of them, and nothing or programs alone in 100.0%, 0 at the most; that holds for every server at once in 100.0%
+In numbers: nothing nothing percent: 100.0; nothing percent: 100.0; nothing every server percent: 100.0; counts nothing percent: 100.0; counts percent: 100.0; counts every server percent: 100.0; compute nothing percent: 100.0; compute percent: 100.0; compute every server percent: 100.0; holds nothing percent: 100.0; holds percent: 100.0; holds every server percent: 100.0; seconds each: 20; control: found; servers: 4
