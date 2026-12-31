@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Chess against the machine that this runs in: one engine, as many threads as the
-machine shows processors, one game's move at a time and the others in a line.
+"""Chess against the machine that this runs in: an engine for each processor
+that the machine shows, one game's move at a time and the others in a line.
 
 It is served inside the machine and knows nothing of servers: who may pull a
 plug, and what that does, is `plugs`, outside."""
@@ -13,7 +13,9 @@ import secrets
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import chess
 
@@ -22,18 +24,16 @@ AGE = 3600.0
 
 
 class Engine:
-    """The engine, and what it says of itself while it thinks."""
+    """One engine of one thread, and what it says of itself while it thinks."""
 
-    def __init__(self, words, threads, hash_mb):
+    def __init__(self, words, hash_mb):
         self.runs = subprocess.Popen(words, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.nodes = self.speed = self.depth = 0
-        self.began = time.time()
+        self.score, self.best = None, None
         self.tell("uci")
         self.until("uciok")
-        self.tell(f"setoption name Threads value {threads}")
         self.tell(f"setoption name Hash value {hash_mb}")
         self.tell("isready")
-        self.until("readyok")
 
     def tell(self, words):
         self.runs.stdin.write(words + "\n")
@@ -41,19 +41,55 @@ class Engine:
 
     def until(self, begins):
         for line in self.runs.stdout:
-            said = dict(re.findall(r"\b(nodes|nps|depth) (\d+)", line)) if line.startswith("info ") else {}
-            self.nodes = int(said.get("nodes", self.nodes))
-            self.speed = int(said.get("nps", self.speed))
-            self.depth = int(said.get("depth", self.depth))
+            if line.startswith("info ") and " pv " in line:
+                said = dict(re.findall(r"\b(nodes|nps|depth) (\d+)", line))
+                self.nodes, self.speed, self.depth = (int(said.get(what, 0)) for what in ("nodes", "nps", "depth"))
+                kind, score = re.search(r"score (cp|mate) (-?\d+)", line).groups()
+                # A mate counts for more the sooner it comes, on either side.
+                self.score = int(score) if kind == "cp" else (100_000 - abs(int(score))) * (1 if int(score) > 0 else -1)
+                self.best = line.split(" pv ")[1].split()[0]
             if line.startswith(begins):
                 return line.split()
-        raise RuntimeError("the engine has ended")
+        raise RuntimeError("an engine has ended")
+
+    def runs_on(self):
+        """The processor that its thread which thinks was last on, as the
+        machine's kernel says it: of its threads the one that ran the longest."""
+        ran = []
+        for thread in Path(f"/proc/{self.runs.pid}/task").iterdir():
+            words = (thread / "stat").read_text().rsplit(")", 1)[1].split()
+            ran.append((int(words[11]), int(words[36])))
+        return max(ran)[1]
+
+
+class Engines:
+    """As many engines as the machine shows processors. Each thinks of moves of
+    its own: what they share is the question and the answer, and no memory."""
+
+    def __init__(self, words, many, hash_mb):
+        self.each = [Engine(words, hash_mb) for _ in range(many)]
+        for engine in self.each:
+            engine.until("readyok")
+        self.hands = ThreadPoolExecutor(many)
 
     def answers(self, board, seconds):
-        self.nodes = self.speed = self.depth = 0
-        self.tell("position startpos" + (" moves " + " ".join(m.uci() for m in board.move_stack) if board.move_stack else ""))
-        self.tell(f"go movetime {int(seconds * 1000)}")
-        return chess.Move.from_uci(self.until("bestmove")[1])
+        moves = [move.uci() for move in board.legal_moves]
+        # What takes, checks or promotes is dealt out first, so that no engine has all of it.
+        moves.sort(key=lambda uci: not (board.is_capture(chess.Move.from_uci(uci)) or board.gives_check(chess.Move.from_uci(uci)) or len(uci) > 4))
+        said = "position startpos" + (" moves " + " ".join(move.uci() for move in board.move_stack) if board.move_stack else "")
+
+        def thinks(at):
+            engine = self.each[at]
+            engine.nodes = engine.speed = engine.depth = 0
+            engine.score = engine.best = None
+            # With fewer moves than engines some think of the same.
+            of = moves[at::len(self.each)] or [moves[at % len(moves)]]
+            engine.tell(said)
+            engine.tell(f"go movetime {int(seconds * 1000)} searchmoves {' '.join(of)}")
+            best = engine.until("bestmove")[1]
+            return engine.score if engine.score is not None else -200_000, best
+
+        return chess.Move.from_uci(max(self.hands.map(thinks, range(len(self.each))), key=lambda one: one[0])[1])
 
 
 class Game:
@@ -79,8 +115,8 @@ class Game:
 class Table:
     """All games of one engine."""
 
-    def __init__(self, engine, seconds):
-        self.engine, self.seconds = engine, seconds
+    def __init__(self, engines, seconds):
+        self.engines, self.seconds = engines, seconds
         self.games, self.lock, self.line = {}, threading.Lock(), queue.Queue()
         self.answered, self.began, self.now = 0, time.time(), None
         self.broken = None
@@ -94,7 +130,7 @@ class Table:
                 continue
             self.now = name
             try:
-                move = self.engine.answers(game.board, self.seconds)
+                move = self.engines.answers(game.board, self.seconds)
             except (RuntimeError, OSError, ValueError) as ended:
                 self.broken = str(ended)
                 return
@@ -139,8 +175,8 @@ class Table:
 
     def machine(self):
         return {"processors": len(open("/proc/stat").read().split("\ncpu")) - 1, "running": round(time.time() - self.began),
-                "answered": self.answered, "games": len(self.games), "nodes": self.engine.nodes, "speed": self.engine.speed,
-                "depth": self.engine.depth, "thinks": self.now is not None, "broken": self.broken}
+                "answered": self.answered, "games": len(self.games), "engines": [{"on": one.runs_on(), "nodes": one.nodes, "speed": one.speed, "depth": one.depth, "of": one.best, "score": one.score} for one in self.engines.each],
+                "thinks": self.now is not None, "broken": self.broken}
 
 
 def handler(table):
@@ -188,12 +224,12 @@ def main():
     asks = argparse.ArgumentParser(description=__doc__)
     asks.add_argument("--port", type=int, default=8080)
     asks.add_argument("--engine", default="/usr/games/stockfish")
-    asks.add_argument("--threads", type=int, default=0, help="none: as many as the machine shows processors")
-    asks.add_argument("--hash", type=int, default=512, help="MiB of its memory of positions")
+    asks.add_argument("--engines", type=int, default=0, help="none: as many as the machine shows processors")
+    asks.add_argument("--hash", type=int, default=16, help="MiB of positions that each engine remembers")
     asks.add_argument("--seconds", type=float, default=6.0, help="how long it thinks of a move")
     told = asks.parse_args()
-    threads = told.threads or len(open("/proc/stat").read().split("\ncpu")) - 1
-    table = Table(Engine([told.engine], threads, told.hash), told.seconds)
+    many = told.engines or len(open("/proc/stat").read().split("\ncpu")) - 1
+    table = Table(Engines([told.engine], many, told.hash), told.seconds)
     ThreadingHTTPServer(("", told.port), handler(table)).serve_forever()
 
 

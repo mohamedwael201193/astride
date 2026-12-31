@@ -58,7 +58,7 @@ class Plugs:
                 time.sleep(1)
                 continue
             with self.lock:
-                self.look = {"lends": lends, "away": len(look.get("away", [])), "parted": bool(look.get("parted"))}
+                self.look = {"lends": lends, "away": look.get("away", []), "parted": bool(look.get("parted"))}
                 if self.out and self.out["name"] not in lends:
                     self.out["seen"] = True
                 if self.out and self.out.get("seen") and self.out["name"] in lends:
@@ -95,7 +95,7 @@ class Plugs:
             return {
                 "servers": [{"name": self.home.name, "home": True, "lends": self.home.cpus, "state": "home"}]
                 + [{"name": one.name, "home": False, "lends": lends.get(one.name, 0), "state": "out" if self.out and self.out["name"] == one.name else "lends" if one.name in lends else "comes"} for one in self.lenders],
-                "away": self.look.get("away", 0),
+                "away": self.look.get("away", []),
                 "pulled": self.count,
                 "out": self.out and {"name": self.out["name"], "for": round(time.time() - self.out["at"], 1), "late": time.time() - self.out["at"] > LATE},
                 "last": list(self.pulled)[-5:],
@@ -114,7 +114,7 @@ class Plugs:
                 return 409, "a server is still coming back: one at a time"
             self.out = {"name": name, "at": time.time()}
             self.count += 1
-            self.keeps("pulled", server=name, away=self.look.get("away", 0))
+            self.keeps("pulled", server=name, away=self.look.get("away", []))
         threading.Thread(target=self.cuts, args=(server,), daemon=True).start()
         return 200, "pulled"
 
