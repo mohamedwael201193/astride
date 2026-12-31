@@ -1,0 +1,40 @@
+# 2026-12-31 04:31:55 UTC, on 2 servers
+# worker-0, the home: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.28
+# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.06
+# there and back, ms: worker-0 worker-1 0.041
+# worker/vmm is the git tree 9dbd8a9c; virtax-vmm has the sha256 6c848e9b3a1cb20a, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure postgres --stop-others --after 'bash /home/boxd/after-reset.sh' --times 5 --cut /home/boxd/cut --out results/postgres.txt
+
+PostgreSQL as its own project ships it, with nothing changed but how much memory it may use.
+Its client is pgbench, which comes with it, outside of the machine, on the server that is its
+home: sixteen connections that each move money between accounts, one transaction after another. In the
+middle of that one of the servers that the database's machine runs on is lost. The database is
+not told and not started again.
+
+What a client saw confirmed has to be there: each transaction leaves one row in a table of its
+own, so there are as many rows as pgbench counted. And what was moved has to add up: the sums
+of all accounts, tellers, branches and of that table are one number. At the end PostgreSQL's
+own programs look through every table, index and checksum.
+
+postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+
+worker-0 alone, 8 processors:
+  alone: no loss: 183,568 transactions confirmed, 4588 in a second, none for 0 s at the longest; 183,568 rows of 183,568, all sums are one, 0 connections broken, 0 failed, the same start of the database
+
+One machine of 16 processors on 2 servers, 5 losses:
+  before: no loss: 159,788 transactions confirmed, 4019 in a second, none for 0 s at the longest; 159,788 rows of 159,788, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  1: worker-1 without power 11.1 s after it began (lenders 1, then 0): 165,250 transactions confirmed, 4138 in a second, none for 0 s at the longest; 325,038 rows of 325,038, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  2: worker-1 without power 13.4 s after it began (lenders 1, then 0): 172,553 transactions confirmed, 4336 in a second, none for 0 s at the longest; 497,591 rows of 497,591, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  3: worker-1 without power 12.3 s after it began (lenders 1, then 0): 168,609 transactions confirmed, 4249 in a second, none for 0 s at the longest; 666,200 rows of 666,200, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  4: worker-1 without power 16.3 s after it began (lenders 1, then 0): 173,182 transactions confirmed, 4331 in a second, none for 0 s at the longest; 839,382 rows of 839,382, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  5: worker-1 without power 15.9 s after it began (lenders 1, then 0): 173,306 transactions confirmed, 4334 in a second, none for 0 s at the longest; 1,012,688 rows of 1,012,688, all sums are one, 0 connections broken, 0 failed, the same start of the database
+
+control: found: with one row taken out by hand there are 1,012,687, one too few
+pg_amcheck --heapallindexed and pg_checksums: nothing wrong
+pg_amcheck: warning: skipping database "template1": amcheck is not installed
+amcheck 0
+Files scanned:   963
+Blocks scanned:  40715
+Bad checksums:  0
+In numbers: servers lost: 5; right after a loss: 5; confirmed transactions: 1012688; connections broken: 0; not a transaction for s most: 0; alone tps: 4588; without a loss tps: 4019; with a loss tps middle: 4331; clean: yes; control: found; servers: 2

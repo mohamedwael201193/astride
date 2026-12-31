@@ -66,8 +66,10 @@ It cannot run at full speed away from home and be kept whole as well. So it is s
 
 ## If home is lost
 
-Then the machine is gone, and starts again from its disks once that server is back. {{home}}.
+By itself, virtax starts the machine again from its disks once that server is back. {{home}}.
 
-What only computes can also go on elsewhere, from a point that virtax takes of it: {{goes-back}}.
+[`vx machine keep`](/docs/commands) does not wait for that. It takes points of the machine while it runs. Once the cluster says that the home is dead, the machine goes on from the last point on another server, in the middle of what its programs did, and its public ports and hosts are sent there: {{goes-back}}.
+
+What was done since that point is done again, and connections have to be made once more. So this is for what computes.
 
 To take a home out of service, move the machine off it first with `vx node drain`. {{replaced}}.

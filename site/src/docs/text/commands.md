@@ -1,6 +1,6 @@
 # Commands
 
-Two commands are new. Everything else is [virtax's own](https://docs.virtax.dev/).
+Three commands are new. Everything else is [virtax's own](https://docs.virtax.dev/).
 
 ## vx machine create
 
@@ -23,6 +23,17 @@ vx machine lend "$M" 0                     # all come back
 `--from` may be given more than once: the first server runs as many as it has, then the next. Without it the cluster picks. With `0` those processors stay away that the machine has more than its own server.
 
 The API and the TypeScript, Python and Rust SDKs ask for the same.
+
+## vx machine keep
+
+Keeps a machine through the loss of its home. It takes a point of the machine every so many seconds. If the home dies, the machine goes on from the last one on another server, with its ports and hosts.
+
+```sh
+vx machine keep "$M" --every 15            # until you end it
+vx machine keep "$M" --once --json         # end once it went on, and say where it is
+```
+
+Run it on any computer that reaches the API, but not on the home. It keeps nothing itself, so it can be started again at any time.
 
 ## vx machine get
 

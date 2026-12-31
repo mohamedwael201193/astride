@@ -1,0 +1,28 @@
+# 2026-12-31 04:23:50 UTC, on 2 servers
+# worker-0, the home: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.26
+# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.07
+# there and back, ms: worker-0 worker-1 0.043
+# worker/vmm is the git tree 9dbd8a9c; virtax-vmm has the sha256 6c848e9b3a1cb20a, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure programs --stop-others --after 'bash /home/boxd/after-reset.sh' --alone 1 --rounds 1 --only primesieve openssl --out results/programs.txt
+
+Real programs, each on a machine of 8 processors on worker-0 alone and on one machine of 16 on all 2. All have 4G of memory.
+And once more on worker-0 alone with 16 jobs or threads at once, as many as on all, where the others there have 8.
+Only the machine that is measured runs: it is started, writes all of its memory once, does its work and is stopped, and the order of the places turns round with each round.
+Seconds, less is better. What the jobs of a queue made has to be the same in every place and round. The controls are a program that fails, which
+must not get a time, and a queue in which one job is given another part, which must not count as the same.
+
+control: found: a program that fails is said to have failed
+control: found: with one part of sixteen exchanged for another a queue makes ea8021e16d22 and not 684f52be9ea3
+
+round 1, openssl, worker-0: 184.113 s
+round 1, openssl, 16 at once: 184.336 s
+round 1, openssl, all: 97.265 s
+round 1, primesieve, worker-0: 22.913 s
+round 1, primesieve, 16 at once: 23.059 s
+round 1, primesieve, all: 20.083 s
+
+middle of 1, seconds; times the best server alone; and what was expected before any was run:
+openssl           worker-0 184.1, 16 at once 184.3, all 97.3: 1.89 times, gains; expected: gains
+primesieve        worker-0 22.9, 16 at once 23.1, all 20.1: 1.14 times, gains; expected: gains
+In numbers: programs: 2; gain: 2; the same: 0; lose: 0; failed: 0; not reached: 0; same made: 0; best times: 1.89; servers alone: 1; worst times: 1.14; rounds: 1; control: found; servers: 2
