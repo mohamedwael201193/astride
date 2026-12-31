@@ -159,7 +159,11 @@ fn half_with(
         ways,
         twins: twins::Twins::new(
             map.clone(),
-            Some(twins::Tops { levels: 4, kernel }),
+            Some(twins::Tops {
+                levels: 4,
+                kernel,
+                second: None,
+            }),
             [(TABLE as u64, table)],
             heard.len(),
         ),

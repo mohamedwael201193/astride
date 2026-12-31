@@ -260,7 +260,7 @@ impl Half {
                 let runs = {
                     let known = &mut self.line.lock().ways[way].known;
                     known.hears(account);
-                    known.runs()
+                    known.runs(self.whose)
                 };
                 self.follow_programs(way, &runs);
             }

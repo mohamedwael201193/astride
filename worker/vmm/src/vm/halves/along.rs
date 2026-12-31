@@ -315,9 +315,9 @@ impl Half {
     pub(super) fn runs_elsewhere(&self, id: usize, top: u64) -> bool {
         self.seats.iter().enumerate().any(|(other, seat)| {
             other != id
-                && seat.as_ref().is_some_and(|seat| {
-                    (seat.top.load(Ordering::Acquire) ^ top) & twins::FRAME == 0
-                })
+                && seat
+                    .as_ref()
+                    .is_some_and(|seat| (seat.top.load(Ordering::Acquire) ^ top) & self.whose == 0)
         })
     }
 

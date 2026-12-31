@@ -521,12 +521,17 @@ fn make(
             ))
         })
         .collect::<anyhow::Result<_>>()?;
-    let tops = match <[u64; 256]>::try_from(setup.kernel) {
-        Ok(kernel) => Some(twins::Tops {
+    let half = |entries: &[u64]| <[u64; twins::ENTRIES / 2]>::try_from(entries).ok();
+    let (first, second) = setup
+        .kernel
+        .split_at(setup.kernel.len().min(twins::ENTRIES / 2));
+    let tops = match half(first) {
+        Some(kernel) => Some(twins::Tops {
             levels: u8::try_from(setup.levels)?,
             kernel,
+            second: half(second),
         }),
-        Err(_) => None,
+        None => None,
     };
     vm.set_tss_address(0xfffb_d000)?;
     // The I/O APIC is at home: only the processors' local APICs are KVM's here.

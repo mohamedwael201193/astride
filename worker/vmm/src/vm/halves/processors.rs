@@ -146,7 +146,7 @@ impl Half {
         if seat.says_top.swap(false, Ordering::AcqRel)
             && let Ok((top, own)) = arch::runs_in(vcpu)
         {
-            seat.top.store(top, Ordering::Release);
+            seat.top.store(top & self.whose, Ordering::Release);
             seat.own.store(own, Ordering::Release);
         }
         if seat.unblocks.swap(false, Ordering::AcqRel)

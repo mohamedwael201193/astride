@@ -88,7 +88,7 @@ impl Half {
     /// Processor `id` has just left: what its program uses is to follow.
     pub(super) fn is_followed(&self, id: usize, state: &saved::Processor) -> anyhow::Result<()> {
         let (top, levels) = arch::page_tables(state)?;
-        let top = top & twins::FRAME;
+        let top = top & self.whose;
         lock(&self.follows.seen).comes(self.seat(id)?.way(), top, Instant::now());
         if !self.runs_elsewhere(id, top) {
             self.is_to_follow(Left {
@@ -137,7 +137,7 @@ impl Half {
             return Ok(());
         }
         let arch::Goes { top, levels, own } = arch::goes(vcpu)?;
-        let top = top & twins::FRAME;
+        let top = top & self.whose;
         lock(&self.follows.seen).comes(seat.way(), top, Instant::now());
         self.is_to_follow(Left {
             id,
@@ -157,7 +157,7 @@ impl Half {
             return Ok(());
         }
         let arch::Goes { top, levels, .. } = arch::goes(vcpu)?;
-        let top = top & twins::FRAME;
+        let top = top & self.whose;
         // It is no guest here any more.
         lock(&self.follows.guests).remove(&u32::try_from(top >> 12).unwrap_or(0));
         self.is_to_follow(Left {
@@ -174,7 +174,7 @@ impl Half {
     fn is_shared(&self, id: usize, top: u64) -> bool {
         self.learns_tops(false);
         let elsewhere = self.line.lock().ways.iter().any(|way| {
-            let runs = way.known.runs();
+            let runs = way.known.runs(self.whose);
             runs.iter().any(|one| one.cpu != id && one.top == top)
         });
         elsewhere || self.runs_elsewhere(id, top)

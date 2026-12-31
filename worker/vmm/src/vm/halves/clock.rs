@@ -219,13 +219,14 @@ impl Timer {
             Due::Now => {
                 if round == TICK {
                     let sregs = vcpu.get_sregs()?;
-                    seat.top.store(sregs.cr3, Ordering::Release);
+                    let top = sregs.cr3 & half.whose;
+                    seat.top.store(top, Ordering::Release);
                     // A thread of the kernel's own, which has no memory of
                     // its own to find by fs, does its little and is gone: no
                     // other program.
                     let runs = match sregs.fs.base {
                         0 => clock.runs.load(Ordering::Acquire),
-                        fs => sregs.cr3 ^ fs.rotate_left(20),
+                        fs => top ^ fs.rotate_left(20),
                     };
                     let was = clock.runs.swap(runs, Ordering::AcqRel);
                     clock.changed.store(was != runs, Ordering::Release);

@@ -389,6 +389,8 @@ pub struct Half {
     /// Where the machine's memory is in this vmm, and what keeps it there: the
     /// half's threads read it until the last of them has ended.
     map: twins::Map,
+    /// Of where a processor's tables begin, what says whose they are.
+    whose: u64,
     _mapped: Mapped,
     /// The last page that a tick was waiting for came.
     all_came: Condvar,
@@ -495,6 +497,7 @@ impl Half {
             Side::Far => pages::Page::far(),
         };
         let many = ways.len();
+        let whose = twins.whose();
         let pages = pages::Pages::new(memory.size().0 >> 12, many, each);
         Ok(Self {
             side,
@@ -509,6 +512,7 @@ impl Half {
             line: Arc::new(Line::new(Talk::new(pages, twins, ways))),
             ways: many,
             map,
+            whose,
             _mapped: mapped,
             all_came: Condvar::new(),
             rooms,

@@ -179,8 +179,8 @@ pub fn kernel_of(
     guest: &vm_memory::GuestMemoryMmap,
     first: &saved::Processor,
 ) -> anyhow::Result<Option<[u64; twins::ENTRIES / 2]>> {
-    let (top, _) = arch::page_tables(first)?;
-    Ok(twins::kernel_half(&map_of(guest), top))
+    let (top, levels) = arch::page_tables(first)?;
+    Ok(twins::kernel_half(&map_of(guest), top, levels))
 }
 
 impl Half {
@@ -209,7 +209,11 @@ impl Half {
         let setup = proto::HalvesSetup {
             house: None,
             levels: u32::from(levels),
-            kernel: tops.map_or_else(Vec::new, |tops| tops.kernel.to_vec()),
+            // The second half after the first, of a kernel that has two tops for each program.
+            kernel: tops.map_or_else(Vec::new, |tops| {
+                let second = tops.second.into_iter().flatten();
+                tops.kernel.into_iter().chain(second).collect()
+            }),
             tables: tables
                 .iter()
                 .map(|(page, table)| proto::HalvesTable {

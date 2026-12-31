@@ -743,7 +743,7 @@ impl Half {
                     self.gives_timer_back(seat, &mut state);
                     lock(&seat.written_for).given(&mut state);
                     if !arch::slept(&state)? {
-                        self.is_run(arch::page_tables(&state)?.0 & twins::FRAME);
+                        self.is_run(arch::page_tables(&state)?.0 & self.whose);
                     }
                     state
                 }
@@ -1020,14 +1020,15 @@ impl Known {
             .retain(|(number, cpu, _)| *number > account.interrupts || !ran(cpu));
     }
 
-    /// What the processors there run, by the last account.
-    pub fn runs(&self) -> Vec<Runs> {
+    /// What the processors there run, by the last account: whose tables these are is in the
+    /// bits `whose` of where they begin.
+    pub fn runs(&self, whose: u64) -> Vec<Runs> {
         let of = |left: &proto::HalvesLeft| {
             let state = left.state.as_ref().filter(|_| !left.leaves)?;
             let (top, levels) = arch::page_tables(state).ok()?;
             Some(Runs {
                 cpu: left.cpu as usize,
-                top: top & super::twins::FRAME,
+                top: top & whose,
                 levels,
                 in_program: arch::was_in_program(state).unwrap_or(false),
             })

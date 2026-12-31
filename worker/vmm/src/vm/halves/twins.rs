@@ -21,6 +21,12 @@
 //!   entry of the program's half was taken out: it ends when none is left, or
 //!   when what is there is no table's entry.
 //!
+//! A kernel that guards itself against Meltdown has two tops for each program, side by
+//! side: its own, and one that the processor goes by while the program runs, with hardly
+//! anything of the kernel in it. Both name the same tables. What is under them is followed
+//! by the first; the second is a twin with nothing under it. Not known for one, it went to
+//! and fro at every step of a processor's walk, and all processors of the program with it.
+//!
 //! And of the marks that processors set in an entry themselves:
 //!
 //! - That memory was written (dirty) must never be missed: the kernel would
@@ -235,7 +241,14 @@ impl Table {
 pub struct Tops {
     pub levels: u8,
     pub kernel: [u64; HALF],
+    /// What every second top has there, of a kernel that guards itself against Meltdown.
+    pub second: Option<[u64; HALF]>,
 }
+
+/// The level that a second top is kept as: nothing is looked for under it.
+const SECOND: u8 = 1;
+/// The second top of a program lies one page after the first.
+const APART: u64 = 1 << 12;
 
 /// How far before the first table of the kernel's image its own top lies at
 /// most: they are laid out one after the other in its data, the top first.
@@ -253,13 +266,59 @@ impl Tops {
             .is_some_and(|first| page < first && first - page <= OWN_TOP_WITHIN)
     }
 
-    fn is_top(&self, map: &Map, page: u64, entries: &[u64; ENTRIES]) -> bool {
-        let differs = |at: usize| (entries[HALF + at] ^ self.kernel[at]) & !MARKS != 0;
-        !differs(HALF - 1)
-            && !(0..HALF).any(differs)
-            && (self.is_kernels_own(map, page)
-                || entries[..HALF].iter().any(|entry| entry & PRESENT != 0))
+    /// As the top of which level `page` is kept with these entries, if it is one.
+    fn level_of(&self, map: &Map, page: u64, entries: &[u64; ENTRIES]) -> Option<u8> {
+        let is_a_programs = || entries[..HALF].iter().any(|entry| entry & PRESENT != 0);
+        if is_half(entries, &self.kernel) {
+            let is_so = self.is_kernels_own(map, page) || is_a_programs();
+            return is_so.then_some(self.levels);
+        }
+        let second = self.second.as_ref()?;
+        (is_half(entries, second) && is_a_programs()).then_some(SECOND)
     }
+
+    /// The last entry of either kind of top, which few other pages end with.
+    fn may_end_with(&self, entry: u64) -> bool {
+        let last =
+            |half: &[u64; HALF]| half[HALF - 1] != 0 && (entry ^ half[HALF - 1]) & !MARKS == 0;
+        last(&self.kernel) || self.second.as_ref().is_some_and(last)
+    }
+
+    /// Of where a processor's tables begin, what says whose they are: the same for both tops
+    /// of a program.
+    pub fn whose(&self) -> u64 {
+        match self.second {
+            Some(_) => FRAME & !APART,
+            None => FRAME,
+        }
+    }
+}
+
+/// Whether the kernel's half of these entries is `half`, the last first: it tells the most.
+fn is_half(entries: &[u64; ENTRIES], half: &[u64; HALF]) -> bool {
+    let differs = |at: usize| (entries[HALF + at] ^ half[at]) & !MARKS != 0;
+    !differs(HALF - 1) && !(0..HALF).any(differs)
+}
+
+/// The page of the kernel's own top, whose half is `kernel`, and what the page after it has
+/// there: nothing, or what every second top has.
+fn kernels_own(map: &Map, kernel: &[u64; HALF], levels: u8) -> Option<[u64; HALF]> {
+    let first = below(levels, kernel[HALF - 1]).and_then(|at| map.page(at))?;
+    let half = |page: u64| -> Option<[u64; HALF]> {
+        let entries = map.table(page)?;
+        Some(std::array::from_fn(|at| {
+            entries[HALF + at].load(Ordering::Acquire)
+        }))
+    };
+    let is_same = |other: &[u64; HALF]| {
+        let mut both = kernel.iter().zip(other);
+        both.all(|(one, other)| (one ^ other) & !MARKS == 0)
+    };
+    let own = (1..=OWN_TOP_WITHIN).filter_map(|before| first.checked_sub(before));
+    let own = own.filter(|page| half(*page).as_ref().is_some_and(is_same));
+    // A kernel that was built without a guard may have its first table there.
+    own.filter(|page| page + 1 < first)
+        .find_map(|page| half(page + 1))
 }
 
 /// Some of the other halves, a bit for each way to one.
@@ -364,13 +423,26 @@ fn below(level: u8, entry: u64) -> Option<u64> {
     (level > 1 && entry & PRESENT != 0 && entry & LEAF == 0).then_some(entry & FRAME)
 }
 
-/// What the kernel's half of the table at `top` holds: read while no processor runs. Whose
-/// table it is may end right after, and its page be anything.
-pub fn kernel_half(map: &Map, top: u64) -> Option<[u64; ENTRIES - HALF]> {
-    let entries = map.table(map.page(top & FRAME)?)?;
-    Some(std::array::from_fn(|at| {
-        entries[HALF + at].load(Ordering::Acquire)
-    }))
+/// What the kernel's half of the table at `top`, of `levels` levels, holds: read while no
+/// processor runs. Whose table it is may end right after, and its page be anything.
+///
+/// A processor that was in its program goes by the second top of a guarded kernel: what is
+/// told is the first one's all the same.
+pub fn kernel_half(map: &Map, top: u64, levels: u8) -> Option<[u64; ENTRIES - HALF]> {
+    let half = |top: u64| -> Option<[u64; HALF]> {
+        let entries = map.table(map.page(top)?)?;
+        Some(std::array::from_fn(|at| {
+            entries[HALF + at].load(Ordering::Acquire)
+        }))
+    };
+    let top = top & FRAME;
+    let first = (top & APART != 0).then(|| half(top & !APART)).flatten();
+    first
+        .filter(|first| {
+            let second = kernels_own(map, first, levels);
+            second.is_some_and(|second| second[HALF - 1] & PRESENT != 0)
+        })
+        .or_else(|| half(top))
 }
 
 /// Every table of the kernel's half of the address space, whose top of `levels` levels holds
@@ -384,9 +456,15 @@ pub fn kernel_tables(
     let Some(kernel) = kernel else {
         return (None, found);
     };
-    let tops = Some(Tops { levels, kernel });
+    let second = kernels_own(map, &kernel, levels)
+        .filter(|second| second.iter().any(|entry| entry & PRESENT != 0));
+    let tops = Some(Tops {
+        levels,
+        kernel,
+        second,
+    });
     let mut next: Vec<(u64, u8, Option<u64>)> = Vec::new();
-    for entry in kernel {
+    for entry in kernel.into_iter().chain(second.into_iter().flatten()) {
         if let Some(at) = below(levels, entry)
             && let Some(page) = map.page(at)
         {
@@ -464,6 +542,11 @@ impl Twins {
             twins.knows(page, table);
         }
         twins
+    }
+
+    /// See [`Tops::whose`].
+    pub fn whose(&self) -> u64 {
+        self.tops.as_ref().map_or(FRAME, Tops::whose)
     }
 
     /// How many levels the machine's tables have, once that is known.
@@ -639,16 +722,15 @@ impl Twins {
     /// machine's. A program that ends has every entry taken out before its top
     /// is given back, so whatever is in the page after that was put there
     /// since.
-    fn is_top(&self, page: u64, entries: &[u64; ENTRIES]) -> bool {
+    fn level_of_top(&self, page: u64, entries: &[u64; ENTRIES]) -> Option<u8> {
         const TABLE: u64 = PRESENT | WRITABLE | USER;
-        self.tops
-            .as_ref()
-            .is_some_and(|tops| tops.is_top(&self.map, page, entries))
-            && entries[..HALF].iter().all(|entry| {
-                *entry == 0
-                    || (entry & !(FRAME | MARKS | NOT_RUN) == TABLE
-                        && self.map.page(entry & FRAME).is_some())
-            })
+        let level = self.tops.as_ref()?.level_of(&self.map, page, entries)?;
+        let are_tables = entries[..HALF].iter().all(|entry| {
+            *entry == 0
+                || (entry & !(FRAME | MARKS | NOT_RUN) == TABLE
+                    && self.map.page(entry & FRAME).is_some())
+        });
+        are_tables.then_some(level)
     }
 
     /// A page goes to the other half to be written there, with these bytes:
@@ -660,9 +742,7 @@ impl Twins {
             word.copy_from_slice(&bytes[at * 8..at * 8 + 8]);
             u64::from_le_bytes(word)
         };
-        let levels = tops.levels;
-        let kernels = tops.kernel[HALF - 1];
-        if (entry(ENTRIES - 1) ^ kernels) & !MARKS != 0 || kernels == 0 {
+        if !tops.may_end_with(entry(ENTRIES - 1)) {
             // No top now, whatever it was.
             if self.tables.get(&page).is_some_and(Table::is_top) {
                 self.knows_not(page);
@@ -670,9 +750,12 @@ impl Twins {
             }
             return;
         }
-        if !self.tables.contains_key(&page) && self.is_top(page, &std::array::from_fn(entry)) {
+        if self.tables.contains_key(&page) {
+            return;
+        }
+        if let Some(level) = self.level_of_top(page, &std::array::from_fn(entry)) {
             let top = Table {
-                level: levels,
+                level,
                 above: None,
                 program: true,
             };
@@ -695,7 +778,7 @@ impl Twins {
         let agreed: Box<[u64; ENTRIES]> = Box::new(std::array::from_fn(|at| {
             mark(&table, &entries[at], entries[at].load(Ordering::Acquire))
         }));
-        if table.is_top() && !self.is_top(page, &agreed) {
+        if table.is_top() && self.level_of_top(page, &agreed) != Some(table.level) {
             self.knows_not(page);
             self.asks.remove(&page);
             return None;
@@ -769,7 +852,7 @@ impl Twins {
                 .filter(|(at, now)| below(table.level, agreed[*at]) != below(table.level, *now))
                 .filter_map(|(at, _)| self.map.page(below(table.level, agreed[*at])?))
                 .collect();
-            if table.is_top() && !self.is_still_top(page) {
+            if table.is_top() && !self.is_still_top(page, table.level) {
                 self.end(page, 0);
                 continue;
             }
@@ -829,11 +912,11 @@ impl Twins {
         }
     }
 
-    /// Whether the page is the top of a program's address space still.
-    pub fn is_still_top(&self, page: u64) -> bool {
+    /// Whether the page is the top of a program's address space still, kept as of this level.
+    fn is_still_top(&self, page: u64, level: u8) -> bool {
         self.map.table(page).is_some_and(|entries| {
             let entries = std::array::from_fn(|at| entries[at].load(Ordering::Acquire));
-            self.is_top(page, &entries)
+            self.level_of_top(page, &entries) == Some(level)
         })
     }
 
@@ -1005,7 +1088,7 @@ mod tests {
             map
         };
         let (a, b) = (build(), build());
-        let (tops, tables) = kernel_tables(&a, kernel_half(&a, 12 << 12), 4);
+        let (tops, tables) = kernel_tables(&a, kernel_half(&a, 12 << 12, 4), 4);
         let twins = |map: &Map| Twins::new(map.clone(), tops, tables.clone(), 1);
         let (ta, tb) = (twins(&a), twins(&b));
         (a, ta, b, tb)
@@ -1016,7 +1099,7 @@ mod tests {
     #[test]
     fn the_kernels_tables_are_those_from_before_the_machine_went_on() {
         let (map, ..) = halves();
-        let kernel = kernel_half(&map, 12 << 12);
+        let kernel = kernel_half(&map, 12 << 12, 4);
         let (_, right) = kernel_tables(&map, kernel, 4);
         assert_eq!(right.len(), 3);
         // Data that reads like an entry: it names page 7, which is no table.
@@ -1057,7 +1140,7 @@ mod tests {
     #[test]
     fn only_the_kernels_half_is_found_with_each_level() {
         let (a, ..) = halves();
-        let (tops, mut found) = kernel_tables(&a, kernel_half(&a, 12 << 12), 4);
+        let (tops, mut found) = kernel_tables(&a, kernel_half(&a, 12 << 12, 4), 4);
         assert_eq!(tops.expect("a top").levels, 4);
         found.sort_by_key(|(page, _)| *page);
         let table = |level, above| Table {
@@ -1216,13 +1299,116 @@ mod tests {
             set(&a, page, 511, 8 << 12 | 3);
             set(&a, page, 7, user);
         }
-        let (tops, tables) = kernel_tables(&a, kernel_half(&a, 6 << 12), 4);
+        let (tops, tables) = kernel_tables(&a, kernel_half(&a, 6 << 12, 4), 4);
         let mut twins = Twins::new(a.clone(), tops, tables, 1);
         for page in [6, 2, 3] {
             twins.seen(page, &bytes(&a, page));
         }
         let known = |page| twins.tables.contains_key(&page);
         assert_eq!((known(6), known(2), known(3)), (true, false, true));
+    }
+
+    /// The memory of a kernel that guards itself against Meltdown: its own two tops in pages
+    /// 6 and 7, right before its first table in 8, and a program's in 12 and 13. The second
+    /// ones have one entry of the kernel's half, with a table of their own in 10.
+    fn guarded() -> Map {
+        let a = memory(16);
+        for first in [6, 12] {
+            set(&a, first, 511, 8 << 12 | 3);
+            set(&a, first, 300, 9 << 12 | 3);
+            set(&a, first + 1, 511, 10 << 12 | 3);
+        }
+        set(&a, 10, 3, 11 << 12 | 3);
+        // In the kernel's own of the two the program's memory cannot be run.
+        set(&a, 12, 5, 14 << 12 | 7 | NOT_RUN);
+        set(&a, 13, 5, 14 << 12 | 7);
+        a
+    }
+
+    #[test]
+    fn both_tops_of_a_program_are_known_where_the_kernel_guards_itself() {
+        let a = guarded();
+        for (top, found) in [(12, 8), (13, 8), (6, 8), (7, 8)] {
+            let half = kernel_half(&a, top << 12, 4).expect("a half");
+            assert_eq!(half[HALF - 1], found << 12 | 3, "by the top in {top}");
+        }
+        let (tops, tables) = kernel_tables(&a, kernel_half(&a, 13 << 12, 4), 4);
+        let second = tops.expect("tops").second.expect("a second one");
+        assert_eq!((second[HALF - 1], second[0]), (10 << 12 | 3, 0));
+        let of_kernel: Vec<u64> = tables.iter().map(|(page, _)| *page).collect();
+        for page in [8, 9, 10, 11] {
+            assert!(of_kernel.contains(&page), "{page} of {of_kernel:?}");
+        }
+        let mut twins = Twins::new(a.clone(), tops, tables, 1);
+        assert_eq!(twins.whose() & (13 << 12), 12 << 12, "one program");
+        for page in [12, 13] {
+            twins.seen(page, &bytes(&a, page));
+        }
+        let first = twins.twin(12, 0).expect("the first is a twin").0;
+        let second = twins.twin(13, 0).expect("and the second").0;
+        assert_eq!((first.level, second.level), (4, SECOND));
+        // What both name is known by the first alone.
+        let under = twins.table(14).expect("a table under it");
+        assert_eq!((under.level, under.above), (3, Some(12)));
+        // It is let go of in both, as the program ends: neither is a top any more.
+        set(&a, 13, 5, 0);
+        set(&a, 12, 5, 0);
+        twins.look();
+        let ended = |news: &News| matches!(news, News::Untwinned(12 | 13));
+        assert_eq!(twins.news(0).iter().filter(|news| ended(news)).count(), 2);
+        assert!(!twins.is_twin(12) && !twins.is_twin(13));
+    }
+
+    #[test]
+    fn a_change_of_the_second_top_is_told_as_any_other() {
+        let build = || {
+            let a = guarded();
+            let (tops, tables) = kernel_tables(&a, kernel_half(&a, 12 << 12, 4), 4);
+            let mut twins = Twins::new(a.clone(), tops, tables, 1);
+            for page in [12, 13] {
+                twins.seen(page, &bytes(&a, page));
+            }
+            (a, twins)
+        };
+        let ((a, mut ta), (b, mut tb)) = (build(), build());
+        for page in [12, 13] {
+            twin(&mut ta, &mut tb, page);
+        }
+        for page in [12, 13] {
+            set(&a, page, 6, 15 << 12 | 7);
+        }
+        pass(&mut ta, &mut tb);
+        assert_eq!(
+            (get(&b, 12, 6), get(&b, 13, 6)),
+            (15 << 12 | 7, 15 << 12 | 7)
+        );
+        assert!(tb.is_twin(13) && ta.is_twin(13));
+    }
+
+    #[test]
+    fn a_kernel_that_does_not_guard_itself_has_one_top_for_each_program() {
+        let a = guarded();
+        for page in [7, 13] {
+            for at in 0..ENTRIES {
+                set(&a, page, at, 0);
+            }
+        }
+        let (tops, _) = kernel_tables(&a, kernel_half(&a, 12 << 12, 4), 4);
+        assert!(tops.expect("tops").second.is_none());
+        let twins = Twins::new(a.clone(), tops, [], 1);
+        assert_eq!(
+            twins.whose(),
+            FRAME,
+            "two pages side by side are two programs"
+        );
+        // One that was built without has its own top right before its first table.
+        for at in [300, 511] {
+            set(&a, 7, at, get(&a, 6, at));
+            set(&a, 6, at, 0);
+        }
+        set(&a, 8, 511, 9 << 12 | 3);
+        let (tops, _) = kernel_tables(&a, kernel_half(&a, 12 << 12, 4), 4);
+        assert!(tops.expect("tops").second.is_none(), "a table is no top");
     }
 
     #[test]
@@ -1334,7 +1520,7 @@ mod tests {
     fn star() -> [(Map, Twins); 3] {
         let (home, _, far, one) = halves();
         let (_, _, other, two) = halves();
-        let (tops, tables) = kernel_tables(&home, kernel_half(&home, 12 << 12), 4);
+        let (tops, tables) = kernel_tables(&home, kernel_half(&home, 12 << 12, 4), 4);
         let mut twins = Twins::new(home.clone(), tops, tables, 2);
         let mut fars = [one, two];
         for page in [2, 3] {
@@ -1467,7 +1653,7 @@ mod tests {
             let at = (4 + table / ENTRIES) as u64;
             set(&map, at, table % ENTRIES, (page as u64) << 12 | 7);
         }
-        let (tops, tables) = kernel_tables(&map, kernel_half(&map, 1 << 12), 4);
+        let (tops, tables) = kernel_tables(&map, kernel_half(&map, 1 << 12, 4), 4);
         let mut twins = Twins::new(map.clone(), tops, tables, 1);
         twins.seen(1, &bytes(&map, 1));
         for page in [1].into_iter().chain(3..(4 + uppers + TABLES) as u64) {
