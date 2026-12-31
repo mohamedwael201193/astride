@@ -1,49 +1,34 @@
-import Lenis from 'lenis';
-import { useEffect } from 'react';
-
-import { Asked } from '../parts/Asked';
-import { Close, Costs } from '../parts/Costs';
-import { Gains } from '../parts/Gains';
-import { Losses } from '../parts/Losses';
-import { Hours } from '../parts/Hours';
-import { Nav } from '../parts/Nav';
-import { Nothing } from '../parts/Nothing';
-import '../parts/parts.css';
+import { Gains } from '../gains/Gains';
+import { Losses } from '../losses/Losses';
 import { Rules } from '../rules/Rules';
 import { Run } from '../run/Run';
-import { Hero } from './Hero';
-import './landing.css';
+import { Backdrop } from '../ui/Backdrop';
+import { End } from '../ui/End';
+import { Frieze } from '../ui/Frieze';
+import { Nav } from '../ui/Nav';
+import { Opening } from './Opening';
+import { Rule } from './Rule';
+import { Try } from './Try';
 
-/** Grounds in order: key, paper, mist, night, pale key, night, mist, paper, pair, ink. No two neighbours alike. */
 export default function Landing() {
-  useEffect(() => {
-    // Smooth wheel scrolling. `?nolenis` turns it off for screenshots.
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || location.search.includes('nolenis')) return;
-    const lenis = new Lenis({ lerp: 0.11, anchors: { offset: -20 } });
-    let raf = requestAnimationFrame(function loop(t) {
-      lenis.raf(t);
-      raf = requestAnimationFrame(loop);
-    });
-    return () => {
-      cancelAnimationFrame(raf);
-      lenis.destroy();
-    };
-  }, []);
   return (
-    <div className="landing">
-      <Nav />
-      <main id="main">
-        <Hero />
-        <Asked />
+    <div data-ground="night">
+      <Backdrop />
+      <Nav ground="night" />
+      <main id="main" tabIndex={-1} className="before-it">
+        <Opening />
+        <Rule />
+        <Try />
+        <Frieze />
         <Run />
-        <Rules />
-        <Nothing />
-        <Hours />
         <Losses />
+        <Frieze />
+        <Rules />
         <Gains />
-        <Costs />
       </main>
-      <Close />
+      <div className="before-it">
+        <End />
+      </div>
     </div>
   );
 }

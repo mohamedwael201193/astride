@@ -225,53 +225,6 @@ def marathons():
     return sorted(kinds.values(), key=lambda one: (not one["real"], "Intel" in one["where"], one["how"] != "reset")) or None
 
 
-def receipts():
-    """A few losses of one finished run, each as it was written. The run: of real
-    servers if there is one, of servers reset before vmms killed, then the one with
-    the most losses. The losses: the first, the one the machine was longest in going
-    on from, and the one a seventh of the way through, two sevenths, and so on."""
-    runs = []
-    for about in sorted((RESULTS / "marathon").glob("*/about.json")):
-        run = about.parent
-        if not (run / "end.json").exists():
-            continue
-        said = json.loads(about.read_text(encoding="utf-8"))
-        written = [(number, line) for number, line in enumerate(text_of(run / "losses.jsonl").splitlines(), 1) if '"loss"' in line]
-        if written:
-            real = not said["where"].startswith("one server")
-            runs.append(((not real, "Intel" in said["where"], said["how"] != "reset", -len(written), run.name), run, said, real, written))
-    if not runs:
-        return None
-    _, run, said, real, written = min(runs, key=lambda one: one[0])
-    losses, many = [json.loads(line) for _, line in written], len(written)
-    worst = max(range(many), key=lambda at: losses[at]["seen_after_s"])
-    drawn = [(0, "first"), (worst, "longest")]
-    for part in range(1, 7):
-        at = part * many // 7
-        if at not in (one for one, _ in drawn):
-            drawn.append((at, f"{part}/7"))
-
-    def receipt(at, why):
-        loss = losses[at]
-        # What home said of each half that lent then. One of them is the lost one:
-        # the receipt says it only where all were said the same.
-        foretold = {json.dumps(one, sort_keys=True) for one in loss["would_cost"]}
-        same = json.loads(foretold.pop()) if len(foretold) == 1 else None
-        # Its processors: all that were away if it alone lent, or else those that
-        # were home again when the next of the same round was lost.
-        there = None
-        if len(loss["would_cost"]) == 1:
-            there = loss["away"]
-        elif at + 1 < many and losses[at + 1]["round"] == loss["round"]:
-            there = [cpu for cpu in loss["away"] if cpu not in losses[at + 1]["away"]] or None
-        return {"why": why, "loss": loss["loss"], "ms": round(loss["unix"] * 1000), "server": loss["far"], "there": there, "away": loss["away"],
-                "cost": None if same is None else same.get("ends") or "", "after": loss["seen_after_s"], "confirmed": loss["confirmed_before"],
-                "line": written[at][0], "raw": written[at][1]}
-
-    return {"file": f"worker/try/halves/results/marathon/{run.name}/losses.jsonl", "where": said["where"], "real": real, "how": said["how"], "losses": many,
-            "drawn": [receipt(at, why) for at, why in sorted(drawn, key=lambda one: (one[1] != "first", one[1] != "longest", one[0]))]}
-
-
 def programs():
     """The programs of both results, with how often each was run, and the ones that failed or were not reached."""
     there = [name for name in ("programs", "programs-science", "programs-long") if numbers(name)]
@@ -294,6 +247,99 @@ def metal():
     finally:
         under = ""
     return said if any(said.values()) else None
+
+
+def plain(words):
+    """A sentence of the README without its marks."""
+    return re.sub(r"\s+", " ", re.sub(r"[*`]", "", words)).strip()
+
+
+def sentences():
+    """The sentences that `told` puts into the README, so that the page and the README say the same. The tables are not among them."""
+    every = {}
+    for name, tell in told.NUMBERS.items():
+        if name in ("programs", "daily", "curve", "loss"):
+            continue
+        try:
+            every[name] = plain(str(tell()))
+        except (told.Missing, KeyError, ValueError, ZeroDivisionError):
+            every[name] = None
+        finally:
+            told.under = ""
+    return every
+
+
+def the_run():
+    """The run whose losses are shown one by one: of separate servers if there is one, of servers reset before
+    vmms killed, then the one with the most losses."""
+    runs = []
+    for about in sorted((RESULTS / "marathon").glob("*/about.json")):
+        run = about.parent
+        if not (run / "end.json").exists():
+            continue
+        of = json.loads(about.read_text(encoding="utf-8"))
+        many = sum('"loss"' in line for line in text_of(run / "losses.jsonl").splitlines())
+        if many:
+            runs.append(((of["where"].startswith("one server"), of["how"] != "reset", -many, run.name), run, of))
+    return min(runs, key=lambda one: one[0])[1:] if runs else None
+
+
+def lamps():
+    """Every loss of that run, none left out: its line in the file, its number, the milliseconds since the first, which
+    server, after how many milliseconds the machine was seen to go on, the orders confirmed by then, and the processors away, a bit for each."""
+    found = the_run()
+    if not found:
+        return None
+    run, of = found
+    written = [(line, json.loads(one)) for line, one in enumerate(text_of(run / "losses.jsonl").splitlines(), 1) if '"loss"' in one]
+    names = sorted({one["far"] for _, one in written})
+    began = written[0][1]["unix"]
+    end = lines_of(run / "customers.jsonl")[-1]
+    return {"file": f"worker/try/halves/results/marathon/{run.name}/{'losses.jsonl.gz' if (run / 'losses.jsonl.gz').exists() else 'losses.jsonl'}", "run": run.name, "where": of["where"], "how": of["how"], "tree": of["tree"][:12], "began": round(began * 1000), "servers": names,
+            "orders": end["confirmed"], "wrong": end["wrong"], "broken": end["broken"], "connections": end.get("connections", end.get("open", 0) + end["broken"]),
+            "losses": [[line, one["loss"], round((one["unix"] - began) * 1000), names.index(one["far"]), round(one["seen_after_s"] * 1000), one["confirmed_before"], sum(1 << cpu for cpu in one["away"]),
+                        # Whether home had said, of each half that lent, that nothing would end with it.
+                        int(all(not half.get("ends") and not half.get("programs") for half in one["would_cost"]))] for line, one in written]}
+
+
+def shelf():
+    """Every result that is there: what was asked, on what, and all the numbers of its last line."""
+    asked = []
+    about = RESULTS / "README.md"
+    for names, what in re.findall(r"^\| (`.+?) \| (.+?) \|$", about.read_text(encoding="utf-8") if about.exists() else "", re.M):
+        asked.append((re.findall(r"`([^`]+)`", names), plain(what)))
+    group = lambda name: next((at for at, (names, _) in enumerate(asked) for one in names if one == name or (one.endswith("*") and name.startswith(one[:-1]))), None)
+    files = []
+    for where in ("", "metal/"):
+        for path in sorted((RESULTS / where).glob("*.txt")):
+            lines = path.read_text(encoding="utf-8").strip().splitlines()
+            last = lines[-1] if lines else ""
+            pairs = [one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; ")] if last.startswith("In numbers: ") else []
+            files.append({"name": where + path.stem, "group": group(path.stem), "build": head("\n".join(lines)), "lines": len(lines), "numbers": pairs})
+    return {"asked": [what for _, what in asked], "files": files}
+
+
+def asks():
+    """The same request, of virtax as it was released and of this fork: what each printed."""
+    every = {}
+    for name in ("refused", "made"):
+        lines = text(name)
+        found = lines and re.search(r"^more processors than any server:\n(\$ .*?)\nexit \d+$", lines, re.M | re.S)
+        every[name] = found and {"build": head(lines), "lines": found[1].splitlines()}
+    return every if all(every.values()) else None
+
+
+def faults():
+    """FAULTS.md, table by table, as it is."""
+    path = HERE.parent / "worker/try/halves/FAULTS.md"
+    if not path.exists():
+        return None
+    parts = []
+    for title, body in re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", path.read_text(encoding="utf-8"), re.M | re.S):
+        rows = [[cell.strip() for cell in line.strip().strip("|").split(" | ")] for line in body.splitlines() if line.startswith("|")]
+        parts.append({"title": title, "rows": rows[2:], "head": rows[0] if rows else [], "list": re.findall(r"^- (.+?)(?=\n- |\Z)", body.strip(), re.M | re.S) if not rows else [],
+                      "words": "" if rows or body.strip().startswith("- ") else plain(body)})
+    return parts
 
 
 def flight(path):
@@ -337,9 +383,9 @@ def main():
     # What the machine did before it was as it is now is shown only while there is nothing newer.
     runs = [run for run in runs if not run["build"]["earlier"]] or runs
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
-    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "receipts": receipts(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules")}}
+    measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules", "known", "mistakes", "soak")}}
     stale = []
-    for name, what in (("runs", runs), ("measured", measured)):
+    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("shelf", shelf()), ("faults", faults()), ("asks", asks())):
         path = OUT / f"{name}.json"
         said = json.dumps(what, separators=(",", ":")) + "\n"
         if "--check" not in sys.argv:

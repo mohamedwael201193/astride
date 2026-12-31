@@ -1,59 +1,135 @@
-/* One place for every colour, face, radius and easing. Nothing else in the project names a raw colour. */
+/* One place for every colour, face, radius and easing. Nothing else in the site names a raw colour,
+   but the three-dimensional scene, which reads these. */
 :root {
-  /* The enamel of the first block: home. It fills the hero, marks "now", and carries ink text. */
-  --key: #8ccff2;
-  --key-deep: #1f6fb2;
-  --key-soft: #e2f3fc;
-  /* The enamel of the second block: the other server, and everything that is there. */
-  --other: #f26a21;
-  --pair: #b83c0c;
-  --pair-soft: #ffe9dc;
+  /* A heated filament: it runs here, now. Nothing else is amber but the one thing to press. */
+  --lit: #ffa733;
+  --lit-hot: #ffdca3;
+  --lit-deep: #d97706;
+  /* The same as words on a light ground. */
+  --lit-ink: #8f4500;
+  --lit-soft: #fff0da;
 
-  --ink: #111a24;
-  --ink-2: #2a3746;
-  --grey: #4d5a68;
-  --paper: #ffffff;
-  --mist: #edf1f3;
-  --mist-2: #dde4e8;
-  --line: #cbd4da;
-  --line-strong: #83909b;
+  /* A dark hall, in which the lamps are the only light. */
+  --night: #0b0a09;
+  --night-2: #161412;
+  --night-3: #25221e;
+  --night-line: #3a352e;
+  --night-text: #f5f1e8;
+  --night-grey: #aaa59b;
 
-  --ok: #0b7043;
-  --ok-soft: #dcf5e6;
-  --ok-ink: #06502c;
+  /* The brass of the home, and the steel of the servers that lend. */
+  --home: #e2ab6b;
+  --home-deep: #a9763a;
+  --lender: #55524e;
+
+  --ink: #0c0d0f;
+  --ink-2: #35363a;
+  --grey: #5c5b57;
+  --paper: #f8f8f6;
+  --mist: #ecece8;
+  --mist-2: #dfdfd9;
+  --line: #d3d2cc;
+  --line-strong: #85837c;
+
+  --ok: #0b6b45;
   --bad: #b3261e;
-  --bad-soft: #fde7e4;
-  --bad-ink: #7c150c;
+  --bad-soft: #fde8e4;
+  --bad-night: #ff9c8c;
 
-  --night: #0d151e;
-  --night-2: #16212d;
-  --night-line: #2c3b4b;
-  --night-text: #ebf1f6;
-  --night-grey: #aebccb;
+  --lamps: 'Bitcount Prop Single Variable', 'Display Fallback', monospace;
+  --display: 'Jersey 25', 'Display Fallback', monospace;
+  --body: 'Hanken Grotesk Variable', 'Body Fallback', system-ui, sans-serif;
+  --mono: 'Sometype Mono Variable', ui-monospace, Consolas, monospace;
 
-  --display: 'Big Shoulders Variable', 'Display Fallback', system-ui, sans-serif;
-  --body: 'Red Hat Text Variable', 'Body Fallback', system-ui, sans-serif;
-  --mono: 'Azeret Mono Variable', ui-monospace, monospace;
-
-  --r-s: 10px;
-  --r-m: 16px;
-  --r-l: 26px;
-  --wrap: 1240px;
-  --gut: clamp(20px, 4vw, 56px);
+  --r-s: 0;
+  --r-m: 0;
+  --r-l: 0;
+  --wrap: 1280px;
+  --gut: clamp(20px, 4.4vw, 64px);
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
-  --lift: 0 1px 0 rgb(17 26 36 / 0.05), 0 10px 26px -14px rgb(17 26 36 / 0.28);
-  --lift-2: 0 2px 0 rgb(17 26 36 / 0.06), 0 26px 50px -24px rgb(17 26 36 / 0.42);
+
+  /* What a ground gives to all that stands on it. */
+  --bg: var(--paper);
+  --fg: var(--ink);
+  --fg-2: var(--ink-2);
+  --fg-3: var(--grey);
+  --rule: var(--line);
+  --rule-2: var(--line-strong);
+  --card: #ffffff;
+  --well: var(--mist);
+  --on: var(--lit-ink);
+  --wrong: var(--bad);
+  --glass: rgb(12 13 15 / 0.05);
+  --sleep: #96948c;
+  color-scheme: light;
+}
+[data-ground='mist'] {
+  --bg: var(--mist);
+  --well: var(--mist-2);
+  --rule: #c6c5be;
+}
+[data-ground='night'],
+:root[data-theme='dark'] [data-ground='page'],
+:root[data-theme='dark'] body {
+  --bg: var(--night);
+  --fg: var(--night-text);
+  --fg-2: #d6d1c6;
+  --fg-3: var(--night-grey);
+  --rule: var(--night-line);
+  --rule-2: #7b7367;
+  --card: var(--night-2);
+  --well: #100e0c;
+  --on: var(--lit);
+  --wrong: var(--bad-night);
+  --glass: rgb(245 241 232 / 0.07);
+  --sleep: #756e62;
+  color-scheme: dark;
+}
+[data-ground='lit'] {
+  --bg: var(--lit);
+  --fg: var(--ink);
+  --fg-2: #2a1d08;
+  --fg-3: #3f2b0a;
+  --rule: rgb(12 13 15 / 0.3);
+  --rule-2: rgb(12 13 15 / 0.6);
+  --on: var(--ink);
 }
 
-/* Metric-matched fallbacks, so the page does not jump when the real faces arrive. */
+/* Letters made of lamps, for what is large. */
+@font-face {
+  font-family: 'Bitcount Prop Single Variable';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/bitcount-prop-single/files/bitcount-prop-single-latin-wght-normal.woff2') format('woff2');
+}
+/* Letters made of squares, for names, figures and buttons. */
+@font-face {
+  font-family: 'Jersey 25';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/jersey-25/files/jersey-25-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Hanken Grotesk Variable';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Sometype Mono Variable';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('@fontsource-variable/sometype-mono/files/sometype-mono-latin-wght-normal.woff2') format('woff2');
+}
+/* Of nearly the same width, so that nothing jumps when the real faces come. */
 @font-face {
   font-family: 'Display Fallback';
-  src: local('Arial Narrow'), local('Arial');
-  size-adjust: 92%;
+  src: local('Arial Bold'), local('Arial');
+  size-adjust: 94%;
 }
 @font-face {
   font-family: 'Body Fallback';
   src: local('Arial');
-  size-adjust: 99%;
+  size-adjust: 97%;
 }

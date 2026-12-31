@@ -1,0 +1,47 @@
+.lit__line {
+  display: block;
+}
+.lit__word {
+  white-space: nowrap;
+}
+.lit i {
+  --heat: 0;
+  font-style: normal;
+  color: color-mix(in oklab, var(--fg), var(--lit) calc(var(--heat) * 100%));
+  text-shadow:
+    0 0 calc(var(--heat) * 0.16em) rgb(255 190 110 / calc(var(--heat) * 0.9)),
+    0 0 calc(var(--heat) * 0.6em) rgb(255 130 20 / calc(var(--heat) * 0.8));
+}
+.lit[data-lit='not yet'] i {
+  color: color-mix(in oklab, var(--fg) 14%, var(--bg));
+}
+.lit[data-lit='comes'] i {
+  animation: gets-hot 0.9s linear calc(var(--at) * 32ms) backwards;
+}
+/* Dim, a first flash, dim again, too hot, and then its own white. */
+@keyframes gets-hot {
+  0%,
+  8% {
+    color: color-mix(in oklab, var(--fg) 22%, var(--bg));
+    text-shadow: none;
+  }
+  12% {
+    color: var(--lit);
+    text-shadow: 0 0 0.4em rgb(255 140 30 / 0.7);
+  }
+  17%,
+  26% {
+    color: color-mix(in oklab, var(--fg) 26%, var(--bg));
+    text-shadow: none;
+  }
+  38% {
+    color: var(--lit);
+    text-shadow:
+      0 0 0.12em rgb(255 190 110 / 0.9),
+      0 0 0.6em rgb(255 130 20 / 0.8);
+  }
+  100% {
+    color: var(--fg);
+    text-shadow: 0 0 0 rgb(255 130 20 / 0);
+  }
+}

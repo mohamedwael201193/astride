@@ -1,0 +1,815 @@
+// The machine in three dimensions: a frame of four chassis with eight glass valves on each. All 32 valves are five
+// instanced meshes, so the whole is some forty draw calls. It draws one Pose at a time and knows nothing of why.
+import {
+  AdditiveBlending,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  CatmullRomCurve3,
+  Color,
+  CylinderGeometry,
+  DirectionalLight,
+  Group,
+  HalfFloatType,
+  HemisphereLight,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  LatheGeometry,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  PMREMGenerator,
+  PointLight,
+  Points,
+  Raycaster,
+  Scene,
+  ShaderMaterial,
+  SplineCurve,
+  SRGBColorSpace,
+  TorusGeometry,
+  TubeGeometry,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+  WebGLRenderTarget,
+} from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+import { CPUS, type Pose, SERVERS } from './state';
+
+const PITCH = 2.06;
+const WIDE = 10.7;
+const DEEP = 2.3;
+const HIGH = 0.66;
+const valveX = (cpu: number) => -4.62 + cpu * 1.06;
+const rowY = (row: number) => 0.42 + row * PITCH;
+const INSTRUMENT = 4.42;
+
+export type Colours = { night: string; lit: string; hot: string; home: string; lender: string; ink: string; text: string };
+export type Tag = 'page' | 'lot' | 'world';
+
+const at = (geometry: BufferGeometry, x: number, y: number, z: number, turn?: [number, number, number]) => {
+  if (turn) geometry.rotateX(turn[0]).rotateY(turn[1]).rotateZ(turn[2]);
+  return geometry.translate(x, y, z);
+};
+const merged = (parts: BufferGeometry[]) => mergeGeometries(parts.map((part) => (part.index ? part.toNonIndexed() : part)))!;
+
+/** A straight wire between two points. */
+function wire(a: [number, number], b: [number, number], r: number) {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const long = Math.hypot(dx, dy);
+  const rod = new CylinderGeometry(r, r, long, 6);
+  rod.rotateZ(-Math.atan2(dx, dy));
+  return rod.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0);
+}
+
+function valve() {
+  const outline = new SplineCurve([[0.24, 0], [0.33, 0.12], [0.385, 0.34], [0.36, 0.56], [0.27, 0.74], [0.235, 0.9], [0.22, 1.05], [0.15, 1.16], [0.05, 1.2], [0.034, 1.27], [0, 1.3]].map(([x, y]) => new Vector2(x, y)));
+  return {
+    glass: new LatheGeometry(outline.getPoints(36), 28),
+    base: merged([at(new CylinderGeometry(0.27, 0.29, 0.2, 24), 0, -0.08, 0), at(new CylinderGeometry(0.4, 0.4, 0.05, 24), 0, -0.19, 0)]),
+    metal: merged([
+      at(new BoxGeometry(0.05, 0.56, 0.26), -0.2, 0.42, 0),
+      at(new BoxGeometry(0.05, 0.56, 0.26), 0.2, 0.42, 0),
+      at(new BoxGeometry(0.45, 0.56, 0.03), 0, 0.42, -0.14),
+      at(new CylinderGeometry(0.235, 0.235, 0.025, 20), 0, 0.12, 0),
+      at(new CylinderGeometry(0.235, 0.235, 0.025, 20), 0, 0.72, 0),
+      at(new CylinderGeometry(0.012, 0.012, 0.3, 6), -0.1, 0.86, 0),
+      at(new CylinderGeometry(0.012, 0.012, 0.3, 6), 0.1, 0.86, 0),
+      at(new TorusGeometry(0.11, 0.014, 6, 18), 0, 1.0, 0, [Math.PI / 2, 0, 0]),
+    ]),
+    // The filament is an A.
+    filament: merged([wire([-0.12, 0.17], [0, 0.66], 0.021), wire([0.12, 0.17], [0, 0.66], 0.021), wire([-0.075, 0.35], [0.075, 0.35], 0.017)]),
+  };
+}
+
+const GLASS = {
+  vertexShader: /* glsl */ `
+    attribute float aLit; varying float vLit; varying vec3 vN; varying vec3 vV; varying float vY;
+    void main() {
+      vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+      vN = normalize(mat3(modelMatrix * instanceMatrix) * normal);
+      vV = normalize(cameraPosition - world.xyz);
+      vLit = aLit; vY = position.y;
+      gl_Position = projectionMatrix * viewMatrix * world;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uGlow; uniform vec3 uRim; varying float vLit; varying vec3 vN; varying vec3 vV; varying float vY;
+    void main() {
+      vec3 n = normalize(vN); vec3 v = normalize(vV);
+      float edge = pow(1.0 - abs(dot(n, v)), 2.4);
+      vec3 r = reflect(-v, n);
+      // Two windows of the room, long and soft, as bent by the glass.
+      float left = smoothstep(0.10, 0.02, abs(r.x + 0.62)) * smoothstep(0.75, 0.2, abs(r.y - 0.12)) * step(0.0, r.z + 0.2);
+      float right = smoothstep(0.05, 0.01, abs(r.x - 0.78)) * smoothstep(0.6, 0.2, abs(r.y - 0.1)) * 0.5;
+      // The mirror inside the top, where the last air was burned.
+      float getter = smoothstep(0.98, 1.16, vY);
+      vec3 colour = uRim * (edge * 0.85 + (left + right) * 0.85) + vec3(0.42, 0.5, 0.5) * getter * (0.22 + edge * 0.7);
+      colour += uGlow * vLit * (edge * 0.34 + 0.02 + 0.05 * smoothstep(0.9, 0.2, vY));
+      float cover = clamp(edge * 0.35 + (left + right) * 0.5 + getter * 0.75, 0.0, 0.9);
+      gl_FragColor = vec4(colour, cover);
+      #include <colorspace_fragment>
+    }`,
+};
+const HALO = {
+  vertexShader: /* glsl */ `
+    attribute float aLit; uniform float uSize; varying float vLit; varying vec2 vAt;
+    void main() {
+      vec4 middle = viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.42, 0.0, 1.0);
+      middle.xy += position.xy * uSize; middle.z += 0.5;
+      vLit = aLit; vAt = uv * 2.0 - 1.0;
+      gl_Position = projectionMatrix * middle;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uGlow; varying float vLit; varying vec2 vAt;
+    void main() {
+      float d = length(vAt);
+      float glow = pow(max(0.0, 1.0 - d), 3.4) * 0.34 + pow(max(0.0, 1.0 - d * 3.2), 2.0) * 0.3;
+      gl_FragColor = vec4(uGlow * glow * vLit, 1.0);
+      #include <colorspace_fragment>
+    }`,
+};
+/** What hangs in the air: it is seen only where a lamp shines into it. Painted small, and stretched. */
+const AIR = {
+  vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform float uTime; uniform float uWide; uniform vec3 uLamp[8]; uniform vec2 uHand; uniform vec2 uDrift; varying vec2 vAt;
+    float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float noise(vec2 p) {
+      vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+    }
+    float smoke(vec2 p) {
+      float sum = 0.0; float part = 0.5;
+      for (int i = 0; i < 4; i++) { sum += part * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.1; part *= 0.5; }
+      return sum;
+    }
+    void main() {
+      vec2 p = vec2((vAt.x - 0.5) * uWide, vAt.y - 0.5);
+      vec2 q = p * 2.1 + uDrift;
+      // The hand stirs it.
+      vec2 h = vec2((uHand.x - 0.5) * uWide, uHand.y - 0.5) - p;
+      q += h * 0.55 * exp(-dot(h, h) * 14.0);
+      vec2 bend = vec2(smoke(q + vec2(0.0, uTime * 0.05)), smoke(q + vec2(5.2, 1.3 - uTime * 0.04)));
+      float thick = smoke(q + 2.4 * bend + vec2(uTime * 0.03, -uTime * 0.06));
+      float wisps = smoothstep(0.32, 0.78, thick);
+      vec3 colour = vec3(0.0);
+      for (int i = 0; i < 8; i++) {
+        vec2 d = p - vec2((uLamp[i].x - 0.5) * uWide, uLamp[i].y - 0.5);
+        float far = dot(d, d);
+        colour += vec3(1.0, 0.36, 0.07) * uLamp[i].z * (0.0042 / (far + 0.02) * (0.1 + 1.3 * wisps * wisps) + 0.004 * exp(-far * 3.0));
+      }
+      // A cold breath from above, or the warm would have nothing to be warm against.
+      colour += vec3(0.035, 0.06, 0.095) * wisps * wisps * smoothstep(-0.4, 0.55, p.y);
+      colour *= smoothstep(1.25, 0.25, length(p / vec2(uWide, 1.0)) * 1.5);
+      gl_FragColor = vec4(colour, 1.0);
+    }`,
+};
+const SHOWN = {
+  vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D uAir; uniform vec3 uNight; varying vec2 vAt;
+    void main() { gl_FragColor = vec4(uNight + texture2D(uAir, vAt).rgb, 1.0); }`,
+};
+/** The picture as it is printed: in dots of a few inks, light by how many of them there are. Where the hand is the dots
+ *  melt, and one looks through to the glass itself. */
+const PRINT = {
+  vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D uPicture; uniform sampler2D uSharp; uniform vec2 uSize; uniform float uDot; uniform vec2 uHand; uniform float uLens; uniform float uFine; varying vec2 vAt;
+    float two(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+    float bayer(vec2 a) { return two(0.25 * a) * 0.0625 + two(0.5 * a) * 0.25 + two(a); }
+    // Khronos' neutral tone mapping: what is bright keeps its colour.
+    vec3 tone(vec3 c) {
+      float x = min(c.r, min(c.g, c.b)); float off = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= off;
+      float peak = max(c.r, max(c.g, c.b)); if (peak < 0.76) return c;
+      float d = 1.0 - 0.76; float now = 1.0 - d * d / (peak + d - 0.76); c *= now / peak;
+      float g = 1.0 - 1.0 / (0.15 * (peak - now) + 1.0); return mix(c, vec3(now), g);
+    }
+    vec3 shown(vec3 c) { return pow(max(vec3(0.0), tone(c)), vec3(1.0 / 2.2)); }
+    // Six inks of each kind, from the black of the page to paper.
+    vec3 warm(float i) { return i < 0.5 ? vec3(0.043, 0.039, 0.035) : i < 1.5 ? vec3(0.235, 0.105, 0.03) : i < 2.5 ? vec3(0.505, 0.225, 0.04) : i < 3.5 ? vec3(0.86, 0.42, 0.07) : i < 4.5 ? vec3(1.0, 0.68, 0.23) : vec3(1.0, 0.95, 0.83); }
+    vec3 cool(float i) { return i < 0.5 ? vec3(0.043, 0.039, 0.035) : i < 1.5 ? vec3(0.14, 0.135, 0.13) : i < 2.5 ? vec3(0.32, 0.31, 0.3) : i < 3.5 ? vec3(0.55, 0.535, 0.51) : i < 4.5 ? vec3(0.8, 0.78, 0.735) : vec3(0.98, 0.965, 0.92); }
+    void main() {
+      vec2 px = vAt * uSize;
+      vec2 cell = floor(px / uDot);
+      float b = bayer(cell);
+      float d = distance(px, uHand * uSize);
+      float through = max(uFine, smoothstep(uLens, uLens * 0.62, d));
+      if (through > b * 0.96 + 0.02) { gl_FragColor = vec4(shown(texture2D(uSharp, vAt).rgb), 1.0); return; }
+      vec3 c = shown(texture2D(uPicture, (cell + 0.5) * uDot / uSize).rgb);
+      // What is nearly dark is dark: an empty wall has no dots.
+      float light = pow(max(0.0, max(c.r, max(c.g, c.b)) - 0.085) / 0.915, 1.05);
+      float i = min(5.0, floor(light * 5.4 + (b - 0.06) * 1.02));
+      // Warm or cold is decided for the whole dot, and by dots as well.
+      float heat = smoothstep(0.03, 0.2, c.r - c.b);
+      gl_FragColor = vec4(heat > b * 0.9 + 0.05 ? warm(i) : cool(i), 1.0);
+    }`,
+};
+const DUST = {
+  vertexShader: /* glsl */ `
+    attribute float aSeed; uniform float uTime; uniform float uSize; varying float vGlow;
+    void main() {
+      vec3 at = position;
+      at.y = mod(at.y + uTime * (0.05 + 0.12 * aSeed), 10.0) - 0.3;
+      at.x += sin(uTime * 0.3 + aSeed * 40.0) * 0.35;
+      at.z += cos(uTime * 0.23 + aSeed * 70.0) * 0.3;
+      vec4 seen = modelViewMatrix * vec4(at, 1.0);
+      vGlow = (0.35 + 0.65 * sin(uTime * (0.6 + aSeed) + aSeed * 90.0)) * smoothstep(9.0, 2.0, length(at.xz));
+      gl_PointSize = uSize * (0.5 + aSeed) / -seen.z;
+      gl_Position = projectionMatrix * seen;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uGlow; varying float vGlow;
+    void main() {
+      float d = length(gl_PointCoord - 0.5) * 2.0;
+      gl_FragColor = vec4(uGlow * max(0.0, vGlow) * smoothstep(1.0, 0.0, d) * 0.8, 1.0);
+      #include <colorspace_fragment>
+    }`,
+};
+const FAR = {
+  vertexShader: /* glsl */ `attribute float aSeed; uniform float uTime; uniform float uTall; varying float vGlow; void main() { vec4 seen = modelViewMatrix * vec4(position, 1.0); vGlow = (0.75 + 0.25 * sin(uTime * (1.0 + aSeed * 2.0) + aSeed * 60.0)) * step(0.06, fract(aSeed * 17.0 + uTime * 0.05)) * smoothstep(120.0, 30.0, -seen.z); gl_PointSize = uTall * 2.6 / -seen.z; gl_Position = projectionMatrix * seen; }`,
+  fragmentShader: /* glsl */ `varying float vGlow; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(1.0, 0.34, 0.06) * vGlow * (0.42 * pow(max(0.0, 1.0 - d), 2.6) + 1.3 * smoothstep(0.24, 0.08, d)), 1.0); }`,
+};
+const SPARK = {
+  vertexShader: /* glsl */ `attribute float aLeft; uniform float uPart; varying float vLeft; void main() { vLeft = aLeft; vec4 seen = modelViewMatrix * vec4(position, 1.0); gl_PointSize = uPart * (90.0 + 160.0 * aLeft) / -seen.z * step(0.01, aLeft); gl_Position = projectionMatrix * seen; }`,
+  fragmentShader: /* glsl */ `varying float vLeft; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(mix(vec3(1.4, 0.3, 0.03), vec3(2.6, 1.9, 1.0), vLeft) * smoothstep(1.0, 0.2, d) * min(1.0, vLeft * 2.0), 1.0); }`,
+};
+/** The floor is black glass: over the mirrored machine lies a sheet that lets less through the deeper one looks. */
+const FLOOR = {
+  vertexShader: /* glsl */ `varying vec3 vWhere; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWhere = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uNight; varying vec3 vWhere;
+    void main() { gl_FragColor = vec4(uNight, clamp(0.72 + 0.03 * vWhere.z, 0.0, 0.93));
+      #include <colorspace_fragment>
+    }`,
+};
+const LEAD = {
+  vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uGlow; uniform vec3 uCold; uniform float uTime; uniform float uOn; uniform float uSpeed; uniform float uMany; varying vec2 vAt;
+    void main() {
+      float t = fract(vAt.x * uMany - uTime * uSpeed);
+      float pulse = smoothstep(0.72, 0.98, t) * smoothstep(1.0, 0.985, t);
+      gl_FragColor = vec4(mix(uCold, uGlow, clamp(pulse * uOn, 0.0, 1.0)) + uGlow * uOn * 0.1, 1.0);
+      #include <colorspace_fragment>
+    }`,
+};
+
+function drawn(w: number, h: number, paint: (c: CanvasRenderingContext2D) => void) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  paint(canvas.getContext('2d')!);
+  const map = new CanvasTexture(canvas);
+  map.colorSpace = SRGBColorSpace;
+  map.anisotropy = 8;
+  return map;
+}
+
+export class Machine {
+  private renderer: WebGLRenderer;
+  private scene = new Scene();
+  private camera = new PerspectiveCamera(24, 1, 1, 90);
+  private frame = new Group();
+  private lit = new InstancedBufferAttribute(new Float32Array(SERVERS * CPUS), 1);
+  private filaments: InstancedMesh;
+  private lights: PointLight[] = [];
+  private bodies: MeshStandardMaterial[] = [];
+  private lamps: MeshBasicMaterial[] = [];
+  private levers: Mesh[] = [];
+  private leads: ShaderMaterial[] = [];
+  private world: ShaderMaterial;
+  private far!: Points;
+  private air: { scene: Scene; target: WebGLRenderTarget; uniforms: Record<string, { value: unknown }> };
+  private back = new Scene();
+  private picture: WebGLRenderTarget;
+  private sharp: WebGLRenderTarget;
+  private print: { scene: Scene; uniforms: { uPicture: { value: unknown }; uSharp: { value: unknown }; uSize: { value: Vector2 }; uDot: { value: number }; uHand: { value: Vector2 }; uLens: { value: number }; uFine: { value: number } } };
+  /** How far the hand sees through the dots, in pixels of the page; 0 while there is none. */
+  lens = 0;
+  /** 1: no dots at all. */
+  fine = 0;
+  private dust: Points;
+  private floor: Mesh;
+  private hand = new Vector2(0.5, 0.5);
+  private sparks: Points;
+  private flies = { at: new Float32Array(0), by: new Float32Array(0), left: new Float32Array(0), next: 0 };
+  /** One valve that is touched, as row * 8 + number, and how warm the hand has made it. */
+  touched = -1;
+  private warmth = new Float32Array(SERVERS * CPUS);
+  /** How far it was turned by hand. */
+  turned = { x: 0, y: 0 };
+  private meter = new Group();
+  private needle = new Group();
+  private page: Mesh;
+  private lot = new Group();
+  private column: Mesh;
+  private targets: Mesh[] = [];
+  private raycaster = new Raycaster();
+  private lean = new Vector2();
+  private leans = new Vector2();
+  private stirs = new Vector2(0.5, 0.5);
+  private colours: { [key in keyof Colours]: Color };
+  private time = 0;
+  private needleAt = 0;
+  private size = { w: 1, h: 1 };
+  /** Where on the canvas the middle of the machine is, as parts of it, and how much of it the machine may fill. */
+  place = { x: 0.5, y: 0.5, zoom: 1 };
+  hover = -1;
+
+  constructor(readonly canvas: HTMLCanvasElement, colours: Colours) {
+    this.colours = Object.fromEntries(Object.entries(colours).map(([key, value]) => [key, new Color(value)])) as never;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 1.75));
+    this.renderer.setClearColor(this.colours.night);
+    const rooms = new PMREMGenerator(this.renderer);
+    this.scene.environment = rooms.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.42;
+    rooms.dispose();
+    this.scene.add(this.frame);
+
+    const sky = new HemisphereLight(0xcfdcea, 0x140d06, 0.5);
+    // One cold light from behind, so that every edge is drawn against the dark.
+    const moon = new DirectionalLight(0xd3dde8, 2.4);
+    moon.position.set(-9, 13, -7);
+    this.scene.add(sky, moon);
+
+    this.builds();
+
+    this.others();
+
+    const parts = valve();
+    const many = SERVERS * CPUS;
+    // Redder than the amber it is seen as: where much of it falls together it turns to amber by itself.
+    const glow = { value: new Color(1, 0.27, 0.035) };
+    const lit = (geometry: BufferGeometry) => geometry.setAttribute('aLit', this.lit);
+    this.lit.setUsage(35048);
+    const place = (mesh: InstancedMesh) => {
+      const matrix = new Matrix4();
+      for (let row = 0; row < SERVERS; row++) for (let cpu = 0; cpu < CPUS; cpu++) mesh.setMatrixAt(row * CPUS + cpu, matrix.makeTranslation(valveX(cpu), rowY(row) + HIGH / 2 + 0.22, 0.12));
+      mesh.frustumCulled = false;
+      this.frame.add(mesh);
+      return mesh;
+    };
+    place(new InstancedMesh(parts.base, new MeshStandardMaterial({ color: 0x1a1512, roughness: 0.42 }), many));
+    place(new InstancedMesh(parts.metal, new MeshStandardMaterial({ color: 0x34373c, roughness: 0.42, metalness: 0.9 }), many));
+    this.filaments = place(new InstancedMesh(parts.filament, new MeshBasicMaterial({ toneMapped: false }), many));
+    for (let i = 0; i < many; i++) this.filaments.setColorAt(i, new Color(0x333333));
+    const glass = new ShaderMaterial({ ...GLASS, uniforms: { uGlow: glow, uRim: { value: new Color(0xb7c6d6) } }, transparent: true, depthWrite: false, premultipliedAlpha: true, blending: 5, blendSrc: 201, blendDst: 205 });
+    const shell = place(new InstancedMesh(lit(parts.glass), glass, many));
+    shell.renderOrder = 3;
+    const halo = place(new InstancedMesh(lit(new PlaneGeometry(2, 2)), new ShaderMaterial({ ...HALO, uniforms: { uGlow: glow, uSize: { value: 1.75 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }), many));
+    halo.renderOrder = 4;
+
+    for (let cpu = 0; cpu < CPUS; cpu++) {
+      const light = new PointLight(new Color(1, 0.42, 0.1), 0, 4.6, 1.7);
+      light.position.set(valveX(cpu), 0, 0.75);
+      this.lights.push(light);
+      this.frame.add(light);
+    }
+
+    const card = drawn(200, 260, (c) => {
+      c.fillStyle = colours.text;
+      c.fillRect(0, 0, 200, 260);
+      c.fillStyle = colours.ink;
+      for (let y = 0; y < 7; y++) for (let x = 0; x < 8; x++) if ((x * 7 + y * 5 + x * y) % 3) c.fillRect(22 + x * 20, 26 + y * 31, 13, 17);
+    });
+    this.page = new Mesh(new RoundedBoxGeometry(0.72, 0.94, 0.04, 3, 0.02), new MeshBasicMaterial({ map: card, transparent: true }));
+    const crate = new Mesh(new RoundedBoxGeometry(1.7, 0.78, 0.5, 4, 0.07), new MeshStandardMaterial({ color: 0xf0c884, metalness: 0.15, roughness: 0.4, transparent: true }));
+    this.lot.add(crate);
+    for (const x of [-0.42, 0.42]) {
+      const sheet = new Mesh(new RoundedBoxGeometry(0.5, 0.62, 0.05, 3, 0.02), new MeshBasicMaterial({ map: card, transparent: true }));
+      sheet.position.set(x, 0.5, 0.05);
+      this.lot.add(sheet);
+    }
+    this.column = new Mesh(new PlaneGeometry(0.98, PITCH * SERVERS + 0.2), new MeshBasicMaterial({ color: this.colours.home, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending }));
+    this.column.position.set(0, (PITCH * SERVERS) / 2 + 0.1, -0.9);
+    this.frame.add(this.page, this.lot, this.column);
+    this.world = this.leads.pop()!;
+
+    // The air of the hall, a third as fine as the picture: there is nothing sharp in it.
+    const uniforms = { uTime: { value: 0 }, uWide: { value: 1 }, uLamp: { value: Array.from({ length: CPUS }, () => new Vector3()) }, uHand: { value: this.hand }, uDrift: { value: new Vector2() } };
+    const target = new WebGLRenderTarget(8, 8, { type: HalfFloatType, depthBuffer: false });
+    const air = new Scene();
+    const sheet = new PlaneGeometry(2, 2);
+    const full = (material: ShaderMaterial) => {
+      const mesh = new Mesh(sheet, material);
+      mesh.frustumCulled = false;
+      return mesh;
+    };
+    air.add(full(new ShaderMaterial({ ...AIR, uniforms, depthTest: false, depthWrite: false })));
+    this.air = { scene: air, target, uniforms };
+    this.back.add(full(new ShaderMaterial({ ...SHOWN, uniforms: { uAir: { value: target.texture }, uNight: { value: this.colours.night } }, depthTest: false, depthWrite: false })));
+    this.picture = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: 2 });
+    this.sharp = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: touch ? 0 : 2 });
+    this.print = { scene: new Scene(), uniforms: { uPicture: { value: this.picture.texture }, uSharp: { value: this.picture.texture }, uSize: { value: new Vector2(1, 1) }, uDot: { value: 3 }, uHand: { value: new Vector2(-1, -1) }, uLens: { value: 0 }, uFine: { value: 0 } } };
+    this.print.scene.add(full(new ShaderMaterial({ ...PRINT, uniforms: this.print.uniforms, depthTest: false, depthWrite: false, toneMapped: false })));
+
+    const motes = touch ? 160 : 420;
+    const dust = new BufferGeometry();
+    const spread = (wide: number) => (Math.random() - 0.5) * wide;
+    dust.setAttribute('position', new BufferAttribute(Float32Array.from({ length: motes * 3 }, (_, i) => (i % 3 === 1 ? Math.random() * 10 : i % 3 ? spread(13) : spread(17))), 3));
+    dust.setAttribute('aSeed', new BufferAttribute(Float32Array.from({ length: motes }, () => Math.random()), 1));
+    this.dust = new Points(dust, new ShaderMaterial({ ...DUST, uniforms: { uGlow: { value: new Color(1, 0.55, 0.22) }, uTime: { value: 0 }, uSize: { value: 110 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }));
+    this.dust.frustumCulled = false;
+    this.scene.add(this.dust);
+    const many_ = 260;
+    this.flies = { at: new Float32Array(many_ * 3).fill(-99), by: new Float32Array(many_ * 3), left: new Float32Array(many_), next: 0 };
+    const sparks = new BufferGeometry();
+    sparks.setAttribute('position', new BufferAttribute(this.flies.at, 3));
+    sparks.setAttribute('aLeft', new BufferAttribute(this.flies.left, 1));
+    this.sparks = new Points(sparks, new ShaderMaterial({ ...SPARK, uniforms: { uPart: { value: 1 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }));
+    this.sparks.frustumCulled = false;
+    this.scene.add(this.sparks);
+    this.floor = new Mesh(new PlaneGeometry(400, 260), new ShaderMaterial({ ...FLOOR, uniforms: { uNight: { value: this.colours.night } }, transparent: true }));
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -0.1;
+    this.renderer.autoClear = false;
+  }
+
+  /** The rest of the hall: other frames in the dark, one behind another, each with a few lamps of its own. */
+  private others() {
+    const places: [number, number, number][] = [];
+    for (let deep = 0; deep < 6; deep++) for (const side of [-1, 1]) for (let out = 0; out < 3; out++) places.push([side * (13.5 + out * 13), -7 - deep * 11, side * -0.16]);
+    for (let deep = 1; deep < 6; deep++) places.push([0, -9 - deep * 11, 0]);
+    const tall = PITCH * SERVERS + 0.4;
+    const shelves = Array.from({ length: SERVERS }, (_, row) => at(new BoxGeometry(WIDE, HIGH, DEEP), 0, rowY(row), 0));
+    const posts = [-1, 1].flatMap((x) => [-1, 1].map((z) => at(new BoxGeometry(0.2, tall, 0.2), x * (WIDE / 2 + 0.17), tall / 2 - 0.1, z)));
+    const frames = new InstancedMesh(merged([...shelves, ...posts]), new MeshStandardMaterial({ color: 0x2c2a27, roughness: 0.6, metalness: 0.6 }), places.length);
+    const lamps: number[] = [];
+    const seeds: number[] = [];
+    places.forEach(([x, z, turn], i) => {
+      const matrix = new Matrix4().makeRotationY(turn);
+      matrix.setPosition(x, 0, z);
+      frames.setMatrixAt(i, matrix);
+      for (let row = 0; row < SERVERS; row++)
+        for (let cpu = 0; cpu < CPUS; cpu++) {
+          // About one in five is lit: they have work of their own.
+          if (Math.sin(i * 91.7 + row * 37.3 + cpu * 11.9) < 0.6) continue;
+          const lamp = new Vector3(valveX(cpu), rowY(row) + 0.95, 0.3).applyMatrix4(matrix);
+          lamps.push(lamp.x, lamp.y, lamp.z);
+          seeds.push(Math.abs(Math.sin(i * 7.1 + row * 3.3 + cpu)));
+        }
+    });
+    frames.frustumCulled = false;
+    const far = new BufferGeometry();
+    far.setAttribute('position', new BufferAttribute(new Float32Array(lamps), 3));
+    far.setAttribute('aSeed', new BufferAttribute(new Float32Array(seeds), 1));
+    this.far = new Points(far, new ShaderMaterial({ ...FAR, uniforms: { uTime: { value: 0 }, uTall: { value: 900 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }));
+    this.far.frustumCulled = false;
+    this.frame.add(frames, this.far);
+  }
+
+  private builds() {
+    const { frame } = this;
+    const steel = new MeshStandardMaterial({ color: 0x24282d, roughness: 0.38, metalness: 0.9 });
+    const bright = new MeshStandardMaterial({ color: 0xa9b8b4, roughness: 0.3, metalness: 0.9 });
+    const tall = PITCH * SERVERS + 0.5;
+    const posts = [-1, 1].flatMap((x) => [-1, 1].map((z) => at(new BoxGeometry(0.16, tall, 0.16), x * (WIDE / 2 + 0.17), tall / 2 - 0.1, z * (DEEP / 2 - 0.1))));
+    const rails = [0, tall - 0.2].flatMap((y) => [-1, 1].map((x) => at(new BoxGeometry(0.16, 0.16, DEEP), x * (WIDE / 2 + 0.17), y, 0)));
+    const across = [-1, 1].map((z) => at(new BoxGeometry(WIDE + 0.5, 0.12, 0.12), 0, tall - 0.2, z * (DEEP / 2 - 0.1)));
+    frame.add(new Mesh(merged([...posts, ...rails, ...across]), steel));
+
+    const body = new RoundedBoxGeometry(WIDE, HIGH, DEEP, 4, 0.07);
+    for (let row = 0; row < SERVERS; row++) {
+      const y = rowY(row);
+      const enamel = new MeshStandardMaterial({ color: row ? this.colours.lender : this.colours.home, roughness: row ? 0.36 : 0.3, metalness: 0.82 });
+      this.bodies.push(enamel);
+      const chassis = new Mesh(body, enamel);
+      chassis.position.y = y;
+      // A lamp for power, and a switch that is up while there is some.
+      const lamp = new MeshBasicMaterial({ color: this.colours.lit, toneMapped: false });
+      this.lamps.push(lamp);
+      const bulb = new Mesh(new CylinderGeometry(0.075, 0.075, 0.06, 20), lamp);
+      bulb.rotation.x = Math.PI / 2;
+      bulb.position.set(4.62, y, DEEP / 2 + 0.03);
+      const collar = new Mesh(new TorusGeometry(0.12, 0.035, 8, 24), bright);
+      collar.position.set(5, y, DEEP / 2 + 0.02);
+      const lever = new Mesh(at(new CylinderGeometry(0.035, 0.06, 0.3, 12), 0, 0.13, 0), bright);
+      lever.position.set(5, y, DEEP / 2 + 0.03);
+      this.levers.push(lever);
+      const target = new Mesh(new BoxGeometry(WIDE + 0.4, PITCH, DEEP + 0.3), new MeshBasicMaterial({ visible: false }));
+      target.position.y = y + 0.6;
+      target.userData.row = row;
+      this.targets.push(target);
+      frame.add(chassis, bulb, collar, lever, target);
+
+      if (!row) continue;
+      // Its lead, down the side to home and to nobody else.
+      const out = 0.42 + row * 0.24;
+      const x = WIDE / 2 + 0.05;
+      const z = 0.5 - row * 0.42;
+      const lead = new CatmullRomCurve3([[x - 0.2, y], [x + out * 0.7, y - 0.05], [x + out, y - 0.55], [x + out, rowY(0) + 0.55], [x + out * 0.7, rowY(0) + 0.05], [x - 0.2, rowY(0)]].map(([px, py]) => new Vector3(px, py, z)), false, 'catmullrom', 0.4);
+      const material = new ShaderMaterial({ ...LEAD, uniforms: { uGlow: { value: this.colours.lit.clone().multiplyScalar(1.2) }, uCold: { value: new Color(0x23272c) }, uTime: { value: 0 }, uOn: { value: 1 }, uSpeed: { value: 0.55 }, uMany: { value: row } } });
+      this.leads.push(material);
+      frame.add(new Mesh(new TubeGeometry(lead, 70, 0.05, 8), material));
+    }
+
+    // The world is on home's line alone.
+    const line = new CatmullRomCurve3([[WIDE / 2 - 0.1, 0.3, 0.9], [WIDE / 2 + 0.7, 0.24, 1.1], [WIDE / 2 + 1.5, -0.03, 1.7], [WIDE / 2 + 6, -0.05, 2.6], [WIDE / 2 + 20, -0.05, 4]].map(([a, b, c]) => new Vector3(a, b, c)));
+    const world = new ShaderMaterial({ ...LEAD, uniforms: { uGlow: { value: this.colours.home.clone() }, uCold: { value: new Color(0x23272c) }, uTime: { value: 0 }, uOn: { value: 1 }, uSpeed: { value: 0.9 }, uMany: { value: 9 } } });
+    frame.add(new Mesh(new TubeGeometry(line, 130, 0.055, 8), world));
+    this.leads.push(world);
+
+    // The meter stands on whichever server is the home.
+    const dial = drawn(256, 256, (c) => {
+      c.fillStyle = '#fbf6e9';
+      c.fillRect(0, 0, 256, 256);
+      c.strokeStyle = c.fillStyle = '#17211f';
+      c.lineCap = 'round';
+      for (let i = 0; i <= 10; i++) {
+        const a = Math.PI * (1.18 + (i / 10) * 0.64);
+        const long = i % 5 ? 14 : 26;
+        c.lineWidth = i % 5 ? 4 : 7;
+        c.beginPath();
+        c.moveTo(128 + Math.cos(a) * 104, 170 + Math.sin(a) * 104);
+        c.lineTo(128 + Math.cos(a) * (104 - long), 170 + Math.sin(a) * (104 - long));
+        c.stroke();
+      }
+    });
+    const housing = new Mesh(at(new CylinderGeometry(0.62, 0.68, 0.6, 40), 0, 0, 0, [Math.PI / 2, 0, 0]), new MeshStandardMaterial({ color: 0x151c1b, roughness: 0.35 }));
+    const glass = new Mesh(new CylinderGeometry(0.54, 0.54, 0.02, 40), [new MeshStandardMaterial(), new MeshStandardMaterial({ map: dial, roughness: 0.25, emissive: 0xffc978, emissiveMap: dial, emissiveIntensity: 0.35 }), new MeshStandardMaterial()]);
+    glass.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+    glass.position.z = 0.31;
+    const ring = new Mesh(new TorusGeometry(0.56, 0.05, 10, 44), bright);
+    ring.position.z = 0.32;
+    this.needle.add(new Mesh(at(new BoxGeometry(0.03, 0.5, 0.01), 0, 0.22, 0), new MeshBasicMaterial({ color: 0xb3261e })));
+    this.needle.position.set(0, -0.18, 0.335);
+    const foot = new Mesh(at(new BoxGeometry(0.5, 0.2, 0.4), 0, -0.66, 0), new MeshStandardMaterial({ color: 0x151c1b, roughness: 0.5 }));
+    this.meter.add(housing, glass, ring, this.needle, foot);
+    this.meter.position.set(INSTRUMENT, 0, 0.3);
+    frame.add(this.meter);
+  }
+
+  /** Sparks from a valve: many and downwards where it burns out, a few and upwards where it is lit. */
+  bursts(row: number, cpu: number, many: number, up: number) {
+    const { flies } = this;
+    for (let i = 0; i < many; i++) {
+      const n = flies.next++ % flies.left.length;
+      const round = Math.random() * 6.283;
+      const fast = 0.8 + Math.random() * 3.4;
+      flies.at.set([valveX(cpu) + Math.cos(round) * 0.2, rowY(row) + HIGH / 2 + 0.7, 0.3], n * 3);
+      flies.by.set([Math.cos(round) * fast, up * (1 + Math.random() * 2.5) + Math.random() * 2, Math.abs(Math.sin(round)) * fast * 0.8], n * 3);
+      flies.left[n] = 0.6 + Math.random() * 0.4;
+    }
+  }
+  private fliesOn(dt: number) {
+    const { at, by, left } = this.flies;
+    for (let n = 0; n < left.length; n++) {
+      if (left[n]! <= 0) continue;
+      left[n] = Math.max(0, left[n]! - dt * 0.75);
+      by[n * 3 + 1]! -= 9 * dt;
+      for (const axis of [0, 1, 2]) at[n * 3 + axis]! += by[n * 3 + axis]! * dt;
+      // The floor is hard.
+      if (at[n * 3 + 1]! < -0.05 && by[n * 3 + 1]! < 0) by[n * 3 + 1]! *= -0.42;
+    }
+    this.sparks.geometry.attributes.position!.needsUpdate = true;
+    this.sparks.geometry.attributes.aLeft!.needsUpdate = true;
+  }
+  /** The valve that is nearest to a point of the canvas, in pixels, or -1. */
+  valveAt(x: number, y: number) {
+    let [best, near] = [-1, 1e9];
+    const reach = Math.max(16, this.scale(this.camera.position.length()) * 0.75);
+    for (let row = 0; row < SERVERS; row++)
+      for (let cpu = 0; cpu < CPUS; cpu++) {
+        this.seen.set(valveX(cpu), rowY(row) + HIGH / 2 + 0.75, 0.12).project(this.camera);
+        const d = Math.hypot(((this.seen.x + 1) / 2) * this.size.w - x, (((1 - this.seen.y) / 2) * this.size.h - y) * 0.8);
+        if (d < near) [best, near] = [row * CPUS + cpu, d];
+      }
+    return near < reach ? best : -1;
+  }
+
+  /** Where the words are: the name of each server and the number of each valve, in pixels of the canvas. */
+  words(say: (row: number, cpu: number, x: number, y: number) => void) {
+    const at = (x: number, y: number) => {
+      this.seen.set(x, y, DEEP / 2 + 0.02).applyMatrix4(this.frame.matrixWorld).project(this.camera);
+      return [((this.seen.x + 1) / 2) * this.size.w, ((1 - this.seen.y) / 2) * this.size.h] as const;
+    };
+    for (let row = 0; row < SERVERS; row++) {
+      say(row, -1, ...at(valveX(CPUS - 1) + 0.42, rowY(row)));
+      for (let cpu = 0; cpu < CPUS; cpu++) say(row, cpu, ...at(valveX(cpu), rowY(row)));
+    }
+  }
+
+  resize(w: number, h: number) {
+    this.size = { w, h };
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.air.target.setSize(Math.ceil(w / 3), Math.ceil(h / 3));
+    const ratio = this.renderer.getPixelRatio();
+    this.picture.setSize(Math.ceil((w * ratio) / 2), Math.ceil((h * ratio) / 2));
+    this.sharp.setSize(Math.ceil(w * ratio), Math.ceil(h * ratio));
+    this.places();
+  }
+  /** How many pixels one unit of the machine takes at this distance. */
+  scale(far: number) {
+    return this.size.h / (2 * far * Math.tan((this.camera.fov * Math.PI) / 360));
+  }
+  /** The camera looks at the machine's own middle; the picture is moved, not the machine, so nothing is bent. */
+  places() {
+    const { w, h } = this.size;
+    this.camera.setViewOffset(w, h, (0.5 - this.place.x) * w, (0.5 - this.place.y) * h, w, h);
+  }
+
+  /** The row under a point of the canvas, in parts of its size. */
+  under(x: number, y: number) {
+    this.raycaster.setFromCamera(new Vector2(x * 2 - 1, 1 - y * 2), this.camera);
+    return (this.raycaster.intersectObjects(this.targets)[0]?.object.userData.row as number | undefined) ?? -1;
+  }
+  leansTo(x: number, y: number) {
+    this.stirs.set((x + 1) / 2, (1 - y) / 2);
+    this.leans.set(x, y);
+  }
+
+  /** Where something is on the canvas, in pixels. */
+  private seen = new Vector3();
+  where(tag: Tag) {
+    const from = tag === 'page' ? this.page.position : tag === 'lot' ? this.lot.position : this.meter.position;
+    this.seen.copy(from);
+    this.seen.y += tag === 'world' ? 0.9 : 0.75;
+    this.seen.applyMatrix4(this.frame.matrixWorld).project(this.camera);
+    return { x: ((this.seen.x + 1) / 2) * this.size.w, y: ((1 - this.seen.y) / 2) * this.size.h };
+  }
+
+  draw(pose: Pose, dt: number) {
+    const { colours, time } = this;
+    this.time += dt;
+    this.fliesOn(dt);
+    for (let row = 0; row < SERVERS; row++) {
+      const on = pose.power[row]!;
+      this.lamps[row]!.color.copy(colours.lit).multiplyScalar(0.12 + 1.3 * on);
+      this.levers[row]!.rotation.x = 0.5 - on * 1;
+      const isHome = Math.max(0, 1 - Math.abs(pose.home - row));
+      const body = this.bodies[row]!;
+      body.color.copy(colours.lender).lerp(colours.home, isHome).multiplyScalar((0.42 + 0.58 * on) * (this.hover === row ? 1.22 : 1));
+      if (row) {
+        const { uTime, uOn } = this.leads[row - 1]!.uniforms;
+        uTime!.value = time;
+        uOn!.value = on * Math.min(1, pose.power[0]! + pose.home);
+      }
+    }
+    this.world.uniforms.uTime!.value = time;
+    this.world.uniforms.uOn!.value = pose.world;
+
+    const colour = new Color();
+    const lit = this.lit.array as Float32Array;
+    for (let cpu = 0; cpu < CPUS; cpu++) {
+      let [most, height, sum] = [0, 0, 0];
+      for (let row = 0; row < SERVERS; row++) {
+        const i = row * CPUS + cpu;
+        const ember = row === 0 ? pose.ember[cpu]! * 0.13 : 0;
+        const breath = 1 + 0.045 * Math.sin(time * 7 + i * 2.4) + 0.03 * Math.sin(time * 17 + i);
+        // A hand warms a cold valve a little, for as long as it is there.
+        const wants = i === this.touched ? 0.42 : 0;
+        this.warmth[i]! += (wants - this.warmth[i]!) * (1 - Math.exp(-dt * (wants ? 16 : 3.5)));
+        const now = Math.max(pose.lit[row]![cpu]! + this.warmth[i]! * 0.5, ember, pose.power[row]! > 0.5 ? this.warmth[i]! : 0) * breath;
+        lit[i] = now;
+        // From cold wire through red to amber, as a filament does.
+        colour.setRGB(0.16 + 2.4 * now, 0.17 + 1.5 * now * now, 0.17 + 0.62 * now * now * now);
+        this.filaments.setColorAt(i, colour);
+        most = Math.max(most, now);
+        height += now * rowY(row);
+        sum += now;
+      }
+      const light = this.lights[cpu]!;
+      light.intensity = most * 5.2;
+      if (sum) light.position.y = height / sum + 0.75;
+    }
+    this.lit.needsUpdate = true;
+    this.filaments.instanceColor!.needsUpdate = true;
+
+    // The needle has weight: it swings past, and comes to rest.
+    this.needleAt += (pose.world * (0.82 + 0.05 * Math.sin(time * 5)) - this.needleAt) * (1 - Math.exp(-dt * 9));
+    this.needle.rotation.z = 0.95 - this.needleAt * 1.7;
+    this.meter.position.y = rowY(pose.home) + HIGH / 2 + 0.76;
+    this.meter.position.z = 0.3 + 1.7 * Math.sin(Math.PI * (pose.home % 1));
+
+    const carried = (thing: Mesh | Group, { at: t, server, show }: Pose['page'], x: number) => {
+      thing.visible = show > 0.01;
+      thing.position.set(x, rowY(0) + 0.75 + (rowY(server) - rowY(0)) * t, 1.75 + 0.5 * Math.sin(Math.PI * t));
+      thing.scale.setScalar(0.6 + 0.4 * show);
+      thing.rotation.y = 0.5 * Math.sin(Math.PI * t);
+      thing.traverse((one) => {
+        if (one instanceof Mesh) (one.material as MeshBasicMaterial).opacity = show;
+      });
+    };
+    carried(this.page, pose.page, valveX(2) + 0.5);
+    carried(this.lot, pose.lot, valveX(4) + 0.53);
+    const beam = this.column.material as MeshBasicMaterial;
+    beam.opacity += ((pose.column < 0 ? 0 : 0.2) - beam.opacity) * (1 - Math.exp(-dt * 12));
+    if (pose.column >= 0) this.column.position.x = valveX(pose.column);
+
+    this.lean.lerp(this.leans, 1 - Math.exp(-dt * 4));
+    const { turn, rise, far, x, y } = pose.view;
+    // As far as it takes for the whole of it to be in the picture.
+    const fits = Math.max(1, 1.02 / (this.camera.aspect * this.place.zoom));
+    const away = (far / this.place.zoom) * (this.camera.aspect < 1 ? fits : 1);
+    const a = turn + this.lean.x * 0.07 + this.turned.x;
+    const b = Math.min(1.1, Math.max(0.02, rise + this.lean.y * 0.035 + this.turned.y));
+    this.camera.position.set(x + Math.sin(a) * Math.cos(b) * away, y + Math.sin(b) * away, Math.cos(a) * Math.cos(b) * away);
+    this.camera.lookAt(x, y, 0);
+    this.paints(dt);
+  }
+
+  private paints(dt: number) {
+    const { renderer, air, camera } = this;
+    camera.updateMatrixWorld();
+    air.uniforms.uTime!.value = this.time;
+    air.uniforms.uWide!.value = this.size.w / this.size.h;
+    // The air moves the other way when the camera goes round.
+    (air.uniforms.uDrift!.value as Vector2).set(camera.position.x * 0.06, camera.position.y * 0.05);
+    this.hand.lerp(this.stirs, 1 - Math.exp(-dt * 9));
+    const lamps = air.uniforms.uLamp!.value as Vector3[];
+    this.lights.forEach((light, cpu) => {
+      const { intensity } = light;
+      light.getWorldPosition(this.seen).project(camera);
+      lamps[cpu]!.set((this.seen.x + 1) / 2, (this.seen.y + 1) / 2, intensity / 5.2);
+    });
+    (this.dust.material as ShaderMaterial).uniforms.uTime!.value = this.time;
+    (this.far.material as ShaderMaterial).uniforms.uTime!.value = this.time;
+
+    renderer.setRenderTarget(air.target);
+    renderer.render(air.scene, camera);
+    const { uniforms: print } = this.print;
+    const whole = this.fine > 0.01;
+    // Of each dot one point is seen, so the picture is made half as fine. Through the hand's lens one sees the glass
+    // itself: that round piece is made again, as fine as the screen is.
+    if (!whole) this.renders(this.picture, 0.5);
+    const lens = print.uLens.value;
+    if (whole || lens > 2) {
+      const { sharp } = this;
+      if (!whole) {
+        sharp.scissorTest = true;
+        const [x, y] = [this.hand.x * sharp.width, this.hand.y * sharp.height];
+        const left = Math.max(0, Math.floor(x - lens));
+        const low = Math.max(0, Math.floor(y - lens));
+        sharp.scissor.set(left, low, Math.max(1, Math.min(sharp.width - left, Math.ceil(lens * 2))), Math.max(1, Math.min(sharp.height - low, Math.ceil(lens * 2))));
+      } else sharp.scissorTest = false;
+      this.renders(sharp, 1);
+    }
+    print.uPicture.value = (whole ? this.sharp : this.picture).texture;
+    print.uSharp.value = this.sharp.texture;
+    renderer.setRenderTarget(null);
+    const ratio = renderer.getPixelRatio();
+    print.uSize.value.set(this.size.w * ratio, this.size.h * ratio);
+    print.uDot.value = Math.max(1, Math.round(2 * ratio));
+    print.uHand.value.copy(this.hand);
+    print.uLens.value += (this.lens * ratio - print.uLens.value) * (1 - Math.exp(-dt * 6));
+    print.uFine.value = this.fine;
+    renderer.render(this.print.scene, camera);
+  }
+
+  /** The hall into one picture. `part`: how fine that is against the screen. */
+  private renders(target: WebGLRenderTarget, part: number) {
+    const { renderer, camera, frame, floor } = this;
+    const ratio = renderer.getPixelRatio() * part;
+    (this.dust.material as ShaderMaterial).uniforms.uSize!.value = 110 * ratio;
+    (this.sparks.material as ShaderMaterial).uniforms.uPart!.value = ratio;
+    (this.far.material as ShaderMaterial).uniforms.uTall!.value = this.size.h * ratio;
+    renderer.setRenderTarget(target);
+    renderer.clear();
+    renderer.render(this.back, camera);
+    // First as the floor shows it, upside down, then the floor over it, then as it is.
+    frame.scale.y = -1;
+    frame.position.y = -0.24;
+    this.dust.visible = this.sparks.visible = false;
+    renderer.render(this.scene, camera);
+    frame.scale.y = 1;
+    frame.position.y = 0;
+    renderer.clearDepth();
+    renderer.render(floor, camera);
+    renderer.clearDepth();
+    this.dust.visible = this.sparks.visible = true;
+    renderer.render(this.scene, camera);
+  }
+
+  /** A slow screen gets fewer pixels rather than fewer pictures. */
+  coarser() {
+    const now = this.renderer.getPixelRatio();
+    if (now <= 0.8) return false;
+    this.renderer.setPixelRatio(Math.max(0.8, now * 0.78));
+    this.resize(this.size.w, this.size.h);
+    return true;
+  }
+  close() {
+    this.scene.traverse((one) => {
+      if (one instanceof Mesh) {
+        one.geometry.dispose();
+        for (const material of [one.material].flat()) material.dispose();
+      }
+    });
+    this.scene.environment?.dispose();
+    this.air.target.dispose();
+    this.picture.dispose();
+    this.sharp.dispose();
+    this.renderer.dispose();
+  }
+}

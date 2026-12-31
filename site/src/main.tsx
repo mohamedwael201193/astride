@@ -1,23 +1,18 @@
-import '@fontsource-variable/azeret-mono';
-import '@fontsource-variable/big-shoulders';
-import '@fontsource-variable/red-hat-text';
 import './styles/base.css';
 
-import { domAnimation, LazyMotion, MotionConfig } from 'framer-motion';
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
 
-import Landing from './landing/Landing';
-import NotFound from './landing/NotFound';
+import { App } from './App';
+import { tidy } from './lib/router';
+import { find } from './routes';
 
-// The page is one; any other address has none.
-const here = ['/', '/index.html'].includes(location.pathname);
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {/* Only what the page animates: no layout or drag code. */}
-    <LazyMotion features={domAnimation} strict>
-      <MotionConfig reducedMotion="user">{here ? <Landing /> : <NotFound />}</MotionConfig>
-    </LazyMotion>
-  </StrictMode>,
-);
+const path = tidy(location.pathname);
+const root = document.getElementById('root')!;
+// The page that was made as the site was built is taken over as it is, once its program is here.
+void find(path)
+  .load()
+  .then(({ default: Page }) => {
+    const app = <App path={path} first={Page} />;
+    if (root.firstElementChild) hydrateRoot(root, app);
+    else createRoot(root).render(app);
+  });
