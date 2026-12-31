@@ -457,7 +457,7 @@ class Counted(unittest.TestCase):
                 return "10.0.0.2 \n", 0
             asked = words[3] if len(words) > 3 else ""
             if words[2] == postgres.RAN_ON:
-                return "0\n2\n3\n4\n", 0
+                return "2\n3\n4\n5\n", 0
             if words[2] == postgres.ENDS:
                 return checks, 0
             if "postmaster" in asked:
@@ -483,7 +483,7 @@ class Counted(unittest.TestCase):
         self.assertEqual(self.wrong("postgres", path), [])
         self.assertIn("2 times every transaction that a client saw confirmed was there, 2,100 in all, every sum was right and 0 connections broke", self.told.postgres())
         self.assertIn("Nothing was confirmed for 2 s at the longest", self.told.postgres())
-        for change, found in ((("1,400 rows of 1,400", "1,399 rows of 1,400"), "are said to be as many"), (("2,100 rows of 2,100", "2,099 rows of 2,099"), "where 2,100 transactions were confirmed"), (("servers lost: 2", "servers lost: 3"), "servers lost: 2 by its lines"), (("with 2 of its 4 processes", "with 3 of its 4 processes"), "processes that ran there: 4 by its lines"),
+        for change, found in ((("1,400 rows of 1,400", "1,399 rows of 1,400"), "are said to be as many"), (("2,100 rows of 2,100", "2,099 rows of 2,099"), "where 2,100 transactions were confirmed"), (("servers lost: 2", "servers lost: 3"), "servers lost: 2 by its lines"), (("with 2 of its 4 processes", "with 3 of its 4 processes"), "processes that ran there: 5 by its lines"),
                               (("  2: worker-2", "  4: worker-2"), "not numbered"), (("  1: worker-1", "  1: NO END, worker-1"), "did not come to its end")):
             with self.subTest(found):
                 self.assertTrue(any(found in one for one in self.wrong("postgres", path, *change)), self.wrong("postgres", path, *change))
