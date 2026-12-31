@@ -7,6 +7,7 @@ import { Backdrop } from '../ui/Backdrop';
 import { End } from '../ui/End';
 import { Frieze } from '../ui/Frieze';
 import { Nav } from '../ui/Nav';
+import { isThere, Kill } from '../kill/Kill';
 import { Opening } from './Opening';
 import { Rule } from './Rule';
 import { Try } from './Try';
@@ -17,7 +18,8 @@ export default function Landing() {
       <Backdrop />
       <Nav ground="night" />
       <main id="main" tabIndex={-1} className="before-it">
-        <Opening />
+        <Kill />
+        <Opening isFirst={!isThere} />
         <Rule />
         <Database />
         <Try />

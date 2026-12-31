@@ -33,7 +33,8 @@ function tells({ off, gone, valve, runs, row, losses, storm }: Said) {
   return losses ? 'All four are back. Another?' : 'Each glowing valve is a processor of one machine. Touch one, or turn it all with your hand.';
 }
 
-export function Opening() {
+/** The hall of four servers: the head of the page, or what stands below it. */
+export function Opening({ isFirst }: { isFirst: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -164,8 +165,8 @@ export function Opening() {
         </span>
       </div>
 
-      <section className="hero wrap" id="top" aria-labelledby="hero-title">
-        <Lit as="h1" id="hero-title" lines={['Four servers.', 'One way to die.']} warm now />
+      <section className="hero wrap" id={isFirst ? 'top' : 'hall'} aria-labelledby="hero-title">
+        <Lit as={isFirst ? 'h1' : 'h2'} id="hero-title" lines={['Four servers.', 'One way to die.']} warm now={isFirst} />
         <div className="hero__foot">
           <div>
             <p className="hero__about">One running Linux machine, spread over all four. Any server that it borrows can vanish, and every program in it goes on. If its home dies, it goes on from its last point.</p>

@@ -1,0 +1,221 @@
+.kill {
+  position: relative;
+  padding: 92px 0 56px;
+}
+.kill__in {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 28px clamp(32px, 5vw, 84px);
+}
+.kill__words h1 {
+  font-size: clamp(54px, 7.4vw, 118px);
+  line-height: 0.88;
+}
+.kill__words p {
+  max-width: 31em;
+  margin-top: 20px;
+  color: var(--fg-2);
+  font-size: 19px;
+  line-height: 1.48;
+}
+.kill__board {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+}
+.kill__board figcaption {
+  margin-top: 8px;
+  color: var(--fg-3);
+  font-size: 14.5px;
+}
+.kill__do {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.kill__servers {
+  align-self: stretch;
+}
+.squares {
+  width: 100%;
+  max-height: calc(100svh - 150px);
+  border: 1px solid var(--night-line);
+}
+.sq {
+  fill: var(--night-3);
+}
+.sq[data-dark] {
+  fill: var(--night);
+}
+.sq[data-last] {
+  fill: color-mix(in srgb, var(--lit) 26%, var(--night));
+}
+.piece[data-side='you'] {
+  fill: var(--night-text);
+}
+.piece[data-side='it'] {
+  fill: var(--lit);
+}
+.piece[data-moved] {
+  animation: piece-lands 0.35s var(--ease);
+}
+@keyframes piece-lands {
+  from {
+    opacity: 0;
+  }
+}
+.srv {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-height: 60px;
+  padding: 7px 0;
+  border-top: 1px solid var(--night-line);
+}
+.srv:last-child {
+  border-bottom: 1px solid var(--night-line);
+}
+.srv__name {
+  font: 400 21px/1.1 var(--display);
+}
+.srv__name small {
+  display: block;
+  color: var(--fg-3);
+  font: 400 14px/1.3 var(--body);
+}
+.srv[data-is='h'] .srv__name {
+  color: var(--home);
+}
+.srv__thinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+}
+.srv__thinks i {
+  min-width: 48px;
+  padding: 3px 6px;
+  background: var(--night-3);
+  color: var(--night-grey);
+  font: 500 14px/1.35 var(--mono);
+  text-align: center;
+}
+.srv__thinks i[data-thinks] {
+  background: var(--lit);
+  color: var(--ink);
+}
+.srv__plug {
+  min-width: 78px;
+  min-height: 46px;
+  padding: 0 16px;
+  background: var(--bad);
+  color: #fff;
+  font: 400 22px/1 var(--display);
+  transition: transform 0.12s, background 0.2s;
+}
+.srv__plug:hover:not(:disabled) {
+  background: #cf3027;
+}
+.srv__plug:active:not(:disabled) {
+  transform: translateY(2px);
+}
+.srv__plug:disabled {
+  background: var(--night-3);
+  color: var(--night-grey);
+  cursor: default;
+}
+.srv__home {
+  max-width: 7.6em;
+  color: var(--fg-3);
+  font-size: 13.5px;
+  line-height: 1.25;
+  text-align: right;
+}
+.srv[data-is='o'],
+.srv[data-is='c'] {
+  opacity: 0.55;
+}
+.kill__says {
+  min-height: 3em;
+  margin-top: 16px;
+  color: var(--lit-hot);
+  font-size: 17.5px;
+  line-height: 1.45;
+}
+.kill__speed {
+  color: var(--fg-2);
+  font-size: 16px;
+}
+.kill__speed b {
+  color: var(--fg);
+  font: 400 26px/1 var(--display);
+}
+.kill .btn {
+  margin-top: 14px;
+}
+.kill__note {
+  max-width: 44em;
+  margin-top: 16px;
+  color: var(--fg-3);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+
+@media (max-width: 860px) {
+  .kill {
+    padding: 76px 0 36px;
+  }
+  .kill__in {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .kill__words h1 {
+    font-size: clamp(40px, 14.5vw, 84px);
+  }
+  .kill__words p {
+    margin-top: 10px;
+    font-size: 16.5px;
+    line-height: 1.4;
+  }
+  .kill__board {
+    align-self: stretch;
+  }
+  .kill__board figcaption {
+    margin-top: 4px;
+    font-size: 13.5px;
+    text-align: center;
+  }
+  .squares {
+    height: auto;
+    max-height: 28svh;
+  }
+  /* What came of a press is read above the plugs, where the thumb does not cover it. */
+  .kill__says {
+    order: -1;
+  }
+  .srv {
+    grid-template-columns: 84px minmax(0, 1fr) auto;
+    min-height: 54px;
+    padding: 4px 0;
+  }
+  .srv__thinks i {
+    min-width: 42px;
+    padding: 2px 4px;
+    font-size: 13px;
+  }
+  .kill .kill__says {
+    min-height: 2.9em;
+    margin: 0 0 8px;
+    font-size: 16px;
+  }
+  .kill__speed {
+    margin-top: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .piece[data-moved] {
+    animation: none;
+  }
+}
