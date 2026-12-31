@@ -107,7 +107,7 @@ its place would be in every answer after it. Meanwhile the servers under it are 
   <img src="docs/readme/losses.svg" width="100%" alt="Orders in each second of a long run: a level line of light, and under it a mark for every reset of a server.">
 </p>
 
-<sub><a href="docs/readme/draw">Drawn</a> from the raw file; the pale part goes down to the worst second of each stretch. <a href="https://astride-vm.vercel.app/#printer">The
+<sub><a href="docs/readme/draw">Drawn</a> from the raw file. <a href="https://astride-vm.vercel.app/#printer">The
 site</a> prints a receipt for each of these losses.</sub>
 
 ## Four days, build by build
@@ -246,11 +246,11 @@ is in its commits; those of the first two days were split by part afterwards.
 
 ## Prior work
 
-[vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) did
-it on Itanium in 2009, [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) with QEMU and a changed KVM in 2020, and ScaleMP and TidalScale sold
+[vNUMA](https://www.usenix.org/conference/usenix-09/vnuma-virtual-shared-memory-multiprocessor) ran one machine on several servers on Itanium in
+2009, [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) with QEMU and a changed KVM in 2020, and ScaleMP and TidalScale sold
 it. [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) moved single processors between servers in 2023, and starts again from a checkpoint when
 one fails. As far as we know, none of these goes on
-with nothing lost when a server in the middle of it is gone. That is what is added here, on stock KVM and plain TCP.
+with nothing lost when a server in the middle of it is gone. That is what is new here, on stock KVM and plain TCP.
 
 ## Licence
 
