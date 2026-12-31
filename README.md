@@ -1,14 +1,20 @@
 <p align="center">
-  <a href="https://astride-vm.vercel.app"><img src="docs/readme/hall.svg" width="100%" alt="Four servers, one above another. Each has a glass valve for all eight processors of one machine, and each valve glows on one server only. Worker-2 goes dark. Its two valves light up on worker-0, the home, and answers go on to customers. Below: Four servers. One way to die."></a>
+  <a href="https://astride-vm.vercel.app"><img src="docs/readme/kill.gif" width="100%" alt="A chess board and four servers under it, each with the moves that it thinks about. The plug of worker-2 is pulled while the computer thinks. That server goes dark, its two engines go on at worker-0, the count of positions grows more slowly, and the computer makes its move: checkmate."></a>
 </p>
 
 # Astride
 
-**Spread a machine over four servers and it has four ways to die. Here it has one.**
+## Kill this computer.
 
-Astride is a fork of virtax in which one running Linux machine is on several servers at once. Any server that it borrows may be gone from one
-moment to the next, and every program in it goes on. One server is its home and has room for all of its memory. As long as that one lives,
-nothing is lost, and while it lives the machine can leave it.
+It is one Linux machine, running on four real servers at once, and it is about to beat you at chess. Pull the plug of any server that it borrows
+while it thinks. It slows down, and makes its move.
+
+**[Pull a plug, on your phone](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
+works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
+
+Astride is a fork of virtax. A running machine borrows processors and memory of other servers, and each of those may be gone from one moment to
+the next: every program goes on where it was. The picture is a recording, one of [ten games](worker/try/halves/results/games.jsonl.gz) with a server
+really reset in nine of them. Which plug, and when, is up to you.
 
 <p>
   <a href="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml"><img src="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml/badge.svg?branch=main" height="28" alt="The check that kills halves of a real Linux on every push"></a>
@@ -17,9 +23,6 @@ nothing is lost, and while it lives the machine can leave it.
   <img src="docs/readme/badge-linux.svg" height="28" alt="x86-64, Linux 6.17 or later">
   <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.29"></a>
 </p>
-
-**[Switch a server off in a recorded run](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
-works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
 
 ## A server is lost, and the count comes out right
 
