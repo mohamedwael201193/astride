@@ -53,12 +53,18 @@ class Plugs:
             try:
                 state, look = json.loads(said), json.loads(out)
                 self.at = next(one["address"] for one in state["shape"]["devices"] if one["kind"] == "net")
-                lends = {one["by"]: one["cpus"] for one in state.get("lent") or []}
+                # The cluster's word of who lends stays as it is while a server begins again: that a server
+                # is there is told by the machine's own processors being there, the home's come first.
+                away, first, lends = look.get("away", []), self.home.cpus, {}
+                for one in state.get("lent") or []:
+                    if set(range(first, first + one["cpus"])) & set(away):
+                        lends[one["by"]] = one["cpus"]
+                    first += one["cpus"]
             except (ValueError, KeyError, StopIteration, TypeError):
                 time.sleep(1)
                 continue
             with self.lock:
-                self.look = {"lends": lends, "away": look.get("away", []), "parted": bool(look.get("parted"))}
+                self.look = {"lends": lends, "away": away, "parted": bool(look.get("parted"))}
                 if self.out and self.out["name"] not in lends:
                     self.out["seen"] = True
                 if self.out and self.out.get("seen") and self.out["name"] in lends:
