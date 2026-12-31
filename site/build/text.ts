@@ -57,6 +57,7 @@ const bare = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/\s+/g, ' ')
+    .replace(/ ([.,;:])/g, '$1')
     .trim();
 
 type Paint = (code: string, lang: string) => string;

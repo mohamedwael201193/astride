@@ -11,5 +11,5 @@ export const best = marathons
 
 export const headline = best && {
   what: `${thousands(best.losses)} times`,
-  came: `a borrowed server was ${best.how === 'reset' ? 'reset' : 'killed'} under a real one, for ${best.hours === 1 ? 'an hour' : `${best.hours} hours`}. It took ${thousands(best.orders)} orders meanwhile, and lost none.`,
+  came: `a borrowed server was ${best.how === 'reset' ? 'reset' : 'killed'} under a running machine, for ${best.hours === 1 ? 'an hour' : `${best.hours} hours`}. It took ${thousands(best.orders)} orders meanwhile, and lost none.`,
 };
