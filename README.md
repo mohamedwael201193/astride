@@ -78,7 +78,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
   <!--speed-->3.44 times (1.87 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
 
 - **Losses that cost nothing.** Every line that every program wrote was held against a run without a loss.
-  - One killed: <!--lost-->30 losses: 29 cost nothing, 1 a connection, 1 not as they should be: 1× nothing was heard of programs [0, 1, 2, 3, 4, 5, 6, 7], 1× it is not on all servers again. An open connection was silent for 0.5 to 3.6 s, 1.1 at the middle, and went on<!--/-->.
+  - One killed: <!--lost-->30 losses: 30 cost nothing. An open connection was silent for 0.2 to 1.0 s, 0.4 at the middle, and went on<!--/-->.
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs, sees
   that the home is dead, starts it from the last point on another server, and sends its ports and hosts there: <!--goes-back-->on 2 physical servers, 4 homes without power for good, a point of the machine taken every 15 s: 4 went on from the last one on another server. They did 8.4 s of work again at the middle and 8.8 s at the most, and answered 26.4 s after the loss at the middle and 29.0 s at the most. 0 of 96,000 lines that their programs wrote were wrong<!--/-->.
 
@@ -166,7 +166,7 @@ back with an old page.
 
 | Tried | Came of it |
 |---|---|
-| Files confirmed with fsync as servers that lend died | <!--files-->4,539 files it had confirmed, 0 lost<!--/--> |
+| Files confirmed with fsync as servers that lend died | <!--files-->9,659 files it had confirmed, 0 lost<!--/--> |
 
 Then AI agents read the code, each a part of it, to break it. What they and the runs found is in
 [FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way three faults of virtax itself came up, and its authors

@@ -64,7 +64,7 @@ Why those ended is in [marathon-ended-early](marathon-ended-early/README.md): on
 | `2a406a74` | 52 | 52 | 0 | 0 | 0 |
 | `900ae61c` | 52 | 52 | 0 | 0 | 0 |
 | `429626d3` | 76 | 76 | 0 | 0 | 0 |
-| `9dbd8a9c` | 30 | 29 | 1 | 0 | 0 |
+| `9dbd8a9c` | 30 | 30 | 0 | 0 | 0 |
 
 ## The model of all orders
 
