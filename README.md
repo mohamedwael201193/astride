@@ -24,6 +24,8 @@ works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of e
 **In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
 says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
 
+And for the day on which the home itself dies there is `vx machine keep`: <!--keep-->on 2 physical servers, 4 homes were taken away for good, their power cut: every time the machine went on by itself on another server, 26.4 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong<!--/-->.
+
 ## A server is lost, and the count comes out right
 
 Debian's own `primesieve` counts the primes below 10^12 in one machine. There are [37,607,912,018](https://oeis.org/A006880). In the middle of it a
@@ -77,6 +79,8 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 
 - **Losses that cost nothing.** Every line that every program wrote was held against a run without a loss.
   - One killed: <!--lost-->30 losses: 29 cost nothing, 1 a connection, 1 not as they should be: 1× nothing was heard of programs [0, 1, 2, 3, 4, 5, 6, 7], 1× it is not on all servers again. An open connection was silent for 0.5 to 3.6 s, 1.1 at the middle, and went on<!--/-->.
+- **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs, sees
+  that the home is dead, starts it from the last point on another server, and sends its ports and hosts there: <!--goes-back-->on 2 physical servers, 4 homes without power for good, a point of the machine taken every 15 s: 4 went on from the last one on another server. They did 8.4 s of work again at the middle and 8.8 s at the most, and answered 26.4 s after the loss at the middle and 29.0 s at the most. 0 of 96,000 lines that their programs wrote were wrong<!--/-->.
 
 ## Hour after hour
 
