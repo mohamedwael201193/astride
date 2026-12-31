@@ -1,0 +1,35 @@
+# 2026-12-31 11:38:38 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.27
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
+# there and back, ms: worker-0 worker-1 0.155, worker-0 worker-2 0.119, worker-0 worker-3 0.173, worker-1 worker-2 0.145, worker-1 worker-3 0.139, worker-2 worker-3 0.129
+# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure goes-back --times 10 --each-s 15 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/goes-back.txt
+
+Nothing is lost with a server that lends. With the home all is, and `measure home` says so.
+But a point of virtax is all of a machine at one instant, on however many servers it is, and
+it lies in the pool, which outlives the server. `vx machine keep` takes points of a machine
+that computes, one after another, and once the cluster says that its home is dead it has the
+machine go on from the last of them with another home, and nobody does anything for it: with the same kernel, the same programs in
+the middle of what they did, and the disk as it was then. What was computed since that point
+is computed again. What was sent to the world since is not taken back, and connections end:
+this is for computations.
+
+Each program works out one long chain of numbers and appends one in so many to a file. Every
+line has to be the one that arithmetic says without going through the steps, which this server's own run of the same
+program is held against first.
+
+A point every 15 s.
+  1: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 6.5 s after they began; its programs had written [22, 20, 20, 20, 19, 18] lines. The last point was asked for 6.1 s before. The cluster said so after 29.9 s, and 32.6 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [9, 7, 9, 6, 8, 6] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 452.9 s in all.
+  2: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 13.8 s after they began; its programs had written [74, 73, 68, 68, 71, 76] lines. The last point was asked for 13.3 s before. The cluster said so after 28.4 s, and 30.9 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [9, 11, 9, 12, 10, 9] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 462.1 s in all.
+  3: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 8.2 s after they began; its programs had written [34, 31, 31, 31, 29, 31] lines. The last point was asked for 7.9 s before. The cluster said so after 24.4 s, and 26.7 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [6, 7, 8, 7, 6, 7] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 452.0 s in all.
+  4: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 10.8 s after they began; its programs had written [50, 49, 52, 49, 51, 54] lines. The last point was asked for 10.5 s before. The cluster said so after 31.5 s, and 34.1 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [7, 8, 9, 8, 6, 8] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 457.6 s in all.
+  5: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 16.5 s after they began; its programs had written [90, 73, 90, 86, 81, 86] lines. The last point was asked for 16.2 s before. The cluster said so after 25.3 s, and 27.5 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [7, 7, 8, 10, 6, 9] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 513.0 s in all.
+  6: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 17.6 s after they began; its programs had written [89, 91, 85, 82, 90, 85] lines. The last point was asked for 17.2 s before. The cluster said so after 24.3 s, and 26.8 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [9, 10, 9, 9, 10, 10] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 475.4 s in all.
+  7: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 12.7 s after they began; its programs had written [69, 70, 64, 66, 66, 68] lines. The last point was asked for 12.3 s before. The cluster said so after 29.4 s, and 32.3 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [9, 8, 8, 11, 8, 6] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 478.2 s in all.
+  8: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 12.7 s after they began; its programs had written [63, 62, 69, 66, 63, 68] lines. The last point was asked for 12.5 s before. The cluster said so after 29.4 s, and 31.6 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [7, 7, 7, 7, 8, 7] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 457.8 s in all.
+  9: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 5.6 s after they began; its programs had written [10, 10, 8, 9, 10, 10] lines. The last point was asked for 5.3 s before. The cluster said so after 26.9 s, and 29.1 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [9, 8, 7, 7, 8, 6] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 444.6 s in all.
+  10: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 19.4 s after they began; its programs had written [94, 95, 94, 90, 96, 88] lines. The last point was asked for 4.1 s before. The cluster said so after 22.3 s, and 24.6 s after the loss the machine answered on worker-0, with the same boot of its kernel, its programs at [96, 97, 97, 91, 97, 89] lines. They came to their end by themselves: 18000 lines, 0 of them wrong. 453.2 s in all.
+In numbers: homes lost: 10; went on from a point: 10; lines wrong: 0; a point every s: 15; went back s middle: 12.3; went back s most: 17.2; said dead after s: 28.4; ran again after s middle: 30.9; ran again after s most: 34.1; in all s middle: 457.8; in all s most: 513.0; programs: ours
