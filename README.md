@@ -32,7 +32,7 @@ server under the machine is lost. The program is told of nothing and is not star
 
 | | One server alone | All of them | All, and one lost on the way | Right |
 |---|---|---|---|---|
-| Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before the merge of virtax 0.1.29) | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
+| Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before) | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
 | Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.0<!--/--> s | <!--known:without a loss s middle-->35.0<!--/--> s | <!--known:with a loss s middle-->49.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
 **And if it is the home that is lost?** On the same four servers, <!--known-home-->10 times the home itself was taken away in the middle of that count, and `vx machine keep` had the machine go on from a point 9.1 s old: 10 times the number was right, 81.8 s after the count began at the middle, with the 27.2 s that it took to go on<!--/-->.
@@ -129,7 +129,6 @@ What was hard (all of it, with the commits, is in [FAULTS.md](worker/try/halves/
 |---|---|---|
 | Losing any server ended the machine | Others had seen what home did not know yet | Nobody is shown what a borrowed server did before home could go on without it |
 | After 904 losses the machine ended | A server died while its part of the memory was on its way | A loss is tried at every step of joining, and the model has them all |
-| Sixteen threads gained nothing on two physical servers | Both stood still for 50 ms, some times in a second, for a page that waited for them | The same count takes 39 s in place of 53 |
 
 ## Real programs
 
@@ -185,9 +184,8 @@ A server that was only slow is cut off, and cannot come back with an old page. [
 | A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
 | New machines one after another | <!--soak-->19 machines, 57 jobs, 0 stood still<!--/--> |
 
-On the way twelve faults of virtax itself came up. Each was shown on virtax as released, and its authors confirmed each. In 0.1.29 are the repairs of [#3140](https://github.com/boxd-sh/virtax/issues/3140) and [#3142](https://github.com/boxd-sh/virtax/issues/3142). After it came
-[#3141](https://github.com/boxd-sh/virtax/issues/3141), [#3173](https://github.com/boxd-sh/virtax/issues/3173), [#3174](https://github.com/boxd-sh/virtax/issues/3174), [#3175](https://github.com/boxd-sh/virtax/issues/3175), [#3176](https://github.com/boxd-sh/virtax/issues/3176), [#3177](https://github.com/boxd-sh/virtax/issues/3177),
-[#3180](https://github.com/boxd-sh/virtax/issues/3180), [#3183](https://github.com/boxd-sh/virtax/issues/3183), [#3186](https://github.com/boxd-sh/virtax/issues/3186) and [#3190](https://github.com/boxd-sh/virtax/issues/3190).
+On the way twelve faults of virtax itself came up. Each was shown on virtax as released and confirmed by its authors, and the repairs of eleven are
+merged: [all twelve](https://github.com/boxd-sh/virtax/issues?q=is%3Aissue+author%3Amohamedwael201193).
 
 ## Run it
 
