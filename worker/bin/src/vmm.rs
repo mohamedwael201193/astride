@@ -219,6 +219,17 @@ pub struct Program {
     pub assets: Option<PathBuf>,
 }
 
+/// What the vmm's allocator is told. A machine on several workers has two threads for each of
+/// them, and what home keeps of a lender's pages goes when that is lost. By itself the allocator
+/// has a place of its own for each new thread and gives little of it back: under a database, the
+/// vmm of a machine of 4 GiB on four workers held 160 MiB of its own at first, 824 after six
+/// losses and 1,065 after ten, and a home of 8 GiB ran out of memory. Told so, it held 307 after
+/// the fourth loss and after the sixth.
+const GIVES_BACK: [(&str, &str); 2] = [
+    ("MALLOC_ARENA_MAX", "2"),
+    ("MALLOC_TRIM_THRESHOLD_", "16777216"),
+];
+
 impl Processes for Program {
     fn assets(&self) -> PathBuf {
         self.assets
@@ -260,6 +271,7 @@ impl Processes for Program {
                 "VIRTAX_LOG",
                 std::env::var("VIRTAX_LOG").unwrap_or_else(|_| "info".into()),
             )
+            .envs(GIVES_BACK)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
@@ -687,6 +699,37 @@ mod tests {
         }
         assert_eq!(sweep_logs(vmms.path(), std::time::SystemTime::now()), 1);
         assert!(!gone.exists());
+    }
+
+    #[tokio::test]
+    async fn a_vmm_is_told_to_give_back_what_it_frees() {
+        use std::os::unix::fs::PermissionsExt;
+        let vmms = tempfile::tempdir().expect("a directory");
+        let program = vmms.path().join("says-what-it-is-told");
+        std::fs::write(&program, "#!/bin/sh\nenv; echo ENDS\n").expect("a program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("runs");
+        let socket = vmms.path().join("vmm.told.sock");
+        let starts = Program {
+            program,
+            blocks: vmms.path().join("blocks"),
+            assets: None,
+        };
+        starts.spawn(&socket).expect("it starts");
+        let since = Instant::now();
+        let told = loop {
+            let told = std::fs::read_to_string(log_of(&socket)).unwrap_or_default();
+            if told.contains("ENDS") {
+                break told;
+            }
+            assert!(since.elapsed() < Duration::from_secs(10), "{told}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        for (name, value) in GIVES_BACK {
+            assert!(
+                told.lines().any(|line| line == format!("{name}={value}")),
+                "{name}: {told}"
+            );
+        }
     }
 
     /// A process of its own listening on `socket`, as a vmm does, waited
