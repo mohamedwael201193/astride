@@ -30,6 +30,7 @@ Keeps a machine through the loss of its home. It takes a point of the machine ev
 
 ```sh
 vx machine keep "$M" --every 15            # until you end it
+vx machine keep "$M" --hold --every 5      # its connections go on too, and each answer waits for a point
 vx machine keep "$M" --once --json         # end once it went on, and say where it is
 ```
 

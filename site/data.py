@@ -356,7 +356,7 @@ def sentences():
 
 MANY = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
 # What each result says by itself, wherever it was measured.
-ALONE = {"known": told.known, "postgres": told.postgres, "home": told.home, "replaced": told.replaced, "goes-back": told.goes_back, "beside": told.beside, "memory": told.memory,
+ALONE = {"known": told.known, "postgres": told.postgres, "home": told.home, "replaced": told.replaced, "goes-back": told.goes_back, "held": told.held, "beside": told.beside, "memory": told.memory,
          **{name: (lambda name=name: told.lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")}}
 
 

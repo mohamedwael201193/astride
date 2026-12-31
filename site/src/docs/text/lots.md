@@ -72,4 +72,8 @@ By itself, virtax starts the machine again from its disks once that server is ba
 
 What was done since that point is done again, and connections have to be made once more. So this is for what computes.
 
+With `--hold` connections go on too. What the machine sends to other servers waits at its home until a point has it, so nobody has heard anything that is taken back. Then the machine need not wait until the cluster is sure either: it goes on once its home has said nothing for 3 seconds, under the address that it had. {{held}}.
+
+That is not free: an answer waits for the next point.
+
 To take a home out of service, move the machine off it first with `vx node drain`. {{replaced}}.
