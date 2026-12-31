@@ -1,10 +1,12 @@
 """A database while servers are lost: `measure postgres`.
 
-PostgreSQL as its own project ships it, with nothing changed but how much memory it may use.
-Its client is pgbench, which comes with it, outside of the machine, on the server that is its
-home: sixteen connections that each move money between accounts, one transaction after another. In the
-middle of that one of the servers that the database's machine runs on is lost. The database is
-not told and not started again.
+PostgreSQL as its own project ships it, with nothing changed but how much memory it may use
+and where it runs. By itself much of it stays at the machine's home, as it asks the kernel for
+so much. Here all of it is bound to the processors that other servers run, so that whatever it
+does is done on a server that will be lost. Its client is pgbench, which comes with it, outside
+of the machine, on the server that is its home: sixteen connections that each move money
+between accounts, one transaction after another. In the middle of that one of those servers is
+lost. The database is not told and not started again.
 
 What a client saw confirmed has to be there: each transaction leaves one row in a table of its
 own, so there are as many rows as pgbench counted. And what was moved has to add up: the sums
@@ -89,11 +91,16 @@ class Client:
 class Database:
     """PostgreSQL in a machine, and the rows that it has to have."""
 
-    def __init__(self, machine):
+    def __init__(self, machine, only=()):
         self.machine, self.rows = machine, 0
         out, end = machine.do("sh", "-c", BEGINS, seconds=300)
         if end:
             raise Stops(f"PostgreSQL does not begin: {out.strip()[-300:]}; is POSTGRES_DISK made of {IMAGE}?")
+        if only:
+            # Each process of it is begun by its first one, and is bound as that is.
+            out_, end = machine.do("sh", "-c", f"taskset -apc {','.join(map(str, only))} $(head -1 /data/postmaster.pid)")
+            if end:
+                raise Stops(f"PostgreSQL cannot be bound: {out_.strip()[-200:]}")
         self.version, self.at = out.strip().splitlines()[-1], machine.do("hostname", "-I")[0].split()[0]
         self.began = self.asks("select pg_postmaster_start_time()")
 
@@ -176,9 +183,10 @@ def postgres(given, say, every):
         alone = once(say, "alone", home, database, client, None, given)
         one.__exit__()
         one, all_ = None, made_soon(home.cpus * len(every), given.memory, on=home, disk=disk, name="pg-all")
-        database = Database(all_)
-        say(f"\nOne machine of {all_.processors} processors on {len(every)} servers, {given.times} losses:")
         all_.spread(given.lenders)
+        away = sorted(sum(all_.lent().values(), []))
+        database = Database(all_, away)
+        say(f"\nOne machine of {all_.processors} processors on {len(every)} servers, the database bound to {away}, which other servers run, {given.times} losses:")
         calm = once(say, "before", home, database, client, None, given)
         for number in range(1, given.times + 1):
             lost = given.others[(number - 1) % len(given.others)]
