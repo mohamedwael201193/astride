@@ -855,6 +855,21 @@ static void says_goes(unsigned int to)
 			 "S"(task_stack_page(current)), "D"(current->signal));
 }
 
+/*
+ * This thread may be on any processor from now on. What was asked for it by init is kept
+ * apart by the kernel, and all that is set later is cut to that: so it is widened first.
+ */
+static bool goes_anywhere(void)
+{
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&current->pi_lock, flags);
+	if (current->user_cpus_ptr)
+		cpumask_copy(current->user_cpus_ptr, cpu_possible_mask);
+	raw_spin_unlock_irqrestore(&current->pi_lock, flags);
+	return !set_cpus_allowed_ptr(current, cpu_possible_mask);
+}
+
 static void take_step(struct callback_head *work)
 {
 	struct virtax_step *step = container_of(work, struct virtax_step, work);
@@ -865,8 +880,7 @@ static void take_step(struct callback_head *work)
 	bool is_right = step->is_among ? is_lent && goes_to_lent && to != from : is_lent != goes_to_lent;
 
 	if (is_right && !(current->flags & PF_EXITING) && cpumask_test_cpu(to, may_be_on(current)) &&
-	    (cpumask_test_cpu(to, current->cpus_ptr) ||
-	     !set_cpus_allowed_ptr(current, cpu_possible_mask))) {
+	    (cpumask_test_cpu(to, current->cpus_ptr) || goes_anywhere())) {
 		if (goes_to_lent != is_lent)
 			says_goes(to);
 		wake_up_at(to);
