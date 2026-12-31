@@ -152,6 +152,7 @@ struct Keeper {
     out: Out,
     every: Duration,
     hold: bool,
+    once: bool,
     /// The machine that is kept now: another one each time that it went on.
     now: Mutex<MachineId>,
 }
@@ -367,6 +368,8 @@ impl Keeper {
                 .labels
                 .iter()
                 .filter(|(key, _)| ![FROM, GOES].contains(&key.as_str()))
+                // Nobody takes points of it after this: nothing is to wait for one.
+                .filter(|(key, _)| !(self.once && *key == HELD))
             {
                 new = new.label(key, value);
             }
@@ -549,6 +552,7 @@ impl Keep {
             out: cx.out,
             every: Duration::from_secs(self.every.into()),
             hold: self.hold,
+            once: self.once,
             now: Mutex::new(machine.id.clone()),
         };
         cx.out.status(

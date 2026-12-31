@@ -14,7 +14,7 @@
 //! nothing that it says here may be heard. What waits here of a machine that went on elsewhere
 //! is dropped: its point has not said it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -49,6 +49,8 @@ struct Queue {
 struct Held {
     queues: HeldBack,
     machines: BTreeMap<MachineId, Queue>,
+    /// Those that nobody took points of any more: their frames go until the next one is taken.
+    opened: BTreeSet<MachineId>,
 }
 
 #[derive(Debug, Default)]
@@ -93,7 +95,12 @@ impl Unseen {
         id: &MachineId,
         machine: &Machine,
     ) {
-        if !cluster.is_held_back(id) || lock(&self.0).machines.contains_key(id) {
+        if !cluster.is_held_back(id) {
+            lock(&self.0).opened.remove(id);
+            return;
+        }
+        let goes_by = |held: &Held| held.machines.contains_key(id) || held.opened.contains(id);
+        if goes_by(&lock(&self.0)) {
             return;
         }
         let nets = machine.shape.nets.iter();
@@ -126,6 +133,11 @@ impl Unseen {
             }
             Err(error) => tracing::warn!(%id, "what the machine sends is not held back: {error}"),
         }
+    }
+
+    /// A point of the machine is about to be taken: whoever takes it keeps the machine.
+    pub(super) fn is_kept(&self, id: &MachineId) {
+        lock(&self.0).opened.remove(id);
     }
 
     /// A point of the machine is about to be taken: a mark goes into what it sends, and what
@@ -216,6 +228,9 @@ async fn follows<C: Cluster>(
             if let Some(goes) = ends {
                 held.queues.ends(&of.0, goes);
                 held.machines.remove(&of);
+                if does == Next::NobodyKeepsIt {
+                    held.opened.insert(of);
+                }
                 return;
             }
             // Another point may have been taken since it was looked: the mark is that one's then.

@@ -12966,6 +12966,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             self.still = Some(self.shared.gate.hold(id)?);
         }
         if held_for == HeldFor::Point && *kept == Kept::ForCallers {
+            self.shared.unseen.is_kept(id);
+            self.holds_back(id, &found).await;
             self.shared.unseen.marks(id, point).await;
         }
         let running = self

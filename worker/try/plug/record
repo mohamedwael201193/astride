@@ -63,7 +63,21 @@ class Pings:
             time.sleep(0.1)
 
 
-def one(at, server, thought, after, lenders):
+def spreads(at, each, many, seconds=30):
+    """Waits until an engine thinks on every server, as they do in the person's
+    time: how long that took, or none if it did not come to it."""
+    since = time.time()
+    while time.time() - since < seconds:
+        _, says = ask(at, "/machine")
+        _, plugs = ask(at, "/plugs")
+        on = {one["on"] // each for one in says.get("engines", []) if one["on"] in (plugs.get("away") or []) or one["on"] < each}
+        if len(on) == many:
+            return round(time.time() - since, 1)
+        time.sleep(0.2)
+    return None
+
+
+def one(at, server, thought, after, lenders, each):
     """One game. The plug of `server` is pulled in the machine's `thought`th
     thought, so many seconds after that began; of no server: nobody pulls."""
     run = {"at": round(time.time(), 3), "server": server and server.name, "thought": thought, "after": after, "before": server and up_since(server), "looks": []}
@@ -71,6 +85,9 @@ def one(at, server, thought, after, lenders):
     if code != 200:
         return {**run, "failed": f"no game: {game}"}
     name = game["game"]
+    run["spread"] = spreads(at, each, lenders + 1)
+    if run["spread"] is None:
+        return {**run, "failed": "no engine thought on one of the servers"}
     pings = server and Pings(server)
     made, thinks_since, pulled, over = 0, None, None, None
     begin = time.time()
@@ -128,7 +145,7 @@ def main():
         file.write(json.dumps({"day": time.strftime("%Y-%m-%d", time.gmtime()), "tree": tree[:12], "where": told.where, "each": home.cpus, "names": [one.name for one in (home, *lenders)]}) + "\n")
         for _ in range(told.times):
             for server, thought in [(None, 0), *((server, thought) for thought in range(1, len(PLAYS) + 1) for server in lenders)]:
-                run = one(told.at, server, thought, round(random.uniform(1, 4), 2), len(lenders))
+                run = one(told.at, server, thought, round(random.uniform(1, 4), 2), len(lenders), home.cpus)
                 file.write(json.dumps(run) + "\n")
                 file.flush()
                 longest = max((look["took"] for look in run["looks"]), default=0)
