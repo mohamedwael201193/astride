@@ -236,7 +236,7 @@ def programs():
         return None
     where = lambda place: "as one machine on all servers" if place == "all" else f"on one server with {place}" if " at once" in place else f"on {place} alone"
     return {"builds": [head(text(name)) for name in there], "of": "the best server", **({"before": there[0].split("/")[1]} if before else {}), "rows": [
-        {"name": row["name"], "what": "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], ""), "queue": row["queue"], "rounds": row["rounds"], "alone": row["alone"], "many": row["all"], "times": row["times"], "expected": row["expected"],
+        {"name": row["name"], "what": "a queue of jobs, one thread each" if row["queue"] else WHAT.get(row["name"], ""), "queue": row["queue"], "rounds": row["rounds"], "alone": row["alone"], "many": row["all"], "times": row["times"], "came": row["came"], "expected": row["expected"],
          **({"why": [{"where": where(place), "failed": of["failed"], "other": of["other"], "of": len(of["took"]) + of["failed"] + of["other"]} for place, of in row["places"].items() if of["failed"] or of["other"]]} if row["times"] is None else {})}
         for row in rows]}
 

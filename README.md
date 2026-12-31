@@ -184,8 +184,9 @@ A server that was only slow is cut off, and cannot come back with an old page. [
 | A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
 | New machines one after another | <!--soak-->19 machines, 57 jobs, 0 stood still<!--/--> |
 
-On the way twelve faults of virtax itself came up. Each was shown on virtax as released and confirmed by its authors, and the repairs of eleven are
-merged: [all twelve](https://github.com/boxd-sh/virtax/issues?q=is%3Aissue+author%3Amohamedwael201193).
+On the way twelve faults of virtax itself came up. Each was shown on virtax as released and confirmed by its authors
+([the reports](https://github.com/boxd-sh/virtax/issues?q=is%3Aissue+author%3Amohamedwael201193)). They repaired two in 0.1.29 and merged the repairs of
+nine for the release after it; those reports are open until it is out, and so is the twelfth, whose repair is written.
 
 ## Run it
 
