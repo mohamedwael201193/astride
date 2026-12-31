@@ -39,7 +39,7 @@ server under the machine is lost. The program is told of nothing and is not star
 | Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.0<!--/--> s | <!--known:without a loss s middle-->35.0<!--/--> s | <!--known:with a loss s middle-->49.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
 **And if it is the home that is lost?** Then the machine goes on from a point, on another server and under the same address, with
-`vx machine keep --hold`: what it sends waits until a point has it, so nobody has heard anything that is taken back. <!--held-->NOT MEASURED YET<!--/-->.
+`vx machine keep --hold`: what it sends waits until a point has it, so nobody has heard anything that is taken back. <!--held-->It is being measured on this build<!--/-->.
 
 **Three files to read:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), what a lender may
 show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
