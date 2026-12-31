@@ -154,7 +154,8 @@ def goes_back():
 def known():
     """A program of somebody else that counts what everybody can look up, while a server is lost."""
     every = numbers("known")
-    return (f"primesieve counted the primes below 10^12 while a server that it ran on was reset, {every['servers lost']} times: {every['right after a loss']} times it said 37,607,912,018, which is right. "
+    how = "lost its power" if ", with" in text("known") and " without power " in text("known") else "was reset"
+    return (f"primesieve counted the primes below 10^12 while a server that it ran on {how}, {every['servers lost']} times: {every['right after a loss']} times it said 37,607,912,018, which is right. "
             f"It took {every['with a loss s middle']} s at the middle, {every['without a loss s middle']} s without a loss, and {every['alone s']} s on one server")
 
 
@@ -286,7 +287,7 @@ def marathon(where, how):
     runs = []
     for about in sorted((HERE / "results/marathon").glob("*/about.json")):
         said = json.loads(about.read_text(encoding="utf-8"))
-        is_on = "one" if said["where"].startswith("one server") else "intel" if "Intel" in said["where"] else "several"
+        is_on = "one" if said["where"].startswith("one server") else "physical" if "physical" in said["where"] else "intel" if "Intel" in said["where"] else "several"
         if is_on == where and said["how"] == how and (about.parent / "end.json").exists():
             runs.append(about.parent)
     if not runs:
@@ -325,6 +326,7 @@ NUMBERS = {
     "marathon-killed": lambda: marathon("several", "killed"),
     "marathon-intel-reset": lambda: marathon("intel", "reset"),
     "marathon-intel-killed": lambda: marathon("intel", "killed"),
+    "marathon-physical": lambda: marathon("physical", "power"),
     "marathon-lab": lambda: marathon("one", "killed"),
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
