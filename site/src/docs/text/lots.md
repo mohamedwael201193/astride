@@ -30,6 +30,12 @@ With anything that shows what was done there. Also once 8 MiB were written, and 
 
 A page that is written again and again is said again in part only: the lot has the words that changed and where they are.
 
+## How long processors stand still for it
+
+Until all that they did is written down, and no longer. As many threads as the server has processors compare and write at once. The lot is sealed and sent while the processors run again, and nothing can overtake it, as the line stays locked until it has gone.
+
+One of them may just then wait for a page of home's, inside KVM, and that page comes over the same line. So a lot that not all come out for is given up after 2 ms and tried again 1 ms later, for up to a second.
+
 ## How long it takes
 
 If its vmm is killed or its kernel ends the connection, home knows at once. A server that is reset or without power says nothing. After 0.4 seconds of silence, four words that did not come, it is taken for gone. Until then whoever needs one of its pages waits.
@@ -45,10 +51,14 @@ And for hours, while customers outside placed orders:
 
 - Reset, two Intel servers: {{marathon-intel-reset}}.
 - Reset, AMD servers: {{marathon-reset}}.
+- Physical servers that lost their power: {{marathon-physical}}.
 
-## A number that is not ours
+## Programs that are not ours
 
-{{known}}.
+The programs of the losses above are ours, and so are their checks. These two are not.
+
+- **A number that everybody can look up:** {{known}}. You can [let it count](/#count).
+- **A database:** {{postgres}}. It is on the first page [step by step](/#database).
 
 ## A program that writes more than the line takes
 

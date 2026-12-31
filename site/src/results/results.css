@@ -72,6 +72,15 @@
 .results summary b {
   font: 400 24px/1.15 var(--display);
 }
+.results summary small {
+  display: block;
+  margin-top: 3px;
+  color: var(--on);
+  font: 500 14.5px/1.2 var(--body);
+}
+.results__head p + p {
+  margin-top: 12px;
+}
 .results summary span {
   color: var(--fg-2);
   font-size: 16px;

@@ -12,7 +12,7 @@ import { Printer } from './Printer';
 import './losses.css';
 
 const marathons = ((json as { marathons: unknown }).marathons ?? []) as Marathon[];
-export const HOW = { reset: ['reset', 'servers reset'], killed: ['its vmm killed', 'vmms killed'] } as const;
+export const HOW = { reset: ['reset', 'servers reset'], killed: ['its vmm killed', 'vmms killed'], power: ['its power taken', 'losses of power'] } as const;
 
 /** Every loss of one long run, to touch, and to print. */
 export function Losses() {

@@ -166,7 +166,7 @@ export class Show {
     const after = ramp(scrolled, CHAPTERS + 0.15, CHAPTERS + 0.85);
     const mix = (a: number, b: number) => a + (b - a) * inStory;
     // On a phone all of it is in the picture at every step.
-    if (tall) this.pose.view.far = Math.max(this.pose.view.far, 26);
+    if (tall) this.pose.view.far = Math.max(this.pose.view.far, 29);
     if (tall) machine.place = { x: 0.5, y: 0.3 + 0.08 * after, zoom: Math.min(1, (h - 360) / w) };
     else {
       // In the hero it stands in the middle, over the words. In the story it stands beside them: they end at a third of
