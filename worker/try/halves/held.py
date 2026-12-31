@@ -18,7 +18,7 @@ import random
 import subprocess
 import time
 
-from goes_back import AWAY, BACK, CHAIN, GONE, STEPS, Kept, as_it_is, chain
+from goes_back import AWAY, BACK, CHAIN, GONE, STEPS, Kept, as_it_is, chain, far
 from killed import is_back
 from replaced import looks
 from servers import SSH, Machine, Stops, asked, cut, named, run, tried, until
@@ -121,7 +121,7 @@ def once(say, every, number, given, reference):
         all_ = json.loads(said.strip().splitlines()[-1])
         files = {one["name"]: other.do("cat", f"/var/tmp/said.{one['name']:08d}")[0].split() for one in all_}
         missing = sum(files[one["name"]][: one["answers"]] != [f"{n:08d}" for n in range(1, one["answers"] + 1)] for one in all_)
-        until(900, lambda: other.do("sh", "-c", "pgrep -c perl; true")[0].strip() == "0", "the programs do not come to their end", 2)
+        until(900, lambda: min(far(other) or [0]) == LINES, "the programs do not come to their end", 2)
         lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}")[0].splitlines() for seed in reference}
         wrong = sum(one != two for seed, found in lines.items() for one, two in zip(found, reference[seed])) + sum(abs(len(found) - LINES) for found in lines.values())
         answers, ended = sum(one["answers"] for one in all_), [one["ended"] for one in all_ if one["ended"]]
