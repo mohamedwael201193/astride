@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { brand } from '../brand';
 import { usePath } from '../lib/router';
+import { SoundSwitch } from '../sound/Switch';
 import { codeIsPublic } from './Code';
 import { Mark } from './Logo';
 import './nav.css';
@@ -9,7 +10,6 @@ import './nav.css';
 const LINKS = [
   ['/docs/idea', 'How it works'],
   ['/results', 'Results'],
-  ['/docs/commands', 'Limits'],
   ['/docs/start', 'Docs'],
 ] as const;
 
@@ -43,6 +43,7 @@ export function Nav({ ground = 'page', children }: { ground?: 'night' | 'page'; 
           {codeIsPublic && <a href={brand.source}>Code</a>}
         </nav>
         {children}
+        <SoundSwitch />
         <button className="nav__more" aria-expanded={open} aria-controls="pages" onClick={() => setOpen(!open)}>
           {open ? 'Close' : 'Menu'}
         </button>

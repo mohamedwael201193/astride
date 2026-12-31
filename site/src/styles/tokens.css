@@ -9,40 +9,41 @@
   --lit-ink: #8f4500;
   --lit-soft: #fff0da;
 
-  /* The laboratory after hours. */
-  --night: #06292d;
-  --night-2: #0b383d;
-  --night-3: #124a4f;
-  --night-line: #245a5e;
-  --night-text: #ecf6f1;
-  --night-grey: #a9c8c1;
+  /* A dark hall, in which the lamps are the only light. */
+  --night: #0b0a09;
+  --night-2: #161412;
+  --night-3: #25221e;
+  --night-line: #3a352e;
+  --night-text: #f5f1e8;
+  --night-grey: #aaa59b;
 
-  /* The enamel of the home, and of the servers that lend. */
-  --home: #cfe5da;
-  --home-deep: #7fae9c;
-  --lender: #2f7376;
+  /* The brass of the home, and the steel of the servers that lend. */
+  --home: #e2ab6b;
+  --home-deep: #a9763a;
+  --lender: #55524e;
 
-  --ink: #06211f;
-  --ink-2: #29474a;
-  --grey: #4a6463;
-  --paper: #fbfdfc;
-  --mist: #e4efea;
-  --mist-2: #d3e4dc;
-  --line: #c3d6ce;
-  --line-strong: #6f8d87;
+  --ink: #0c0d0f;
+  --ink-2: #35363a;
+  --grey: #5c5b57;
+  --paper: #f8f8f6;
+  --mist: #ecece8;
+  --mist-2: #dfdfd9;
+  --line: #d3d2cc;
+  --line-strong: #85837c;
 
   --ok: #0b6b45;
   --bad: #b3261e;
   --bad-soft: #fde8e4;
   --bad-night: #ff9c8c;
 
-  --display: 'Familjen Grotesk Variable', 'Display Fallback', system-ui, sans-serif;
+  --lamps: 'Bitcount Prop Single Variable', 'Display Fallback', monospace;
+  --display: 'Handjet Variable', 'Display Fallback', monospace;
   --body: 'Hanken Grotesk Variable', 'Body Fallback', system-ui, sans-serif;
   --mono: 'Sometype Mono Variable', ui-monospace, Consolas, monospace;
 
-  --r-s: 6px;
-  --r-m: 12px;
-  --r-l: 22px;
+  --r-s: 0;
+  --r-m: 0;
+  --r-l: 0;
   --wrap: 1280px;
   --gut: clamp(20px, 4.4vw, 64px);
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -59,47 +60,55 @@
   --well: var(--mist);
   --on: var(--lit-ink);
   --wrong: var(--bad);
-  --glass: rgb(6 33 31 / 0.05);
-  --sleep: #8ba39c;
+  --glass: rgb(12 13 15 / 0.05);
+  --sleep: #96948c;
   color-scheme: light;
 }
 [data-ground='mist'] {
   --bg: var(--mist);
   --well: var(--mist-2);
-  --rule: #b5cbc2;
+  --rule: #c6c5be;
 }
 [data-ground='night'],
 :root[data-theme='dark'] [data-ground='page'],
 :root[data-theme='dark'] body {
   --bg: var(--night);
   --fg: var(--night-text);
-  --fg-2: #cfe2db;
+  --fg-2: #d6d1c6;
   --fg-3: var(--night-grey);
   --rule: var(--night-line);
-  --rule-2: #5f918e;
+  --rule-2: #7b7367;
   --card: var(--night-2);
-  --well: #0a3338;
+  --well: #100e0c;
   --on: var(--lit);
   --wrong: var(--bad-night);
-  --glass: rgb(236 246 241 / 0.06);
-  --sleep: #4f7f7e;
+  --glass: rgb(245 241 232 / 0.07);
+  --sleep: #756e62;
   color-scheme: dark;
 }
 [data-ground='lit'] {
   --bg: var(--lit);
   --fg: var(--ink);
-  --fg-2: #2b2410;
-  --fg-3: #46350f;
-  --rule: rgb(6 33 31 / 0.34);
-  --rule-2: rgb(6 33 31 / 0.6);
+  --fg-2: #2a1d08;
+  --fg-3: #3f2b0a;
+  --rule: rgb(12 13 15 / 0.3);
+  --rule-2: rgb(12 13 15 / 0.6);
   --on: var(--ink);
 }
 
+/* Letters made of lamps, for what is large. */
 @font-face {
-  font-family: 'Familjen Grotesk Variable';
-  font-weight: 400 700;
+  font-family: 'Bitcount Prop Single Variable';
+  font-weight: 100 900;
   font-display: swap;
-  src: url('@fontsource-variable/familjen-grotesk/files/familjen-grotesk-latin-wght-normal.woff2') format('woff2');
+  src: url('@fontsource-variable/bitcount-prop-single/files/bitcount-prop-single-latin-wght-normal.woff2') format('woff2');
+}
+/* Letters made of squares, for names, numbers and buttons. */
+@font-face {
+  font-family: 'Handjet Variable';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/handjet/files/handjet-latin-wght-normal.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Hanken Grotesk Variable';

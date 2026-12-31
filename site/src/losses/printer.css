@@ -1,0 +1,179 @@
+.receipts {
+  position: relative;
+  margin-top: clamp(100px, 12vw, 180px);
+}
+.receipts h2 {
+  text-align: center;
+}
+.receipts .wiring {
+  min-height: 960px;
+  margin: 0 calc(50% - 50vw);
+  padding: 76px 0 150px;
+}
+.printer {
+  width: min(500px, 100vw - 36px);
+}
+.printer__valves {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 26px;
+}
+.printer__valves svg {
+  width: 39px;
+  height: 57px;
+}
+.printer__valves path {
+  transition: fill 0.4s steps(4);
+}
+.printer__valves [data-lit] .frieze__in {
+  fill: #c25c0a;
+}
+.printer__valves [data-lit] .frieze__glass {
+  fill: #ffa733;
+}
+.printer__valves [data-lit] .frieze__wire {
+  fill: #fff3da;
+}
+.printer__box {
+  position: relative;
+  z-index: 2;
+  height: 96px;
+  padding: 16px 22px;
+  background: var(--home);
+  color: #1b1207;
+  box-shadow:
+    0 -4px #f3c791,
+    -4px 0 var(--home),
+    4px 0 #a9763a,
+    0 0 120px 6px rgb(255 130 30 / 0.4);
+}
+.printer__box b {
+  font: 700 24px/1 var(--display);
+}
+.printer__slot {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 14px;
+  height: 12px;
+  background: #120c05;
+}
+.printer__mouth {
+  position: relative;
+  z-index: 3;
+  min-height: 540px;
+  margin: -22px 8% 0;
+  clip-path: inset(0 -80px -400px);
+}
+.printer__paper {
+  --dx: 0px;
+  --dy: 0px;
+  transform: translate(var(--dx), var(--dy)) rotate(calc(var(--dx) * 0.05deg / 1px));
+  transform-origin: 50% 0;
+  transition: transform 0.25s var(--ease);
+  cursor: grab;
+  touch-action: pan-x;
+  user-select: none;
+}
+.printer__paper:active {
+  cursor: grabbing;
+  transition: none;
+}
+.paper {
+  padding: 34px 26px 40px;
+  background: #fffdf6;
+  color: #171410;
+  font: 15.5px/1.5 var(--mono);
+  /* Its lower edge is torn, in dots. */
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 4px), 97% calc(100% - 4px), 97% 100%, 93% 100%, 93% calc(100% - 8px), 88% calc(100% - 8px), 88% calc(100% - 4px), 82% calc(100% - 4px), 82% 100%, 76% 100%, 76% calc(100% - 4px), 71% calc(100% - 4px), 71% calc(100% - 8px), 65% calc(100% - 8px), 65% 100%, 59% 100%, 59% calc(100% - 4px), 52% calc(100% - 4px), 52% 100%, 46% 100%, 46% calc(100% - 8px), 40% calc(100% - 8px), 40% calc(100% - 4px), 34% calc(100% - 4px), 34% 100%, 27% 100%, 27% calc(100% - 4px), 21% calc(100% - 4px), 21% calc(100% - 8px), 15% calc(100% - 8px), 15% 100%, 9% 100%, 9% calc(100% - 4px), 4% calc(100% - 4px), 4% 100%, 0 100%);
+  animation: feeds 1.25s steps(21) both;
+}
+@keyframes feeds {
+  from {
+    transform: translateY(-101%);
+  }
+}
+.paper header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 2px dashed #b9b1a1;
+}
+.paper header b {
+  font: 700 32px/1 var(--display);
+}
+.paper__n {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 18px 0 8px;
+  font: 560 78px/0.9 var(--lamps);
+  letter-spacing: -0.03em;
+}
+.paper__n small {
+  font: 600 25px var(--display);
+  letter-spacing: 0;
+}
+.paper dl {
+  margin: 14px 0;
+  padding: 11px 0;
+  border-block: 2px dashed #b9b1a1;
+}
+.paper dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 3px 0;
+}
+.paper dd {
+  font-weight: 700;
+  text-align: right;
+}
+.paper__file {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.printer__do {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 26px;
+}
+/* What was torn off lies on the floor. */
+.slips {
+  position: absolute;
+  inset: auto 0 34px;
+  height: 100px;
+  pointer-events: none;
+}
+.slip {
+  position: absolute;
+  bottom: 0;
+  width: 96px;
+  padding: 8px 10px 12px;
+  background: #e9e2d2;
+  color: #171410;
+  font: 700 32px/1 var(--display);
+  transform: rotate(var(--turn));
+  animation: falls 0.95s cubic-bezier(0.45, 0, 0.9, 0.6) backwards;
+}
+.slip small {
+  display: block;
+  font: 500 13px/1.2 var(--mono);
+}
+@keyframes falls {
+  from {
+    transform: translateY(-620px) rotate(calc(var(--turn) * -3));
+  }
+}
+@media (max-width: 560px) {
+  .printer__valves {
+    padding: 0 8px;
+  }
+  .paper {
+    padding-inline: 16px;
+    font-size: 14px;
+  }
+}

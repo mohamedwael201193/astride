@@ -11,7 +11,7 @@ export const PAGES: Entry[] = [
   { slug: 'disks', name: 'Disks and network', part: 'How it works', about: 'Devices stay at home, and are written once.' },
   { slug: 'threads', name: 'Placing threads', part: 'How it works', about: 'Which threads go away, and which are had home.' },
   { slug: 'tables', name: 'Two top tables', part: 'How it works', about: 'What a kernel that guards itself against Meltdown changes.' },
-  { slug: 'commands', name: 'Commands and limits', part: 'Use it', about: 'Every command that is new, and every limit that is known.' },
+  { slug: 'commands', name: 'Commands', part: 'Use it', about: 'Every command that is new, and what it answers.' },
   { slug: 'measures', name: 'Measures', part: 'Proof', about: 'What was measured, and how to do it again.' },
   { slug: 'faults', name: 'Faults we met', part: 'Proof', about: 'What went wrong, why, and what was changed.' },
   { slug: 'raw', name: 'Raw results', part: 'Proof', about: 'Where every number is from, and how to read a file.' },

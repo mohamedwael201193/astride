@@ -1,0 +1,20 @@
+.rule {
+  padding: clamp(110px, 17vw, 260px) 0 clamp(60px, 9vw, 130px);
+}
+.rule p {
+  font: 500 clamp(40px, 7vw, 108px) / 1.02 var(--lamps);
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+.rule span {
+  transition:
+    color 0.5s,
+    text-shadow 0.9s;
+}
+.rule [data-dark] span {
+  color: #2e2922;
+}
+.rule [data-dark] span[data-lit] {
+  color: #ffeccd;
+  text-shadow: 0 0 0.35em rgb(255 130 20 / 0.42);
+}

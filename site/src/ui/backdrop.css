@@ -1,0 +1,29 @@
+.backdrop {
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  image-rendering: pixelated;
+  background: var(--night);
+  pointer-events: none;
+}
+/* What stands before it lets it through. */
+.before-it {
+  position: relative;
+  z-index: 1;
+}
+.before-it > section[data-ground='night'],
+.before-it > footer[data-ground='night'] {
+  background: transparent;
+}
+/* A ground ends in dots, not in a line. */
+.dissolve {
+  position: relative;
+  height: 96px;
+  background: var(--edge-of, var(--lit));
+  mask: url('/dissolve.png') repeat-x 0 0 / 24px 96px;
+}
+.dissolve--down {
+  mask-image: url('/dissolve-down.png');
+}

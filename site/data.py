@@ -318,6 +318,16 @@ def shelf():
     return {"asked": [what for _, what in asked], "files": files}
 
 
+def asks():
+    """The same request, of virtax as it was released and of this fork: what each printed."""
+    every = {}
+    for name in ("refused", "made"):
+        lines = text(name)
+        found = lines and re.search(r"^more processors than any server:\n(\$ .*?)\nexit \d+$", lines, re.M | re.S)
+        every[name] = found and {"build": head(lines), "lines": found[1].splitlines()}
+    return every if all(every.values()) else None
+
+
 def faults():
     """FAULTS.md, table by table, as it is."""
     path = HERE.parent / "worker/try/halves/FAULTS.md"
@@ -374,7 +384,7 @@ def main():
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
     measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules", "known", "mistakes", "soak")}}
     stale = []
-    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("shelf", shelf()), ("faults", faults())):
+    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("shelf", shelf()), ("faults", faults()), ("asks", asks())):
         path = OUT / f"{name}.json"
         said = json.dumps(what, separators=(",", ":")) + "\n"
         if "--check" not in sys.argv:

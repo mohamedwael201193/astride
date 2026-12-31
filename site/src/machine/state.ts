@@ -29,7 +29,11 @@ export type Pose = {
   view: View;
 };
 
-export const HERO: View = { turn: -0.44, rise: 0.17, far: 27, x: 0, y: 3.9 };
+export const HERO: View = { turn: -0.3, rise: 0.075, far: 29.5, x: 0, y: 4.1 };
+/** After the story, when it is the visitor's. */
+export const PLAY: View = { turn: -0.36, rise: 0.13, far: 26, x: 0, y: 4 };
+/** Where the page begins: before one filament. */
+export const SPARK: View = { turn: 0.12, rise: 0.02, far: 3.1, x: -0.38, y: 5.32 };
 
 const rows = (of: (server: number, cpu: number) => number) => Array.from({ length: SERVERS }, (_, server) => Array.from({ length: CPUS }, (_, cpu) => of(server, cpu)));
 
@@ -103,11 +107,11 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Where the camera is when a chapter is read. The first is the hero's. */
 const VIEWS: View[] = [
   HERO,
-  { turn: -0.12, rise: 0.2, far: 26.5, x: 0, y: 3.9 },
-  { turn: -0.52, rise: 0.12, far: 21, x: 0, y: 2.7 },
-  { turn: 0.34, rise: 0.17, far: 27, x: 0, y: 3.9 },
-  { turn: 0.2, rise: 0.26, far: 26, x: 0, y: 3.8 },
-  { turn: -0.34, rise: 0.15, far: 26.5, x: 0, y: 3.9 },
+  { turn: -0.06, rise: 0.12, far: 26, x: 0, y: 3.9 },
+  { turn: -0.62, rise: 0.1, far: 17.5, x: -1.2, y: 2.5 },
+  { turn: 0.4, rise: 0.2, far: 28, x: 0, y: 3.9 },
+  { turn: 0.14, rise: 0.3, far: 26, x: 0, y: 3.7 },
+  { turn: -0.42, rise: 0.1, far: 27.5, x: 0, y: 3.9 },
 ];
 export const CHAPTERS = VIEWS.length - 1;
 

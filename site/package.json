@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/familjen-grotesk": "6.0.2",
+    "@fontsource-variable/bitcount-prop-single": "6.0.2",
+    "@fontsource-variable/handjet": "6.0.2",
     "@fontsource-variable/hanken-grotesk": "6.0.2",
     "@fontsource-variable/sometype-mono": "6.0.1",
     "framer-motion": "15.0.3",

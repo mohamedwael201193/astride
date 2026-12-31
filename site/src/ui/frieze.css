@@ -1,0 +1,38 @@
+.frieze {
+  display: flex;
+  justify-content: center;
+  overflow: clip;
+  border-bottom: 6px solid #2b2620;
+}
+.frieze svg {
+  flex: none;
+  width: 51px;
+  height: 60px;
+}
+.frieze path {
+  transition: fill 0.7s steps(5);
+}
+.frieze__in {
+  fill: transparent;
+}
+.frieze__glass {
+  fill: #4d463b;
+}
+.frieze__wire {
+  fill: #332e27;
+}
+.frieze__foot {
+  fill: #2b2620;
+}
+.frieze [data-hot] path {
+  transition-duration: 0.06s;
+}
+.frieze [data-hot] .frieze__in {
+  fill: #c25c0a;
+}
+.frieze [data-hot] .frieze__glass {
+  fill: #ffa733;
+}
+.frieze [data-hot] .frieze__wire {
+  fill: #fff3da;
+}

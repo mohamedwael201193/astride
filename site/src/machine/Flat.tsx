@@ -1,14 +1,8 @@
 import { memo } from 'react';
 
 import { CPUS, HOME, name, SERVERS } from './state';
+import { DOTS } from './dots';
 import './flat.css';
-
-/** One valve from the front, its foot at 0 0: 30 wide and 46 high. The filament in it is an A. */
-export const VALVE = {
-  glass: 'M-9 0C-14 -6 -15 -15 -13 -21C-11 -27 -9 -29 -9 -35C-9 -41 -5 -44 -1.5 -44.5L0 -48L1.5 -44.5C5 -44 9 -41 9 -35C9 -29 11 -27 13 -21C15 -15 14 -6 9 0Z',
-  filament: 'M-5.5 -5L0 -25L5.5 -5M-3.6 -12H3.6',
-  foot: 'M-10 0H10V6H-10Z',
-};
 
 export type State = 'runs' | 'sleeps' | 'told' | 'dark' | 'held';
 type Props = {
@@ -44,7 +38,7 @@ export const Flat = memo(function Flat({ of, dark = [], home = HOME, cpus = CPUS
         const off = dark.includes(server);
         return (
           <g key={server} className="flat__server" data-off={off || undefined} data-home={server === home || undefined}>
-            <path className="flat__body" d={`M6 ${y + 6}H${w - 14}a4 4 0 0 1 4 4V${y + 25}a4 4 0 0 1 -4 4H6a4 4 0 0 1 -4 -4V${y + 10}a4 4 0 0 1 4 -4Z`} />
+            <path className="flat__body" d={`M5 ${y + 6}H${w - 13}v3h3v17h-3v3H5v-3h-3v-17h3z`} />
             <text className="flat__name" x="12" y={y + 22}>
               {names?.[server] ?? name(server)}
             </text>
@@ -55,10 +49,13 @@ export const Flat = memo(function Flat({ of, dark = [], home = HOME, cpus = CPUS
             )}
             {row.slice(0, cpus).map((state, cpu) => (
               <g key={cpu} transform={`translate(${flat.x(cpu)} ${y})`} data-is={off ? 'dark' : state} className="valve">
-                <circle className="valve__glow" cy="-20" r="30" />
-                <path className="valve__glass" d={VALVE.glass} />
-                <path className="valve__filament" d={VALVE.filament} />
-                <path className="valve__foot" d={VALVE.foot} />
+                <circle className="valve__glow" cy="-24" r="31" />
+                <g transform="scale(2.5) translate(0 2.4)">
+                  <path className="valve__inside" d={DOTS.inside} />
+                  <path className="valve__glass" d={DOTS.glass} />
+                  <path className="valve__filament" d={DOTS.filament} />
+                  <path className="valve__foot" d={DOTS.foot} />
+                </g>
                 <text y="22" className="valve__number">
                   {cpu}
                 </text>
