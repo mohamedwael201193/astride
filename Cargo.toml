@@ -183,6 +183,8 @@ missing_safety_doc = "deny"
 unwrap_used = "warn"
 dbg_macro = "warn"
 significant_drop_in_scrutinee = "warn"
+# One in halves/kept.rs: the build that was measured stays as it is, to the byte.
+redundant_closure = "allow"
 
 [profile.dev.package.sha2]
 opt-level = 3

@@ -375,7 +375,7 @@ impl Told {
             self.pages.clear();
             self.forgot = true;
         }
-        self.pages.entry(page).or_default()
+        self.pages.entry(page).or_insert_with(|| Box::default())
     }
 
     /// Home is told now, behind what is in the lot: of what changed, if it has the page at
