@@ -90,7 +90,7 @@ function Curves({ of }: { of: Speed }) {
           {at === undefined ? 'The same, second by second' : `In second ${at + 1}`}
         </h3>
         <p>
-          Our own test program, a loop on 16 KiB, with a program for each processor. {many(of.rounds)[0]!.toUpperCase() + many(of.rounds).slice(1)} rounds, and the middle one of each second. {day(of.build.day)}, on {on(of.build)}.
+          Our own test program, a loop on 16 KiB, with a program for each processor. {many(of.rounds)[0]!.toUpperCase() + many(of.rounds).slice(1)} {of.rounds === 1 ? 'round' : 'rounds, and the middle one of each second'}. {day(of.build.day)}, on {on(of.build)}.
         </p>
       </figcaption>
     </figure>

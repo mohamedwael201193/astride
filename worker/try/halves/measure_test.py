@@ -250,7 +250,7 @@ class Told(unittest.TestCase):
         self.result("lost", f"{kind}; programs that said other than without a loss: 0; not as they should be: 1", "    NOT AS IT SHOULD BE: it answered only after 4 s")
         self.readme("<!--lost--><!--/-->")
         self.told.main()
-        self.assertIn("9 losses: 9 cost nothing, 1 not as they should be: 1× it answered only after 4 s", self.now())
+        self.assertIn("9 losses: 9 cost nothing, 1 of them not in every way as they should be (1× it answered only after 4 s)", self.now())
 
     def test_a_home_that_dies_is_said_as_it_is(self):
         self.result("home", "cuts: 20; machines lost: 20; ran again by themselves: 19; ran again after s middle: 30; ran again after s most: 95; files confirmed: 5000; files missing: 1; files differ: 0")

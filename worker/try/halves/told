@@ -227,7 +227,7 @@ def lost(name):
     if bad != "0":
         # In the words of the result, and how often each.
         why = [one for line in re.findall(r"NOT AS IT SHOULD BE: (.*)", text(name)) for one in line.split("; ")]
-        said += [f"{bad} not as they should be: " + ", ".join(f"{why.count(one)}× {one}" for one in dict.fromkeys(why))]
+        said += [f"{bad} of them not in every way as they should be (" + ", ".join(f"{why.count(one)}× {one}" for one in dict.fromkeys(why)) + ")"]
     # How long nothing came over a connection that was open as the server went, in every try.
     silent = [float(one) for one in re.findall(r"^  \d+, \w+: .*?longest silence of the connections that went on ([\d.]+) s", text(name), re.M)]
     said[-1] += f". Open connections were silent for {min(silent):.1f} to {max(silent):.1f} s, and went on" if silent else ""

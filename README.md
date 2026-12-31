@@ -90,7 +90,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 - **Losses that cost nothing.** Every line of every program was held against a run without a loss.
   - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
   - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.2 to 1.0 s, and went on<!--/-->.
-  - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 not as they should be: 2× it answered only after 4 s. Open connections were silent for 0.2 to 1.2 s, and went on<!--/-->.
+  - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 of them not in every way as they should be (2× it answered only after 4 s). Open connections were silent for 0.2 to 1.2 s, and went on<!--/-->.
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.3 to 0.5 s, and went on<!--/-->.
 - **A home that can be left.** With `vx node drain` the machine moves off its home while it runs. Both of the servers that one began on
   were left like that, and then reset: <!--replaced-->5 of 5 machines ran on with neither of the two servers they began on; the longest silence of an open connection was 0.26 s<!--/-->.
@@ -255,7 +255,7 @@ is in its commits; those of the first two days were split afterwards.
 2009, [GiantVM](https://dl.acm.org/doi/10.1145/3381052.3381324) with QEMU and a changed KVM in 2020, and ScaleMP and TidalScale sold
 it. [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) moved single processors between servers in 2023, and starts again from a checkpoint when
 one fails. As far as we know, none of these goes on
-with nothing lost when a server in the middle of it is gone. That is what is new here, on stock KVM and plain TCP.
+with nothing lost when a server in the middle of it is gone. That is what this fork does, on stock KVM and plain TCP.
 
 ## Licence
 
