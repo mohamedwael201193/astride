@@ -40,15 +40,11 @@ server under the machine is lost. The program is told of nothing, has no point t
 **In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
 says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
 
-And for the day on which the home itself dies there is `vx machine keep`: <!--keep-->on 2 physical servers, 4 homes were taken away for good, their power cut: every time the machine went on by itself on another server, 26.4 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong<!--/-->.
-
 ## What a client saw confirmed is there
-
-A database with checksums is a hard judge of memory and of disks. This one is unchanged, and so is its client.
 
 <!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 128,679 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
 
-Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->244 transactions in a second, 309 at the middle with a loss, and 564 on one server. On 2 physical servers: 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->. It is here because nothing is a harder test of what is lost.
+Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->244 transactions in a second, 309 at the middle with a loss, and 564 on one server. On 2 physical servers: 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->.
 
 ## See it
 
@@ -103,8 +99,8 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 
 ## Hour after hour
 
-Customers outside place orders. The machine writes each to its disk and answers with a sum of all before it, so that one order lost, doubled or out
-of its place would be in every answer after it. Meanwhile the servers under it are lost, one after another.
+Customers outside place orders. The machine writes each to its disk and answers with a sum of all before it, so one order lost, doubled or out of
+its place would be in every answer after it. Meanwhile the servers under it are lost, one after another.
 
 - **Two Intel servers,** reset: <!--marathon-intel-reset-->203 losses under 1,000 open connections, 305,542,808 orders confirmed, each once and in its place, no connection broken. After a loss nobody was answered for 0.47 s at the middle, 1.61 s or less 99 times in 100 and 1.70 s at the most. Made with build 900ae61c<!--/-->.
 
@@ -117,8 +113,8 @@ site</a> prints a receipt for each of these losses.</sub>
 
 ## Four days, build by build
 
-This was built many times, and each build was made to fail. What a build has shown is true of that build, so every number stands under its own in
-[the ledger](worker/try/halves/results/LEDGER.md), with the raw files, the runs that ended early and why. Together:
+Each build was made to fail, and what it has shown is true of that build. Every number stands under its own in
+[the ledger](worker/try/halves/results/LEDGER.md), with the raw files and the runs that failed. Together:
 <!--history-->
 | All long runs of all builds | Losses | Orders confirmed | Wrong | Connections broken |
 |---|---|---|---|---|
@@ -126,20 +122,20 @@ This was built many times, and each build was made to fail. What a build has sho
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-What was hard, and what became of it (all of it, with the commits, is in [FAULTS.md](worker/try/halves/FAULTS.md)):
+What was hard (all of it, with the commits, is in [FAULTS.md](worker/try/halves/FAULTS.md)):
 
 | It went wrong | Why | Since then |
 |---|---|---|
 | Losing any server ended the machine | Others had seen what home did not know yet | Nobody is shown what a borrowed server did before home could go on without it |
 | After 904 losses the machine ended | A server died while its part of the memory was on its way | A loss is tried at every step of joining, and the model has them all |
-| The clock jumped by nine hours | A processor ran before its thread had looked at the time there | Each processor is asked for the time all along |
 | Sixteen threads gained nothing on two physical servers | Both stood still for 50 ms, some times in a second, for a page that waited for them | The same count takes 39 s in place of 53 |
 | A database outlived seven losses, and the eighth found the home without memory | The allocator kept what each lost server had used | It gives that back, and stays level |
-| The home's own death ended everything | A dead worker keeps its machines | `vx machine keep` |
 
 ## Real programs
 
-It is made for long computations that share little between their threads and need more processors than their server has.
+It is made for long computations that share little between their threads and need more processors than their server has. **It is no gain** where threads
+write the same memory, as a database's do, and it can be far slower than one server where a disk reads straight from memory that programs keep writing.
+[Its limits](HALVES.md#its-limits) are measured too.
 
 Nobody tells the machine what to send away. It decides that for each thread by itself, ten times a second:
 
@@ -175,10 +171,7 @@ flowchart LR
   <img src="docs/readme/lot.svg" width="100%" alt="A borrowed server computes and changes three pages. They go home as one lot, with what its processors were at. Home takes it whole, and only then are customers answered. When that server is gone, its two processors go on at home from the last lot.">
 </p>
 
-After a loss those processors compute some milliseconds again, and nobody had seen them. A server that was only slow is cut off, and cannot come
-back with an old page.
-
-[HALVES.md](HALVES.md) has the design with its bounds, and the file for each part.
+A server that was only slow is cut off, and cannot come back with an old page. [HALVES.md](HALVES.md) has the design and the file for each part.
 
 ## What was done to break it
 
@@ -187,9 +180,7 @@ back with an old page.
 | Files confirmed with fsync as servers that lend died | <!--files-->8,179 files it had confirmed, 0 lost<!--/--> |
 | A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
 
-Then AI agents read the code, each a part of it, to break it. What they and the runs found is in
-[FAULTS.md](worker/try/halves/FAULTS.md), with why it was and what repaired it. On the way twelve faults of virtax itself came up. Each was
-shown on virtax as released, and its authors confirmed each. In 0.1.29 are the repairs of [#3140](https://github.com/boxd-sh/virtax/issues/3140) and [#3142](https://github.com/boxd-sh/virtax/issues/3142). After it came
+On the way twelve faults of virtax itself came up. Each was shown on virtax as released, and its authors confirmed each. In 0.1.29 are the repairs of [#3140](https://github.com/boxd-sh/virtax/issues/3140) and [#3142](https://github.com/boxd-sh/virtax/issues/3142). After it came
 [#3141](https://github.com/boxd-sh/virtax/issues/3141), [#3173](https://github.com/boxd-sh/virtax/issues/3173), [#3174](https://github.com/boxd-sh/virtax/issues/3174), [#3175](https://github.com/boxd-sh/virtax/issues/3175), [#3176](https://github.com/boxd-sh/virtax/issues/3176), [#3177](https://github.com/boxd-sh/virtax/issues/3177),
 [#3180](https://github.com/boxd-sh/virtax/issues/3180), [#3183](https://github.com/boxd-sh/virtax/issues/3183), [#3186](https://github.com/boxd-sh/virtax/issues/3186) and [#3190](https://github.com/boxd-sh/virtax/issues/3190).
 
@@ -219,9 +210,8 @@ sudo halves look "$M"                                                       # on
 
 ## Ask an agent
 
-Claude Code finds [`sdk/mcp`](sdk/mcp) in a clone of this repository, and any other client of the Model Context Protocol can be given it. An agent can
-say where a machine runs and what each server's death would cost it, lend it processors, see whether it is kept, and empty a server, which asks a person each time. [Claude Code did all of it](sdk/mcp#asked-by-claude-code-on-a-real-cluster) on four servers, and
-every call is there with its answer.
+[`sdk/mcp`](sdk/mcp) lets an agent say what each server's death would cost a machine, lend it processors, and empty a server, which asks a person each
+time. [Claude Code did all of it](sdk/mcp#asked-by-claude-code-on-a-real-cluster) on four servers; every call is there with its answer.
 
 ```sh
 (cd sdk/typescript && bun install) && (cd sdk/mcp && bun install)
