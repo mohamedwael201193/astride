@@ -38,6 +38,11 @@
 
 #include "split.h"
 
+/* Without this a processor's count of who may interrupt it is kept in freed memory (clang.h). */
+#if defined(__clang__) && defined(CONFIG_CC_HAS_NAMED_AS)
+#error "clang.h was not included first"
+#endif
+
 /*
  * A machine on two workers, as init says in /sys/kernel/virtax: "split" while
  * it is on two, and "lent", its processors that are on the other one now.

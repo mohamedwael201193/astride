@@ -3,6 +3,8 @@ virtax_guest-y := c/main.o guest.o
 virtax_guest-$(CONFIG_X86_64) += c/split.o
 ccflags-y := -flto -Werror -Wno-duplicate-decl-specifier
 OBJECT_FILES_NON_STANDARD := y
+# Ahead of the kernel's own first includes, which these flags are.
+NOSTDINC_FLAGS += -include $(src)/c/clang.h
 
 # The Zig for the kernel's own processor, with none of its floating point or
 # vector registers, as the kernel's C is built.
