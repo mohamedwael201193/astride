@@ -198,7 +198,7 @@ def postgres():
 def postgres_speed():
     """How fast that database was, which is said in a place of its own: what it is measured for is whether all is there."""
     every = numbers("postgres")
-    return f"{many(every['without a loss tps'])} transactions in a second, {many(every['with a loss tps middle'])} at the middle with a loss, and {many(every['alone tps'])} on one server"
+    return f"{many(every['without a loss tps'])} transactions in a second, against {many(every['alone tps'])} on one server"
 
 
 def beside():

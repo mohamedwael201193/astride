@@ -44,7 +44,7 @@ show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lende
 
 <!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 128,679 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and the same programs found nothing wrong<!--/-->.
 
-Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->244 transactions in a second, 309 at the middle with a loss, and 564 on one server. On 2 physical servers: 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->.
+Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->244 transactions in a second, against 564 on one server. On 2 physical servers: 1,831 transactions in a second, against 4,544 on one server<!--/-->.
 
 ## See it
 
@@ -97,12 +97,11 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs:
   <!--keep-->10 homes were taken away for good: every time the machine went on by itself on another server, 30.9 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong. On 2 physical servers: every time after the power of 4 homes was cut, 26.4 s later in the middle, and 0 lines were wrong<!--/-->.
 - **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
-- **Neighbours.** Two such machines on the same servers: <!--beside-->together they did 0.95 times the work of one by itself. A server that lent to both was reset, 3 times over: neither machine started again, and 0 of 96,000 lines that their programs wrote were wrong<!--/-->.
 
 ## Hour after hour
 
-Customers outside place orders. The machine writes each to its disk and answers with a sum of all before it, so one order lost, doubled or out of
-its place would be in every answer after it. Meanwhile the servers under it are lost, one after another.
+Customers outside place orders. Each answer has a sum of all orders before it, so one that is lost, doubled or out of its place would show in every
+answer after it. Meanwhile the servers are lost, one after another.
 
 - **Two Intel servers,** reset: <!--marathon-intel-reset-->203 losses under 1,000 open connections, 305,542,808 orders confirmed, each once and in its place, no connection broken. After a loss nobody was answered for 0.47 s at the middle, 1.61 s or less 99 times in 100 and 1.70 s at the most. Made with build 900ae61c<!--/-->.
 
@@ -131,7 +130,6 @@ What was hard (all of it, with the commits, is in [FAULTS.md](worker/try/halves/
 | Losing any server ended the machine | Others had seen what home did not know yet | Nobody is shown what a borrowed server did before home could go on without it |
 | After 904 losses the machine ended | A server died while its part of the memory was on its way | A loss is tried at every step of joining, and the model has them all |
 | Sixteen threads gained nothing on two physical servers | Both stood still for 50 ms, some times in a second, for a page that waited for them | The same count takes 39 s in place of 53 |
-| A database outlived seven losses, and the eighth found the home without memory | The allocator kept what each lost server had used | It gives that back, and stays level |
 
 ## Real programs
 
@@ -243,13 +241,13 @@ servers. The same runs [on every push](.github/workflows/halves.yml). And [by ha
 All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.29](https://github.com/mohamedwael201193/astride/compare/v0.1.29...main)
 is in its commits; those of the first two days were split by part afterwards.
 
-| Part | What virtax has, and we use as it is | What is new |
-|---|---|---|
-| Host module | It owns every mapping of a machine's memory | A page can be taken from a running machine and be waited for, with KVM as it ships |
-| vmm | It saves and sets all processors for a live move | One processor leaves while the others run, a stand-in takes its place, and home goes on with it if it never comes back |
-| Cluster | Rules, placement, the way between workers | Lending: who, how many processors, how much memory, and again after every change |
-| `vx`, API, SDKs | Everything a machine can be asked for | `vx machine lend`, and the same in TypeScript, Python and Rust |
-| Guest | virtax's Linux, init and module | They choose which threads go away, and keep time there |
+| Part of virtax | What it can do now |
+|---|---|
+| Host module | Take a page from a running machine and have it waited for, with KVM as it ships |
+| vmm | Let one processor leave while the others run, and go on with it at home if it never comes back |
+| Cluster | Lend: who, how many processors, how much memory, and again after every change |
+| `vx`, API, SDKs | `vx machine lend`, and the same in TypeScript, Python and Rust |
+| Guest | Choose which threads go away, and keep time there |
 
 ## Prior work
 
