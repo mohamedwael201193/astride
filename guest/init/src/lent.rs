@@ -19,8 +19,9 @@
 //! starts sees the processors of the machine's own worker, as on that server by itself,
 //! and all of them only if it is told to spread, by `VIRTAX_SPREAD=1` among its
 //! variables. It is the affinity that every program inherits and may change
-//! (`taskset`), and nothing more: which of those that are away run something is for the
-//! vmm to judge, by what the programs do. Once none is lent, all is as it was.
+//! (`taskset`). One that begins more threads than it sees processors needs no such word:
+//! the guest module sends those that compute and have to share, and the vmm judges by what
+//! they do there. Once none is lent, all is as it was.
 
 use std::collections::HashSet;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -112,8 +113,10 @@ trait Kernel: Send {
     /// Says whether init's threads are kept off some processors: a program
     /// that one of them starts is to run on all.
     fn keeps_init(&self, kept: bool);
-    /// The processors that a program which is not told to spread begins on.
-    fn programs_run_on(&self, own: Processors);
+    /// The processors that a program which is not told to spread begins on, and those of them
+    /// that there are: the guest module may send its threads elsewhere all the same, once
+    /// they compute and have to share.
+    fn programs_run_on(&self, own: Processors, there: Processors);
     fn runs_on(&self, id: i32) -> Option<Processors>;
     fn have_run_on(&self, id: i32, on: Processors) -> bool;
     /// Has the devices' interrupts and the work queues on these from now on, or none:
@@ -184,7 +187,8 @@ impl<K: Kernel> Keeper<K> {
         }
         let own = if none { Processors::EVERY } else { own };
         // One that comes to be later is its worker's too.
-        self.kernel.programs_run_on(Processors::EVERY.without(off));
+        self.kernel
+            .programs_run_on(Processors::EVERY.without(off), all.without(off));
         if none != self.off.is_empty() {
             self.kernel.share_out(!none);
         }
@@ -589,8 +593,11 @@ fn listed(list: &str) -> Processors {
 }
 
 impl Kernel for Here {
-    fn programs_run_on(&self, own: Processors) {
+    fn programs_run_on(&self, own: Processors, there: Processors) {
         are_its_own(own);
+        if let Err(error) = std::fs::write(self.module.join("own"), format!("{}\n", there.list())) {
+            tracing::debug!(%error, "the guest module is not told where programs begin");
+        }
     }
 
     fn keeps_init(&self, kept: bool) {
@@ -803,7 +810,7 @@ mod tests {
         fn keeps_init(&self, kept: bool) {
             self.kept.set(kept);
         }
-        fn programs_run_on(&self, own: Processors) {
+        fn programs_run_on(&self, own: Processors, _: Processors) {
             self.programs.set(Some(own));
         }
         fn runs_on(&self, id: i32) -> Option<Processors> {

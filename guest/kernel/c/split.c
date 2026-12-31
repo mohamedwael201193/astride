@@ -120,6 +120,21 @@ static struct cpumask lent;
 static struct virtax_page *page;
 
 /*
+ * The processors of the machine's own worker, as init has every program begin on them: a
+ * program makes its threads by how many it sees, and is as fast then as on that server by
+ * itself. One that begins more threads than those is sent for by what it does, as any other:
+ * a thread that computes and has to share goes to a lent processor, and may be anywhere from
+ * then on. Where somebody says otherwise (taskset), that holds. Empty: nothing was said.
+ */
+static struct cpumask own;
+
+static const struct cpumask *may_be_on(const struct task_struct *thread)
+{
+	return !cpumask_empty(&own) && cpumask_equal(thread->cpus_ptr, &own) ? cpu_possible_mask :
+									    thread->cpus_ptr;
+}
+
+/*
  * When each processor's next timer is due, and when the turn of what it runs
  * ends, by its count of time: 0 for none. And whether the next tick there is to
  * send home what it finds. Each has a page of its own, that workers which have
@@ -849,7 +864,9 @@ static void take_step(struct callback_head *work)
 	bool is_lent = cpumask_test_cpu(from, &lent), goes_to_lent = cpumask_test_cpu(to, &lent);
 	bool is_right = step->is_among ? is_lent && goes_to_lent && to != from : is_lent != goes_to_lent;
 
-	if (is_right && !(current->flags & PF_EXITING) && cpumask_test_cpu(to, current->cpus_ptr)) {
+	if (is_right && !(current->flags & PF_EXITING) && cpumask_test_cpu(to, may_be_on(current)) &&
+	    (cpumask_test_cpu(to, current->cpus_ptr) ||
+	     !set_cpus_allowed_ptr(current, cpu_possible_mask))) {
 		if (goes_to_lent != is_lent)
 			says_goes(to);
 		wake_up_at(to);
@@ -921,7 +938,7 @@ static void go_away(const struct task_struct *thread, bool is_lent)
 	if (time_before(beats(), READ_ONCE(sent_last) + VIRTAX_SENT_EVERY) ||
 	    READ_ONCE((*this_cpu_ptr(&steps))[true].taken) || (kind && !is_lent && !may_scout(kind, thread)))
 		return;
-	to = virtax_guest_takes_free(page, cpumask_bits(thread->cpus_ptr), BITS_TO_LONGS(nr_cpu_ids));
+	to = virtax_guest_takes_free(page, cpumask_bits(may_be_on(thread)), BITS_TO_LONGS(nr_cpu_ids));
 	if (to < 0 || to >= ARRAY_SIZE(sent) || !cpumask_test_cpu(to, &lent) ||
 	    time_before(beats(), sent[to] + VIRTAX_SENT_WITHIN) || !has_to_step(to, is_lent))
 		return;
@@ -1212,7 +1229,7 @@ static void on_exec(void *data, struct task_struct *thread, pid_t before, struct
 	if (cpumask_test_cpu(smp_processor_id(), &lent) || single_task_running() ||
 	    idle_home_of(thread) >= 0)
 		goto stays;
-	for_each_cpu_and(cpu, &lent, thread->cpus_ptr) {
+	for_each_cpu_and(cpu, &lent, may_be_on(thread)) {
 		if (cpu >= ARRAY_SIZE(sent) || !virtax_guest_may_begin(page, cpu) ||
 		    time_before(beats(), READ_ONCE(sent[cpu]) + VIRTAX_SENT_WITHIN) ||
 		    !READ_ONCE(idles.is[cpu]))
@@ -1561,6 +1578,35 @@ static ssize_t lent_store(struct kobject *object, struct kobj_attribute *attribu
 	return error ? error : count;
 }
 
+static ssize_t own_show(struct kobject *object, struct kobj_attribute *attribute, char *buffer)
+{
+	ssize_t length;
+
+	mutex_lock(&splitting);
+	length = sysfs_emit(buffer, "%*pbl\n", cpumask_pr_args(&own));
+	mutex_unlock(&splitting);
+	return length;
+}
+
+static ssize_t own_store(struct kobject *object, struct kobj_attribute *attribute,
+			 const char *buffer, size_t count)
+{
+	cpumask_var_t now;
+	int error;
+
+	if (!zalloc_cpumask_var(&now, GFP_KERNEL))
+		return -ENOMEM;
+	error = cpulist_parse(buffer, now);
+	if (!error) {
+		mutex_lock(&splitting);
+		cpumask_copy(&own, now);
+		mutex_unlock(&splitting);
+	}
+	free_cpumask_var(now);
+	return error ? error : count;
+}
+
+static struct kobj_attribute own_attribute = __ATTR(own, 0600, own_show, own_store);
 static struct kobj_attribute split_attribute = __ATTR(split, 0600, split_show, split_store);
 static struct kobj_attribute lent_attribute = __ATTR(lent, 0600, lent_show, lent_store);
 
@@ -1581,7 +1627,10 @@ int virtax_split_init(struct kobject *directory, struct virtax_page *shared)
 	error = sysfs_create_file(directory, &split_attribute.attr);
 	if (!error)
 		error = sysfs_create_file(directory, &lent_attribute.attr);
+	if (!error)
+		error = sysfs_create_file(directory, &own_attribute.attr);
 	if (error) {
+		sysfs_remove_file(directory, &lent_attribute.attr);
 		sysfs_remove_file(directory, &split_attribute.attr);
 		free_pages_exact(dues, VIRTAX_DUES_SIZE);
 		dues = NULL;
