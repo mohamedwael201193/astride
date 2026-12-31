@@ -147,6 +147,7 @@
   font-size: 18.5px;
 }
 .chapter--play {
+  scroll-margin-top: -92px;
   position: relative;
   align-items: flex-end;
   min-height: 100vh;

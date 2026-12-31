@@ -104,9 +104,6 @@ pre,
   background: var(--lit);
   color: var(--ink);
 }
-[id] {
-  scroll-margin-top: 92px;
-}
 
 .wrap {
   width: min(100% - 2 * var(--gut), var(--wrap));
