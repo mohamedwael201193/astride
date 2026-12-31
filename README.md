@@ -38,7 +38,8 @@ server under the machine is lost. The program is told of nothing and is not star
 | Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before) | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
 | Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.0<!--/--> s | <!--known:without a loss s middle-->35.0<!--/--> s | <!--known:with a loss s middle-->49.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
-**And if it is the home that is lost?** On the same four servers, <!--known-home-->10 times the home itself was taken away in the middle of that count, and `vx machine keep` had the machine go on from a point 9.1 s old: 10 times the number was right, 81.8 s after the count began at the middle, with the 27.2 s that it took to go on<!--/-->.
+**And if it is the home that is lost?** Then the machine goes on from a point, on another server and under the same address, with
+`vx machine keep --hold`: what it sends waits until a point has it, so nobody has heard anything that is taken back. <!--held-->NOT MEASURED YET<!--/-->.
 
 **Three files to read:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), what a lender may
 show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
@@ -67,18 +68,8 @@ $ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
         Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3
 ```
 
-Inside is an unchanged Debian on virtax's Linux with our guest module: eight processors, one memory. Then a server is reset:
-
-<!--loss-->
-```
-$ worker/try/halves/measure reset
-1, counts: worker-3 reset 0.46 s after the programs began, with processors [6, 7] there. Foretold 33 ms before:
-   nothing is lost. It cost NOTHING; within 35 s 8 of 8 programs went on to their end, and each of their 1200 lines
-   and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; … longest silence of the
-   connections that went on 0.87 s (0.17 before the loss); … 90 files it had confirmed: 0 missing, 0 differ; 0
-   faults of its kernel
-```
-<!--/-->
+Inside is an unchanged Debian on virtax's Linux with our guest module: eight processors, one memory. [What a reset does to
+it](worker/try/halves/results/reset.txt), line by line.
 
 *Reset* is `echo b > /proc/sysrq-trigger`: the kernel stops at once. *Killed* is `kill -9` of a lender's vmm. The power of the
 [physical servers](worker/try/halves/results/metal/hardware.md) was cut by their provider's own order.
@@ -97,8 +88,6 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.3 to 0.5 s, and went on<!--/-->.
 - **A home that can be left.** With `vx node drain` the machine moves off its home while it runs. Both of the servers that one began on
   were left like that, and then reset: <!--replaced-->5 of 5 machines ran on with neither of the two servers they began on; the longest silence of an open connection was 0.26 s<!--/-->.
-- **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs:
-  <!--keep-->10 homes were taken away for good: every time the machine went on by itself on another server, 30.9 s later in the middle, with the same kernel and the same programs, and 0 of the lines they wrote were wrong. On 2 physical servers: every time after the power of 4 homes was cut, 26.4 s later in the middle, and 0 lines were wrong<!--/-->.
 - **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
 
 ## Hour after hour
@@ -126,12 +115,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-What was hard (all of it, with the commits, is in [FAULTS.md](worker/try/halves/FAULTS.md)):
-
-| It went wrong | Why | Since then |
-|---|---|---|
-| Losing any server ended the machine | Others had seen what home did not know yet | Nobody is shown what a borrowed server did before home could go on without it |
-| After 904 losses the machine ended | A server died while its part of the memory was on its way | A loss is tried at every step of joining, and the model has them all |
+What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md).
 
 ## Real programs
 
@@ -222,7 +206,7 @@ ssh worker-1 'echo b | sudo tee /proc/sysrq-trigger'                        # a 
 sudo halves look "$M"                                                       # on the home: the machine runs on
 ```
 
-`vx machine keep "$M"`, on any computer but the home, has the machine go on if the home dies. `vx machine lend "$M" 2` lends to one that runs already.
+`vx machine keep "$M" --hold`, on any computer but the home, has the machine go on if the home dies. `vx machine lend "$M" 2` lends to one that runs already.
 
 ## Ask an agent
 
