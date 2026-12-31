@@ -17,7 +17,7 @@ export function open(): Sound {
   const air = new AudioContext();
   const out = air.createGain();
   out.gain.value = 0;
-  out.gain.linearRampToValueAtTime(0.55, air.currentTime + 2.5);
+  out.gain.linearRampToValueAtTime(0.75, air.currentTime + 2.5);
   const press = air.createDynamicsCompressor();
   out.connect(press).connect(air.destination);
 

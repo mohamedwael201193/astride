@@ -35,8 +35,8 @@
 /* The drawing is there before the scene is, and stays where there can be none. */
 .opening__flat {
   position: absolute;
-  left: 28%;
-  right: 28%;
+  left: 40%;
+  right: 5%;
   top: 41%;
   max-width: 660px;
   margin-inline: auto;
@@ -235,7 +235,7 @@
   }
   .hero h1 {
     display: block;
-    font-size: clamp(42px, 12.6vw, 84px);
+    font-size: clamp(34px, 11vw, 84px);
   }
   .hero__foot {
     grid-template-columns: minmax(0, 1fr);
@@ -272,6 +272,7 @@
   }
   .switch {
     flex: 1 1 40%;
+    justify-content: start;
   }
   .chapter > div {
     max-width: 620px;

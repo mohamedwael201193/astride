@@ -43,7 +43,7 @@ export default function Results() {
           <Lit as="h1" lines={['Every number,', 'and its file.']} now />
           <div>
             <p>
-              {files.length} results, each as the tool wrote it on the servers. A file begins with the servers and the build, has a control that had to be found, and ends with one line of numbers. Here is that line of each. <a href="/docs/measures">How to measure it again</a>.
+              {files.length ? `${files.length} results, each` : 'Each is'} as the tool wrote it on the servers. A file begins with the servers and the build, has a control that had to be found, and ends with one line of numbers. Here is that line of each. <a href="/docs/measures">How to measure it again</a>.
             </p>
             <label>
               <span className="sr-only">Search in the results</span>
@@ -83,7 +83,8 @@ export default function Results() {
             </div>
           </section>
         ))}
-        {!groups.length && (
+        {!files.length && <p className="results__none">They are being measured for the build that is here, and come as they are done.</p>}
+        {files.length > 0 && !groups.length && (
           <p className="results__none">
             No result has “{typed}” in it.{' '}
             <button className="btn btn--line btn--sm" onClick={() => setTyped('')}>

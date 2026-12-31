@@ -16,7 +16,7 @@ void main() {
   vec2 q = vec2(p.x, p.y - uDown) * 2.3;
   float s = smoke(q + 1.7 * vec2(smoke(q + uTime * 0.05), smoke(q + 7.1 - uTime * 0.04)));
   float wisp = smoothstep(0.42, 0.86, s);
-  float light = 0.26 * wisp + uWarm * exp(-dot(h, h) * 7.0) * (0.16 + 0.55 * wisp);
+  float light = 0.21 * wisp + uWarm * exp(-dot(h, h) * 7.0) * (0.16 + 0.55 * wisp);
   float i = floor(light * 3.0 + b);
   vec3 c = i < 1.0 ? vec3(0.043, 0.039, 0.035) : i < 2.0 ? vec3(0.145, 0.08, 0.035) : vec3(0.36, 0.17, 0.04);
   gl_FragColor = vec4(c, 1.0);

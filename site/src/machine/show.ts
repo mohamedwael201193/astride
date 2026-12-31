@@ -167,7 +167,7 @@ export class Show {
     const mix = (a: number, b: number) => a + (b - a) * inStory;
     // On a phone all of it is in the picture at every step.
     if (tall) this.pose.view.far = Math.max(this.pose.view.far, 26);
-    if (tall) machine.place = { x: 0.5, y: 0.3 + 0.08 * after, zoom: Math.min(1, (h * 0.5) / w) };
+    if (tall) machine.place = { x: 0.5, y: 0.3 + 0.08 * after, zoom: Math.min(1, (h - 360) / w) };
     else {
       // In the hero it stands in the middle, over the words. In the story it stands beside them: they end at a third of
       // the window or so, and the frame begins after them.
@@ -299,19 +299,22 @@ export class Show {
     const facing = Math.cos(this.pose.view.turn + machine.turned.x);
     if (!shown || facing < 0.25) return;
     const scale = machine.scale(this.pose.view.far) * machine.place.zoom;
-    const size = Math.max(9, Math.min(30, Math.round(scale * 0.32)));
+    const size = Math.max(9, Math.min(30, Math.round(scale * 0.31)));
     const beside = this.scrolled > 0.3 && this.scrolled < CHAPTERS + 0.5 && w >= 1000;
     pen.textBaseline = 'middle';
     pen.font = `${size}px "Jersey 25"`;
     machine.words((row, cpu, x, y) => {
       if (x < (beside ? w * 0.36 : 0) || x > w || y > h * (w < 1000 ? 0.56 : 1)) return;
-      if (cpu >= 0 && scale < 34) return;
+      if (cpu >= 0 && (scale < 34 || w < 1000)) return;
       const isHome = Math.abs(this.pose.home - row) < 0.5;
       const lit = cpu >= 0 ? this.pose.lit[row]![cpu]! : 0;
       pen.globalAlpha = shown * (this.pose.power[row]! > 0.5 ? 1 : 0.5);
       pen.fillStyle = isHome ? '#140d04' : lit > 0.4 || machine.touched === row * CPUS + cpu ? '#ffc477' : '#f1ece0';
       pen.textAlign = cpu < 0 ? 'left' : 'center';
-      pen.fillText(cpu < 0 ? `worker-${row}${isHome ? ', home' : ''}` : String(cpu), x, y);
+      if (cpu >= 0) return pen.fillText(String(cpu), x, y);
+      const half = isHome ? size * 0.42 : 0;
+      pen.fillText(`worker-${row}`, x, y - half);
+      if (isHome) pen.fillText('home', x, y + half);
     });
   }
 

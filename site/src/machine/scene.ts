@@ -490,11 +490,11 @@ export class Machine {
       this.lamps.push(lamp);
       const bulb = new Mesh(new CylinderGeometry(0.075, 0.075, 0.06, 20), lamp);
       bulb.rotation.x = Math.PI / 2;
-      bulb.position.set(4.3, y, DEEP / 2 + 0.03);
+      bulb.position.set(4.62, y, DEEP / 2 + 0.03);
       const collar = new Mesh(new TorusGeometry(0.12, 0.035, 8, 24), bright);
-      collar.position.set(4.78, y, DEEP / 2 + 0.02);
+      collar.position.set(5, y, DEEP / 2 + 0.02);
       const lever = new Mesh(at(new CylinderGeometry(0.035, 0.06, 0.3, 12), 0, 0.13, 0), bright);
-      lever.position.set(4.78, y, DEEP / 2 + 0.03);
+      lever.position.set(5, y, DEEP / 2 + 0.03);
       this.levers.push(lever);
       const target = new Mesh(new BoxGeometry(WIDE + 0.4, PITCH, DEEP + 0.3), new MeshBasicMaterial({ visible: false }));
       target.position.y = y + 0.6;
@@ -594,8 +594,8 @@ export class Machine {
       return [((this.seen.x + 1) / 2) * this.size.w, ((1 - this.seen.y) / 2) * this.size.h] as const;
     };
     for (let row = 0; row < SERVERS; row++) {
-      say(row, -1, ...at(-WIDE / 2 + 0.22, rowY(row) - 0.13));
-      for (let cpu = 0; cpu < CPUS; cpu++) say(row, cpu, ...at(valveX(cpu), rowY(row) + 0.17));
+      say(row, -1, ...at(valveX(CPUS - 1) + 0.42, rowY(row)));
+      for (let cpu = 0; cpu < CPUS; cpu++) say(row, cpu, ...at(valveX(cpu), rowY(row)));
     }
   }
 

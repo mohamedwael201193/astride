@@ -305,7 +305,8 @@ def lamps():
 def shelf():
     """Every result that is there: what was asked, on what, and all the numbers of its last line."""
     asked = []
-    for names, what in re.findall(r"^\| (`.+?) \| (.+?) \|$", (RESULTS / "README.md").read_text(encoding="utf-8"), re.M):
+    about = RESULTS / "README.md"
+    for names, what in re.findall(r"^\| (`.+?) \| (.+?) \|$", about.read_text(encoding="utf-8") if about.exists() else "", re.M):
         asked.append((re.findall(r"`([^`]+)`", names), plain(what)))
     group = lambda name: next((at for at, (names, _) in enumerate(asked) for one in names if one == name or (one.endswith("*") and name.startswith(one[:-1]))), None)
     files = []

@@ -63,6 +63,14 @@
   touch-action: pan-x;
   user-select: none;
 }
+/* The roll behind the slot: seen when the paper is pulled. */
+.printer__paper::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 calc(100% - 1px);
+  height: 180px;
+  background: #fffdf6;
+}
 .printer__paper:active {
   cursor: grabbing;
   transition: none;

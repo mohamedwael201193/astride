@@ -58,7 +58,8 @@ export function Opening() {
         const style = getComputedStyle(host.current);
         const token = (of: string) => style.getPropertyValue(`--${of}`).trim();
         const colours = { ...Object.fromEntries(COLOURS.map((of) => [of, token(of)])), hot: token('lit-hot'), text: token('night-text') } as never;
-        const made = new Show(stage.current, canvas.current, colours, matchMedia('(prefers-reduced-motion: reduce)').matches, setNow, words.current!.getContext('2d'));
+        const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const made = new Show(stage.current, canvas.current, colours, quiet, setNow, words.current!.getContext('2d'));
         show.current = made;
         made.tag('page', page.current);
         made.tag('lot', lot.current);
@@ -81,7 +82,7 @@ export function Opening() {
         addEventListener('scroll', scroll, { passive: true });
         const move = (event: PointerEvent) => {
           if (event.pointerType !== 'mouse' || !made.isSeen) return;
-          made.machine.lens = 130;
+          made.machine.lens = quiet ? 0 : 130;
           made.machine.leansTo((event.clientX / innerWidth) * 2 - 1, (event.clientY / innerHeight) * 2 - 1);
         };
         addEventListener('pointermove', move, { passive: true });
@@ -185,7 +186,7 @@ export function Opening() {
           {CHAPTERS.map(([title, words]) => (
             <li className="chapter" key={title}>
               <div>
-                <Lit lines={[title]} />
+                <Lit lines={title.split(/(?<=\.) /)} />
                 <p>{words}</p>
               </div>
             </li>

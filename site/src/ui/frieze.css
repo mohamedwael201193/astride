@@ -4,6 +4,10 @@
   overflow: clip;
   border-bottom: 6px solid #2b2620;
 }
+/* Where what stands between two of them has no result yet, one is enough. */
+.frieze + .frieze {
+  display: none;
+}
 .frieze span {
   flex: none;
   width: 51px;

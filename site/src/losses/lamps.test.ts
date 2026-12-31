@@ -18,7 +18,7 @@ describe('the field of lamps', () => {
 });
 
 describe.skipIf(!lamps)('the losses of the run', () => {
-  const { losses, servers } = lamps!;
+  const { losses, servers } = lamps ?? { losses: [], servers: [] };
   it('has them in order, each once', () => {
     losses.forEach((one, i) => i && expect(one[1]).toBeGreaterThan(losses[i - 1]![1]));
     losses.forEach((one, i) => i && expect(one[0]).toBeGreaterThan(losses[i - 1]![0]));
