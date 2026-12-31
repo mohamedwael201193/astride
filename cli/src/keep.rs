@@ -27,8 +27,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use clap::Args;
 use virtax::{
-    Block, Class, Client, Device, Health, Host, HostTarget, Machine, MachineId, Member, Net, Node,
-    NodeName, Phase, PointId, PointState, PublicPort, Target, Worker,
+    Block, Class, Client, CreateFromPoint, Device, DiskId, Health, Host, HostTarget, Machine,
+    MachineId, Member, Net, Node, NodeName, Phase, PointId, PointState, PublicPort, Target, Worker,
 };
 
 use crate::Ran;
@@ -437,7 +437,7 @@ impl Keeper {
             .into_iter()
             .filter_map(|member| match member {
                 Member::Worker(worker) => Some(worker),
-                Member::Ingress(_) => None,
+                _ => None,
             })
             .filter(|worker| worker.name != *home && worker.health != Health::Dead)
             .collect();
@@ -457,7 +457,7 @@ impl Keeper {
         point: &Taken,
         boot: &DiskId,
         disks: &[(String, DiskId)],
-    ) -> CreateMachine {
+    ) -> CreateFromPoint {
         let mut new = self
             .client
             .machines()
