@@ -35,6 +35,8 @@ server under the machine is lost. The program is told of nothing, has no point t
 | Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before the merge of virtax 0.1.29) | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
 | Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.0<!--/--> s | <!--known:without a loss s middle-->35.0<!--/--> s | <!--known:with a loss s middle-->49.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
+**And if it is the home that is lost?** On the same four servers, <!--known-home-->10 times the home itself was taken away in the middle of that count, and `vx machine keep` had the machine go on from a point 9.1 s old: 10 times the number was right, 81.8 s after the count began at the middle, with the 27.2 s that it took to go on<!--/-->.
+
 **In a hurry, three files:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), how a lender
 says nothing that home could not go on from; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
 
@@ -44,9 +46,9 @@ And for the day on which the home itself dies there is `vx machine keep`: <!--ke
 
 A database with checksums is a hard judge of memory and of disks. This one is unchanged, and so is its client.
 
-<!--postgres-->on 2 physical servers, the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
+<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 128,679 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 15 times, and 15 times all of 1,660,878 confirmed transactions were there. No connection broke, and PostgreSQL's own programs found nothing wrong in any table, index or checksum<!--/-->.
 
-Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->on 2 physical servers, 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->. It is here because nothing is a harder test of what is lost.
+Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->244 transactions in a second, 309 at the middle with a loss, and 564 on one server. On 2 physical servers: 1,831 transactions in a second, 2,651 at the middle with a loss, and 4,544 on one server<!--/-->. It is here because nothing is a harder test of what is lost.
 
 ## See it
 
@@ -69,6 +71,17 @@ $ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
 Inside is an unchanged Debian on virtax's Linux, with a few more options and our guest module: eight processors, one memory. Then one of these
 servers is reset:
 
+<!--loss-->
+```
+$ worker/try/halves/measure reset
+1, counts: worker-3 reset 0.46 s after the programs began, with processors [6, 7] there. Foretold 33 ms before:
+   nothing is lost. It cost NOTHING; within 35 s 8 of 8 programs went on to their end, and each of their 1200 lines
+   and last sums are as without a loss; 0 words wrong, 0 numbers out of their turn; … longest silence of the
+   connections that went on 0.87 s (0.17 before the loss); … 90 files it had confirmed: 0 missing, 0 differ; 0
+   faults of its kernel
+```
+<!--/-->
+
 *Reset* means `echo b > /proc/sysrq-trigger`: the server's kernel stops at once, and nothing is written out or said first. *Killed* means
 `kill -9` of a lender's vmm. The power of the [physical servers](worker/try/halves/results/metal/hardware.md) was cut by their provider's own order.
 
@@ -80,6 +93,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
   <!--speed-->3.44 times (1.87 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
 
 - **Losses that cost nothing.** Every line that every program wrote was held against a run without a loss.
+  - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. An open connection was silent for 0.5 to 0.9 s, 0.6 at the middle, and went on<!--/-->.
   - One killed: <!--lost-->30 losses: 30 cost nothing. An open connection was silent for 0.2 to 1.0 s, 0.6 at the middle, and went on<!--/-->.
 - **A home that is gone for good.** [`vx machine keep`](HALVES.md#when-the-home-itself-dies) takes points of the machine while it runs, sees
   that the home is dead, starts it from the last point on another server, and sends its ports and hosts there: <!--goes-back-->on 2 physical servers, 4 homes without power for good, a point of the machine taken every 15 s: 4 went on from the last one on another server. They did 8.4 s of work again at the middle and 8.8 s at the most, and answered 26.4 s after the loss at the middle and 29.0 s at the most. 0 of 96,000 lines that their programs wrote were wrong<!--/-->.

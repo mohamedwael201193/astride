@@ -1,0 +1,35 @@
+# 2026-12-31 10:12:45 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.30
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.05
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.07
+# there and back, ms: worker-0 worker-1 0.147, worker-0 worker-2 0.102, worker-0 worker-3 0.171, worker-1 worker-2 0.134, worker-1 worker-3 0.149, worker-2 worker-3 0.171
+# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure goes-back --primes --times 10 --each-s 20 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/known-home.txt
+
+Nothing is lost with a server that lends. With the home all is, and `measure home` says so.
+But a point of virtax is all of a machine at one instant, on however many servers it is, and
+it lies in the pool, which outlives the server. `vx machine keep` takes points of a machine
+that computes, one after another, and once the cluster says that its home is dead it has the
+machine go on from the last of them with another home, and nobody does anything for it: with the same kernel, the same programs in
+the middle of what they did, and the disk as it was then. What was computed since that point
+is computed again. What was sent to the world since is not taken back, and connections end:
+this is for computations.
+
+Each program works out one long chain of numbers and appends one in so many to a file. Every
+line has to be the one that arithmetic says without going through the steps, which this server's own run of the same
+program is held against first.
+
+A point every 20 s.
+  1: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 12.3 s after they began; primesieve was counting. The last point was asked for 12.3 s before. The cluster said so after 29.9 s, and 32.8 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 89.7 s in all.
+  2: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 6.6 s after they began; primesieve was counting. The last point was asked for 6.5 s before. The cluster said so after 24.3 s, and 27.2 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 80.0 s in all.
+  3: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 25.2 s after they began; primesieve was counting. The last point was asked for 5.1 s before. The cluster said so after 26.4 s, and 28.4 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 81.8 s in all.
+  4: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 10.0 s after they began; primesieve was counting. The last point was asked for 9.9 s before. The cluster said so after 21.8 s, and 24.7 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 78.9 s in all.
+  5: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 18.1 s after they began; primesieve was counting. The last point was asked for 18.0 s before. The cluster said so after 23.8 s, and 26.2 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 90.6 s in all.
+  6: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 11.6 s after they began; primesieve was counting. The last point was asked for 11.6 s before. The cluster said so after 29.4 s, and 31.5 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 87.2 s in all.
+  7: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 9.1 s after they began; primesieve was counting. The last point was asked for 9.1 s before. The cluster said so after 23.3 s, and 25.4 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 81.2 s in all.
+  8: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 26.1 s after they began; primesieve was counting. The last point was asked for 6.1 s before. The cluster said so after 25.4 s, and 28.2 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 84.7 s in all.
+  9: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 8.1 s after they began; primesieve was counting. The last point was asked for 8.1 s before. The cluster said so after 24.3 s, and 26.4 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 78.8 s in all.
+  10: worker-1 is gone for good, with the machine's memory, disks and 2 of its 6 processors, 7.0 s after they began; primesieve was counting. The last point was asked for 7.0 s before. The cluster said so after 24.8 s, and 27.2 s after the loss the machine answered on worker-0, with the same boot of its kernel, primesieve is counting. primesieve came to its end by itself and said 37,607,912,018: right. 78.1 s in all.
+In numbers: homes lost: 10; went on from a point: 10; lines wrong: 0; a point every s: 20; went back s middle: 9.1; went back s most: 18.0; said dead after s: 24.8; ran again after s middle: 27.2; ran again after s most: 32.8; in all s middle: 81.8; in all s most: 90.6; programs: primesieve
