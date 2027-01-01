@@ -34,6 +34,12 @@ If the home dies in between, nobody has heard what was waiting. The machine goes
 
 {{held}}.
 
+And if the home is not dead, but only cut off for a while? {{silent}}.
+
+A database of somebody else: {{postgres-home}}.
+
+{{answers}}.
+
 The first server that lends to the machine is the one that follows it, and has its memory all along. If every server loses its power at once, what was written down is on disks still, and the machine goes on from it once they are back.
 
 If anything that was written down is missing, the machine is not had go on, and says why. Somebody may have heard what is missing.

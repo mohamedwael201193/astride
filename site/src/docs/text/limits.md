@@ -14,7 +14,7 @@ Many programs gain nothing by being spread over several servers. Know these befo
 ## What a machine needs
 
 - **Its home.** That one server must not be lost, unless the machine is [kept](/docs/keep).
-- **Room at home for all of its memory.** Only then does the loss of a lender cost nothing. A machine with more memory than any server can be made, but it ends with any of its servers. For each server that lends, home needs up to 160 MiB more.
+- **Room at home for all of its memory.** Only then does the loss of a lender cost nothing. A machine with more memory than any server can be made. It goes on without one of them if its home [puts memory away on a disk](https://github.com/mohamedwael201193/astride/blob/main/HALVES.md#going-on-without-one-of-its-servers), and ends with any of them if not. For each server that lends, home needs up to 160 MiB more.
 - **Servers of one kind**: the same kernel and the same kind of processor, as a rule. One that does not fit says so, and another is asked.
 - **x86-64 with KVM**, and Linux 6.17 or later.
 
@@ -25,7 +25,7 @@ Many programs gain nothing by being spread over several servers. Know these befo
 
 ## What was not tried
 
-A machine on several servers together with `put_away`, hosts that wake a machine, or EVPN. Most of what was measured was measured on virtual servers, and some of it again on {{iron}}.
+A machine on several servers together with hosts that wake a machine, or EVPN. Most of what was measured was measured on virtual servers, and some of it again on {{iron}}.
 
 ## There is a way in, and none back
 

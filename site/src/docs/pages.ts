@@ -15,6 +15,7 @@ export const PAGES: Entry[] = [
   { slug: 'disks', name: 'Disks and network', part: 'How it works', about: 'Devices stay at home, and are written once.' },
   { slug: 'threads', name: 'Placing threads', part: 'How it works', about: 'Which threads go away, and which are had home.' },
   { slug: 'tables', name: 'Two top tables', part: 'How it works', about: 'What a kernel that guards itself against Meltdown changes.' },
+  { slug: 'jail', name: 'The jail of a vmm', part: 'How it works', about: 'What somebody who breaks out of a machine finds.' },
   { slug: 'game', name: 'The game', part: 'Proof', about: 'What the first page shows, and how it was recorded.' },
   { slug: 'measures', name: 'Measures', part: 'Proof', about: 'What was measured, and how to do it again.' },
   { slug: 'faults', name: 'Faults we met', part: 'Proof', about: 'What went wrong, why, and what was changed.' },
