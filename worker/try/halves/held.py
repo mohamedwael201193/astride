@@ -81,7 +81,7 @@ class Holds(Kept):
 
     def __init__(self, machine, every):
         self.machine, self.began = machine, time.time()
-        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", "--every", str(round(every)), "--once", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", "--every", f"{every:g}", "--once", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
 def middle(all_):
@@ -135,12 +135,13 @@ def once(say, every, number, given, reference):
         wrong = sum(one != two for seed, found in lines.items() for one, two in zip(found, reference[seed])) + sum(abs(len(found) - LINES) for found in lines.values())
         answers, ended = sum(one["answers"] for one in all_), [one["ended"] for one in all_ if one["ended"]]
         # The longest was the one that the home was lost in: what came before that waited for points.
-        sealed = middle([took for one in all_ if one["took"] for took in one["took"][: one["took"].index(max(one["took"]))]] or [0])
+        before = sorted(took for one in all_ if one["took"] for took in one["took"][: one["took"].index(max(one["took"]))]) or [0]
+        sealed, late = middle(before), before[len(before) * 95 // 100]
         numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
-                   "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "runs": runs, "back": at - taken_at, "away": len(away), "spread": 100 * spread}
+                   "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "late": late, "runs": runs, "back": at - taken_at, "away": len(away), "spread": 100 * spread}
         say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
             f"{'with the same boot of its kernel' if numbers['same'] else 'WITH ANOTHER BOOT'} and {'the same address' if numbers['address'] else 'ANOTHER ADDRESS'}. "
-            f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, and before the loss one at the middle after {sealed:.2f} s; "
+            f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, and before the loss one at the middle after {sealed:.2f} s, 19 of 20 within {late:.2f} s; "
             f"files with a confirmed number missing: {missing}. Of {LINES * len(reference)} lines computed {wrong} wrong.")
         return numbers
     finally:
@@ -171,6 +172,6 @@ def held(given, say, every):
     total = lambda what: sum(one[what] for one in all_)
     good = all(one["open"] == CONNECTIONS and one["same"] and one["address"] and not (one["bad"] or one["missing"] or one["lines"]) for one in all_)
     say.ends(homes_lost=len(all_), went_on=sum(one["same"] and one["address"] for one in all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("open"), answers=total("answers"), answers_wrong=total("bad"), confirmed_missing=total("missing"),
-             lines_wrong=total("lines"), a_point_every_s=f"{given.each_s:g}", an_answer_after_s_middle=f"{middle([one['each'] for one in all_]):.2f}", ran_again_after_s_middle=f"{middle([one['runs'] for one in all_]):.1f}",
+             lines_wrong=total("lines"), a_point_every_s=f"{given.each_s:g}", an_answer_after_s_middle=f"{middle([one['each'] for one in all_]):.2f}", an_answer_after_s_19_of_20=f"{middle([one['late'] for one in all_]):.2f}", ran_again_after_s_middle=f"{middle([one['runs'] for one in all_]):.1f}",
              waited_s_middle=f"{middle([one['waited'] for one in all_]):.1f}", waited_s_most=f"{max(one['waited'] for one in all_):.1f}", processors_away=total("away"), spread_percent_middle=f"{middle([one['spread'] for one in all_]):.0f}")
     return good
