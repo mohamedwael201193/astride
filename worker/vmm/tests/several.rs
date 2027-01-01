@@ -1491,7 +1491,14 @@ impl PutsAway {
             (0..256).for_each(|_| made.write_all(&some).expect("room on the disk"));
             made.sync_all().expect("it is written");
         }
+        // What killed halves left there goes as the next ones are made.
+        let listed = control.regions().expect("it answers").unwrap_or_default();
+        let left = listed
+            .iter()
+            .filter(|one| !one.taken && one.own.to_string().starts_with("half-"));
+        let left: u64 = left.map(|one| one.held.0).sum();
         let now = control.held().expect("it says what it has").in_memory.0;
+        let now = now.saturating_sub(left);
         let made = Self {
             control,
             file,
@@ -1508,8 +1515,17 @@ impl PutsAway {
             .expect("it puts away");
     }
 
-    fn away(&self) -> u64 {
-        self.control.held().expect("it says what it has").put_away.0
+    /// How much of this machine's memory at home is in the file: of no other's.
+    fn away(&self, machine: &Machine) -> u64 {
+        let listed = self
+            .control
+            .regions()
+            .expect("it answers")
+            .unwrap_or_default();
+        let own = listed
+            .iter()
+            .find(|one| one.own.to_string() == machine.name);
+        own.expect("its memory is there").away.0
     }
 }
 
@@ -1522,6 +1538,9 @@ impl Drop for PutsAway {
         }
     }
 }
+
+/// How much of the machine home has on its disk before anything is lost.
+const ON_DISK_AT_LEAST: u64 = 64 * MIB;
 
 /// A machine with more memory than any half may hold, whose home has the rest on its disk, is
 /// filled and read back by programs on all three, each word known by its place and its round,
@@ -1544,13 +1563,18 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         let look = machine.asks(Order::Look(HalvesLook {})).await;
         let ends: Vec<_> = look.if_lost.iter().map(|one| one.ends.as_str()).collect();
         assert_eq!(ends, ["", ""], "why it would end without one of them");
-        // In the middle of the first filling, or a little later each time.
-        tokio::time::sleep(Duration::from_millis(400 + 370 * u64::from(time))).await;
-        let before = puts.away();
+        // Once much of it is on the disk, and a little later each time.
+        let since = Instant::now();
+        while puts.away(&machine) < ON_DISK_AT_LEAST {
+            assert!(since.elapsed() < patience(), "little goes to the disk");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(370 * u64::from(time))).await;
+        let before = puts.away(&machine);
         kill(&mut machine, &[1 - time as usize % 2]);
         assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
         let first = told(&machine);
-        let between = puts.away();
+        let between = puts.away(&machine);
         kill(&mut machine, &[0]);
         assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
         let is_over = fills.runs.is_finished();
@@ -1559,7 +1583,7 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
             ran.ended == "0" && ran.output.contains("WRONG 0"),
             "{ran:?}"
         );
-        let after = puts.away();
+        let after = puts.away(&machine);
         // Once they are back it is on all of them again, with much of it on the disk.
         let shape = Shape {
             keep: Some(puts.keep),
@@ -1581,7 +1605,7 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
             after / MIB
         ));
         println!("{}", said.last().expect("it was said"));
-        assert!(after > 0, "nothing was on the disk: nothing is shown of it");
+        assert!(!is_over, "it was filled and read before all were lost");
     }
     did(
         "a machine of 1536 MiB on three halves with room for 640 MiB each, whose home has the rest on its disk, goes on",
