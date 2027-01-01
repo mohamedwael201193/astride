@@ -1,0 +1,33 @@
+# 2027-01-01 01:32:08 UTC, on 2 servers
+# worker-0, the home: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.29
+# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.02
+# there and back, ms: worker-0 worker-1 0.040
+# worker/vmm is the git tree 5d776f645e4b; virtax-vmm has the sha256 e30e2dfd98a22d21, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure held --stop-others --after 'bash /home/boxd/after-reset.sh' --times 6 --each-s 5 --cut /home/boxd/cut --out results/held.txt
+
+`vx machine keep --hold` keeps a machine that runs on several servers. What it sends to others
+waits at its home until a point is ready that has it. So nobody has heard what no point knows,
+and when the home is gone for good the machine goes on elsewhere, under its own address, with
+nothing to take back.
+
+A client on another server has connections open to a program in the machine. Each number that it
+sends is written to a file there, the file is made to reach the disk, and only then the number
+comes back, with how many it is. The client sends the next one after that. So a connection that
+ends, an answer that is lost, comes twice or says another count, and a number that was confirmed
+and is not in the file are all seen. Meanwhile programs compute on every processor of the machine,
+the borrowed ones too, and each line that they write has to be the one that arithmetic says.
+
+A point brings the machine together for a moment, and it is spread again after. How much of the
+time it was is looked at for a while, and the home is lost while processors are at other servers.
+
+With two servers in all, the other one lends, has the client, and is where the machine goes on.
+
+A point every 5 s.
+  1: worker-1 is gone for good, with 8 of the machine's 16 processors at other servers, as 85% of the time before, and 4 connections open. 3.2 s after, the machine answered on worker-0, with the same boot of its kernel and the same address. 4 connections went on: 2798 answers, 0 wrong, the longest after 9.5 s, and before the loss one at the middle after 5.03 s; files with a confirmed number missing: 0. Of 6400 lines computed 0 wrong.
+  2: worker-1 is gone for good, with 5 of the machine's 16 processors at other servers, as 88% of the time before, and 4 connections open. 3.6 s after, the machine answered on worker-0, with the same boot of its kernel and the same address. 4 connections went on: 3158 answers, 0 wrong, the longest after 9.5 s, and before the loss one at the middle after 5.00 s; files with a confirmed number missing: 0. Of 6400 lines computed 0 wrong.
+  3: worker-1 is gone for good, with 8 of the machine's 16 processors at other servers, as 87% of the time before, and 4 connections open. 3.2 s after, the machine answered on worker-0, with the same boot of its kernel and the same address. 4 connections went on: 2903 answers, 0 wrong, the longest after 9.5 s, and before the loss one at the middle after 5.03 s; files with a confirmed number missing: 0. Of 6400 lines computed 0 wrong.
+  4: worker-1 is gone for good, with 8 of the machine's 16 processors at other servers, as 88% of the time before, and 4 connections open. 3.7 s after, the machine answered on worker-0, with the same boot of its kernel and the same address. 4 connections went on: 2343 answers, 0 wrong, the longest after 9.5 s, and before the loss one at the middle after 4.98 s; files with a confirmed number missing: 0. Of 6400 lines computed 0 wrong.
+  5: worker-1 is gone for good, with 8 of the machine's 16 processors at other servers, as 86% of the time before, and 4 connections open. 3.4 s after, the machine answered on worker-0, with the same boot of its kernel and the same address. 4 connections went on: 2107 answers, 0 wrong, the longest after 9.7 s, and before the loss one at the middle after 5.06 s; files with a confirmed number missing: 0. Of 6400 lines computed 0 wrong.
+  6: worker-1 is gone for good, with 8 of the machine's 16 processors at other servers, as 82% of the time before, and 4 connections open. 3.6 s after, the machine answered on worker-0, with the same boot of its kernel and the same address. 4 connections went on: 2733 answers, 0 wrong, the longest after 10.9 s, and before the loss one at the middle after 4.96 s; files with a confirmed number missing: 0. Of 6400 lines computed 0 wrong.
+In numbers: homes lost: 6; went on: 6; connections open: 24; connections went on: 24; answers: 16042; answers wrong: 0; confirmed missing: 0; lines wrong: 0; a point every s: 5; an answer after s middle: 5.03; ran again after s middle: 3.6; waited s middle: 9.5; waited s most: 10.9; processors away: 45; spread percent middle: 87
