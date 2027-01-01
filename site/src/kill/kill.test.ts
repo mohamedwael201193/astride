@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { after, begins, boardAt, lampsOf } from './board';
-import { type Game, type Games, gameOf, lookAt, seenAt, seenIn, thoughtAt } from './games';
+import json from '../data/games.json';
+import opening from '../data/opening.json';
+import { type Game, type Games, gameOf, lookAt, nobodys, rateAt, returned, seenAt, seenIn, thoughtAt, thoughtLine } from './games';
+import { type Head, Play } from './play';
 
-const looks = [0, 1, 2, 3].map((t) => ({ t, moves: 9, thinks: true, engines: [[0, t * 100, 'g5g2'], [1, t * 50, null]] as [number, number, string | null][], servers: 'hlll' }));
+const looks = [0, 1, 2, 3].map((t) => ({ t, moves: 9, thinks: true, engines: [[0, t * 100, 'g5g2', 0], [1, t * 50, null, 2]] as [number, number, string | null, number][], servers: 'hlll' }));
 const game: Game = { server: 1, thought: 1, pulled: 2, longest: 0.1, back: 40, up: null, looks: [...looks, { ...looks[0]!, t: 4, moves: 10, thinks: false }, { ...looks[0]!, t: 5, moves: 11 }] };
 const games: Games = { day: '', tree: '', where: '', names: [], moves: [], begun: 8, games: [game] };
 
@@ -43,5 +46,74 @@ describe('a recorded game', () => {
   it('is found by its plug and its thought', () => {
     expect(gameOf(games, 1, 1)).toBe(game);
     expect(gameOf(games, 2, 1)).toBeUndefined();
+  });
+});
+
+const real = json as unknown as Games;
+const head = opening as unknown as Head;
+describe('the games as they were recorded', () => {
+  it('has one for each server and each thought, and one that nobody disturbed', () => {
+    for (const server of [1, 2, 3]) for (const thought of [1, 2, 3]) expect(gameOf(real, server, thought), `${server} ${thought}`).toBeTruthy();
+    expect(nobodys(real).pulled).toBeNull();
+    expect([head.many, head.resets]).toEqual([real.games.length, real.games.length - 1]);
+  });
+  it('has no engine on a server without power, and each on the server that lends its processor or at home', () => {
+    for (const { looks } of real.games)
+      for (const { engines, servers } of looks)
+        for (const [on, , , cpu] of engines) {
+          expect(servers[on]).not.toBe('o');
+          expect(on === 0 || on === cpu >> 1).toBe(true);
+        }
+  });
+  it('has the engines of a lost server at home within a second, and slower from then on', () => {
+    for (const one of real.games.filter(({ server }) => server !== null)) {
+      const silent = returned(one) - one.pulled!;
+      expect(silent).toBeGreaterThan(0);
+      expect(silent).toBeLessThan(1.2);
+    }
+    const one = gameOf(real, 2, 1)!;
+    expect(rateAt(one, one.pulled! + 3.5, 2)).toBeLessThan(rateAt(one, one.pulled! - 0.1, 2) * 0.9);
+  });
+  it('says nothing of a moment in which nothing was written down', () => {
+    const one = gameOf(real, 2, 1)!;
+    expect(rateAt(one, returned(one) - 0.05)).toBe(0);
+    for (const { at, rate } of thoughtLine(one, real.begun, 1)) expect(at > 0 && rate >= 0).toBe(true);
+  });
+});
+
+describe('what the page plays', () => {
+  const begins = () => {
+    const play = new Play(head);
+    play.has(real);
+    return play;
+  };
+  it('stands at the first picture until the games are here, and keeps a press', () => {
+    const play = new Play(head);
+    expect(play.told().there).toBe(false);
+    expect(play.pull(2)).toBe(false);
+    play.has(real);
+    expect(play.told().pulled).toBe(2);
+  });
+  it('goes on in the game in which that plug was pulled in that thought', () => {
+    const play = begins();
+    play.goes(12);
+    expect(play.told().thought).toBe(2);
+    expect(play.pull(3)).toBe(true);
+    expect([play.told().game!.server, play.told().game!.thought, play.t]).toEqual([3, 2, play.told().game!.pulled]);
+    // One plug at a time.
+    expect(play.pull(1)).toBe(false);
+  });
+  it('comes to the mate with every server dark that may be, and to its return', () => {
+    for (const server of [1, 2, 3]) {
+      const play = begins();
+      play.pull(server);
+      for (let i = 0; i < 4000 && !play.told().over; i++) play.goes(0.05);
+      expect(play.told()).toMatchObject({ mate: true, over: true, pulled: server });
+    }
+  });
+  it('begins again by itself only while nobody has touched it', () => {
+    const play = begins();
+    for (let i = 0; i < 900; i++) play.goes(0.05);
+    expect(play.told().mate).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
-// The machine in three dimensions: a frame of four chassis with eight glass valves on each. All 32 valves are five
-// instanced meshes, so the whole is some forty draw calls. It draws one Pose at a time and knows nothing of why.
+// The machine in three dimensions: a frame of four chassis with eight glass valves on each, a red button on each that is
+// borrowed, and the chess table before it. All 32 valves are five instanced meshes, so the whole is some sixty draw calls.
+// It draws one Pose at a time and knows nothing of why.
 import {
   AdditiveBlending,
   BoxGeometry,
@@ -41,18 +42,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+import { BUTTON, DEEP, HIGH, INSTRUMENT, PITCH, rowY, valveX, WIDE } from './size';
 import { CPUS, type Pose, SERVERS } from './state';
-
-const PITCH = 2.06;
-const WIDE = 10.7;
-const DEEP = 2.3;
-const HIGH = 0.66;
-const valveX = (cpu: number) => -4.62 + cpu * 1.06;
-const rowY = (row: number) => 0.42 + row * PITCH;
-const INSTRUMENT = 4.42;
+import { Table } from './table';
 
 export type Colours = { night: string; lit: string; hot: string; home: string; lender: string; ink: string; text: string };
-export type Tag = 'page' | 'lot' | 'world';
+export type Tag = 'page' | 'lot' | 'point';
 
 const at = (geometry: BufferGeometry, x: number, y: number, z: number, turn?: [number, number, number]) => {
   if (turn) geometry.rotateX(turn[0]).rotateY(turn[1]).rotateZ(turn[2]);
@@ -130,7 +125,7 @@ const HALO = {
     uniform vec3 uGlow; varying float vLit; varying vec2 vAt;
     void main() {
       float d = length(vAt);
-      float glow = pow(max(0.0, 1.0 - d), 3.4) * 0.34 + pow(max(0.0, 1.0 - d * 3.2), 2.0) * 0.3;
+      float glow = pow(max(0.0, 1.0 - d), 3.0) * 0.46 + pow(max(0.0, 1.0 - d * 3.4), 2.0) * 0.42;
       gl_FragColor = vec4(uGlow * glow * vLit, 1.0);
       #include <colorspace_fragment>
     }`,
@@ -139,7 +134,7 @@ const HALO = {
 const AIR = {
   vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
   fragmentShader: /* glsl */ `
-    uniform float uTime; uniform float uWide; uniform vec3 uLamp[8]; uniform vec2 uHand; uniform vec2 uDrift; varying vec2 vAt;
+    uniform float uTime; uniform float uWide; uniform vec3 uLamp[5]; uniform vec2 uHand; uniform vec2 uDrift; varying vec2 vAt;
     float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     float noise(vec2 p) {
       vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -160,10 +155,10 @@ const AIR = {
       float thick = smoke(q + 2.4 * bend + vec2(uTime * 0.03, -uTime * 0.06));
       float wisps = smoothstep(0.32, 0.78, thick);
       vec3 colour = vec3(0.0);
-      for (int i = 0; i < 8; i++) {
+      for (int i = 0; i < 5; i++) {
         vec2 d = p - vec2((uLamp[i].x - 0.5) * uWide, uLamp[i].y - 0.5);
         float far = dot(d, d);
-        colour += vec3(1.0, 0.36, 0.07) * uLamp[i].z * (0.0042 / (far + 0.02) * (0.1 + 1.3 * wisps * wisps) + 0.004 * exp(-far * 3.0));
+        colour += vec3(1.0, 0.36, 0.07) * uLamp[i].z * (0.0068 / (far + 0.024) * (0.1 + 1.3 * wisps * wisps) + 0.007 * exp(-far * 3.0));
       }
       // A cold breath from above, or the warm would have nothing to be warm against.
       colour += vec3(0.035, 0.06, 0.095) * wisps * wisps * smoothstep(-0.4, 0.55, p.y);
@@ -241,12 +236,22 @@ const SPARK = {
   vertexShader: /* glsl */ `attribute float aLeft; uniform float uPart; varying float vLeft; void main() { vLeft = aLeft; vec4 seen = modelViewMatrix * vec4(position, 1.0); gl_PointSize = uPart * (90.0 + 160.0 * aLeft) / -seen.z * step(0.01, aLeft); gl_Position = projectionMatrix * seen; }`,
   fragmentShader: /* glsl */ `varying float vLeft; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(mix(vec3(1.4, 0.3, 0.03), vec3(2.6, 1.9, 1.0), vLeft) * smoothstep(1.0, 0.2, d) * min(1.0, vLeft * 2.0), 1.0); }`,
 };
+const ORB = {
+  vertexShader: /* glsl */ `attribute float aLeft; uniform float uPart; varying float vLeft; void main() { vLeft = aLeft; vec4 seen = modelViewMatrix * vec4(position, 1.0); gl_PointSize = uPart * aLeft; gl_Position = projectionMatrix * seen; }`,
+  fragmentShader: /* glsl */ `varying float vLeft; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4((vec3(1.0, 0.42, 0.07) * pow(max(0.0, 1.0 - d), 2.4) + vec3(1.6, 1.2, 0.7) * smoothstep(0.26, 0.08, d)) * vLeft, 1.0); }`,
+};
+/** The red light round a button that may be pressed. */
+const ROUND = {
+  vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `uniform float uOn; varying vec2 vAt; void main() { float d = length(vAt); gl_FragColor = vec4(vec3(1.0, 0.06, 0.03) * pow(max(0.0, 1.0 - d), 2.0) * uOn, 1.0); }`,
+};
 /** The floor is black glass: over the mirrored machine lies a sheet that lets less through the deeper one looks. */
 const FLOOR = {
   vertexShader: /* glsl */ `varying vec3 vWhere; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWhere = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
   fragmentShader: /* glsl */ `
-    uniform vec3 uNight; varying vec3 vWhere;
-    void main() { gl_FragColor = vec4(uNight, clamp(0.72 + 0.03 * vWhere.z, 0.0, 0.93));
+    uniform vec3 uNight; uniform float uTable; varying vec3 vWhere;
+    void main() { float on = uTable * smoothstep(5.6, 4.6, abs(vWhere.x)) * smoothstep(1.6, 2.6, vWhere.z) * smoothstep(12.6, 11.4, vWhere.z);
+      gl_FragColor = vec4(uNight, mix(clamp(0.72 + 0.03 * vWhere.z, 0.0, 0.93), 0.56, on));
       #include <colorspace_fragment>
     }`,
 };
@@ -280,10 +285,25 @@ export class Machine {
   private frame = new Group();
   private lit = new InstancedBufferAttribute(new Float32Array(SERVERS * CPUS), 1);
   private filaments: InstancedMesh;
+  /** One for each server, where the middle of what glows there is, and one over the table. */
   private lights: PointLight[] = [];
+  private caps: { box: Group; cap: Group; red: MeshStandardMaterial; halo: ShaderMaterial; down: number }[] = [];
+  /** How far each red button is held down, and how much it asks to be pressed. */
+  pressed = [0, 0, 0, 0];
+  asks = 0;
+  readonly table: Table;
+  private onTable = { value: 0 };
+  private orbs: { from: Vector3; to: Vector3; t: number; long: number; there: () => void }[] = [];
+  private orb!: Points;
+  private flashes = [0, 0, 0, 0];
+  /** One white moment, as a lamp has when it burns out. */
+  flash(row: number) {
+    this.flashes[row] = 1;
+  }
+  /** The picture trembles for a moment. */
+  shakes = 0;
   private bodies: MeshStandardMaterial[] = [];
   private lamps: MeshBasicMaterial[] = [];
-  private levers: Mesh[] = [];
   private leads: ShaderMaterial[] = [];
   private world: ShaderMaterial;
   private far!: Points;
@@ -310,17 +330,20 @@ export class Machine {
   private needle = new Group();
   private page: Mesh;
   private lot = new Group();
+  private point = new Group();
   private column: Mesh;
   private targets: Mesh[] = [];
   private raycaster = new Raycaster();
   private lean = new Vector2();
   private leans = new Vector2();
+  /** How much of the hand's leaning is taken. */
+  leaning = 1;
   private stirs = new Vector2(0.5, 0.5);
   private colours: { [key in keyof Colours]: Color };
   private time = 0;
   private needleAt = 0;
   private size = { w: 1, h: 1 };
-  /** Where on the canvas the middle of the machine is, as parts of it, and how much of it the machine may fill. */
+  /** Where on the canvas the middle of the picture is, as parts of it, and how large it is drawn: nothing is bent by either. */
   place = { x: 0.5, y: 0.5, zoom: 1 };
   hover = -1;
 
@@ -343,8 +366,10 @@ export class Machine {
     this.scene.add(sky, moon);
 
     this.builds();
-
     this.others();
+    this.table = new Table(touch);
+    this.table.taken = (x, z, side) => this.sparksAt(x, 0.7, z, side ? 46 : 30, 0.9);
+    this.frame.add(this.table.group);
 
     const parts = valve();
     const many = SERVERS * CPUS;
@@ -366,12 +391,12 @@ export class Machine {
     const glass = new ShaderMaterial({ ...GLASS, uniforms: { uGlow: glow, uRim: { value: new Color(0xb7c6d6) } }, transparent: true, depthWrite: false, premultipliedAlpha: true, blending: 5, blendSrc: 201, blendDst: 205 });
     const shell = place(new InstancedMesh(lit(parts.glass), glass, many));
     shell.renderOrder = 3;
-    const halo = place(new InstancedMesh(lit(new PlaneGeometry(2, 2)), new ShaderMaterial({ ...HALO, uniforms: { uGlow: glow, uSize: { value: 1.75 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }), many));
+    const halo = place(new InstancedMesh(lit(new PlaneGeometry(2, 2)), new ShaderMaterial({ ...HALO, uniforms: { uGlow: glow, uSize: { value: 2.15 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }), many));
     halo.renderOrder = 4;
 
-    for (let cpu = 0; cpu < CPUS; cpu++) {
-      const light = new PointLight(new Color(1, 0.42, 0.1), 0, 4.6, 1.7);
-      light.position.set(valveX(cpu), 0, 0.75);
+    for (let row = 0; row <= SERVERS; row++) {
+      const light = new PointLight(new Color(1, 0.42, 0.1), 0, row < SERVERS ? 6.2 : 9, 1.6);
+      light.position.set(0, row < SERVERS ? rowY(row) + 0.95 : 1.6, row < SERVERS ? 0.85 : 4.4);
       this.lights.push(light);
       this.frame.add(light);
     }
@@ -390,13 +415,20 @@ export class Machine {
       sheet.position.set(x, 0.5, 0.05);
       this.lot.add(sheet);
     }
+    const whole = new Mesh(new RoundedBoxGeometry(1.5, 1.5, 1.1, 4, 0.08), new MeshStandardMaterial({ color: 0xffc478, metalness: 0.2, roughness: 0.3, emissive: 0xff8a1e, emissiveIntensity: 0.55, transparent: true }));
+    this.point.add(whole);
+    for (const y of [-0.38, 0, 0.38]) {
+      const row = new Mesh(new BoxGeometry(1.2, 0.2, 0.04), new MeshBasicMaterial({ color: 0x2a1604, transparent: true }));
+      row.position.set(0, y, 0.56);
+      this.point.add(row);
+    }
     this.column = new Mesh(new PlaneGeometry(0.98, PITCH * SERVERS + 0.2), new MeshBasicMaterial({ color: this.colours.home, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending }));
     this.column.position.set(0, (PITCH * SERVERS) / 2 + 0.1, -0.9);
-    this.frame.add(this.page, this.lot, this.column);
+    this.frame.add(this.page, this.lot, this.point, this.column);
     this.world = this.leads.pop()!;
 
     // The air of the hall, a third as fine as the picture: there is nothing sharp in it.
-    const uniforms = { uTime: { value: 0 }, uWide: { value: 1 }, uLamp: { value: Array.from({ length: CPUS }, () => new Vector3()) }, uHand: { value: this.hand }, uDrift: { value: new Vector2() } };
+    const uniforms = { uTime: { value: 0 }, uWide: { value: 1 }, uLamp: { value: Array.from({ length: SERVERS + 1 }, () => new Vector3()) }, uHand: { value: this.hand }, uDrift: { value: new Vector2() } };
     const target = new WebGLRenderTarget(8, 8, { type: HalfFloatType, depthBuffer: false });
     const air = new Scene();
     const sheet = new PlaneGeometry(2, 2);
@@ -409,7 +441,7 @@ export class Machine {
     this.air = { scene: air, target, uniforms };
     this.back.add(full(new ShaderMaterial({ ...SHOWN, uniforms: { uAir: { value: target.texture }, uNight: { value: this.colours.night } }, depthTest: false, depthWrite: false })));
     this.picture = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: 2 });
-    this.sharp = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: touch ? 0 : 2 });
+    this.sharp = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: touch ? 2 : 4 });
     this.print = { scene: new Scene(), uniforms: { uPicture: { value: this.picture.texture }, uSharp: { value: this.picture.texture }, uSize: { value: new Vector2(1, 1) }, uDot: { value: 3 }, uHand: { value: new Vector2(-1, -1) }, uLens: { value: 0 }, uFine: { value: 0 } } };
     this.print.scene.add(full(new ShaderMaterial({ ...PRINT, uniforms: this.print.uniforms, depthTest: false, depthWrite: false, toneMapped: false })));
 
@@ -429,7 +461,14 @@ export class Machine {
     this.sparks = new Points(sparks, new ShaderMaterial({ ...SPARK, uniforms: { uPart: { value: 1 } }, transparent: true, depthWrite: false, blending: AdditiveBlending }));
     this.sparks.frustumCulled = false;
     this.scene.add(this.sparks);
-    this.floor = new Mesh(new PlaneGeometry(400, 260), new ShaderMaterial({ ...FLOOR, uniforms: { uNight: { value: this.colours.night } }, transparent: true }));
+    const orbs = new BufferGeometry();
+    orbs.setAttribute('position', new BufferAttribute(new Float32Array(12), 3));
+    orbs.setAttribute('aLeft', new BufferAttribute(new Float32Array(4), 1));
+    this.orb = new Points(orbs, new ShaderMaterial({ ...ORB, uniforms: { uPart: { value: 1 } }, transparent: true, depthWrite: false, depthTest: false, blending: AdditiveBlending }));
+    this.orb.frustumCulled = false;
+    this.orb.renderOrder = 8;
+    this.scene.add(this.orb);
+    this.floor = new Mesh(new PlaneGeometry(400, 260), new ShaderMaterial({ ...FLOOR, uniforms: { uNight: { value: this.colours.night }, uTable: this.onTable }, transparent: true }));
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.position.y = -0.1;
     this.renderer.autoClear = false;
@@ -443,7 +482,7 @@ export class Machine {
     const tall = PITCH * SERVERS + 0.4;
     const shelves = Array.from({ length: SERVERS }, (_, row) => at(new BoxGeometry(WIDE, HIGH, DEEP), 0, rowY(row), 0));
     const posts = [-1, 1].flatMap((x) => [-1, 1].map((z) => at(new BoxGeometry(0.2, tall, 0.2), x * (WIDE / 2 + 0.17), tall / 2 - 0.1, z)));
-    const frames = new InstancedMesh(merged([...shelves, ...posts]), new MeshStandardMaterial({ color: 0x2c2a27, roughness: 0.6, metalness: 0.6 }), places.length);
+    const frames = new InstancedMesh(merged([...shelves, ...posts]), new MeshStandardMaterial({ color: 0x121110, roughness: 0.75, metalness: 0.5, envMapIntensity: 0.35 }), places.length);
     const lamps: number[] = [];
     const seeds: number[] = [];
     places.forEach(([x, z, turn], i) => {
@@ -485,24 +524,20 @@ export class Machine {
       this.bodies.push(enamel);
       const chassis = new Mesh(body, enamel);
       chassis.position.y = y;
-      // A lamp for power, and a switch that is up while there is some.
+      // A lamp for power.
       const lamp = new MeshBasicMaterial({ color: this.colours.lit, toneMapped: false });
       this.lamps.push(lamp);
       const bulb = new Mesh(new CylinderGeometry(0.075, 0.075, 0.06, 20), lamp);
       bulb.rotation.x = Math.PI / 2;
-      bulb.position.set(4.62, y, DEEP / 2 + 0.03);
-      const collar = new Mesh(new TorusGeometry(0.12, 0.035, 8, 24), bright);
-      collar.position.set(5, y, DEEP / 2 + 0.02);
-      const lever = new Mesh(at(new CylinderGeometry(0.035, 0.06, 0.3, 12), 0, 0.13, 0), bright);
-      lever.position.set(5, y, DEEP / 2 + 0.03);
-      this.levers.push(lever);
+      bulb.position.set(-5.18, y, DEEP / 2 + 0.03);
       const target = new Mesh(new BoxGeometry(WIDE + 0.4, PITCH, DEEP + 0.3), new MeshBasicMaterial({ visible: false }));
       target.position.y = y + 0.6;
       target.userData.row = row;
       this.targets.push(target);
-      frame.add(chassis, bulb, collar, lever, target);
+      frame.add(chassis, bulb, target);
 
       if (!row) continue;
+      this.caps.push(this.button(row, bright));
       // Its lead, down the side to home and to nobody else.
       const out = 0.42 + row * 0.24;
       const x = WIDE / 2 + 0.05;
@@ -549,17 +584,66 @@ export class Machine {
     frame.add(this.meter);
   }
 
+  /** What kills: a red cap on a dark box, as on any machine that can hurt somebody. */
+  private button(row: number, bright: MeshStandardMaterial) {
+    const { x, y, z, r: wide } = BUTTON;
+    const box = new Group();
+    const housing = new Mesh(new RoundedBoxGeometry(1.62, 1.3, 0.72, 4, 0.1), new MeshStandardMaterial({ color: 0x1d1b1a, roughness: 0.5, metalness: 0.4 }));
+    housing.position.z = -0.5;
+    const collar = new Mesh(at(new CylinderGeometry(0.5, 0.56, 0.16, 36), 0, 0, 0, [Math.PI / 2, 0, 0]), bright);
+    collar.position.z = -0.1;
+    const red = new MeshStandardMaterial({ color: 0xc41a12, roughness: 0.32, emissive: 0xff1a0a, emissiveIntensity: 0.3 });
+    const dome = new LatheGeometry([[0, 0.34], [0.2, 0.33], [0.4, 0.28], [0.56, 0.18], [wide, 0.05], [0.6, -0.04], [0.42, -0.1], [0.4, -0.3]].map(([px, py]) => new Vector2(px, py)).reverse(), 40);
+    const cap = new Group();
+    cap.add(new Mesh(dome.rotateX(Math.PI / 2), red));
+    const halo = new ShaderMaterial({ ...ROUND, uniforms: { uOn: { value: 0 } }, transparent: true, depthWrite: false, blending: AdditiveBlending });
+    const light = new Mesh(new PlaneGeometry(4.4, 4.4), halo);
+    light.position.z = 0.1;
+    light.renderOrder = 5;
+    box.add(housing, collar, cap, light);
+    box.position.set(x, rowY(row) + y, z);
+    this.frame.add(box);
+    return { box, cap, red, halo, down: 0 };
+  }
+
   /** Sparks from a valve: many and downwards where it burns out, a few and upwards where it is lit. */
   bursts(row: number, cpu: number, many: number, up: number) {
+    this.sparksAt(valveX(cpu), rowY(row) + HIGH / 2 + 0.7, 0.3, many, up);
+  }
+  sparksAt(x: number, y: number, z: number, many: number, up: number) {
     const { flies } = this;
     for (let i = 0; i < many; i++) {
       const n = flies.next++ % flies.left.length;
       const round = Math.random() * 6.283;
       const fast = 0.8 + Math.random() * 3.4;
-      flies.at.set([valveX(cpu) + Math.cos(round) * 0.2, rowY(row) + HIGH / 2 + 0.7, 0.3], n * 3);
+      flies.at.set([x + Math.cos(round) * 0.2, y, z], n * 3);
       flies.by.set([Math.cos(round) * fast, up * (1 + Math.random() * 2.5) + Math.random() * 2, Math.abs(Math.sin(round)) * fast * 0.8], n * 3);
       flies.left[n] = 0.6 + Math.random() * 0.4;
     }
+  }
+  /** A light that goes from one valve to another, in front of the machine, and says when it is there. */
+  flyTo(from: [row: number, cpu: number], to: [row: number, cpu: number], long: number, there: () => void) {
+    const at = ([row, cpu]: [number, number]) => new Vector3(valveX(cpu), rowY(row) + HIGH / 2 + 0.6, 0.3);
+    this.orbs.push({ from: at(from), to: at(to), t: 0, long, there });
+  }
+  private orbsOn(dt: number) {
+    const at = this.orb.geometry.attributes.position as BufferAttribute;
+    const left = this.orb.geometry.attributes.aLeft as BufferAttribute;
+    for (let i = 0; i < 4; i++) left.setX(i, 0);
+    this.orbs.forEach((one, i) => {
+      one.t += dt / one.long;
+      const t = Math.min(1, one.t);
+      const s = t * t * (3 - 2 * t);
+      const [x, y, z] = [one.from.x + (one.to.x - one.from.x) * s + Math.sin(Math.PI * s) * 0.5, one.from.y + (one.to.y - one.from.y) * s, one.from.z + Math.sin(Math.PI * s) * 2.6];
+      if (i < 4) {
+        at.setXYZ(i, x, y, z);
+        left.setX(i, 1);
+      }
+      if (Math.random() < dt * 90) this.sparksAt(x, y, z, 1, 0);
+    });
+    for (const one of this.orbs.filter(({ t }) => t >= 1)) one.there();
+    this.orbs = this.orbs.filter(({ t }) => t < 1);
+    at.needsUpdate = left.needsUpdate = true;
   }
   private fliesOn(dt: number) {
     const { at, by, left } = this.flies;
@@ -594,7 +678,7 @@ export class Machine {
       return [((this.seen.x + 1) / 2) * this.size.w, ((1 - this.seen.y) / 2) * this.size.h] as const;
     };
     for (let row = 0; row < SERVERS; row++) {
-      say(row, -1, ...at(valveX(CPUS - 1) + 0.42, rowY(row)));
+      say(row, -1, ...at(INSTRUMENT, rowY(row)));
       for (let cpu = 0; cpu < CPUS; cpu++) say(row, cpu, ...at(valveX(cpu), rowY(row)));
     }
   }
@@ -611,11 +695,12 @@ export class Machine {
   }
   /** How many pixels one unit of the machine takes at this distance. */
   scale(far: number) {
-    return this.size.h / (2 * far * Math.tan((this.camera.fov * Math.PI) / 360));
+    return (this.size.h / (2 * far * Math.tan((this.camera.fov * Math.PI) / 360))) * this.place.zoom;
   }
   /** The camera looks at the machine's own middle; the picture is moved, not the machine, so nothing is bent. */
   places() {
     const { w, h } = this.size;
+    this.camera.zoom = this.place.zoom;
     this.camera.setViewOffset(w, h, (0.5 - this.place.x) * w, (0.5 - this.place.y) * h, w, h);
   }
 
@@ -632,9 +717,17 @@ export class Machine {
   /** Where something is on the canvas, in pixels. */
   private seen = new Vector3();
   where(tag: Tag) {
-    const from = tag === 'page' ? this.page.position : tag === 'lot' ? this.lot.position : this.meter.position;
-    this.seen.copy(from);
-    this.seen.y += tag === 'world' ? 0.9 : 0.75;
+    this.seen.copy(this[tag].position);
+    this.seen.y += tag === 'point' ? 1.05 : 0.75;
+    return this.onCanvas();
+  }
+  /** The middle of a red button. */
+  buttonAt(row: number) {
+    this.seen.copy(this.caps[row - 1]!.box.position);
+    this.seen.z += 0.25;
+    return this.onCanvas();
+  }
+  private onCanvas() {
     this.seen.applyMatrix4(this.frame.matrixWorld).project(this.camera);
     return { x: ((this.seen.x + 1) / 2) * this.size.w, y: ((1 - this.seen.y) / 2) * this.size.h };
   }
@@ -646,7 +739,6 @@ export class Machine {
     for (let row = 0; row < SERVERS; row++) {
       const on = pose.power[row]!;
       this.lamps[row]!.color.copy(colours.lit).multiplyScalar(0.12 + 1.3 * on);
-      this.levers[row]!.rotation.x = 0.5 - on * 1;
       const isHome = Math.max(0, 1 - Math.abs(pose.home - row));
       const body = this.bodies[row]!;
       body.color.copy(colours.lender).lerp(colours.home, isHome).multiplyScalar((0.42 + 0.58 * on) * (this.hover === row ? 1.22 : 1));
@@ -661,9 +753,9 @@ export class Machine {
 
     const colour = new Color();
     const lit = this.lit.array as Float32Array;
-    for (let cpu = 0; cpu < CPUS; cpu++) {
-      let [most, height, sum] = [0, 0, 0];
-      for (let row = 0; row < SERVERS; row++) {
+    for (let row = 0; row < SERVERS; row++) {
+      let [across, sum] = [0, 0];
+      for (let cpu = 0; cpu < CPUS; cpu++) {
         const i = row * CPUS + cpu;
         const ember = row === 0 ? pose.ember[cpu]! * 0.13 : 0;
         const breath = 1 + 0.045 * Math.sin(time * 7 + i * 2.4) + 0.03 * Math.sin(time * 17 + i);
@@ -675,14 +767,31 @@ export class Machine {
         // From cold wire through red to amber, as a filament does.
         colour.setRGB(0.16 + 2.4 * now, 0.17 + 1.5 * now * now, 0.17 + 0.62 * now * now * now);
         this.filaments.setColorAt(i, colour);
-        most = Math.max(most, now);
-        height += now * rowY(row);
+        across += now * valveX(cpu);
         sum += now;
       }
-      const light = this.lights[cpu]!;
-      light.intensity = most * 5.2;
-      if (sum) light.position.y = height / sum + 0.75;
+      const light = this.lights[row]!;
+      const flash = (this.flashes[row]! *= Math.exp(-dt * 7));
+      light.intensity = Math.min(4, sum) * 6 + flash * 130;
+      if (sum > 0.01) light.position.x += (across / sum - light.position.x) * (1 - Math.exp(-dt * 9));
     }
+    this.lights[SERVERS]!.intensity = pose.table * 5;
+    this.onTable.value = pose.table;
+    this.table.draw(pose.table, dt);
+    this.orbsOn(dt);
+    this.caps.forEach((one, i) => {
+      const row = i + 1;
+      const on = pose.power[row]!;
+      one.down += (this.pressed[row]! - one.down) * (1 - Math.exp(-dt * (this.pressed[row]! > one.down ? 34 : 7)));
+      one.cap.position.z = -0.24 * one.down;
+      const asks = this.asks * on * (0.55 + 0.45 * Math.sin(time * 2.6 - row * 0.9)) + (this.hover === row ? 0.8 * on : 0);
+      one.red.emissiveIntensity = (0.16 + 0.5 * asks) * on * (1 - 0.6 * one.down);
+      one.red.color.setRGB(0.55 * (0.3 + 0.7 * on), 0.012, 0.008);
+      one.halo.uniforms.uOn!.value = (0.1 + 0.34 * asks) * on * pose.buttons;
+      const there = pose.buttons;
+      one.box.visible = there > 0.01;
+      one.box.scale.setScalar(0.001 + there);
+    });
     this.lit.needsUpdate = true;
     this.filaments.instanceColor!.needsUpdate = true;
 
@@ -703,19 +812,32 @@ export class Machine {
     };
     carried(this.page, pose.page, valveX(2) + 0.5);
     carried(this.lot, pose.lot, valveX(4) + 0.53);
+    // A point goes to the pool, which is no part of this frame: it lies on the floor before it, and another server takes it up from there.
+    const { at: gone, from: of, to, show: there } = pose.point;
+    this.point.visible = there > 0.01;
+    if (this.point.visible) {
+      const [row, t] = gone < 1 ? [of, gone] : [to, 2 - gone];
+      const out = t * t * (3 - 2 * t);
+      this.point.position.set(-0.4 + out * 2.4, rowY(row) + 0.95 + (0.72 - rowY(row) - 0.95) * out + Math.sin(Math.PI * out) * 0.9, 2.1 + out * 4.4);
+      this.point.rotation.y = -0.45 * out;
+      this.point.scale.setScalar(0.7 + 0.3 * there);
+      this.point.traverse((one) => {
+        if (one instanceof Mesh) (one.material as MeshBasicMaterial).opacity = there;
+      });
+    }
     const beam = this.column.material as MeshBasicMaterial;
     beam.opacity += ((pose.column < 0 ? 0 : 0.2) - beam.opacity) * (1 - Math.exp(-dt * 12));
     if (pose.column >= 0) this.column.position.x = valveX(pose.column);
 
     this.lean.lerp(this.leans, 1 - Math.exp(-dt * 4));
-    const { turn, rise, far, x, y } = pose.view;
-    // As far as it takes for the whole of it to be in the picture.
-    const fits = Math.max(1, 1.02 / (this.camera.aspect * this.place.zoom));
-    const away = (far / this.place.zoom) * (this.camera.aspect < 1 ? fits : 1);
-    const a = turn + this.lean.x * 0.07 + this.turned.x;
-    const b = Math.min(1.1, Math.max(0.02, rise + this.lean.y * 0.035 + this.turned.y));
-    this.camera.position.set(x + Math.sin(a) * Math.cos(b) * away, y + Math.sin(b) * away, Math.cos(a) * Math.cos(b) * away);
-    this.camera.lookAt(x, y, 0);
+    const { turn, rise, far, x, y, z } = pose.view;
+    const a = turn + this.lean.x * 0.07 * this.leaning + this.turned.x;
+    const b = Math.min(1.1, Math.max(0.02, rise + this.lean.y * 0.035 * this.leaning + this.turned.y));
+    this.shakes *= Math.exp(-dt * 6);
+    const shake = this.shakes * 0.09;
+    const [sx, sy] = [shake * Math.sin(time * 71), shake * Math.sin(time * 83 + 1)];
+    this.camera.position.set(x + Math.sin(a) * Math.cos(b) * far + sx, y + Math.sin(b) * far + sy, z + Math.cos(a) * Math.cos(b) * far);
+    this.camera.lookAt(x + sx, y + sy, z);
     this.paints(dt);
   }
 
@@ -728,10 +850,10 @@ export class Machine {
     (air.uniforms.uDrift!.value as Vector2).set(camera.position.x * 0.06, camera.position.y * 0.05);
     this.hand.lerp(this.stirs, 1 - Math.exp(-dt * 9));
     const lamps = air.uniforms.uLamp!.value as Vector3[];
-    this.lights.forEach((light, cpu) => {
+    this.lights.forEach((light, row) => {
       const { intensity } = light;
       light.getWorldPosition(this.seen).project(camera);
-      lamps[cpu]!.set((this.seen.x + 1) / 2, (this.seen.y + 1) / 2, intensity / 5.2);
+      lamps[row]!.set((this.seen.x + 1) / 2, (this.seen.y + 1) / 2, intensity / (row < SERVERS ? 9 : 16));
     });
     (this.dust.material as ShaderMaterial).uniforms.uTime!.value = this.time;
     (this.far.material as ShaderMaterial).uniforms.uTime!.value = this.time;
@@ -773,6 +895,7 @@ export class Machine {
     const ratio = renderer.getPixelRatio() * part;
     (this.dust.material as ShaderMaterial).uniforms.uSize!.value = 110 * ratio;
     (this.sparks.material as ShaderMaterial).uniforms.uPart!.value = ratio;
+    (this.orb.material as ShaderMaterial).uniforms.uPart!.value = ratio * this.size.h * 0.2 * Math.min(1, this.place.zoom);
     (this.far.material as ShaderMaterial).uniforms.uTall!.value = this.size.h * ratio;
     renderer.setRenderTarget(target);
     renderer.clear();
@@ -780,7 +903,7 @@ export class Machine {
     // First as the floor shows it, upside down, then the floor over it, then as it is.
     frame.scale.y = -1;
     frame.position.y = -0.24;
-    this.dust.visible = this.sparks.visible = false;
+    this.dust.visible = this.sparks.visible = this.orb.visible = false;
     renderer.render(this.scene, camera);
     frame.scale.y = 1;
     frame.position.y = 0;
@@ -788,6 +911,7 @@ export class Machine {
     renderer.render(floor, camera);
     renderer.clearDepth();
     this.dust.visible = this.sparks.visible = true;
+    this.orb.visible = this.orbs.length > 0;
     renderer.render(this.scene, camera);
   }
 
@@ -806,6 +930,7 @@ export class Machine {
         for (const material of [one.material].flat()) material.dispose();
       }
     });
+    this.table.close();
     this.scene.environment?.dispose();
     this.air.target.dispose();
     this.picture.dispose();

@@ -4,8 +4,8 @@ export type Look = {
   /** How many moves have been made. */
   moves: number;
   thinks: boolean;
-  /** Of each engine: the server that runs it, the positions it has looked at in this thought, and the move that it likes. */
-  engines: [on: number, nodes: number, of: string | null][];
+  /** Of each engine: the server that runs it, the positions it has looked at in this thought, the move that it looks at, and the machine's processor it is on. */
+  engines: [on: number, nodes: number, of: string | null, cpu: number][];
   /** Of each server, home first: h home, l lends, o its plug is out, c it is coming back. */
   servers: string;
 };
@@ -36,12 +36,12 @@ export function lookAt({ looks }: Game, t: number): Look {
 }
 
 /** Which of its thoughts the machine is in, from one on; between two of them, the next. */
-export function thoughtAt(games: Games, look: Look) {
+export function thoughtAt(games: Pick<Games, 'begun'>, look: Look) {
   const made = look.moves - games.begun;
   return Math.max(1, Math.ceil((made + (look.thinks ? 0 : 1)) / 2));
 }
 
-const sum = (look: Look) => look.engines.reduce((all, [, nodes]) => all + nodes, 0);
+export const sum = (look: Look) => look.engines.reduce((all, [, nodes]) => all + nodes, 0);
 
 /** How many positions it has looked at in this thought, or had in the last one once that is over. */
 export function seenAt(game: Game, t: number) {
@@ -61,3 +61,26 @@ export function seenIn(game: Game, begun: number, thought: number) {
 /** The recorded game in which this plug was pulled in this thought. */
 export const gameOf = (games: Games, server: number, thought: number) => games.games.find((game) => game.server === server && game.thought === thought);
 export const nobodys = (games: Games) => games.games.find((game) => game.server === null)!;
+
+/** Positions in a second, over the second before this moment. Nothing was heard while the machine did not answer: that is nothing. */
+export function rateAt(game: Game, t: number, over = 1) {
+  const now = lookAt(game, t);
+  if (!now.thinks || t - now.t > 0.34) return 0;
+  const from = lookAt(game, t - over);
+  const before = from.moves === now.moves && from.thinks ? from : game.looks.find((look) => look.moves === now.moves && look.thinks)!;
+  return now.t - before.t < 0.1 ? 0 : (sum(now) - sum(before)) / (now.t - before.t);
+}
+
+/** When the machine was first heard again after the plug was pulled. */
+export const returned = ({ pulled, looks }: Game) => (pulled === null ? 0 : (looks.find((look) => look.t > pulled)?.t ?? pulled));
+
+/** One thought of a game as a line: positions in a second, for every so many seconds since it began. */
+export function thoughtLine(game: Game, begun: number, thought: number, step = 0.4): { at: number; rate: number }[] {
+  const moves = begun + thought * 2 - 1;
+  const looks = game.looks.filter((look) => look.moves === moves && look.thinks);
+  if (!looks.length) return [];
+  const [began, end] = [looks[0]!.t, looks.at(-1)!.t];
+  const line = [];
+  for (let at = step; began + at <= end + 0.05; at += step) line.push({ at, rate: rateAt(game, began + at, step * 2) });
+  return line;
+}

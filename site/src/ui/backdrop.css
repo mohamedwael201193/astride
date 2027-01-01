@@ -27,3 +27,27 @@
 .dissolve--down {
   mask-image: url('/dissolve-down.png');
 }
+/* Between the hall and what follows: both end in dots, one in the other. */
+.seam {
+  position: relative;
+  z-index: 2;
+  height: 0;
+  pointer-events: none;
+}
+.seam::before,
+.seam::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 96px;
+  background: var(--night);
+}
+.seam::before {
+  bottom: -1px;
+  mask: url('/dissolve.png') repeat-x 0 0 / 24px 96px;
+}
+.seam::after {
+  top: 0;
+  mask: url('/dissolve-down.png') repeat-x 0 0 / 24px 96px;
+}

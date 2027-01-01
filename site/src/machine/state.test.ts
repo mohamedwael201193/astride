@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { CHAPTERS, CPUS, HOME, SERVERS, somewhere, still, story, Toy } from './state';
+import { boxOf, BUTTON, inBox, rowY, squareAt } from './size';
+import { CHAPTERS, CPUS, ENDS, HOME, NEXT, seenAt, SERVERS, somewhere, story, TABLE, Toy } from './state';
 
 const cpus = Array.from({ length: CPUS }, (_, cpu) => cpu);
 
@@ -43,8 +44,13 @@ describe('what a visitor switches off', () => {
 });
 
 describe('the story', () => {
-  const steps = Array.from({ length: 601 }, (_, i) => (i / 600) * (CHAPTERS + 0.6));
-  it('begins as the hero is', () => expect(story(0)).toEqual(still()));
+  const steps = Array.from({ length: 1201 }, (_, i) => (i / 1200) * (CHAPTERS + ENDS));
+  it('begins at the table, and leaves it', () => {
+    const { table, buttons, view } = story(0);
+    expect([table, buttons]).toEqual([1, 1]);
+    expect(view).toEqual(TABLE);
+    for (const at of steps) if (at > 0.6) expect([story(at).table, story(at).buttons]).toEqual([0, 0]);
+  });
   it('never has a processor run on a server without power', () => {
     for (const at of steps) {
       const { lit, power } = story(at);
@@ -61,14 +67,41 @@ describe('the story', () => {
     }
   });
   it('has the lot at home before that server goes dark', () => {
-    expect(story(3.6).ember[4]).toBe(1);
-    expect(story(3.6).power[2]).toBe(1);
-    expect(story(4).power[2]).toBeCloseTo(0);
-    expect(story(4).lit[HOME]![4]).toBeCloseTo(1);
+    expect(story(4.6).ember[4]).toBe(1);
+    expect(story(4.6).power[2]).toBe(1);
+    expect(story(5.1).power[2]).toBeCloseTo(0);
+    expect(story(5.1).lit[HOME]![4]).toBeCloseTo(1);
   });
-  it('switches the old home off only when nothing runs there', () => {
-    const end = story(5.2);
-    expect(end.power[0]).toBe(0);
+  it('has a point in the pool before the home dies, and goes on from it elsewhere with all eight', () => {
+    expect(story(5.9).point.at).toBeCloseTo(1);
+    expect(story(5.9).power[HOME]).toBe(1);
+    const gone = story(6.1);
+    expect(gone.power[HOME]).toBe(0);
+    expect(gone.lit.flat().some((one) => one > 0.01)).toBe(false);
+    expect(gone.world).toBe(0);
+    const end = story(CHAPTERS + ENDS);
+    expect(end.home).toBe(NEXT);
     for (const cpu of cpus) expect(somewhere(end, cpu)).toBeCloseTo(1);
+  });
+});
+
+describe('the place of the computer on the page', () => {
+  it('has the shape that its box has in kill.css', () => {
+    const { x0, y0, x1, y1 } = boxOf();
+    expect((x1 - x0) / (y1 - y0)).toBeCloseTo(0.9037, 3);
+  });
+  it('has every red button in the box, far enough from the next for a thumb', () => {
+    const at = [1, 2, 3].map((row) => inBox(BUTTON.x, rowY(row) + BUTTON.y, BUTTON.z));
+    for (const { left, top } of at) expect(left > 0.05 && left < 0.95 && top > 0.02 && top < 0.98).toBe(true);
+    // The box is 364 pixels wide on a phone of 390.
+    expect((at[0]!.top - at[1]!.top) * (330 / 0.9037)).toBeGreaterThan(44);
+  });
+  it('looks at the middle of the picture where the view says', () => {
+    const [x, y] = seenAt(TABLE, TABLE.x, TABLE.y, TABLE.z);
+    expect([x, y].map((one) => Math.round(one * 1e6) + 0)).toEqual([0, 0]);
+  });
+  it('has the white pieces on the visitor’s side', () => {
+    expect(squareAt('e1')[1]).toBeGreaterThan(squareAt('e8')[1]);
+    expect(squareAt('a1')[0]).toBeLessThan(squareAt('h1')[0]);
   });
 });

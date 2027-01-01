@@ -1,0 +1,169 @@
+.acts {
+  position: relative;
+}
+.acts__stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  overflow: clip;
+}
+.acts__stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.acts__stage canvas.is-live {
+  opacity: 1;
+}
+.acts__tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 3px 10px 4px;
+  background: var(--night-text);
+  color: var(--ink);
+  font: 400 20px/1.2 var(--display);
+  white-space: nowrap;
+  opacity: 0;
+  will-change: transform;
+}
+.acts__drawn {
+  position: absolute;
+  right: var(--gut);
+  bottom: 22px;
+  color: var(--fg-3);
+  font: 400 17px/1 var(--display);
+  opacity: var(--shade, 0);
+}
+/* Behind the words of the story it is darker, whatever glows there. */
+.acts__stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(7 8 9 / 0.86) 0, rgb(7 8 9 / 0.6) 30%, transparent 48%);
+  opacity: var(--shade, 0);
+  pointer-events: none;
+}
+.acts__front {
+  position: relative;
+  margin-top: -100vh;
+  margin-top: -100svh;
+  touch-action: pan-y;
+}
+
+.story {
+  pointer-events: none;
+}
+.story a {
+  pointer-events: auto;
+}
+.chapter {
+  display: flex;
+  align-items: center;
+  min-height: 116vh;
+}
+.chapter:first-child {
+  padding-top: 20vh;
+  min-height: 130vh;
+}
+.chapter > div {
+  max-width: 450px;
+}
+/* The last one goes on for longer than it takes to read it, so its words wait. */
+.chapter:last-child {
+  align-items: flex-start;
+  min-height: 236vh;
+  padding-top: 34vh;
+}
+.chapter:last-child > div {
+  position: sticky;
+  top: 30vh;
+}
+.chapter h2 {
+  font-size: clamp(36px, 4vw, 60px);
+}
+.chapter p {
+  margin-top: 20px;
+  color: var(--fg-2);
+  font-size: 19px;
+}
+.chapter code {
+  padding: 1px 6px 2px;
+  background: rgb(245 241 232 / 0.1);
+  font-size: 0.86em;
+}
+.chapter__happened {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 2px solid var(--night-line);
+}
+.chapter__happened p {
+  margin-top: 0;
+  color: var(--fg);
+  font-size: 17.5px;
+}
+.chapter__happened .plate {
+  margin: 0 0 8px;
+  color: var(--fg-3);
+  font: 400 19px/1.15 var(--display);
+}
+/* Where there is no scene, the words stand on their own. */
+.acts[data-shown='flat'] .acts__stage {
+  display: none;
+}
+.acts[data-shown='flat'] .acts__front {
+  margin-top: 0;
+}
+.acts[data-shown='flat'] .chapter {
+  min-height: 0;
+  padding: 40px 0;
+}
+@media (min-width: 1000px) and (max-width: 1240px) {
+  .chapter > div {
+    max-width: 340px;
+  }
+}
+@media (max-width: 999px) {
+  .acts__stage::after {
+    background: linear-gradient(0deg, rgb(7 8 9 / 0.94) 0, rgb(7 8 9 / 0.86) 36%, transparent 58%);
+  }
+  .acts__drawn {
+    bottom: auto;
+    top: 76px;
+    font-size: 15px;
+  }
+  .chapter,
+  .chapter:first-child {
+    align-items: flex-start;
+    min-height: 112vh;
+    padding-top: 62vh;
+  }
+  .chapter > div {
+    max-width: 620px;
+  }
+  .chapter:last-child {
+    min-height: 210vh;
+    padding-top: 62vh;
+  }
+  .chapter:last-child > div {
+    top: 56vh;
+  }
+  .chapter h2 {
+    font-size: clamp(32px, 8.6vw, 54px);
+  }
+  .chapter p {
+    margin-top: 12px;
+    font-size: 17px;
+    line-height: 1.5;
+  }
+  .chapter__happened {
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+  .chapter__happened p {
+    font-size: 16px;
+  }
+}

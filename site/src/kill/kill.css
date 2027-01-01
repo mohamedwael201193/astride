@@ -1,44 +1,213 @@
+/* The words on the left, and the computer across its table on the right; on a phone one over the other, the button under the thumb. */
 .kill {
   position: relative;
-  padding: 92px 0 56px;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+/* Behind the words the hall is darker. */
+.kill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(11 10 9 / 0.88) 0, rgb(11 10 9 / 0.7) 32%, transparent 47%);
+  pointer-events: none;
 }
 .kill__in {
+  position: relative;
+  isolation: isolate;
+  --tall: min(calc(100svh - 96px), 1000px);
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  gap: 28px clamp(32px, 5vw, 84px);
+  grid-template-columns: minmax(0, 1fr) min(54vw, calc(var(--tall) * 0.9037));
+  grid-template-rows: 1fr auto auto 1fr;
+  grid-template-areas: '. computer' 'words computer' 'do computer' '. computer';
+  column-gap: clamp(20px, 3vw, 56px);
+  align-items: start;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding-top: 70px;
+  box-sizing: border-box;
+}
+.kill__words {
+  grid-area: words;
 }
 .kill__words h1 {
-  font-size: clamp(54px, 7.4vw, 118px);
-  line-height: 0.88;
+  font-size: clamp(50px, min(7.6vw, 12.6vh), 112px);
+  line-height: 0.86;
 }
 .kill__words p {
-  max-width: 31em;
-  margin-top: 20px;
+  max-width: 27em;
+  margin-top: clamp(14px, 2.4vh, 24px);
   color: var(--fg-2);
-  font-size: 19px;
-  line-height: 1.48;
+  font-size: clamp(17px, 1.4vw, 20px);
+  line-height: 1.46;
 }
-.kill__board {
-  grid-column: 2;
-  grid-row: 1 / 3;
+.computer {
+  grid-area: computer;
+  position: relative;
+  align-self: center;
+  width: 100%;
+  aspect-ratio: 0.9037;
+  container-type: inline-size;
+  margin-right: calc(-1 * clamp(0px, 3vw, 50px));
 }
-.kill__board figcaption {
-  margin-top: 8px;
-  color: var(--fg-3);
-  font-size: 14.5px;
+.computer picture {
+  z-index: -1;
+  position: absolute;
+  inset: -16%;
+  pointer-events: none;
 }
+.computer__still {
+  width: 100%;
+  height: 100%;
+  mask: radial-gradient(closest-side, #000 72%, transparent);
+}
+/* The scene begins as its picture is, so one takes the place of the other at once. */
+.computer[data-shown='live'] picture {
+  visibility: hidden;
+}
+/* A red button of the scene is a button of the page as well. */
+.cap {
+  position: absolute;
+  width: max(12.6%, 52px);
+  height: max(10%, 46px);
+  transform: translate(-50%, -50%);
+  color: #fff;
+  font: 400 clamp(16px, 3.3cqw, 27px) / 1 var(--display);
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 3px rgb(60 0 0 / 0.9);
+  -webkit-tap-highlight-color: transparent;
+}
+.cap:disabled {
+  cursor: default;
+  color: rgb(255 255 255 / 0.5);
+}
+.cap[data-out] {
+  color: var(--red-hot);
+}
+.cap:focus-visible {
+  outline-color: #fff;
+}
+.computer__mate {
+  position: absolute;
+  left: 50%;
+  top: 63%;
+  transform: translate(-50%, -50%);
+  padding: 0.16em 0.3em 0.24em;
+  background: rgb(11 10 9 / 0.78);
+  color: #ffeccd;
+  font: 520 clamp(38px, 11.4cqw, 88px) / 0.9 var(--lamps);
+  letter-spacing: -0.04em;
+  text-align: center;
+  white-space: nowrap;
+  text-shadow: 0 0 0.35em rgb(255 130 20 / 0.55);
+  animation: mates 0.9s 0.9s steps(6) backwards;
+  pointer-events: none;
+}
+.computer__mate small {
+  display: block;
+  margin-top: 0.3em;
+  font: 400 max(19px, 0.27em) / 1 var(--display);
+  letter-spacing: 0;
+  text-shadow: none;
+}
+@keyframes mates {
+  from {
+    opacity: 0;
+    clip-path: inset(0 50%);
+  }
+  to {
+    clip-path: inset(0 0);
+  }
+}
+
 .kill__do {
+  grid-area: do;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  margin-top: clamp(16px, 3vh, 30px);
 }
-.kill__servers {
-  align-self: stretch;
+.kill__do .plate {
+  margin: 0;
+}
+.kill__says {
+  min-height: 2.5em;
+  margin-top: 8px;
+  color: var(--lit-hot);
+  font: 400 clamp(22px, 1.9vw, 27px) / 1.2 var(--display);
+}
+.kill__main {
+  min-width: 264px;
+  min-height: 60px;
+  margin-top: 18px;
+  font-size: 27px;
+}
+.kill__main[aria-disabled='true'] {
+  --c: #3a1512;
+  background: #241110;
+  color: #ffb3a8;
+  cursor: default;
+}
+.kill__note {
+  max-width: 35em;
+  margin-top: 20px;
+  color: var(--fg-3);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.speed {
+  width: min(100%, 440px);
+  margin-top: 10px;
+}
+.speed p {
+  color: var(--fg-2);
+  font-size: 16px;
+}
+.speed b {
+  color: var(--fg);
+  font: 400 30px/1 var(--display);
+}
+.speed svg {
+  display: block;
+  width: 100%;
+  height: 50px;
+  margin: 6px 0;
+  overflow: visible;
+}
+.speed path {
+  fill: none;
+}
+.speed__floor {
+  stroke: var(--night-line);
+}
+.speed__line {
+  stroke: var(--lit);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.speed .speed__area {
+  fill: rgb(255 167 51 / 0.16);
+}
+.speed__cut {
+  stroke: var(--red-hot);
+  stroke-width: 2.5;
+}
+.speed .speed__rate {
+  min-height: 1.5em;
+  color: var(--fg-3);
+  font-size: 15px;
+}
+
+/* Without a scene. */
+.flatly {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 .squares {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  max-height: calc(100svh - 150px);
   border: 1px solid var(--night-line);
 }
 .sq {
@@ -66,14 +235,11 @@
 }
 .srv {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr) auto;
+  grid-template-columns: 84px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
-  min-height: 60px;
-  padding: 7px 0;
-  border-top: 1px solid var(--night-line);
-}
-.srv:last-child {
+  min-height: 54px;
+  padding: 4px 0;
   border-bottom: 1px solid var(--night-line);
 }
 .srv__name {
@@ -93,8 +259,8 @@
   gap: 5px 7px;
 }
 .srv__thinks i {
-  min-width: 48px;
-  padding: 3px 6px;
+  min-width: 42px;
+  padding: 2px 5px;
   background: var(--night-3);
   color: var(--night-grey);
   font: 500 14px/1.35 var(--mono);
@@ -107,17 +273,9 @@
 .srv__plug {
   min-width: 78px;
   min-height: 46px;
-  padding: 0 16px;
-  background: var(--bad);
+  background: var(--red);
   color: #fff;
   font: 400 22px/1 var(--display);
-  transition: transform 0.12s, background 0.2s;
-}
-.srv__plug:hover:not(:disabled) {
-  background: #cf3027;
-}
-.srv__plug:active:not(:disabled) {
-  transform: translateY(2px);
 }
 .srv__plug:disabled {
   background: var(--night-3);
@@ -125,100 +283,76 @@
   cursor: default;
 }
 .srv__home {
-  max-width: 7.6em;
+  max-width: 8em;
   color: var(--fg-3);
   font-size: 13.5px;
   line-height: 1.25;
   text-align: right;
 }
-.srv[data-is='o'],
-.srv[data-is='c'] {
-  opacity: 0.55;
-}
-.kill__says {
-  min-height: 3em;
-  margin-top: 16px;
-  color: var(--lit-hot);
-  font-size: 17.5px;
-  line-height: 1.45;
-}
-.kill__speed {
-  min-height: 3.1em;
-  color: var(--fg-2);
-  font-size: 16px;
-}
-.kill__speed b {
-  color: var(--fg);
-  font: 400 26px/1 var(--display);
-}
-.kill .btn {
-  margin-top: 14px;
-}
-.kill .btn[data-hidden] {
-  visibility: hidden;
-}
-.kill__note {
-  max-width: 44em;
-  margin-top: 16px;
-  color: var(--fg-3);
-  font-size: 14.5px;
-  line-height: 1.45;
-}
 
-@media (max-width: 860px) {
-  .kill {
-    padding: 76px 0 36px;
+@media (max-width: 999px) {
+  .kill::before {
+    background: linear-gradient(180deg, rgb(11 10 9 / 0.86) 0, rgb(11 10 9 / 0.72) 170px, transparent 270px);
   }
   .kill__in {
+    /* What the words and the button leave. */
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 272px);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    min-height: 0;
+    padding-top: 66px;
+  }
+  .kill__words {
+    width: 100%;
   }
   .kill__words h1 {
-    font-size: clamp(40px, 14.5vw, 84px);
+    font-size: min(13.4vw, 9svh, 88px);
+    line-height: 0.88;
   }
   .kill__words p {
-    margin-top: 10px;
-    font-size: 16.5px;
-    line-height: 1.4;
-  }
-  .kill__board {
-    align-self: stretch;
-  }
-  .kill__board figcaption {
-    margin-top: 4px;
-    font-size: 13.5px;
-    text-align: center;
-  }
-  .squares {
-    height: auto;
-    max-height: 28svh;
-  }
-  /* What came of a press is read above the plugs, where the thumb does not cover it. */
-  .kill__says {
-    order: -1;
-  }
-  .srv {
-    grid-template-columns: 84px minmax(0, 1fr) auto;
-    min-height: 54px;
-    padding: 4px 0;
-  }
-  .srv__thinks i {
-    min-width: 42px;
-    padding: 2px 4px;
-    font-size: 13px;
-  }
-  .kill .kill__says {
-    min-height: 2.9em;
-    margin: 0 0 8px;
+    margin-top: 8px;
     font-size: 16px;
+    line-height: 1.35;
   }
-  .kill__speed {
+  .kill__words p span {
+    display: none;
+  }
+  .computer {
+    align-self: center;
+    width: clamp(290px, calc(var(--room) * 0.9037), min(100vw - 16px, 720px));
+    margin: 6px -12px 0;
+  }
+  .kill__do {
+    display: grid;
+    width: 100%;
+    margin-top: 6px;
+  }
+  .kill__says {
+    min-height: 2.3em;
+    margin-top: 4px;
+    font-size: 21px;
+    line-height: 1.15;
+  }
+  .kill__main {
+    order: 0;
+    min-height: 60px;
+    margin: 8px 3px 0;
+  }
+  .speed {
+    order: 1;
+    width: 100%;
+    margin-top: 18px;
+  }
+  .kill__note {
+    order: 2;
     margin-top: 10px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .piece[data-moved] {
-    animation: none;
+@media (max-width: 999px) and (max-height: 740px) {
+  .kill__in {
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 214px);
+  }
+  .kill__words p {
+    display: none;
   }
 }

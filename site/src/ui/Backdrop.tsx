@@ -75,7 +75,7 @@ export function Backdrop() {
       raf = requestAnimationFrame(loop);
       if (now - last < 32) return;
       last = now;
-      const hall = document.querySelector('.opening');
+      const hall = document.querySelector('.acts[data-shown="live"]');
       if (hall && hall.getBoundingClientRect().bottom > innerHeight) return;
       draw(now);
     };

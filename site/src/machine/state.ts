@@ -11,7 +11,7 @@ export const name = (server: number) => `worker-${server}`;
 export const lenderOf = (cpu: number) => cpu >> 1;
 
 export type Carried = { /** 0 at home, 1 at the other server. */ at: number; server: number; show: number };
-export type View = { /** Around it, over it, how far, and what is looked at. */ turn: number; rise: number; far: number; x: number; y: number };
+export type View = { /** Around it, over it, how far, and what is looked at. */ turn: number; rise: number; far: number; x: number; y: number; z: number };
 export type Pose = {
   /** For each server and each processor how bright its valve is there. */
   lit: number[][];
@@ -24,16 +24,20 @@ export type Pose = {
   home: number;
   page: Carried;
   lot: Carried;
+  /** All of the machine at one moment: 0 at the home it is of, 1 in the pool, 2 at the server that goes on from it. */
+  point: { at: number; from: number; to: number; show: number };
   /** The column that is pointed at, or -1. */
   column: number;
+  /** How much of the chess table is there, and of the red buttons. */
+  table: number;
+  buttons: number;
   view: View;
 };
 
-export const HERO: View = { turn: -0.3, rise: 0.075, far: 29.5, x: 0, y: 4.1 };
-/** After the story, when it is the visitor's. */
-export const PLAY: View = { turn: -0.36, rise: 0.13, far: 26, x: 0, y: 4 };
-/** Where the page begins: before one filament. */
-export const SPARK: View = { turn: 0.12, rise: 0.02, far: 3.1, x: -0.38, y: 5.32 };
+/** Across the table from it: where the page begins. */
+export const TABLE: View = { turn: -0.13, rise: 0.43, far: 40, x: 0, y: 2.5, z: 4.4 };
+/** When it is the visitor's. */
+export const PLAY: View = { turn: -0.3, rise: 0.1, far: 28, x: 0, y: 4, z: 0 };
 
 const rows = (of: (server: number, cpu: number) => number) => Array.from({ length: SERVERS }, (_, server) => Array.from({ length: CPUS }, (_, cpu) => of(server, cpu)));
 
@@ -45,8 +49,11 @@ export const still = (): Pose => ({
   home: HOME,
   page: { at: 0, server: 1, show: 0 },
   lot: { at: 1, server: 2, show: 0 },
+  point: { at: 0, from: HOME, to: 1, show: 0 },
   column: -1,
-  view: { ...HERO },
+  table: 0,
+  buttons: 0,
+  view: { ...PLAY },
 });
 
 /** What the visitor does to it. */
@@ -104,16 +111,25 @@ export const ramp = (at: number, from: number, to: number) => {
 };
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** Where the camera is when a chapter is read. The first is the hero's. */
+/** Where the camera is when a chapter is read. The first is the table. */
 const VIEWS: View[] = [
-  HERO,
-  { turn: -0.06, rise: 0.12, far: 26, x: 0, y: 3.9 },
-  { turn: -0.62, rise: 0.1, far: 17.5, x: -1.2, y: 2.5 },
-  { turn: 0.4, rise: 0.2, far: 28, x: 0, y: 3.9 },
-  { turn: 0.14, rise: 0.3, far: 26, x: 0, y: 3.7 },
-  { turn: -0.42, rise: 0.1, far: 27.5, x: 0, y: 3.9 },
+  TABLE,
+  // Before one filament that is lit, and the cold ones beside it.
+  { turn: 0.16, rise: 0.05, far: 7.4, x: -0.38, y: 5.42, z: 0 },
+  { turn: -0.08, rise: 0.11, far: 27, x: 0, y: 3.9, z: 0 },
+  { turn: -0.62, rise: 0.1, far: 17.5, x: -1.2, y: 2.5, z: 0 },
+  { turn: 0.38, rise: 0.19, far: 28, x: 0, y: 3.9, z: 0 },
+  { turn: 0.14, rise: 0.28, far: 26, x: 0, y: 3.7, z: 0 },
+  { turn: -0.3, rise: 0.21, far: 31, x: 0.2, y: 3.1, z: 1 },
 ];
 export const CHAPTERS = VIEWS.length - 1;
+/** How far the last of them goes on after it is read. */
+export const ENDS = 0.8;
+/** At which chapter each thing of the story is read. */
+const [COLUMNS, PAGE, LOT, LOSS, HOMES] = [2, 3, 4, 5, 6];
+/** The server that the machine goes on at when its home has died. */
+export const NEXT = 1;
+export const KEYS = ['turn', 'rise', 'far', 'x', 'y', 'z'] as const;
 
 /** The story as a function of how many screens have been scrolled: chapter n is read at n. */
 export function story(at: number): Pose {
@@ -121,44 +137,79 @@ export function story(at: number): Pose {
   const from = Math.min(CHAPTERS - 1, Math.max(0, Math.floor(at)));
   const t = ramp(at - from, 0.12, 0.88);
   const [a, b] = [VIEWS[from]!, VIEWS[from + 1]!];
-  for (const key of ['turn', 'rise', 'far', 'x', 'y'] as const) pose.view[key] = mix(a[key], b[key], t);
+  for (const key of KEYS) pose.view[key] = key === 'far' ? a.far * (b.far / a.far) ** t : mix(a[key], b[key], t);
 
-  // 1. Every server has all eight: one column after another is pointed at.
-  if (at > 0.72 && at < 1.42) pose.column = Math.min(CPUS - 1, Math.floor(((at - 0.72) / 0.7) * CPUS));
+  // 0. The table is left behind: its pieces sink, and the red buttons with them.
+  pose.table = 1 - ramp(at, 0.08, 0.42);
+  pose.buttons = 1 - ramp(at, 0.2, 0.55);
 
-  // 2. One page goes to worker-1 and comes back, twice.
-  pose.page.show = ramp(at, 1.58, 1.66) * (1 - ramp(at, 2.42, 2.5));
-  const trip = clamp((at - 1.66) / 0.76) * 4;
+  // 2. Every server has all eight: one column after another is pointed at.
+  const column = at - (COLUMNS - 0.28);
+  if (column > 0 && column < 0.7) pose.column = Math.min(CPUS - 1, Math.floor((column / 0.7) * CPUS));
+
+  // 3. One page goes to worker-1 and comes back, twice.
+  const page = at - PAGE;
+  pose.page.show = ramp(page, -0.42, -0.34) * (1 - ramp(page, 0.42, 0.5));
+  const trip = clamp((page + 0.34) / 0.76) * 4;
   const leg = Math.floor(trip);
   pose.page.at = trip >= 4 ? 0 : leg % 2 ? 1 - ramp(trip - leg, 0.12, 0.88) : ramp(trip - leg, 0.12, 0.88);
 
-  // 3. The processors of worker-2 are held, a lot goes home, and only then is the world answered.
-  const held = ramp(at, 2.62, 2.7) * (1 - ramp(at, 3.12, 3.2));
-  const told = ramp(at, 3.02, 3.1);
-  pose.lot.show = ramp(at, 2.7, 2.76) * (1 - ramp(at, 3.06, 3.12));
-  pose.lot.at = 1 - ramp(at, 2.76, 3.06);
-  pose.world = 1 - ramp(at, 2.6, 2.66) * (1 - ramp(at, 3.14, 3.18));
+  // 4. The processors of worker-2 are held, a lot goes home, and only then is the world answered.
+  const lot = at - LOT;
+  const held = ramp(lot, -0.38, -0.3) * (1 - ramp(lot, 0.12, 0.2));
+  const told = ramp(lot, 0.02, 0.1);
+  pose.lot.show = ramp(lot, -0.3, -0.24) * (1 - ramp(lot, 0.06, 0.12));
+  pose.lot.at = 1 - ramp(lot, -0.24, 0.06);
+  pose.world = 1 - ramp(lot, -0.4, -0.34) * (1 - ramp(lot, 0.14, 0.18));
 
-  // 4. worker-2 goes dark. What ran there goes on at home.
-  const dark = ramp(at, 3.66, 3.7) * (1 - ramp(at, 4.42, 4.5));
-  const takes = ramp(at, 3.8, 3.98) * (1 - ramp(at, 4.5, 4.58));
+  // 5. worker-2 goes dark. What ran there goes on at home.
+  const loss = at - LOSS;
+  const dark = ramp(loss, -0.34, -0.3) * (1 - ramp(loss, 0.42, 0.5));
+  const takes = ramp(loss, -0.2, -0.02) * (1 - ramp(loss, 0.5, 0.58));
   pose.power[2] = 1 - dark;
-  pose.world *= 1 - ramp(at, 3.68, 3.7) * (1 - ramp(at, 3.86, 3.92));
+  pose.world *= 1 - ramp(loss, -0.32, -0.3) * (1 - ramp(loss, -0.14, -0.08));
   for (const cpu of [4, 5]) {
-    pose.lit[2]![cpu] = at < 3.75 ? (1 - 0.72 * held) * (1 - dark) : ramp(at, 4.5, 4.6);
+    pose.lit[2]![cpu] = loss < -0.25 ? (1 - 0.72 * held) * (1 - dark) : ramp(loss, 0.5, 0.6);
     pose.lit[HOME]![cpu] = takes;
-    pose.ember[cpu] = told * (1 - takes) * (1 - ramp(at, 4.5, 4.58));
+    pose.ember[cpu] = told * (1 - takes) * (1 - ramp(loss, 0.5, 0.58));
   }
 
-  // 5. The home is left for another server that has room, and only then switched off.
-  pose.home = ramp(at, 4.64, 4.86);
-  for (const cpu of [0, 1]) {
-    pose.lit[0]![cpu] = 1 - ramp(at, 4.66, 4.76);
-    pose.lit[1]![cpu] = ramp(at, 4.74, 4.86);
+  // 6. A point of the whole machine lies in the pool. Its home dies, and all of it goes dark. From the point it goes on
+  // at another server, first all there, and then it is lent processors again.
+  const homes = at - HOMES;
+  if (homes > -0.4) {
+    pose.point.show = ramp(homes, -0.38, -0.33) * (1 - ramp(homes, 0.36, 0.42));
+    pose.point.at = ramp(homes, -0.33, -0.16) + ramp(homes, 0.2, 0.38);
+    const out = ramp(homes, -0.06, -0.02);
+    const again = ramp(homes, 0.38, 0.46);
+    const lent = ramp(homes, 0.56, 0.7);
+    pose.power[HOME] = 1 - out;
+    pose.home = ramp(homes, 0.28, 0.4) * NEXT;
+    pose.world = (1 - out) + again;
+    for (let cpu = 0; cpu < CPUS; cpu++) {
+      const lender = lenderOf(cpu);
+      for (let server = 0; server < SERVERS; server++) {
+        const before = +(lender === server) * (1 - out);
+        // The old home is dark, so what was home's own stays at the new one.
+        const there = lender === HOME ? NEXT : lender;
+        pose.lit[server]![cpu] = before + again * (server === NEXT ? (there === NEXT ? 1 : 1 - ramp(lent, 0, 0.5)) : +(there === server) * ramp(lent, 0.5, 1));
+      }
+    }
   }
-  pose.power[0] = 1 - ramp(at, 5, 5.04);
   return pose;
 }
 
 /** How much of each processor is anywhere: one that is nowhere would be a machine that stands still. */
 export const somewhere = (pose: Pose, cpu: number) => Math.max(...pose.lit.map((row) => row[cpu]!));
+
+/** Where a point of the hall is in the picture, in units of it at the distance that is looked at, from the middle of the picture, down being more.
+ *  The same as the camera of the scene does, so that the page can lay its buttons before there is a scene. */
+export function seenAt(view: View, x: number, y: number, z: number): [x: number, y: number] {
+  const [sa, ca, sb, cb] = [Math.sin(view.turn), Math.cos(view.turn), Math.sin(view.rise), Math.cos(view.rise)];
+  const [dx, dy, dz] = [x - view.x, y - view.y, z - view.z];
+  const right = dx * ca - dz * sa;
+  const towards = (dx * sa + dz * ca) * cb + dy * sb;
+  const up = dy * cb - (dx * sa + dz * ca) * sb;
+  const by = view.far / (view.far - towards);
+  return [right * by, -up * by];
+}
