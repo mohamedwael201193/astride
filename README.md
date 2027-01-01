@@ -109,10 +109,10 @@ it](worker/try/halves/results/reset.txt), line by line.
 
 ## What it gives
 
-Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.08 to 0.14 ms<!--/--> apart, and held against the best of them alone:
+Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.09 to 0.19 ms<!--/--> apart, and held against the best of them alone:
 
-- **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.84 times (1.95 times on 2 physical servers)<!--/--> the work done once it is spread, and
-  <!--speed-->3.44 times (1.89 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
+- **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.87 times (1.95 times on 2 physical servers)<!--/--> the work done once it is spread, and
+  <!--speed-->3.49 times (1.89 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.4 s<!--/--> that takes.
 
 - **Losses that cost nothing.** Every line of every program was held against a run without a loss.
   - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
