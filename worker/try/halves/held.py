@@ -19,6 +19,7 @@ while they are."""
 import json
 import os
 import random
+import select
 import subprocess
 import time
 
@@ -85,11 +86,20 @@ print(json.dumps(all_))
 
 
 class Holds(Kept):
-    """The product, as whoever has such a machine would run it. Nothing of its work is done here."""
+    """The product, as whoever has such a machine would run it. Nothing of its work is done here. With `goes_on` it
+    keeps the machine that went on too, so what that one says first waits for another server as well."""
 
-    def __init__(self, machine, every):
-        self.machine, self.began = machine, time.time()
-        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", "--every", f"{every:g}", "--once", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    def __init__(self, machine, every, goes_on=False):
+        self.machine, self.began, self.goes_on = machine, time.time(), goes_on
+        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", "--every", f"{every:g}", *([] if goes_on else ["--once"]), "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if goes_on else subprocess.PIPE, text=True)
+
+    def went_on(self, seconds):
+        if not self.goes_on:
+            return super().went_on(seconds)
+        if not select.select([self.program.stdout], [], [], seconds)[0]:
+            raise Stops(f"`vx machine keep` did not have it go on within {seconds} s")
+        went = json.loads(self.program.stdout.readline())
+        return went, time.time() - went["point_age_s"]
 
 
 def middle(all_):
@@ -113,7 +123,7 @@ def once(say, every, number, given, reference):
         asks = client.start("python3", "/program.py", address)
         # What an answer takes with nobody to keep the machine.
         time.sleep(6)
-        kept = Holds(machine, given.each_s)
+        kept = Holds(machine, given.each_s, getattr(given, "kept_on", False))
         until(60, kept.ready, "no point of it is ready", 0.2)
         time.sleep(4)
         from_here = time.time()
@@ -177,6 +187,8 @@ def held(given, say, every):
     say(__doc__.split("\n\n", 1)[1].strip())
     if len(every) == 2:
         say("\nWith two servers in all, the other one lends, has the client, and is where the machine goes on.")
+    if getattr(given, "kept_on", False):
+        say("\nIt is kept after that too, so what it says first at the other server waits until yet another one has it.")
     say(f"\nA point every {given.each_s:g} s.")
     reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]
