@@ -32,7 +32,7 @@ really reset in nine of them. Which plug, and when, is up to you.
 | A long count, faster than any one server | <!--known:without a loss s middle-->34.4<!--/--> s on four servers, <!--known:alone s-->114.6<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
 | A server reset in the middle of it | done in <!--known:with a loss s middle-->43.6<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
 | The home itself lost for good, with connections open | <!--held-in-short-->80 of 80 connections went on, 0 answers wrong, 0 confirmed writes missing; it answered again after 5.4 s at the middle. On 2 physical servers: 24 of 24 connections went on, 0 answers wrong, 0 confirmed writes missing; it answered again after 3.6 s at the middle<!--/--> | [How](#the-home-dies-too) |
-| Every server at the same moment | <!--together-in-short-->This is being measured on this build<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
+| Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 32.3 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
 | Every loss between separate servers, all builds | <!--history-in-short-->3,059 losses, 796,953,392 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
 
 **Contents:** [the count](#a-server-is-lost-and-the-count-comes-out-right) · [the home dies too](#the-home-dies-too) · [a
@@ -72,7 +72,7 @@ from there on the other one, **with the same kernel, the same address and the co
 
 <!--held-->10 homes were taken away for good with 40 connections open to the machine: all of them went on. Of 48,544 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 5.8 s after the loss at the middle, and the longest that a client waited for one answer was 10.7 s. With a point every 5 s an answer took 5.00 s, and the machine was on several servers 74% of the time. On 2 physical servers: 6 homes were taken away for good, their power cut, with 24 connections open to the machine: all of them went on. Of 16,042 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 3.6 s after the loss at the middle, and the longest that a client waited for one answer was 10.9 s. With a point every 5 s an answer took 5.03 s, and the machine was on several servers 87% of the time<!--/-->.
 
-<!--together-->This is being measured on this build<!--/-->.
+<!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and answered 32.3 s after the loss at the middle. Of 35,234 writes that a client saw confirmed 0 were missing<!--/-->.
 
 Nothing has to be brought home for that. At any moment the home could go on
 without all of the others, so what it has at one instant is the whole machine already, and only what changed since the last time goes to the server that follows. [How it works, and where it ends](HALVES.md#with-its-connections-open).

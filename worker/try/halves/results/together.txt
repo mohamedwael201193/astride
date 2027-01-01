@@ -1,0 +1,39 @@
+# 2027-01-01 08:15:31 UTC, on 4 servers
+# worker-0: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.17
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# there and back, ms: worker-0 worker-1 0.152, worker-0 worker-2 0.114, worker-0 worker-3 0.120, worker-1 worker-2 0.128, worker-1 worker-3 0.128, worker-2 worker-3 0.145
+# worker/vmm is the git tree e631a80a5d9c; virtax-vmm has the sha256 92c755b60e2841da, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure together --stop-others --times 10 --each-s 2 --after 'bash /home/boxd/after-reset.sh' --out results/together.txt
+
+`vx machine keep --hold` keeps a machine that runs on several servers, and its points lie in the
+pool, which is in none of them. So when all of them are gone at once, the one that it is told by too,
+nothing is left but the last point and what the cluster wrote down. Once the servers
+are back, the machine goes on from that point by itself: the same boot of its kernel, and every
+program in the middle of what it did.
+
+A client outside of all the servers has connections open to a program in the machine, by a relay on
+the first server, half of it on the server and half in a small machine there, as a server's own
+programs reach no machine of another. Both begin again with the server, and what the machine says goes there only once a point
+has it. Each number that it sends is written to a file there, the file is made to reach the disk, and
+only then the number comes back. A connection through a server that lost its memory ends, so the
+client makes it once more, and is told how many numbers the file has: never fewer than were
+confirmed. Programs compute on every processor meanwhile, and each line that they write has to be
+the one that arithmetic says.
+
+This is run on a computer that is none of the servers, with `vx` and ssh to each of them.
+
+A point every 2 s. 4 servers, and the cluster's own record is on 1 of them.
+  1: all 4 servers lost their memory at once, with 28 numbers confirmed. 32.3 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3241 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  2: all 4 servers lost their memory at once, with 32 numbers confirmed. 44.6 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3763 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  3: all 4 servers lost their memory at once, with 24 numbers confirmed. 44.8 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3459 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  4: all 4 servers lost their memory at once, with 28 numbers confirmed. 44.5 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3330 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  5: all 4 servers lost their memory at once, with 36 numbers confirmed. 31.9 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3099 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  6: all 4 servers lost their memory at once, with 28 numbers confirmed. 31.6 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3918 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  7: all 4 servers lost their memory at once, with 24 numbers confirmed. 31.5 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3506 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  8: all 4 servers lost their memory at once, with 36 numbers confirmed. 31.6 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3945 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  9: all 4 servers lost their memory at once, with 36 numbers confirmed. 44.7 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3788 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  10: all 4 servers lost their memory at once, with 28 numbers confirmed. 27.1 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3185 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+In numbers: all servers lost: 10; went on: 10; answers: 35234; answers wrong: 0; confirmed missing: 0; lines wrong: 0; a point every s: 2; served again after s middle: 32.3; served again after s most: 44.8
