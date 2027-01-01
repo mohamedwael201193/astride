@@ -400,7 +400,7 @@ class Counted(unittest.TestCase):
         asked = lambda *words: {"members": [{"name": "worker-1", "health": "dead"}]} if words[0] == "node" else {"points": []}
         kept = lambda *_: types.SimpleNamespace(began=0.0, ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, time.time() - 20), ends=lambda: None)
         clock = types.SimpleNamespace(time=time.time, sleep=lambda _: None)
-        with mock.patch.multiple(goes_back, STEPS=10, LINES=30, Machine=lambda *_, **__: machine("a"), Kept=kept, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
+        with mock.patch.multiple(goes_back, STEPS=10, LINES=30, cut=lambda *_: time.time(), Machine=lambda *_, **__: machine("a"), Kept=kept, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
                                  until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: machine(boots[next(number)]),
                                  run=lambda words, *_, **__: ("\n".join(goes_back.chain(int(words[3]), 30)) if words[0] == "perl" else "", 0)):
             return self.said("goes-back", goes_back.goes_back, types.SimpleNamespace(memory="1G", each_s=60, times=3, after=None, cut=None, primes=False), every)

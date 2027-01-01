@@ -56,6 +56,14 @@ All 19 were found. `On("...")` in `Halves.tla` shows what each switches off.
 server that follows it, the points in the pool, and whoever has it go on. The home may be dead, or alive and only silent, as nobody can tell. Every server may
 lose its memory at the same moment. The line to the server that follows may break at any time.
 
+|Computes to, saves, points, breaks|Generated|Distinct|Depth|
+|---|---|---|---|
+|4,5,3,1 (`kept`)|16,446,405|5,621,678|39|
+|3,5,4,1|27,223,924|8,826,994|38|
+|3,5,3,2|6,811,374|2,255,346|37|
+
+All of it was gone through, and passed.
+
 **Two things have to hold.** Nobody has heard anything that the machine which goes on does not know, then and at any time after. And none of these
 losses leaves it unable to go on.
 
