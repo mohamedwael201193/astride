@@ -552,7 +552,8 @@ impl Half {
     /// last said what they are is done once more here. So nobody waits while the
     /// pages come one by one: a machine of 4 GiB stood still for three seconds by that,
     /// each time that a server came back to it. False, and nothing is done, while one of
-    /// them has something that home has not.
+    /// them has something that home has not, or home could not make to its end what they
+    /// asked of its devices.
     fn lets_go(self: &Arc<Self>) -> bool {
         // What moves now ends first: a loss would not wait for it as long.
         drop(lock(&self.moving));
@@ -562,7 +563,8 @@ impl Half {
                 .filter(|way| talk.ways[*way].is_there())
                 .collect()
         };
-        if there.is_empty() || self.if_lost().iter().any(Option::is_some) {
+        let costs = || self.if_lost().iter().any(Option::is_some);
+        if there.is_empty() || !self.reaches_devices() || costs() {
             return false;
         }
         let since = Instant::now();

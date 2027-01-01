@@ -780,6 +780,51 @@ fn a_lender_that_cannot_go_on_is_lost_and_the_machine_goes_on() {
     );
 }
 
+/// A machine that is brought together has all that its lenders told home, and does not ask for
+/// it page by page: they are let go, all at once, and home hears no end of it.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn lenders_that_are_let_go_leave_all_that_they_told() {
+    const PAGES: usize = 64;
+    let _in_time = InTime::new();
+    let sides = halves(DATA + PAGES, 2);
+    let (home, fars) = (&sides[0], &sides[1..]);
+    home.half.serve(|_| Vec::new()).expect("devices");
+    for far in fars {
+        let keeper = far._held.keeper(Vec::new()).expect("a keeper");
+        assert!(far.half.keeper.set(keeper).is_ok(), "it has none yet");
+        far.half.line.lock().is_kept = true;
+    }
+    // Each page is written at one lender, and read at home or at the other one: so home has
+    // been told of it, and it is then written there once more, which nobody hears of.
+    for page in 0..PAGES {
+        let (at, other) = (page % 2, 1 - page % 2);
+        fars[at].words(DATA + page)[0].store(page as u64 + 1, Ordering::SeqCst);
+        let hears = if page % 4 < 2 { home } else { &fars[other] };
+        let heard = hears.words(DATA + page)[0].load(Ordering::SeqCst);
+        assert_eq!(heard, page as u64 + 1);
+        fars[at].words(DATA + page)[1].store(7, Ordering::SeqCst);
+    }
+    let asked = home.half.counts.asked.load(Ordering::Relaxed);
+    let since = Instant::now();
+    home.half.gather().expect("whole again");
+    let took = since.elapsed();
+    assert!(home.half.is_over() && home.half.fallen().is_none());
+    let asks = home.half.counts.asked.load(Ordering::Relaxed) - asked;
+    assert_eq!(asks, 0, "a page was asked for by itself");
+    assert!(took < Duration::from_secs(1), "it took {took:?}");
+    for page in 0..PAGES {
+        let word = |at: usize| home.words(DATA + page)[at].load(Ordering::SeqCst);
+        assert_eq!(word(0), page as u64 + 1, "of page {page}");
+        assert!([0, 7].contains(&word(1)), "of page {page}");
+    }
+    let since = Instant::now();
+    while fars.iter().any(|far| far.half.fallen().is_none()) {
+        assert!(since.elapsed() < PATIENCE, "a lender does not see it");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// A lender is lost while another loss is still seen to, for longer than any move takes: it has
 /// its turn after that, and the machine goes on without both.
 #[test]

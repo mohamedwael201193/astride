@@ -670,11 +670,20 @@ pub struct List {
     pub disk: Option<String>,
 }
 
+/// How many of its processors others run, and who, where there is room for no more.
+fn lent_in_short(machine: &Placed) -> Option<String> {
+    let cpus: u64 = machine.lent.iter().map(|lent| u64::from(lent.cpus)).sum();
+    let by = machine.lent.iter().map(|lent| lent.by.to_string());
+    (cpus > 0).then(|| format!("{cpus} on {}", by.collect::<Vec<_>>().join(", ")))
+}
+
+/// Who lends is a column of its own where any of them is lent something.
 pub fn machine_table(machines: &[Placed]) -> View {
+    let is_lent = machines.iter().any(|one| lent_in_short(one).is_some());
     let rows = machines
         .iter()
         .map(|machine| {
-            vec![
+            let mut row = vec![
                 machine.id.to_string().into(),
                 present(machine.name.clone()),
                 machine.shape.kind.as_str().into(),
@@ -682,11 +691,19 @@ pub fn machine_table(machines: &[Placed]) -> View {
                 machine.shape.cpus.to_string().into(),
                 shown::bytes(machine.shape.memory.get()).into(),
                 machine.on.as_ref().map(ToString::to_string).into(),
-            ]
+            ];
+            if is_lent {
+                row.push(lent_in_short(machine).into());
+            }
+            row
         })
         .collect();
+    let mut headings = vec!["ID", "NAME", "KIND", "PHASE", "CPUS", "MEMORY", "WORKER"];
+    if is_lent {
+        headings.push("LENT");
+    }
     View::Table(Table {
-        headings: vec!["ID", "NAME", "KIND", "PHASE", "CPUS", "MEMORY", "WORKER"],
+        headings,
         rows,
         empty: "No machines.",
     })

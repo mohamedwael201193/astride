@@ -443,8 +443,22 @@ impl m::machine_server::Machine for Fake {
         &self,
         request: Request<m::ListRequest>,
     ) -> Result<Response<m::ListAnswer>, Status> {
-        let machines = match request.into_inner().phase {
+        let request = request.into_inner();
+        let lent = |by: &str| Lent {
+            by: by.to_owned(),
+            cpus: 2,
+            ..Default::default()
+        };
+        let machines = match request.phase {
             Some(_) => Vec::new(),
+            None if request.on.as_deref() == Some("worker-of-lent") => vec![
+                placed(),
+                Placed {
+                    id: "m-lent".to_owned(),
+                    lent: vec![lent("worker-2"), lent("worker-3")],
+                    ..placed()
+                },
+            ],
             None => vec![placed()],
         };
         Ok(Response::new(m::ListAnswer { machines }))
@@ -1344,6 +1358,15 @@ async fn list_and_start() {
     assert_eq!(
         text(&output.stdout),
         "ID   NAME  KIND  PHASE              CPUS  MEMORY  WORKER\nm-1  web   oci   stopped → running  2     2 GiB   worker-1\n"
+    );
+    let output = vx(api, &["machine", "list", "--on", "worker-of-lent"], b"").await;
+    let said = text(&output.stdout);
+    let rows: Vec<&str> = said.lines().map(str::trim_end).collect();
+    assert!(rows[0].ends_with("WORKER    LENT"), "{said}");
+    assert!(rows[1].ends_with("worker-1"), "{said}");
+    assert!(
+        rows[2].ends_with("worker-1  4 on worker-2, worker-3"),
+        "{said}"
     );
     let output = vx(api, &["machine", "list", "--phase", "paused"], b"").await;
     assert_eq!(text(&output.stdout), "No machines.\n");

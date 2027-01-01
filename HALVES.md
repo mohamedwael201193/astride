@@ -365,7 +365,7 @@ while it runs all of these are refused, with that reason.
   the seventeenth rules, so do not put this on a cluster that has to follow virtax.
 - Not tried with a machine on several servers: `put_away`, a pool over NVMe/TCP (all was
   measured with virtax's test store that speaks S3), hosts that wake a machine, EVPN. Two such machines on the same servers [did 0.95 times the work of one](worker/try/halves/results/beside.txt). A server lends all the processors it has, however busy its own machines keep them.
-- `vx machine get` names the servers that lend. `vx machine list --on`, `vx node get`, the console and the metrics do not.
+- `vx machine get` and `vx machine list` name the servers that lend. `vx node get`, the console and the metrics do not.
 
 Numbers on this page that have no link are from the work itself and have no receipt; those of the README have.
 

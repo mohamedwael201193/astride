@@ -146,6 +146,12 @@ impl Half {
         Ok(())
     }
 
+    /// At home: whether what a processor asked of a device on a half that is gone could be
+    /// made to its end.
+    pub(super) fn reaches_devices(&self) -> bool {
+        lock(&self.accesses).is_some()
+    }
+
     /// At home: makes an access that a processor made on a half that is lost
     /// before it had said so.
     pub(super) fn makes(&self, way: usize, access: Access) {

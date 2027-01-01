@@ -290,7 +290,7 @@ Then, with [`vx`](https://github.com/mohamedwael201193/astride/releases) and an 
 ```sh
 vx disk from-image docker.io/library/debian:trixie-slim --name debian       # says the id: $DEBIAN
 vx machine create "$DEBIAN" --cpus 8 --memory 2G --wait -- sleep infinity   # more than your largest server has
-vx machine list                                                             # its id is $M below
+vx machine list                                                             # who lends to it; its id is $M below
 ssh worker-1 'echo b | sudo tee /proc/sysrq-trigger'                        # a server that lends is gone
 sudo halves look "$M"                                                       # on the home: the machine runs on
 ```
