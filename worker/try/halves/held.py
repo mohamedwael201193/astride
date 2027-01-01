@@ -29,6 +29,8 @@ from replaced import looks
 from servers import SSH, Machine, Stops, asked, cut, named, run, tried, until
 
 PORT, CONNECTIONS, LINES = 7070, 4, 400
+# Nothing that the server sends leaves it for so long.
+SILENT = "D=$(ip -o route get 1.1.1.1 | sed 's/.* dev \\([^ ]*\\).*/\\1/'); sudo setsid sh -c \"tc qdisc replace dev $D root netem loss 100%; sleep {:g}; tc qdisc del dev $D root\" > /dev/null 2>&1 < /dev/null &"
 ANSWERS = f"""
 import os, socket, threading
 def one(c):
@@ -159,12 +161,18 @@ def once(say, every, number, given, reference):
             away = looks(home, machine).get("away", [])
         if given.cut:
             home.do(AWAY, 20)
-        at = cut(home, given, GONE)
+        silent = getattr(given, "silent", 0)
+        at = cut(home, given, SILENT.format(silent) if silent else GONE)
         went, taken_at = kept.went_on(240)
         other = as_it_is(machine, went)
         other.up(120)
         runs = time.time() - at
-        time.sleep(15)
+        time.sleep(15 + silent)
+        two = None
+        if silent:
+            # It is back, and nobody asked it to run what goes on elsewhere by now.
+            until(60, lambda: run([*SSH, home.at, "true"], 8)[1] == 0, f"{home.name} does not speak again", 1)
+            two = not until(30, lambda: not looks(home, machine), every=1)
         client.do("touch", "/over")
         said, _ = asks.communicate(timeout=330)
         all_ = json.loads(said.strip().splitlines()[-1])
@@ -182,8 +190,9 @@ def once(say, every, number, given, reference):
         # around that time, from its last one to its next.
         heard = sorted(max((after - before for before, after in zip(one["at"], one["at"][1:]) if at - 2 < after and before < at + 5), default=999) for one in all_)
         numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
-                   "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "late": late, "alone": alone, "runs": runs, "heard": heard[0], "heard_all": heard[-1], "back": at - taken_at, "away": len(away), "spread": 100 * spread}
-        say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
+                   "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "late": late, "alone": alone, "runs": runs, "two": two, "heard": heard[0], "heard_all": heard[-1], "back": at - taken_at, "away": len(away), "spread": 100 * spread}
+        gone = f"says nothing to anybody for {silent:g} s and is back{', WHERE THE MACHINE STILL RUNS' if two else ', without the machine'}" if silent else "is gone for good"
+        say(f"  {number}: {home.name} {gone}, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
             f"{'with the same boot of its kernel' if numbers['same'] else 'WITH ANOTHER BOOT'} and {'the same address' if numbers['address'] else 'ANOTHER ADDRESS'}. The first client had its next answer after {heard[0]:.2f} s, and every one after {heard[-1]:.2f} s. "
             f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, and before the loss one at the middle after {1000 * sealed:.1f} ms, 19 of 20 within {1000 * late:.1f} ms, where it took {1000 * alone:.1f} ms with nobody to keep the machine; "
             f"files with a confirmed number missing: {missing}. Of {LINES * len(reference)} lines computed {wrong} wrong.")
@@ -212,11 +221,13 @@ def held(given, say, every):
         say("\nWith two servers in all, the other one lends, has the client, and is where the machine goes on.")
     if getattr(given, "kept_on", False):
         say("\nIt is kept after that too, so what it says first at the other server waits until yet another one has it.")
+    if getattr(given, "silent", 0):
+        say("\nThe home loses nothing here: all that it sends is dropped for a while, and it goes on with the machine, as it does not know. Whoever keeps the machine takes it for gone. Then it is heard again.")
     say(f"\nA point every {given.each_s:g} s.")
     reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]
     total = lambda what: sum(one[what] for one in all_)
-    good = all(one["open"] == CONNECTIONS and one["same"] and one["address"] and not (one["bad"] or one["missing"] or one["lines"]) for one in all_)
+    good = all(one["open"] == CONNECTIONS and one["same"] and one["address"] and not one["two"] and not (one["bad"] or one["missing"] or one["lines"]) for one in all_)
     say.ends(homes_lost=len(all_), went_on=sum(one["same"] and one["address"] for one in all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("open"), answers=total("answers"), answers_wrong=total("bad"), confirmed_missing=total("missing"),
              lines_wrong=total("lines"), a_point_every_s=f"{given.each_s:g}", an_answer_after_ms_middle=f"{1000 * middle([one['each'] for one in all_]):.1f}", not_kept_an_answer_after_ms=f"{1000 * middle([one['alone'] for one in all_]):.1f}", an_answer_after_ms_19_of_20=f"{1000 * middle([one['late'] for one in all_]):.1f}", first_heard_again_after_s_middle=f"{middle([one['heard'] for one in all_]):.2f}", all_heard_again_after_s_middle=f"{middle([one['heard_all'] for one in all_]):.2f}", all_heard_again_after_s_most=f"{max(one['heard_all'] for one in all_):.2f}", ran_again_after_s_middle=f"{middle([one['runs'] for one in all_]):.1f}",
              waited_s_middle=f"{middle([one['waited'] for one in all_]):.1f}", waited_s_most=f"{max(one['waited'] for one in all_):.1f}", processors_away=total("away"), spread_percent_middle=f"{middle([one['spread'] for one in all_]):.0f}")
