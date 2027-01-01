@@ -282,45 +282,61 @@ have to be made again: for a computation that is a pause, for a database whose c
 vx machine keep MACHINE --hold
 ```
 
-A connection ends with its home for one reason: the other side has heard something that the last point does not know. So nobody is told
-before a point knows it. What the machine sends to other servers waits in a queue at its home, a queue of the kernel's made for this
-(`sch_plug`; `worker/network/src/held_back.rs`). Just before a point is taken a mark goes into the queue. All that came before the mark was
-sent before the point, so the point has it as sent, and once the cluster has agreed that the point is ready that goes out
-(`worker/bin/src/work/unseen.rs`). The home's own word for it would not do: it may be lost with the home.
-If the home dies in between, nobody has heard it. The machine goes on from the point, on another server and under the address that it had, and
-says it again. TCP on the other side has only waited.
+A connection ends with its home for one reason: the other side has heard something that whoever goes on does not know. So nobody is told
+before somebody else knows it. One other server **follows** the machine: the first that lends to it, or else the one with the most memory
+left. What the machine sends to other servers waits at its home, in a queue of the kernel's made for this (`sch_plug`;
+`worker/network/src/held_back.rs`), until that server has on its disk what the machine was at when it sent it.
+
+One **save** goes like this (`worker/bin/src/work/mirror.rs`):
+
+1. The machine has sent something. A mark goes into the queue: what came before it is what this save lets out.
+2. The machine is held still where it is, on all its servers. Its vmm says what its processors and devices are at, the host module
+   says which pages were written since the save before, and the storage server what its disks got since. All of it is of one instant.
+3. It runs on. What changed goes to the server that follows it: of a page that is written again and again only the pieces that differ.
+4. That server writes it down with one write that is on its disk when it returns (`worker/bin/src/followed.rs`), and says so.
+5. The queue opens up to the mark.
+
+If the home dies in between, nobody has heard it. The machine goes on from there, on the server that followed it and under the address that it had, and
+says it again. TCP on the other side has only waited. While nothing is sent nothing is saved, so a machine that only computes pays nothing.
+
+Saves are numbered without a gap, and each row of them begins with a point in the pool, which is taken every two seconds and says its own number. To go
+on is that point with every save after it laid over. If one is missing, or if the point was followed and the journal is not there, the machine is **not** had go on, and
+says why: somebody may have heard what would be missing. If the server that follows it falls silent, what is sent waits for the points in the pool instead, which takes
+some tenths of a second, until another row has begun. Once a machine went on, its journal is closed for good, so a home that was only cut off can have
+nothing more written there and nothing more let out.
 
 Nor has it to wait until the cluster is sure that the home is dead, which takes half a minute. A home that is alive and only cut off does
-no harm: nothing that the machine says there is heard. So it goes on elsewhere once its home has said nothing for 0.3 seconds, or at once if its worker says
+no harm: nothing that the machine says there is heard. So it goes on elsewhere once its home has said nothing for 0.15 seconds, or at once if its worker says
 that the machine's run ended there. The cluster lets
 go of a machine that is held back without a word of its worker, by the eighteenth of its rules (`cluster/src/rules.rs`).
 
-The machine is on several servers all the while, and a point of it brings nothing home. Home could go on without all of the others at any
+The machine is on several servers all the while, and neither a save nor a point brings anything home. Home could go on without all of the others at any
 moment: of each page that is elsewhere it has what the page held at the last lot, and of each processor what it was at
 ([when a server is lost](#when-a-server-is-lost)). So what home has at one instant is the whole machine, as if all of the others had just been lost, and
-that is what the point is taken of (`halves/point.rs`). Home's own processors are held still, a gate lets no lot through, and then memory, processors,
-devices and disks are of the same instant. The others compute on meanwhile. What they did since their last lot is not in the point, and nobody has seen it.
-A processor that is at a device just then, or on its way, makes the instant a bad one, and the next is tried 0.7 ms later. If none is good for a
-quarter of a second the machine is brought together for the point, as `vx machine capture` does for anybody else's points.
+that is what is saved (`halves/point.rs`). Home's own processors are held still, a gate lets no lot through, and then memory, processors,
+devices and disks are of the same instant. What the others did since their last lot is not in it, and nobody has seen it.
+A processor that is at a device just then, or on its way, makes the instant a bad one, and the next is tried a moment later. If none is good for a
+quarter of a second the machine is brought together for a point, as `vx machine capture` does for anybody else's.
 
-Where it goes on, its memory is there before it is needed. The first of the servers that lend to it has the memory of its points all along, and of each
-point only what changed since the one before has to come (`worker/bin/src/work/ahead.rs`). Whoever has the machine go on asks that server first. It is a
+Where it goes on, its memory is there before it is needed: the server that follows it has the memory of its points all along, and of each
+point only what changed since the one before has to come (`worker/bin/src/work/ahead.rs`). It is a
 copy and no more: where it would take more than half of what the server has left there is none, and the memory comes from the pool then.
 
 What was written to the disks since virtax last made a layer of them goes with the point, as long as it is no more than 3 MiB, and is put on the copies
-of the disks before the machine runs. A layer for each point would take whole segments of the pool for as long as the disk is there, and points come six
-times a second. What a machine is shown of its release, 12 MB that never change, lies beside the first point, which stays.
+of the disks before the machine runs. What a machine is shown of its release, 12 MB that never change, lies beside the first point, which stays.
 
-If every server is lost at once, the one that lends and the cluster's own among them, the last point is in the pool still. Once they are back the home finds
-that the machine's run ended there, does not start it anew from its disks, and it goes on from that point (`worker/bin/src/work/unseen.rs`).
+If every server is lost at once, the last point is in the pool still and the saves since are on the disk of the one that followed it. Once they are back the home finds
+that the machine's run ended there, does not start it anew from its disks, and it goes on from both (`worker/bin/src/work/unseen.rs`).
 
 What it costs, and where it ends:
 
-- An answer to another server waits for the next point to be ready: they are taken one after another, so it waits as long as a point takes to be
-  in the pool and agreed on. Home writes what changed into the pool each time, so `--every` says what that may cost.
+- An answer to another server waits for a save: how long is measured with every loss of a home ([what was measured](worker/try/halves/results)). The machine is
+  held still for some milliseconds for each, so a program that computes *and* answers all the time computes less.
+- The journal takes 256 MB of the disk of the server that follows, and the disk has to be one that keeps what it says it has written.
+- If the home and the server that follows it are both lost for good, the machine does not go on by itself: that is two losses at once.
 - Whoever is on the same server as the machine hears it at once, and is lost with it. What the home sends out by its own address, to
   somebody outside the cluster, does not wait either.
-- A home that is cut off is not a dead one, and may run its machine on. Nothing that it says is heard: the points do not get ready, so its queue
+- A home that is cut off is not a dead one, and may run its machine on. Nothing that it says is heard: no save is said to be there, so its queue
   stays shut. If no point has been taken for a minute the queue is opened, as nobody seems to keep the machine any more, but only once the
   cluster's leader has said that the machine is still this worker's. What waits of a machine that went on elsewhere is dropped.
 - The machine that was is removed before the next one begins, as two cannot have one address. If whoever keeps it is stopped in

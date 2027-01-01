@@ -14,7 +14,7 @@
 //! The journal of a machine is some files that are written once as it begins, over and over after
 //! that: so a write moves nothing else of the file system.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
@@ -182,6 +182,9 @@ struct Journal {
     last: Place,
     /// The state as it is with the last save: a file begins with all of it.
     state: Vec<u8>,
+    /// What the files have that may be needed, as it came: whoever goes on waits for nothing to be
+    /// read. Without the states, as the last one is there.
+    recent: VecDeque<(Place, Save)>,
     dir: PathBuf,
 }
 
@@ -217,6 +220,7 @@ impl Journal {
             end: 0,
             last: Place::default(),
             state: Vec::new(),
+            recent: VecDeque::new(),
             dir,
         })
     }
@@ -236,11 +240,12 @@ impl Journal {
             place.epoch,
             self.last
         );
-        let save = Save::decode(payload).context("a save is not read")?;
+        let mut save = Save::decode(payload).context("a save is not read")?;
         if begins {
             ensure!(save.is_whole, "a row begins with a whole state");
             self.has.fill(None);
             self.state.clear();
+            self.recent.clear();
         }
         save.lays(&mut self.state)?;
         let length = (HEAD + payload.len()).next_multiple_of(BLOCK) as u64;
@@ -266,6 +271,7 @@ impl Journal {
                 ..save
             };
             whole = Some(first.encode_to_vec());
+            save = first;
         }
         let mut record = Aligned::record(place, whole.as_deref().unwrap_or(payload));
         ensure!(
@@ -278,7 +284,30 @@ impl Journal {
         let has = self.has[self.now].get_or_insert((place.seq, place.seq));
         has.1 = place.seq;
         self.last = place;
+        save.state = Vec::new();
+        self.recent.push_back((place, save));
+        while (self.recent.front()).is_some_and(|(place, _)| place.seq < needed) {
+            self.recent.pop_front();
+        }
         Ok(())
+    }
+}
+
+impl Journal {
+    /// What came after `point`, if all of it is at hand: of this row, and without a gap.
+    fn since(&mut self, point: Place) -> Option<Since> {
+        let (first, _) = self.recent.front()?;
+        if point.epoch != self.last.epoch || first.seq > point.seq + 1 || point > self.last {
+            return None;
+        }
+        let mut since = Since::default();
+        for (_, save) in self.recent.drain(..).filter(|(place, _)| *place > point) {
+            since.saves += 1;
+            since.pages.extend(save.pages);
+            since.disks.extend(save.disks);
+        }
+        since.state = (since.saves > 0).then(|| std::mem::take(&mut self.state));
+        Some(since)
     }
 }
 
@@ -365,9 +394,14 @@ impl Followed {
         }
         // Whoever writes one just now is through first, and nobody does after.
         let journal = lock(&self.journals).remove(machine);
-        let _held = journal.as_ref().map(|journal| lock(journal));
+        let mut held = journal.as_ref().map(|journal| lock(journal));
         File::create(dir.join(CLOSED))?.sync_all()?;
         File::open(&dir)?.sync_all()?;
+        if let (Some(journal), Some(point)) = (held.as_deref_mut(), point)
+            && let Some(since) = journal.since(point)
+        {
+            return Ok(Some(since));
+        }
         let mut all = Vec::new();
         for number in 0..FILES {
             let path = dir.join(format!("saves-{number}"));
@@ -541,6 +575,25 @@ mod tests {
             "it is closed"
         );
         assert!(again.begins("mch_1").is_err(), "for good");
+    }
+
+    #[test]
+    fn what_is_at_hand_is_what_the_disk_has() {
+        let (_dir, followed) = followed();
+        followed.begins("mch_1").expect("a journal");
+        let states: Vec<Vec<u8>> = (0..9u8).map(|one| vec![one; 300]).collect();
+        for seq in 1..9usize {
+            let was: &[u8] = if seq == 1 { &[] } else { &states[seq - 1] };
+            let payload = save((was, &states[seq]), seq as u8, seq as u8);
+            followed
+                .takes("mch_1", at(1, seq as u64), 3, &payload)
+                .expect("one");
+        }
+        let again = Followed::at(followed.dir.clone());
+        let read = again.since("mch_1", Some(at(1, 4))).expect("read");
+        let at_hand = followed.since("mch_1", Some(at(1, 4))).expect("at hand");
+        assert_eq!(read.as_ref().map(|since| since.saves), Some(4));
+        assert_eq!(at_hand, read);
     }
 
     #[test]
