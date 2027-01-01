@@ -500,3 +500,13 @@
   color: var(--lit-hot);
   font: 400 24px/1.28 var(--display);
 }
+
+/* Six numbers: two rows of three, or three of two. */
+.held dl {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 560px) {
+  .held dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
