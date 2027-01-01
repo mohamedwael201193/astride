@@ -54,6 +54,16 @@ sudo halves look "$M"      # on the home, with the id of the machine: one lender
 
 Then the cluster lends the machine processors again.
 
+## Lose its home
+
+The home is the one server that the machine needs. On another computer, have it kept:
+
+```sh
+vx machine keep "$M" --hold --every 5
+```
+
+Now reset its home as well. The machine goes on elsewhere, with its connections open. [What that costs](/docs/keep) is worth reading first.
+
 ## Without two servers
 
 One server is enough to see a loss. A real Linux runs on three halves, some of them are killed, and each check stands beside a control that has to fail. The halves are processes there, and not servers.

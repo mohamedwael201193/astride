@@ -1,0 +1,177 @@
+.acts {
+  position: relative;
+}
+.acts__stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  overflow: clip;
+}
+.acts__stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.acts__stage canvas.is-live {
+  opacity: 1;
+}
+.acts__tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 3px 10px 4px;
+  background: var(--night-text);
+  color: var(--ink);
+  font: 400 20px/1.2 var(--display);
+  white-space: nowrap;
+  opacity: 0;
+  will-change: transform;
+}
+.acts__drawn {
+  position: absolute;
+  right: var(--gut);
+  bottom: 22px;
+  padding: 5px 9px 6px;
+  background: rgb(11 10 9 / 0.78);
+  color: var(--fg-3);
+  font: 400 17px/1 var(--display);
+  opacity: var(--shade, 0);
+}
+/* Behind the words of the story it is darker, whatever glows there. */
+.acts__stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(7 8 9 / 0.86) 0, rgb(7 8 9 / 0.6) 30%, transparent 48%);
+  opacity: var(--shade, 0);
+  pointer-events: none;
+}
+.acts__front {
+  position: relative;
+  margin-top: -100vh;
+  margin-top: -100svh;
+  touch-action: pan-y;
+}
+
+.story {
+  pointer-events: none;
+}
+.story a {
+  pointer-events: auto;
+}
+/* Its words stand still while it is their turn, and then make room for the next. */
+.chapter {
+  min-height: 112vh;
+}
+.chapter:first-child {
+  margin-top: 26vh;
+}
+.chapter > div {
+  position: sticky;
+  top: 31vh;
+  max-width: 450px;
+  /* Between the end of one and the head of the next. */
+  padding-bottom: 15vh;
+}
+/* The last one goes on for longer than it takes to read it. */
+.chapter:last-child {
+  min-height: 210vh;
+}
+.chapter h2 {
+  font-size: clamp(36px, 4vw, 60px);
+}
+.chapter p {
+  margin-top: 20px;
+  color: var(--fg-2);
+  font-size: 19px;
+}
+.chapter code {
+  padding: 1px 6px 2px;
+  background: rgb(245 241 232 / 0.1);
+  font-size: 0.86em;
+}
+.chapter__happened {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 2px solid var(--night-line);
+}
+.chapter__happened p {
+  margin-top: 0;
+  color: var(--fg);
+  font-size: 17.5px;
+}
+.chapter__happened .plate {
+  margin: 0 0 8px;
+  color: var(--fg-3);
+  font: 400 19px/1.15 var(--display);
+}
+/* While there is no scene the same is drawn flat, where the scene would be. */
+.acts__flat {
+  position: absolute;
+  left: max(42%, 50vw - 740px + 540px);
+  right: max(var(--gut), 50vw - 740px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.acts__flat .flat {
+  max-height: 68vh;
+}
+.carried rect {
+  fill: var(--night-text);
+}
+.carried text {
+  fill: var(--ink);
+  font: 400 18px var(--display);
+}
+@media (min-width: 1000px) and (max-width: 1240px) {
+  .chapter > div {
+    max-width: 340px;
+  }
+}
+@media (max-width: 999px) {
+  .acts__stage::after {
+    background: linear-gradient(0deg, rgb(7 8 9 / 0.94) 0, rgb(7 8 9 / 0.86) 36%, transparent 58%);
+  }
+  .acts__flat {
+    left: var(--gut);
+    right: var(--gut);
+    top: 32%;
+  }
+  .acts__drawn {
+    bottom: auto;
+    top: 76px;
+    font-size: 15px;
+  }
+  .chapter {
+    min-height: 100vh;
+  }
+  .chapter:first-child {
+    margin-top: 0;
+  }
+  .chapter > div {
+    top: var(--stands, 61vh);
+    max-width: 620px;
+    padding-bottom: 7vh;
+  }
+  .chapter:last-child {
+    min-height: 190vh;
+  }
+  .chapter h2 {
+    font-size: clamp(32px, 8.6vw, 54px);
+  }
+  .chapter p {
+    margin-top: 12px;
+    font-size: 17px;
+    line-height: 1.5;
+  }
+  .chapter__happened {
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+  .chapter__happened p {
+    font-size: 16px;
+  }
+}

@@ -6,6 +6,11 @@
   margin-bottom: -68px;
   background: linear-gradient(var(--bg) 55%, transparent);
 }
+/* Nothing is read through it: once something goes by under it, it is solid, and ends in a wire. */
+.nav[data-under] {
+  background: var(--bg);
+  box-shadow: 0 2px var(--rule);
+}
 .nav__in {
   display: flex;
   align-items: center;

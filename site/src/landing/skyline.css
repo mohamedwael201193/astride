@@ -1,0 +1,19 @@
+.skyline {
+  position: relative;
+  height: 430px;
+  margin-top: 40px;
+  overflow: clip;
+  pointer-events: none;
+}
+.skyline canvas {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  image-rendering: pixelated;
+}
+@media (max-width: 700px) {
+  .skyline {
+    height: 380px;
+  }
+}

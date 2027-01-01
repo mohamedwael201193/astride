@@ -1,9 +1,11 @@
-import { type ReactNode, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 
 import json from '../data/faults.json';
+import { useSeen, useStill } from '../lib/use';
 import { type State, Flat, flat, rowsOf } from '../machine/Flat';
 import { HOME, name, SERVERS, Toy } from '../machine/state';
 import { click, ping } from '../sound/pings';
+import './figures.css';
 
 const Figure = ({ says, children, drawn }: { says: ReactNode; children: ReactNode; drawn: ReactNode }) => (
   <figure className="figure frame">
@@ -15,14 +17,28 @@ const Figure = ({ says, children, drawn }: { says: ReactNode; children: ReactNod
   </figure>
 );
 
+/** Whether a figure goes through its steps by itself until it is touched: where it is looked at, and not where it is read beside. */
+export const Plays = createContext(false);
+
 /** Steps that one goes through forwards and back. */
 function Steps({ steps, draw }: { steps: string[]; draw: (step: number) => ReactNode }) {
   const [at, setAt] = useState(0);
+  const [touched, setTouched] = useState(false);
+  const [box, seen] = useSeen<HTMLDivElement>('-25% 0px');
+  const still = useStill();
+  const plays = useContext(Plays) && seen && !touched && !still;
+  useEffect(() => {
+    if (!plays) return;
+    const next = setTimeout(() => setAt((at + 1) % steps.length), at ? 3600 : 2200);
+    return () => clearTimeout(next);
+  }, [plays, at, steps.length]);
   const go = (to: number) => {
+    setTouched(true);
     setAt(to);
     ping(to * 2, 0.7);
   };
   return (
+    <div ref={box}>
     <Figure drawn={draw(at)} says={steps[at]}>
       <button className="btn btn--line btn--sm" disabled={!at} onClick={() => go(at - 1)}>
         Back
@@ -34,6 +50,7 @@ function Steps({ steps, draw }: { steps: string[]; draw: (step: number) => React
         {at + 1} of {steps.length}
       </span>
     </Figure>
+    </div>
   );
 }
 
@@ -68,8 +85,8 @@ const PAGE = [
   'A program on worker-3 wants to read it. It asks home, and waits.',
   'Home asks worker-1. It may go on reading, but no longer write, and sends what is in the page.',
   'Home, worker-1 and worker-3 may all read now. Nobody may write.',
-  'worker-2 wants to write. Home tells the others that their copies are old, and waits until each has said that it let go.',
-  'Only then may worker-2 write. No old copy is left anywhere.',
+  'worker-2 wants to write. Home tells worker-1 and worker-3 to let go of their copies. It does not wait for an answer.',
+  'worker-2 may write now. Whatever else the others hear from home comes behind the word that their copies are old, so no program can tell.',
 ];
 /** What each server may do with the page at each step: 0 nothing, 1 read, 2 write; and who waits. */
 const MAY: [number[], number][] = [
@@ -77,7 +94,7 @@ const MAY: [number[], number][] = [
   [[0, 2, 0, 0], 3],
   [[1, 1, 0, 0], 3],
   [[1, 1, 0, 1], -1],
-  [[0, 0, 0, 0], 2],
+  [[0, 1, 0, 1], 2],
   [[0, 0, 2, 0], -1],
 ];
 const Page = () => (
@@ -130,6 +147,44 @@ const Lot = () => (
           <g className="answer" style={{ opacity: step === 3 || step === 5 ? 1 : 0.12 }}>
             <path d={`M${x} 172h26m-9 -7l9 7l-9 7`} />
           </g>
+        </Flat>
+      );
+    }}
+  />
+);
+
+const KEEP = [
+  'The machine runs on three servers. worker-0 is its home.',
+  'Every few seconds a point of all of it goes into the pool: every processor, and all of its memory.',
+  'The home dies, and the machine with it. The point is still in the pool.',
+  'worker-1 takes the newest point, and the machine goes on from it, in the middle of what it did.',
+  'Then it is lent processors again. What was done since the point is done once more.',
+];
+/** Which valves are lit at each step, on three servers of two processors. */
+const KEPT: [number, number][][] = [
+  [[0, 0], [0, 1], [1, 2], [1, 3], [2, 4], [2, 5]],
+  [[0, 0], [0, 1], [1, 2], [1, 3], [2, 4], [2, 5]],
+  [],
+  [[1, 0], [1, 1], [1, 2], [1, 3], [1, 4], [1, 5]],
+  [[1, 0], [1, 1], [1, 2], [1, 3], [2, 4], [2, 5]],
+];
+const Keep = () => (
+  <Steps
+    steps={KEEP}
+    draw={(step) => {
+      const of = Array.from({ length: 3 }, (_, server) => Array.from({ length: 6 }, (_, cpu): State => (KEPT[step]!.some(([on, one]) => on === server && one === cpu) ? 'runs' : 'sleeps')));
+      const x = flat.wide(6);
+      return (
+        <Flat of={of} dark={step > 1 ? [0] : []} home={step > 2 ? 1 : 0} cpus={6} names={['worker-0', 'worker-1', 'worker-2']} says={KEEP[step]!}>
+          <g className="crate crate--point" style={{ transform: `translate(${x - 84}px, ${[246, 246, 246, 152, 246][step]}px)`, opacity: step ? 1 : 0 }}>
+            <path d="M0 0h72v26h-72z" />
+            <text x="36" y="19">
+              a point
+            </text>
+          </g>
+          <text className="crate__pool" x={x - 48} y="292" style={{ opacity: step && step !== 3 ? 1 : 0 }}>
+            in the pool
+          </text>
         </Flat>
       );
     }}
@@ -238,4 +293,4 @@ function Faults() {
   );
 }
 
-export const FIGURES: Record<string, () => ReactNode> = { bench: Bench, page: Page, lot: Lot, threads: Threads, tables: Tables, faults: Faults };
+export const FIGURES: Record<string, () => ReactNode> = { bench: Bench, page: Page, lot: Lot, keep: Keep, threads: Threads, tables: Tables, faults: Faults };

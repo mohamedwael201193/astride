@@ -1,0 +1,31 @@
+.toys {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(20px, 3vw, 48px);
+  padding: clamp(60px, 8vw, 110px) 0 0;
+}
+.toys a {
+  display: grid;
+  gap: 6px;
+  padding-top: 16px;
+  border-top: 3px solid #5b5347;
+  text-decoration: none;
+  transition: border-color 0.2s;
+}
+.toys a:hover {
+  border-color: var(--lit);
+}
+.toys b {
+  font: 400 29px/1.1 var(--display);
+}
+.toys span {
+  color: var(--fg-3);
+  font-size: 16.5px;
+}
+@media (max-width: 800px) {
+  .toys {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

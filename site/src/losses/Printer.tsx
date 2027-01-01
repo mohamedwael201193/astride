@@ -7,7 +7,7 @@ import { Valve } from '../ui/Dots';
 import { Lit } from '../ui/Lit';
 import { Wiring } from '../ui/Wiring';
 import { cpus, type Lamps, longest, type Loss, utc } from './lamps';
-import { HOW } from './Losses';
+import { HOW } from './how';
 import './printer.css';
 
 type Slip = { i: number; key: number; x: number; turn: number };

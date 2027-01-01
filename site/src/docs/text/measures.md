@@ -18,7 +18,8 @@ It runs on the server that is to be the machine's home, and finds the others in 
 | `lost`, `reset` | The vmm on one server is killed, or the whole server reset, again and again while programs run |
 | `known` | A number that everybody can look up, counted while a server is lost |
 | `postgres` | A database that is not ours: what its clients saw confirmed is there after a server under it is lost |
-| `home`, `goes-back` | The home is lost |
+| `home`, `goes-back` | The home is lost, without `vx machine keep` and with it |
+| `held` | The same with connections open to the machine |
 | `replaced` | Every server under a running machine is replaced by another |
 | `beside` | Two machines on the same servers |
 | `order` | The order of memory between processors of all servers |
@@ -37,7 +38,11 @@ Some of it was measured again on {{iron}}. Those results have files of their own
 
 `worker/try/halves/marathon` runs a shop in the machine for hours. Customers outside place orders over many open connections. The shop writes each to its disk and answers with a sum of all the orders before it, so one that was lost, doubled or out of its place would be seen in every answer after it. Meanwhile the servers under the machine are lost, one after another.
 
-You can touch and print [every loss of one such run](/#losses).
+You can touch and print [every loss of one such run](/play#losses).
+
+## Games
+
+`worker/try/plug/record` plays [the games of the first page](/docs/game), and resets a server in each but one. It writes down what the engines and the servers say ten times a second, and how long each server had been up by its own word, before and after.
 
 ## Count them again
 

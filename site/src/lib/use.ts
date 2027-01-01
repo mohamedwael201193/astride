@@ -55,3 +55,16 @@ export function useNear<T extends Element>(margin = '600px 0px') {
 }
 
 export const thousands = (n: number) => Math.round(n).toLocaleString('en-US');
+
+/** Whether the window is as narrow as a phone. Read once the page is there, so that it is the same as what was built. */
+export function useNarrow() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const asked = matchMedia('(max-width: 640px)');
+    const look = () => setNarrow(asked.matches);
+    look();
+    asked.addEventListener('change', look);
+    return () => asked.removeEventListener('change', look);
+  }, []);
+  return narrow;
+}

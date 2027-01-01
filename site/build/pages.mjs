@@ -28,8 +28,8 @@ const needs = (entries) => {
     ...programs.map((file) => `<link rel="modulepreload" href="/${file}" />`),
   ].join('\n    ');
 };
-const source = (path) =>
-  path === '/' ? ['src/landing/Landing.tsx'] : path === '/results' ? ['src/results/Results.tsx'] : path === '/404' ? ['src/landing/NotFound.tsx'] : ['src/docs/Docs.tsx', `src/docs/text/${path.slice(6)}.md`];
+const OF = { '/': 'src/landing/Landing.tsx', '/play': 'src/play/Play.tsx', '/how': 'src/how/How.tsx', '/results': 'src/results/Results.tsx', '/docs': 'src/docs/Index.tsx', '/404': 'src/landing/NotFound.tsx' };
+const source = (path) => (OF[path] ? [OF[path]] : ['src/docs/Docs.tsx', `src/docs/text/${path.slice(6)}.md`]);
 const quoted = (words) => words.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 for (const path of PATHS) {
   const { title, about, html } = await made(path);
@@ -39,7 +39,7 @@ for (const path of PATHS) {
     .replace(/(<meta property="og:title" content=")[^"]*/, (_, before) => before + quoted(title))
     .replace(/(<meta property="og:description" content=")[^"]*/, (_, before) => before + quoted(about))
     .replace('</head>', () => `  ${needs(source(path))}\n  </head>`)
-    .replace('<div id="root"></div>', () => `<div id="root">${html}</div>`);
+    .replace('<div id="root"></div>', () => `<div id="root" data-of="${path}">${html}</div>`);
   const file = join('dist', path === '/' ? 'index.html' : path === '/404' ? '404.html' : `${path}.html`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, page);

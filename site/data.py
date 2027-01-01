@@ -412,7 +412,8 @@ def fresh(looks):
 
 
 def games():
-    """The games of chess that `try/plug/record` kept, a server lost in each but one, as the page plays them: five looks a second, and where an engine runs is the server that has its processor."""
+    """The games of chess that `try/plug/record` kept, a server lost in each but one, as the page plays them: five looks a second, each at the moment its answer was heard. Where an engine
+    runs is the server that has its processor: who is away is asked twice a second only, and what a server without power had is at home by the first answer."""
     path = RESULTS / "games.jsonl.gz"
     if not path.exists():
         return None
@@ -427,14 +428,15 @@ def games():
         for look in run["looks"]:
             if look["error"] or not look["engines"]:
                 continue
-            away = set(look["away"] or [])
             states = "".join(said[one] for one in look["servers"])
+            away = {cpu for cpu in look["away"] or [] if states[cpu // each] != "o"}
             is_new = not looks or (look["moves"], look["thinks"], states) != (looks[-1]["moves"], looks[-1]["thinks"], looks[-1]["servers"])
-            if look["t"] - before < 0.19 and not is_new:
+            heard = round(look["t"] + look["took"], 2)
+            if heard - before < 0.19 and not is_new:
                 continue
-            before = look["t"]
-            looks.append({"t": look["t"], "moves": look["moves"], "thinks": bool(look["thinks"]), "servers": states,
-                          "engines": [[on // each if on in away else 0, nodes, of] for on, nodes, _, of, _ in look["engines"]]})
+            before = heard
+            looks.append({"t": heard, "moves": look["moves"], "thinks": bool(look["thinks"]), "servers": states,
+                          "engines": [[on // each if on in away else 0, nodes, of, on] for on, nodes, _, of, _ in look["engines"]]})
         fresh(looks)
         out = [look["t"] for look in run["looks"] if "out" in (look["servers"] or [])]
         kept.append({
@@ -444,6 +446,42 @@ def games():
     if len(moves) != 1:
         raise SystemExit(f"{path}: the games are not all the same, move for move")
     return {"day": head["day"], "tree": head["tree"], "where": head["where"], "names": names, "moves": moves.pop().split(), "begun": 8, "games": kept}
+
+
+def opening(all_):
+    """What the first picture of the page needs of the games, so that it stands before they are there."""
+    if not all_:
+        return None
+    games_ = all_["games"]
+    return {**{key: value for key, value in all_.items() if key != "games"}, "first": next(look for one in games_ if one["server"] is None for look in one["looks"] if look["thinks"] and look["t"] > 2.4), "many": len(games_), "resets": sum(one["server"] is not None for one in games_)}
+
+
+def held():
+    """A home that is gone for good with connections open to the machine: each round, as its line has it, and the sums of the last one."""
+    every = numbers("held")
+    if not every:
+        return None
+    said, rows = text("held"), []
+    for number, home, away, of, share, runs, on, boot, address, went, answers, wrong, longest, each, missing, lines, bad in re.findall(
+            r"^  (\d+): (\S+) is gone for good, with (\d+) of the machine's (\d+) processors at other servers, as (\d+)% of the time before, and \d+ connections open\. ([\d.]+) s after, the machine answered on ([^,]+), "
+            r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. (\d+) connections went on(?: \(ENDED: .*?\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, and before the loss one at the middle after ([\d.]+) s; "
+            r"files with a confirmed number missing: (\d+)\. Of (\d+) lines computed (\d+) wrong\.$", said, re.M):
+        rows.append({"n": int(number), "home": home, "away": int(away), "of": int(of), "share": int(share), "runs": float(runs), "on": on, "same": boot.startswith("with") and address.startswith("the"), "went": int(went),
+                     "answers": int(answers), "wrong": int(wrong), "longest": float(longest), "each": float(each), "missing": int(missing), "lines": int(lines), "lines_wrong": int(bad)})
+    if len(rows) != every["homes lost"] or sum(row["went"] for row in rows) != every["connections went on"] or sum(row["answers"] for row in rows) != every["answers"]:
+        print(f"data.py: {under}held.txt is left out: its lines are not what its last one says", file=sys.stderr)
+        return None
+    return {"build": every["build"], "file": f"worker/try/halves/results/{under}held.txt", "cut": " --cut " in said, "rounds": rows, "open": every["connections open"], "went": every["connections went on"], "answers": every["answers"], "wrong": every["answers wrong"],
+            "missing": every["confirmed missing"], "every": every["a point every s"], "after": every["ran again after s middle"], "waited": every["waited s most"], "each": every["an answer after s middle"], "share": every["spread percent middle"]}
+
+
+def known_home():
+    """The count of primes with its home taken away for good, kept with a point every so many seconds."""
+    every = numbers("known-home")
+    if not every:
+        return None
+    return {"build": every["build"], "file": f"worker/try/halves/results/{under}known-home.txt", "homes": every["homes lost"], "went": every["went on from a point"], "right": len(re.findall(r": right\. [\d.]+ s in all\.$", text("known-home"), re.M)),
+            "after": every["ran again after s middle"], "back": every["went back s middle"], "every": every["a point every s"]}
 
 
 def lamps():
@@ -553,7 +591,8 @@ def main():
     runs.sort(key=lambda run: (run["build"]["earlier"], -len(run["servers"]), any(one["what"] == "die" for one in run["events"]) == run["build"]["earlier"]))
     measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules", "known", "mistakes", "soak")}}
     stale = []
-    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("games", games()), ("shelf", shelf()), ("faults", faults()), ("asks", asks()), ("proofs", {"known": on_both(known), "database": on_both(database)})):
+    played = games()
+    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("games", played), ("opening", opening(played)), ("shelf", shelf()), ("faults", faults()), ("asks", asks()), ("proofs", {"known": on_both(known), "database": on_both(database), "held": on_both(held), "known_home": known_home()})):
         path = OUT / f"{name}.json"
         said = json.dumps(what, separators=(",", ":")) + "\n"
         if "--check" not in sys.argv:

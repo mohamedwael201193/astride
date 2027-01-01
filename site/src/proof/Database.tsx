@@ -73,12 +73,12 @@ function Steps({ of }: { of: Of }) {
             </div>
           </dl>
           <p className="database__says" role="status">
-            {step.lost ? `${step.lost.server} ${step.lost.how === 'power' ? 'lost its power' : 'was reset'} ${step.lost.at} s into these forty. ` : 'Forty seconds without a loss. '}
+            {step.lost ? `${step.lost.server} ${step.lost.how === 'power' ? 'lost its power' : 'was reset'} ${step.lost.at} s into this round. ` : 'A round without a loss. '}
             {step.good ? 'Every sum is right, and no connection broke.' : 'NOT ALL WAS AS IT SHOULD BE: the raw file says what.'}
           </p>
         </div>
       </div>
-      <div className="database__go" role="group" aria-label="Which forty seconds">
+      <div className="database__go" role="group" aria-label="Which round">
         <button className="btn btn--live" onClick={() => go((at + 1) % steps.length)}>
           {at === steps.length - 1 ? 'From the beginning' : 'Lose the next server'}
         </button>

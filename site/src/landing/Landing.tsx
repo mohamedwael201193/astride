@@ -1,34 +1,36 @@
-import { Gains } from '../gains/Gains';
-import { Losses } from '../losses/Losses';
-import { Rules } from '../rules/Rules';
-import { Run } from '../run/Run';
-import { Database } from '../proof/Database';
+import { useEffect } from 'react';
+
+import { useGo } from '../lib/router';
+import { Limits } from '../show/Limits';
+import { Shows } from '../show/Shows';
 import { Backdrop } from '../ui/Backdrop';
 import { End } from '../ui/End';
-import { Frieze } from '../ui/Frieze';
 import { Nav } from '../ui/Nav';
-import { isThere, Kill } from '../kill/Kill';
-import { Opening } from './Opening';
 import { Rule } from './Rule';
+import { Stage } from './Stage';
 import { Try } from './Try';
 
+/** What was on this page before it was divided, and where it is now: links from elsewhere still lead there. */
+const MOVED: Record<string, string> = { '#printer': '/play#printer', '#rules': '/play#rules', '#play': '/play', '#losses': '/play#losses', '#run': '/results#run', '#gains': '/results#programs' };
+
+/** What it is, in one scroll: a game against it, what it is made of, what it did, what it is not for, and how to have it. */
 export default function Landing() {
+  const go = useGo();
+  useEffect(() => {
+    const to = MOVED[location.hash];
+    if (to) go(to);
+  }, []); // eslint-disable-line
   return (
     <div data-ground="night">
       <Backdrop />
       <Nav ground="night" />
       <main id="main" tabIndex={-1} className="before-it">
-        <Kill />
-        <Opening isFirst={!isThere} />
+        <Stage />
+        <div className="seam" aria-hidden />
         <Rule />
-        <Database />
+        <Shows />
+        <Limits />
         <Try />
-        <Frieze />
-        <Run />
-        <Losses />
-        <Frieze />
-        <Rules />
-        <Gains />
       </main>
       <div className="before-it">
         <End />

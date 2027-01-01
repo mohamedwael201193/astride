@@ -9,6 +9,10 @@
   --lit-ink: #8f4500;
   --lit-soft: #fff0da;
 
+  /* A button that kills, and the lamp of a recording. Nothing else is red but what went wrong. */
+  --red: #d22a1e;
+  --red-hot: #ff5a48;
+
   /* A dark hall, in which the lamps are the only light. */
   --night: #0b0a09;
   --night-2: #161412;
@@ -44,7 +48,7 @@
   --r-s: 0;
   --r-m: 0;
   --r-l: 0;
-  --wrap: 1280px;
+  --wrap: 1480px;
   --gut: clamp(20px, 4.4vw, 64px);
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
