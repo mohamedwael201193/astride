@@ -8359,6 +8359,24 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         placed
     }
 
+    /// The assets `point`'s state was taken on, from beside it or, as of a machine that is held
+    /// back only one point has them ([`unseen::Unseen::beside`]), from beside that one.
+    async fn seen_by(&self, point: &PointId) -> anyhow::Result<SeenFile> {
+        let found = self.fetch_seen(point).await;
+        let Err(error) = found else { return found };
+        let agreed = self.parts.cluster.agreed();
+        let of = agreed.points.get(point).map(|point| &point.of);
+        let others = agreed.points.iter().filter(|(id, other)| {
+            *id != point && other.ready && Some(&other.of) == of && self.parts.cluster.stays(id)
+        });
+        for (other, _) in others {
+            if let Ok(seen) = self.fetch_seen(other).await {
+                return Ok(seen);
+            }
+        }
+        Err(error)
+    }
+
     /// Brings from the pool the assets `point`'s state was taken on, as a
     /// file on this worker.
     async fn fetch_seen(&self, point: &PointId) -> anyhow::Result<SeenFile> {
@@ -12665,7 +12683,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     match virtax_program::failure_detail::<vmm::OtherAssets>(&status, OTHER_ASSETS) {
                         Some(other) => {
                             tracing::info!(%id, %point, taken = other.taken, handed = ?other.handed, "this worker cannot show the machine the assets its state was taken on; they are brought from the pool");
-                            let seen = self.fetch_seen(point).await.with_context(|| {
+                            let seen = self.seen_by(point).await.with_context(|| {
                                 format!(
                                     "the machine's state was taken on the assets {}, which this worker does not have ({})",
                                     other.taken,
@@ -13468,6 +13486,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             tracing::info!(%point, "the point was removed before the cluster agreed that it was taken: its state is not kept, and what was saved for it goes as for any point removed");
             return;
         }
+        let seen = self.unseen.beside(&self.parts.cluster, point, seen);
         lock(&self.sent).insert(point.clone(), taken.state.clone());
         self.parts.link.order(Order::Keep {
             point: point.clone(),

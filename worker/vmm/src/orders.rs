@@ -1814,7 +1814,9 @@ impl vmm_server::Vmm for Orders {
             // A processor whose thread ended leaves the machine ending: its
             // state is never taken, and it runs on as before until its end
             // stops or restarts it.
-            whole(vm)?;
+            if !apart {
+                whole(vm)?;
+            }
             let paused = match apart {
                 #[cfg(target_arch = "x86_64")]
                 true => vm

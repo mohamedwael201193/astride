@@ -2716,6 +2716,15 @@ impl Cluster for Real {
             .is_some_and(|placed| placed.labels.contains_key(crate::work::HELD_BACK))
     }
 
+    fn stays(&self, point: &PointId) -> bool {
+        let light = self.cluster.repository().merged_light();
+        light.table::<Points>().get(&point.0).is_some_and(|known| {
+            known
+                .labels
+                .contains_key(virtax_cluster::rules::SHOWS_ALL)
+        })
+    }
+
     fn point_facts(&self, point: &PointId) -> Option<crate::cluster::PointFacts> {
         facts_of(&self.cluster.repository().merged_light(), point)
     }

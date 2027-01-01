@@ -44,6 +44,10 @@ const NAME: &str = "kept";
 /// The name is for people. By this label it is known, and removed once it is old: whoever takes
 /// points of the same machine may call one as they like.
 const MARK: &str = "kept-point";
+/// On the one point of a machine that is held back which has all beside it that the machine is
+/// shown of its release. The others have only the name of that, and somebody waits for each of
+/// them, so this one stays (`virtax_cluster::rules::SHOWS_ALL`).
+const FIRST: &str = "kept-first";
 /// On a machine that went on: which one it was before.
 const FROM: &str = "kept-from";
 /// On a machine that is to go on, before anything is done to it: the home that died. Whoever keeps it may
@@ -109,6 +113,8 @@ fn seconds(said: &str) -> Result<f64, String> {
 struct Taken {
     id: PointId,
     made: Option<SystemTime>,
+    /// It stays as long as the others need what is beside it ([`FIRST`]).
+    stays: bool,
 }
 
 /// The newest of them.
@@ -116,11 +122,17 @@ fn newest(points: &[Taken]) -> Option<&Taken> {
     points.iter().max_by_key(|point| point.made)
 }
 
-/// Those that no machine will go on from any more: all but the newest ones.
+/// Those that no machine will go on from any more: all but the newest ones, and the newest of
+/// those that stay.
 fn spare(mut points: Vec<Taken>) -> Vec<PointId> {
     points.sort_by_key(|point| std::cmp::Reverse(point.made));
+    let stays = points
+        .iter()
+        .find(|point| point.stays)
+        .map(|point| point.id.clone());
     points.drain(..LEFT.min(points.len()));
-    points.into_iter().map(|point| point.id).collect()
+    let old = points.into_iter().map(|point| point.id);
+    old.filter(|id| Some(id) != stays.as_ref()).collect()
 }
 
 /// A home that is gone, with the machine as it was there.
@@ -197,6 +209,7 @@ async fn ready(client: &Client, machine: &MachineId) -> Result<Vec<Taken>, virta
                 && matches!(point.state, PointState::Ready)
         })
         .map(|point| Taken {
+            stays: point.labels.contains_key(FIRST),
             id: point.id,
             made: point.made,
         })
@@ -216,11 +229,15 @@ impl Keeper {
     /// machine moves, is left out.
     async fn takes(&self, machine: &MachineId) -> Failure {
         let (mut said, mut tidies) = (String::new(), None::<tokio::task::JoinHandle<()>>);
+        // Whoever kept it before may have left one.
+        let known = ready(&self.client, machine).await.unwrap_or_default();
+        let mut has_first = !self.hold || known.iter().any(|point| point.stays);
         loop {
             let began = Instant::now();
-            match self.take(machine).await {
-                Ok(()) => {
+            match self.take(machine, !has_first).await {
+                Ok(is_ready) => {
                     said.clear();
+                    has_first |= is_ready;
                     // Nobody waits for the old ones to go.
                     if tidies
                         .as_ref()
@@ -253,13 +270,18 @@ impl Keeper {
         }
     }
 
-    async fn take(&self, machine: &MachineId) -> Result<(), virtax::Error> {
+    /// Takes one, and waits until it is ready.
+    async fn take(&self, machine: &MachineId, is_first: bool) -> Result<bool, virtax::Error> {
         let handle = self.client.machine(machine.clone());
         if handle.get().await?.phase != Phase::Running {
-            return Ok(());
+            return Ok(false);
         }
-        let point = handle.capture().name(NAME).label(MARK, "yes").await?;
-        self.client.point(point.id).ready().await.map(drop)
+        let mut point = handle.capture().name(NAME).label(MARK, "yes");
+        if is_first {
+            point = point.label(FIRST, "yes");
+        }
+        let point = self.client.point(point.await?.id).ready().await?;
+        Ok(matches!(point.state, PointState::Ready))
     }
 
     /// Waits until the machine is to go on elsewhere: the cluster says that its home is dead, or,
@@ -723,6 +745,7 @@ mod tests {
         Taken {
             id: id.parse().expect("an id"),
             made: seconds.map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+            stays: false,
         }
     }
 
@@ -740,6 +763,22 @@ mod tests {
             Some("a"),
             "one that says no time is the oldest"
         );
+    }
+
+    #[test]
+    fn the_one_that_has_what_the_others_need_stays_and_an_older_one_such_does_not() {
+        let stays = |id, seconds| Taken {
+            stays: true,
+            ..taken(id, Some(seconds))
+        };
+        let points = || vec![taken("d", Some(4)), taken("c", Some(3)), taken("b", Some(2))];
+        let gone = |more: Vec<Taken>| {
+            let all = points().into_iter().chain(more).collect();
+            let spare = spare(all).into_iter();
+            spare.map(|id| id.as_str().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(gone(vec![stays("a", 1)]), ["b"]);
+        assert_eq!(gone(vec![stays("a", 1), stays("0", 0)]), ["b", "0"]);
     }
 
     #[test]

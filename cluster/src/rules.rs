@@ -301,6 +301,10 @@ pub fn seventeenth_number(rules: u32) -> bool {
 /// it (`vx machine keep --hold`).
 pub const HELD_BACK: &str = "kept-held";
 
+/// The label of the point of such a machine that has beside it what the machine was shown of its
+/// release. It stays as long as others of that machine do, which have only its name.
+pub const SHOWS_ALL: &str = "kept-first";
+
 /// The number of the eighteenth rules: a machine with [`HELD_BACK`] that is wanted stopped may be
 /// removed whatever its worker says of it, so that it goes on from a point under its own
 /// address as soon as its worker is silent. That worker may be alive, and only cut off: nothing

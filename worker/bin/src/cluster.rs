@@ -251,6 +251,11 @@ pub trait Cluster: Send + Sync + 'static {
         false
     }
 
+    /// Whether the point stays as long as others of its machine do, by its label.
+    fn stays(&self, _point: &crate::names::PointId) -> bool {
+        false
+    }
+
     /// Whether this worker's view has all that the cluster has agreed by now, by the word of who
     /// leads it: false where that cannot be known, as on a worker that is cut off.
     fn is_sure(&self) -> impl Future<Output = bool> + Send {

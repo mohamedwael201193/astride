@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use virtax_network::HeldBack;
 
-use super::{Cluster, lock};
+use super::{Cluster, SeenFile, lock};
 use crate::names::{MachineId, NodeName, PointId};
 use crate::state::{Machine, Phase, Point};
 use crate::waiting::{self, Source};
@@ -59,6 +59,9 @@ struct Held {
     opened: BTreeSet<MachineId>,
     /// Those whose run ended unseen, and when that was found.
     ended: BTreeMap<MachineId, Instant>,
+    /// The point of each that has what the machine is shown of its release beside it, and the
+    /// name of that.
+    shown: BTreeMap<MachineId, (PointId, String)>,
 }
 
 #[derive(Debug, Default)]
@@ -122,6 +125,35 @@ impl Unseen {
             held.ended.remove(id);
         }
         is_left
+    }
+
+    /// What is to be kept beside `point`, whose machine is shown `seen`. That is twelve megabytes
+    /// of the release, the same each time, and somebody waits for the point: one point of the
+    /// machine has them, which stays ([`Cluster::stays`]), and the others have their name.
+    /// Whoever goes on from one of these and has another release finds them there.
+    pub(super) fn beside<C: Cluster>(
+        &self,
+        cluster: &Arc<C>,
+        point: &PointId,
+        seen: Option<SeenFile>,
+    ) -> Option<SeenFile> {
+        let seen = seen?;
+        let agreed = cluster.agreed();
+        let Some(of) = agreed.points.get(point).map(|point| point.of.clone()) else {
+            return Some(seen);
+        };
+        let mut held = lock(&self.0);
+        if cluster.stays(point) {
+            held.shown.insert(of, (point.clone(), seen.assets.clone()));
+            return Some(seen);
+        }
+        let is_there = held.shown.get(&of).is_some_and(|(first, assets)| {
+            *assets == seen.assets && agreed.points.get(first).is_some_and(|first| first.ready)
+        });
+        if !is_there {
+            held.shown.remove(&of);
+        }
+        (!is_there).then_some(seen)
     }
 
     /// From now on nobody hears anything of the machine that no point has, if it is one of
