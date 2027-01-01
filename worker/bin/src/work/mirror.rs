@@ -49,13 +49,14 @@ const AGAIN: Duration = Duration::from_secs(2);
 /// The most of its memory that one save carries. More goes with a point.
 const PAGES_MOST: u64 = 24 << 20;
 const CHUNK: usize = 1 << 20;
+/// The journal of a machine that is gone stays for this long at the least.
+const KEPT_QUIET: Duration = Duration::from_secs(600);
 const PAGE: usize = 4096;
-/// What it costs to read a page and to compare it, while all of the machine's processors wait.
-const LOOK: Duration = Duration::from_nanos(1700);
-/// What a write to a page that is protected costs the one processor that does it: on a server, and
-/// on one that is a virtual machine itself.
-const FAULT: Duration = Duration::from_micros(2);
-const FAULT_IN_A_MACHINE: Duration = Duration::from_micros(50);
+/// So many pages that were not written since are read and compared at the most.
+const IN_VAIN: usize = 1000;
+/// How often it is looked for this long after a save: who talks with it may say more at once.
+const LOOKS_CLOSELY: Duration = Duration::from_micros(100);
+const CLOSELY_FOR: Duration = Duration::from_millis(20);
 /// So many threads read the pages, from so many bytes on.
 const READERS: usize = 4;
 const READ_BY_MORE: usize = 1 << 19;
@@ -181,18 +182,6 @@ fn reads(reader: &dyn PagesOut, runs: &[(u64, usize)], room: &mut [u8]) -> anyho
     })
 }
 
-/// What a write to a protected page costs here.
-fn fault() -> Duration {
-    static IS_A_MACHINE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        let said = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-        said.split_whitespace().any(|flag| flag == "hypervisor")
-    });
-    match *IS_A_MACHINE {
-        true => FAULT_IN_A_MACHINE,
-        false => FAULT,
-    }
-}
-
 // TRY: to be taken out
 fn knob(number: usize, or: u32) -> u32 {
     let said = std::fs::read_to_string("/run/virtax/try-mirror").unwrap_or_default();
@@ -240,7 +229,7 @@ impl Saves {
     /// whole.
     fn differ(&mut self, pages: Pages) -> Vec<virtax_storage::Written> {
         let mut all = Vec::new();
-        let (mut changed, mut vain) = (0, 0);
+        let (mut changed, mut vain) = (0usize, 0usize);
         let Pages { runs, room } = pages;
         let mut rest = room.as_slice();
         for (from, len) in runs {
@@ -275,10 +264,10 @@ impl Saves {
                 self.known.insert(at, page.into());
             }
         }
-        // A page that is looked at in vain keeps all processors waiting, and a protected one that is
-        // written costs one of them a fault.
-        let processors = std::thread::available_parallelism().map_or(1, |all| all.get() as u32);
-        self.protects = fault() * changed <= LOOK * vain * processors;
+        // To protect pages takes longer than to read them, and the next write to each is a fault. They
+        // are read while the vmm says what it is at: as long as that is through first, nobody waits
+        // for them. So they are protected again only once there are many that nobody writes.
+        self.protects = vain > IN_VAIN.max(changed);
         self.room = room;
         all
     }
@@ -390,7 +379,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     /// Sees to one machine for as long as it is here and another worker is to follow it.
     async fn saves_on(self: &Arc<Self>, id: &MachineId, mirror: &Arc<Mirror>) {
         let (mut looked, mut failed) = (None::<Instant>, None::<Instant>);
-        let (mut counted, mut rests_until) = (0, Instant::now());
+        let (mut counted, mut rests_until, mut saved) = (0, Instant::now(), Instant::now());
         loop {
             tokio::time::sleep(LOOKS).await;
             if looked.is_none_or(|last| last.elapsed() >= LOOKS_ROUND) {
@@ -407,14 +396,26 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     failed = Some(Instant::now());
                 }
             }
-            if !mirror.is_live.load(Ordering::Acquire) || Instant::now() < rests_until {
+            if !mirror.is_live.load(Ordering::Acquire) {
                 continue;
             }
             let taps = mirror.saves.lock().await.has.taps.clone();
-            let now = sent(&taps);
+            let waits = blocking(move || {
+                let until = rests_until.max(saved + CLOSELY_FOR);
+                loop {
+                    std::thread::sleep(rests_until.saturating_duration_since(Instant::now()));
+                    let now = sent(&taps);
+                    if now != counted || Instant::now() >= until {
+                        return anyhow::Ok(now);
+                    }
+                    std::thread::sleep(LOOKS_CLOSELY);
+                }
+            });
+            let Ok(now) = waits.await else { continue };
             if now == counted {
                 continue;
             }
+            saved = Instant::now();
             match self.saves_once(id, mirror).await {
                 Ok(until) => {
                     counted = now;
@@ -426,6 +427,42 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 }
             }
         }
+    }
+
+    /// The journals of machines that this worker followed go once the machine and all of its points
+    /// are gone: another machine that goes on from one of them may need them till then.
+    pub(super) fn clears_followed(self: &Arc<Self>) {
+        let Some(followed) = self.followed.clone() else {
+            return;
+        };
+        if !lock(&self.in_background).insert(super::Background::ClearFollowed) {
+            return;
+        }
+        let shared = Arc::clone(self);
+        tokio::spawn(async move {
+            let clears = async {
+                let looks = followed.clone();
+                let quiet = blocking(move || anyhow::Ok(looks.quiet_for(KEPT_QUIET))).await?;
+                // A view that is behind may not know a machine yet.
+                if quiet.is_empty() || !shared.parts.cluster.is_sure().await {
+                    return anyhow::Ok(());
+                }
+                let state = shared.parts.cluster.state();
+                let is_needed: std::collections::BTreeSet<String> = (state.machines.keys())
+                    .chain(state.points.values().map(|point| &point.of))
+                    .map(|machine| machine.0.clone())
+                    .collect();
+                blocking(move || {
+                    followed.tidies_up(quiet, |machine| !is_needed.contains(machine));
+                    Ok(())
+                })
+                .await
+            };
+            if let Err(error) = clears.await {
+                tracing::warn!("the journals of machines that are gone stay: {error:#}");
+            }
+            lock(&shared.in_background).remove(&super::Background::ClearFollowed);
+        });
     }
 
     /// The worker that is to follow the machine, while it runs here and is held back.

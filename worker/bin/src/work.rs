@@ -2652,6 +2652,7 @@ enum Background {
     ForgetConnections,
     SweepOwnOpenings,
     LookAtTheHost,
+    ClearFollowed,
 }
 
 /// How often the connections machines opened from published ports are
@@ -6171,6 +6172,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
         self.shared
             .in_the_background(Background::SweepOwnOpenings, Shared::sweep_own_openings);
         if ticked {
+            self.shared.clears_followed();
             self.shared
                 .in_the_background(Background::LookAtTheHost, Shared::look_at_the_host);
         }

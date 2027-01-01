@@ -412,13 +412,29 @@ impl Followed {
         Ok(Some(since))
     }
 
-    /// The journals of machines that are gone for good go. `is_gone` says so.
-    pub fn tidies_up(&self, is_gone: impl Fn(&str) -> bool) {
-        for found in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
-            let name = found.file_name().to_string_lossy().into_owned();
+    /// The machines of which there is a journal that nothing was added to for `quiet`.
+    pub fn quiet_for(&self, quiet: std::time::Duration) -> Vec<String> {
+        let is_quiet = |found: &std::fs::DirEntry| {
+            let files = std::fs::read_dir(found.path()).into_iter().flatten();
+            let mut ages = files.flatten().map(|file| {
+                let changed = file.metadata().and_then(|file| file.modified());
+                changed.map_or(quiet, |at| at.elapsed().unwrap_or_default())
+            });
+            ages.all(|age| age >= quiet)
+        };
+        let found = std::fs::read_dir(&self.dir).into_iter().flatten();
+        let quiet = found.flatten().filter(is_quiet);
+        quiet
+            .map(|found| found.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// The journals of these machines go, if `is_gone` says that they are gone for good.
+    pub fn tidies_up(&self, machines: Vec<String>, is_gone: impl Fn(&str) -> bool) {
+        for name in machines {
             if is_gone(&name) {
                 lock(&self.journals).remove(&name);
-                if let Err(error) = std::fs::remove_dir_all(found.path()) {
+                if let Err(error) = std::fs::remove_dir_all(self.dir.join(&name)) {
                     tracing::warn!(
                         machine = name,
                         "the journal of a machine that is gone stays: {error}"
