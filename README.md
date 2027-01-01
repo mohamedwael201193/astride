@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://astride-vm.vercel.app"><img src="docs/readme/kill.gif" width="100%" alt="A chess board and four servers under it, each with the moves that it thinks about. The plug of worker-2 is pulled while the computer thinks. That server goes dark, its two engines go on at worker-0, the count of positions grows more slowly, and the computer makes its move: checkmate."></a>
+  <a href="https://astride-vm.vercel.app"><img src="docs/readme/computer.webp" width="100%" alt="A computer on four servers plays chess: a rack of four shelves with lamps, one for each processor, and a red button on three of them. worker-2 is killed while the computer thinks. Its lamps go out, its two go on at home, it looks at 11.4 million positions a second where it looked at 15.3, and it makes its move: checkmate."></a>
 </p>
 
 # Astride
@@ -9,7 +9,7 @@
 It is one Linux machine, running on four real servers at once, and it is about to beat you at chess. Pull the plug of any server that it borrows
 while it thinks. It slows down, and makes its move.
 
-**[Pull a plug, on your phone](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
+**[Kill it, on your phone](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
 works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
 
 Astride is a fork of virtax. A running machine borrows processors and memory of other servers, and each of those may be gone from one moment to
@@ -132,7 +132,7 @@ answer after it. Meanwhile the servers are lost, one after another.
   <img src="docs/readme/losses.svg" width="100%" alt="Orders in each second of a long run: a level line of light, and under it a mark for every reset of a server.">
 </p>
 
-<sub><a href="docs/readme/draw">Drawn</a> from the raw file. <a href="https://astride-vm.vercel.app/#printer">The
+<sub><a href="docs/readme/draw">Drawn</a> from the raw file. <a href="https://astride-vm.vercel.app/play#printer">The
 site</a> prints a receipt for each of these losses.</sub>
 
 ## Four days, build by build
