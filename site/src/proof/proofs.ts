@@ -38,12 +38,14 @@ export type Database = {
 };
 
 /** A home that was taken away for good with connections open to the machine. */
-export type Round = { n: number; home: string; away: number; of: number; share: number; runs: number; on: string; same: boolean; went: number; answers: number; wrong: number; longest: number; each: number; missing: number; lines: number; lines_wrong: number };
-export type Held = { build: Build; file: string; cut: boolean; rounds: Round[]; open: number; went: number; answers: number; wrong: number; missing: number; every: number; after: number; waited: number; each: number; share: number };
+export type Round = { n: number; home: string; away: number; of: number; share: number; first: number; runs: number; on: string; same: boolean; went: number; answers: number; wrong: number; longest: number; each: number; missing: number; lines: number; lines_wrong: number };
+export type Held = { build: Build; file: string; cut: boolean; rounds: Round[]; open: number; went: number; answers: number; wrong: number; missing: number; every: number; first: number; after: number; waited: number; each: number; alone: number; share: number };
+/** Every server lost at the same moment. */
+export type Together = { build: Build; file: string; times: number; went: number; answers: number; missing: number; wrong: number; after: number; most: number };
 /** The same count as above with its home taken away, and the machine kept by points. */
 export type Kept = { build: Build; file: string; homes: number; went: number; right: number; after: number; back: number; every: number };
 
-export const { known, database, held, known_home: kept } = json as unknown as { known: Known[] | null; database: Database[] | null; held: Held[] | null; known_home: Kept | null };
+export const { known, database, held, together = null, known_home: kept } = json as unknown as { known: Known[] | null; database: Database[] | null; held: Held[] | null; together?: Together | null; known_home: Kept | null };
 
 /** A name of a server as the results have it, to its row: worker-0 is home. */
 export const row = (server: string) => Number(/\d+$/.exec(server)?.[0] ?? 0);

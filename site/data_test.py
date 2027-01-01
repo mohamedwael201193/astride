@@ -30,8 +30,8 @@ In numbers: servers lost: 2; processors that ran there: 4; right after a loss: 2
 LINE = "  {0}: {1}: {2} transactions confirmed, 400 in a second, none for {3} s at the longest; {4} rows of {5}, all sums are one, {6} connections broken, 0 failed, the same start of the database\n"
 END = "In numbers: servers lost: 1; right after a loss: {0}; confirmed transactions: 3000; connections broken: {1}; not a transaction for s most: 2; alone tps: 600; without a loss tps: 500; with a loss tps middle: 400; clean: yes; control: {2}; servers: 4\n"
 
-ROUND = "  {0}: worker-1 is gone for good, with 2 of the machine's 4 processors at other servers, as 62% of the time before, and 4 connections open. 6.3 s after, the machine answered on worker-2, with the same boot of its kernel and the same address. {1}: {2} answers, 0 wrong, the longest after 11.5 s, and before the loss one at the middle after 5.20 s; files with a confirmed number missing: 0. Of 1600 lines computed 0 wrong.\n"
-HELD = "In numbers: homes lost: 2; went on: 2; connections open: 8; connections went on: {0}; answers: {1}; answers wrong: 0; confirmed missing: 0; lines wrong: 0; a point every s: 5; an answer after s middle: 5.20; ran again after s middle: 6.3; waited s middle: 11.5; waited s most: 11.5; processors away: 4; spread percent middle: 62; servers: 4\n"
+ROUND = "  {0}: worker-1 is gone for good, with 2 of the machine's 4 processors at other servers, as 62% of the time before, and 4 connections open. 6.3 s after, the machine answered on worker-2, with the same boot of its kernel and the same address. The first client had its next answer after 0.30 s, and every one after 0.47 s. {1}: {2} answers, 0 wrong, the longest after 2.1 s, and before the loss one at the middle after 50.6 ms, 19 of 20 within 133.4 ms, where it took 5.6 ms with nobody to keep the machine; files with a confirmed number missing: 0. Of 1600 lines computed 0 wrong.\n"
+HELD = "In numbers: homes lost: 2; went on: 2; connections open: 8; connections went on: {0}; answers: {1}; answers wrong: 0; confirmed missing: 0; lines wrong: 0; a point every s: 2; an answer after ms middle: 50.6; not kept an answer after ms: 5.6; an answer after ms 19 of 20: 133.4; first heard again after s middle: 0.30; all heard again after s middle: 0.47; all heard again after s most: 0.47; ran again after s middle: 0.7; waited s middle: 2.1; waited s most: 2.1; processors away: 4; spread percent middle: 62; servers: 4\n"
 
 
 class Read(unittest.TestCase):
@@ -55,7 +55,7 @@ class Read(unittest.TestCase):
 
     def test_homes_that_died_with_connections_open(self):
         found = self.held()
-        self.assertEqual((found["open"], found["went"], found["answers"], found["missing"], found["after"], found["every"]), (8, 8, 7474, 0, 6.3, 5))
+        self.assertEqual((found["open"], found["went"], found["answers"], found["missing"], found["after"], found["every"], found["each"], found["alone"]), (8, 8, 7474, 0, 0.47, 2, 50.6, 5.6))
         self.assertEqual([one["on"] for one in found["rounds"]], ["worker-2", "worker-2"])
         self.assertEqual(found["rounds"][0]["away"], 2)
 

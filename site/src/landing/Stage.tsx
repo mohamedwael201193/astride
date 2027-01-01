@@ -42,7 +42,7 @@ const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = 
     ),
     happened: held?.[0] ? (
       <>
-        {cap(many(held[0].rounds.length))} homes were taken away for good, with {many(held[0].open)} connections open to the machine: {held[0].went === held[0].open ? 'all' : many(held[0].went)} of them went on. <a href="#home-dies">See it</a>
+        {cap(many(held[0].rounds.length))} homes were taken away for good, with {many(held[0].open)} connections open to the machine: {held[0].went === held[0].open ? 'all' : many(held[0].went)} of them went on, and the last client was answered again after {held[0].after} s at the middle. <a href="#home-dies">See it</a>
       </>
     ) : (
       kept && (

@@ -462,17 +462,25 @@ def held():
     if not every:
         return None
     said, rows = text("held"), []
-    for number, home, away, of, share, runs, on, boot, address, went, answers, wrong, longest, each, missing, lines, bad in re.findall(
-            r"^  (\d+): (\S+) is gone for good, with (\d+) of the machine's (\d+) processors at other servers, as (\d+)% of the time before, and \d+ connections open\. ([\d.]+) s after, the machine answered on ([^,]+), "
-            r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. (\d+) connections went on(?: \(ENDED: .*?\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, and before the loss one at the middle after ([\d.]+) s; "
+    for number, home, away, of, share, on, boot, address, first, runs, went, answers, wrong, longest, each, missing, lines, bad in re.findall(
+            r"^  (\d+): (\S+) is gone for good, with (\d+) of the machine's (\d+) processors at other servers, as (\d+)% of the time before, and \d+ connections open\. [\d.]+ s after, the machine answered on ([^,]+), "
+            r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. The first client had its next answer after ([\d.]+) s, and every one after ([\d.]+) s\. (\d+) connections went on(?: \(ENDED: .*?\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, "
+            r"and before the loss one at the middle after ([\d.]+) ms, 19 of 20 within [\d.]+ ms, where it took [\d.]+ ms with nobody to keep the machine; "
             r"files with a confirmed number missing: (\d+)\. Of (\d+) lines computed (\d+) wrong\.$", said, re.M):
-        rows.append({"n": int(number), "home": home, "away": int(away), "of": int(of), "share": int(share), "runs": float(runs), "on": on, "same": boot.startswith("with") and address.startswith("the"), "went": int(went),
+        rows.append({"n": int(number), "home": home, "away": int(away), "of": int(of), "share": int(share), "first": float(first), "runs": float(runs), "on": on, "same": boot.startswith("with") and address.startswith("the"), "went": int(went),
                      "answers": int(answers), "wrong": int(wrong), "longest": float(longest), "each": float(each), "missing": int(missing), "lines": int(lines), "lines_wrong": int(bad)})
     if len(rows) != every["homes lost"] or sum(row["went"] for row in rows) != every["connections went on"] or sum(row["answers"] for row in rows) != every["answers"]:
         print(f"data.py: {under}held.txt is left out: its lines are not what its last one says", file=sys.stderr)
         return None
     return {"build": every["build"], "file": f"worker/try/halves/results/{under}held.txt", "cut": " --cut " in said, "rounds": rows, "open": every["connections open"], "went": every["connections went on"], "answers": every["answers"], "wrong": every["answers wrong"],
-            "missing": every["confirmed missing"], "every": every["a point every s"], "after": every["ran again after s middle"], "waited": every["waited s most"], "each": every["an answer after s middle"], "share": every["spread percent middle"]}
+            "missing": every["confirmed missing"], "every": every["a point every s"], "first": every["first heard again after s middle"], "after": every["all heard again after s middle"], "waited": every["all heard again after s most"], "each": every["an answer after ms middle"], "alone": every["not kept an answer after ms"], "share": every["spread percent middle"]}
+
+
+def together():
+    """Every server lost at the same moment, and when every client was answered again."""
+    every = numbers("together")
+    return every and {"build": every["build"], "file": f"worker/try/halves/results/{under}together.txt", "times": every["all servers lost"], "went": every["went on"], "answers": every["answers"], "missing": every["confirmed missing"], "wrong": every["answers wrong"],
+                      "after": every["served again after s middle"], "most": every["served again after s most"]}
 
 
 def known_home():
@@ -592,7 +600,7 @@ def main():
     measured = {"speed": speed(), "daily": daily(), "losses": losses(), "homes": homes(), "goes_back": goes_back(), "beside": beside(), "marathons": marathons(), "programs": programs(), "metal": metal(), **{name: numbers(name) for name in ("memory", "secret", "order", "moves", "asked", "rules", "known", "mistakes", "soak")}}
     stale = []
     played = games()
-    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("games", played), ("opening", opening(played)), ("shelf", shelf()), ("faults", faults()), ("asks", asks()), ("proofs", {"known": on_both(known), "database": on_both(database), "held": on_both(held), "known_home": known_home()})):
+    for name, what in (("runs", runs), ("measured", measured), ("said", sentences()), ("lamps", lamps()), ("games", played), ("opening", opening(played)), ("shelf", shelf()), ("faults", faults()), ("asks", asks()), ("proofs", {"known": on_both(known), "database": on_both(database), "held": on_both(held), "together": together(), "known_home": known_home()})):
         path = OUT / f"{name}.json"
         said = json.dumps(what, separators=(",", ":")) + "\n"
         if "--check" not in sys.argv:
