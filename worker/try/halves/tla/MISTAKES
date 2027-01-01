@@ -4,7 +4,8 @@ NoProcessors small
 OnlyThePage memory
 DeviceWithoutLot device
 DeviceAgain device
-ReadersNotAwaited small
+ReadersNotTold small
+InterruptOvertakes interrupt
 LateWords small
 MarkIgnored small
 AskNotHeld small

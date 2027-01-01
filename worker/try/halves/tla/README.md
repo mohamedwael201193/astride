@@ -1,6 +1,9 @@
 # The halves protocol in TLA+
 
-Written from `HALVES.md` alone, without the code. Checked by TLC 2.19.
+Written from `HALVES.md` alone, without the code, and so with its mistakes: that page said home waits until
+whoever could read a page has let go of it, before another may write it. The code tells them and does not wait
+(`star.rs`), and this had that down as a planted mistake. Since 1 January 2027 both say what the code does, and the second property below
+asks for what makes that right: whoever reads an old page knows of nothing that came after it. Checked by TLC 2.19.
 `TLA_JAR=tla2tools.jar ./check` runs all; `./check quick` a small part and every mistake.
 
 **Specified:** home, lenders, pages, lots, asks on their own connection, a device, interrupts, moving processors, false
@@ -26,15 +29,15 @@ unasked. `live` checks only the last property.
 
 |Property|Mistakes it caught|
 |---|---|
-|One writer or many readers|ReadersNotAwaited|
-|Reads return the last write, in one order for all pages|MarkIgnored, AskNotHeld, OldAskKept|
+|One writer or many readers, but for those on their way to hear that they are none|ReadersNotTold|
+|Reads return the last write, in one order for all pages, or the one before it to whoever can know of nothing later|InterruptOvertakes, MarkIgnored, AskNotHeld, OldAskKept|
 |Nothing seen is undone|LotInPart, GiveBeforeLot, NoProcessors, OnlyThePage, LateWords, GrantOverRecall, AnyAnswerServes, ReturnNotNoted|
 |Device access happens once|DeviceWithoutLot, DeviceAgain|
 |No processor lost or doubled|NotKept|
 |No interrupt lost|InterruptForgotten, CrossedInterrupt|
 |Who waits for a page gets it, or its half is lost|NotAskedAgain|
 
-All 18 were found. `On("...")` in `Halves.tla` shows what each switches off.
+All 19 were found. `On("...")` in `Halves.tla` shows what each switches off.
 
 **Questions the prose left open, and the reading taken.** The text answers them now.
 
