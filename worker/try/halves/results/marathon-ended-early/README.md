@@ -1,6 +1,6 @@
 # Runs of `marathon` that ended before their time
 
-They are in no sum. Each is here as it was written.
+They are in no sum but that of [the ledger](../LEDGER.md), which counts every run there was, and says so. Each is here as it was written.
 
 - `h1`, 29 December 2026: one server with 16 processors, all four halves in it. After 1,299 losses and 41,036,692 confirmed orders one half did not begin again, as its
   port was taken by another connection at that moment, and the tool gave up. The machine ran on: its journals, read a minute later, had 49,421,572 orders, none twice and none
@@ -20,7 +20,7 @@ They are in no sum. Each is here as it was written.
   test. No other run's log has such a jump, and this tool did not look for one: since then it asks each processor for the time all along, and ends when one is off by half a second.
 - `intel-full-disk`, 30 December 2026, two Intel servers: after 525 losses and 72,504,744 confirmed orders nobody was answered for 24 seconds and the tool gave up. No
   answer was wrong and no connection broke. The home's own disk had 20,476 MiB free, 4 less than virtax keeps on any worker, and `virtax-storage` says at that second
-  (02:13:58 UTC) that this disk's writes wait for room. The journals of so many orders had filled it. Its journals were not read at the end, so it is in no sum.
+  (02:13:58 UTC) that this disk's writes wait for room. The journals of so many orders had filled it. Its journals were not read at the end, so it is in no other sum.
 - `metal-rehearsal`, 31 December 2026, two physical servers: after the third power cut and 87,833,792 confirmed orders nobody was answered for 48.5 seconds, the tool gave up, and
   the machine did not say its log. That was build `986c9cd7`. At that hour it was found that where a kernel guards itself against Meltdown, as on these Intel processors, each
   program has two top tables and only one was known; that was repaired in "halves: both top tables of a program are known where the machine's kernel guards itself against
@@ -28,4 +28,4 @@ They are in no sum. Each is here as it was written.
 - `store-killed`, 1 January 2027, four servers of Google with 2 processors each: after 225 losses, up to three servers at once, and 107,449,648 confirmed orders none of the three came back. We had
   ended their store ourselves: it stands in for a bucket, keeps all in memory on the server that also builds, and a search through five million states there took the last of that. Without it no worker
   begins. The machine ran on at its home alone, with all 1,000 connections, for the five minutes that the tool waited: 120,837,512 orders by then, no answer wrong, no connection broken, nobody
-  waited longer than 0.126 s. Its journals were not read at the end, so it is in no sum.
+  waited longer than 0.126 s. Its journals were not read at the end, so it is in no other sum.

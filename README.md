@@ -33,7 +33,7 @@ really reset in nine of them. Which plug, and when, is up to you.
 | A server reset in the middle of it | done in <!--known:with a loss s middle-->43.6<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
 | The home itself lost for good, with connections open | <!--held-in-short-->80 of 80 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.67 s at the middle. On 2 physical servers: 40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.49 s at the middle<!--/--> | [How](#the-home-dies-too) |
 | Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 32.3 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
-| Every loss between separate servers, all builds | <!--history-in-short-->3,059 losses, 796,953,392 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
+| Every loss between separate servers, all builds | <!--history-in-short-->3,284 losses, 917,790,904 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
 
 **Contents:** [the count](#a-server-is-lost-and-the-count-comes-out-right) · [the home dies too](#the-home-dies-too) · [a
 database](#what-a-client-saw-confirmed-is-there) · [see it](#see-it) · [what it gives](#what-it-gives) · [hour after hour](#hour-after-hour) · [real
@@ -146,7 +146,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 <!--history-->
 | All long runs of all builds | Losses | Orders confirmed | Wrong | Connections broken |
 |---|---|---|---|---|
-| Between separate servers | 3,059 | 796,953,392 | 0 | 0 |
+| Between separate servers | 3,284 | 917,790,904 | 0 | 0 |
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 

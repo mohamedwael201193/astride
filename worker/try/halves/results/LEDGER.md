@@ -31,7 +31,7 @@ names the other. Nothing was thrown away: all of it is here, the runs that faile
 | `9dbd8a9c` | 31 December, 03:36 UTC | Virtax 0.1.29 came out, and took the sixteenth rules for itself. What was asked of the physical servers was asked of this one. | [known](earlier-builds/9dbd8a9c/known.txt), [lost](earlier-builds/9dbd8a9c/lost.txt), [made](earlier-builds/9dbd8a9c/made.txt), [metal-known](earlier-builds/9dbd8a9c/metal-known.txt), [metal-postgres](earlier-builds/9dbd8a9c/metal-postgres.txt), [metal-programs](earlier-builds/9dbd8a9c/metal-programs.txt), [metal-speed](earlier-builds/9dbd8a9c/metal-speed.txt), [postgres](earlier-builds/9dbd8a9c/postgres.txt), [speed](earlier-builds/9dbd8a9c/speed.txt) |
 | `bf902120` | 31 December, 07:41 UTC | A home could not be lost with connections open, a server that came back held the machine up for three seconds, and a program went nowhere unless the machine was told. | [asked](asked.txt), [beside](beside.txt), [daily](daily.txt), [known-home](earlier-builds/bf902120/known-home.txt), [known](earlier-builds/bf902120/known.txt), [lost](earlier-builds/bf902120/lost.txt), [made](earlier-builds/bf902120/made.txt), [postgres](earlier-builds/bf902120/postgres.txt), [speed](earlier-builds/bf902120/speed.txt), [flight](flight.txt), [goes-back](goes-back.txt), [home](home.txt), [lost-everywhere](lost-everywhere.txt), [lost-flood](lost-flood.txt), [lost-held](lost-held.txt), [lost-kernel](lost-kernel.txt), [lost-two](lost-two.txt), [memory](memory.txt), [moves](moves.txt), [order](order.txt), [ordinary](ordinary.txt), [replaced](replaced.txt), [reset](reset.txt), [safe](safe.txt), [secret](secret.txt), [soak](soak.txt) |
 | `5d776f64` | 1 January, 00:58 UTC | Each point of a kept machine brought it home first, so an answer took five seconds and a home's death ten. | [held](earlier-builds/5d776f64/held.txt), [known](earlier-builds/5d776f64/known.txt), [made](earlier-builds/5d776f64/made.txt), [metal-held](earlier-builds/5d776f64/metal-held.txt), [metal-known](earlier-builds/5d776f64/metal-known.txt), [metal-speed](earlier-builds/5d776f64/metal-speed.txt) |
-| `e631a80a` | 1 January, 04:02 UTC | **The build that is here.** | [held-on](held-on.txt), [held](held.txt), [known-home](known-home.txt), [known](known.txt), [lost](lost.txt), [made](made.txt), [postgres](postgres.txt), [speed](speed.txt), [together](together.txt) |
+| `e631a80a` | 1 January, 04:02 UTC | **The build that is here.** | [held-on](held-on.txt), [held](held.txt), [known-home](known-home.txt), [known](known.txt), [lost](lost.txt), [made](made.txt), [postgres](postgres.txt), [speed](speed.txt), [together](together.txt), [store-killed](marathon-ended-early/store-killed) |
 
 ## Hours of losses, with customers outside
 
@@ -55,8 +55,9 @@ Every order has to be confirmed once, in its place, over a connection that never
 | [intel-killed](marathon/intel-killed) | `900ae61c` | separate | vmm killed | 752 | 108,652,260 | 0 | 1,000 | 0 | 60 | yes |
 | [intel-reset-1](marathon/intel-reset-1) | `900ae61c` | separate | reset | 203 | 305,542,808 | 0 | 1,000 | 0 | 120 | yes |
 | [metal-rehearsal](marathon-ended-early/metal-rehearsal) | `986c9cd7` | separate | reset | 3 | 87,833,792 | 0 | 1,000 | 0 | 19 | no |
+| [store-killed](marathon-ended-early/store-killed) | `e631a80a` | separate | reset | 225 | 120,837,512 | 0 | 1,000 | 0 | 42 | no |
 
-Between separate servers, all builds: 3,059 losses (326 of them resets of a whole server), 796,953,392 orders confirmed, 0 wrong, 0 connections broken, in 8 runs of which 2 ended before their time.
+Between separate servers, all builds: 3,284 losses (551 of them resets of a whole server), 917,790,904 orders confirmed, 0 wrong, 0 connections broken, in 9 runs of which 3 ended before their time.
 
 Halves in one server, all builds: 14,633 losses (0 of them resets of a whole server), 697,211,336 orders confirmed, 0 wrong, 0 connections broken, in 8 runs of which 7 ended before their time.
 
