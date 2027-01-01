@@ -24,9 +24,9 @@ const FOR: Duration = Duration::from_secs(4);
 
 struct Whose {
     half: Arc<Half>,
-    /// The memory is there as long as this is held.
-    _held: Held,
     region: MmapRegion,
+    /// The memory is there as long as this is held, and goes once nothing maps it.
+    _held: Held,
 }
 
 impl Whose {
@@ -55,6 +55,12 @@ fn halves(pages: usize, far: usize) -> Vec<Whose> {
 /// As [`halves`]: with `others` each half has a part of the memory of its own,
 /// all as large, and room for so many pages of the rest.
 fn housed(pages: usize, far: usize, others: Option<usize>) -> Vec<Whose> {
+    housed_so(pages, far, others, false)
+}
+
+/// As [`housed`]: with `kept` home has all that is elsewhere, and its disk for what it has
+/// no room for.
+fn housed_so(pages: usize, far: usize, others: Option<usize>, kept: bool) -> Vec<Whose> {
     let part = (pages / (far + 1)) as u64;
     let own = |at: usize| match at == far {
         true => part * at as u64..pages as u64,
@@ -73,6 +79,7 @@ fn housed(pages: usize, far: usize, others: Option<usize>) -> Vec<Whose> {
                 },
                 others,
                 whole: false,
+                kept,
             });
             half(side, lines, pages, rooms)
         })
@@ -150,7 +157,12 @@ fn half_with(
             (way, heard)
         })
         .unzip();
-    let others = rooms.as_ref().is_some_and(|rooms| !rooms.whole);
+    let is_kept = rooms.as_ref().is_none_or(|rooms| rooms.kept);
+    let has_disk = |rooms: &rooms::Rooms| side == Side::Home && rooms.kept && !rooms.whole;
+    let disk = rooms.as_ref().filter(|rooms| has_disk(rooms)).map(|_| {
+        let keep = disk::putting::KEEP.load(Ordering::Acquire);
+        disk::Disk::new(keep).expect("the host module")
+    });
     let begun = Begun {
         side,
         vm: Arc::new(vm),
@@ -171,6 +183,7 @@ fn half_with(
         mapped: Box::new(()),
         time_offset: 0,
         rooms,
+        disk,
         is_larger: false,
     };
     let fallen = Box::new(move |why: &str| eprintln!("{side:?} fell: {why}"));
@@ -181,9 +194,9 @@ fn half_with(
         region,
     };
     if side == Side::Home {
-        match others {
-            true => memory.part(true),
-            false => memory.part_and_keep(),
+        match is_kept {
+            true => memory.part_and_keep(),
+            false => memory.part(true),
         }
         .expect("parted");
     }
@@ -416,6 +429,150 @@ fn is_there_with_little_room(far: usize) {
     while sides
         .iter()
         .any(|side| Arc::strong_count(&side.half) > 1 && since.elapsed() < PATIENCE)
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    afresh();
+}
+
+/// A machine with more memory than home has room for, which has the rest on its disk, loses
+/// its lenders at moments that nobody chose, while threads of every half write all over it.
+/// What the threads of a half wrote that goes on is all there. What was written at one
+/// that is lost is there as far as anybody elsewhere had seen it, and it is home's.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn what_a_lost_lender_had_is_on_homes_disk() {
+    let times = std::env::var("HALVES_TIMES").map_or(4, |times| times.parse().expect("a number"));
+    let (mut dice, puts) = (Dice(77), disk::putting::PutsAway::new());
+    for time in 0..times {
+        for far in [1, 2, 3] {
+            let moments: Vec<Duration> = (0..1 + time % far)
+                .map(|_| Duration::from_millis(dice.roll(700) as u64))
+                .collect();
+            loses_with_a_disk(far, &moments, dice.0, &puts);
+        }
+    }
+}
+
+/// A word says which page it is of, and the how manyth its writer wrote.
+fn said_of(page: usize, number: u64) -> u64 {
+    (page as u64) << 40 | number
+}
+
+/// `moments`: when one more of the `far` lenders is lost, after the one before.
+fn loses_with_a_disk(far: usize, moments: &[Duration], seed: u64, puts: &disk::putting::PutsAway) {
+    const PART: usize = 6144;
+    const NUMBER: u64 = (1 << 40) - 1;
+    let (pages, others) = (PART * (far + 1), PART / 4);
+    let _in_time = InTime::new();
+    puts.keeps_beside(((PART + others) * (far + 1)) as u64);
+    let sides = housed_so(pages, far, Some(others), true);
+    let home = &sides[0].half;
+    home.serve(|_| Vec::new()).expect("devices");
+    for side in &sides[1..] {
+        let keeper = side._held.keeper(Vec::new()).expect("a keeper");
+        assert!(side.half.keeper.set(keeper).is_ok(), "it has none yet");
+        side.half.line.lock().is_kept = true;
+    }
+    let writers = 2 * (far + 1);
+    // By writer and page: the last it wrote, or was about to, and the last that was seen of it
+    // on another half.
+    let none = || -> Vec<AtomicU64> {
+        std::iter::repeat_with(AtomicU64::default)
+            .take(writers * pages)
+            .collect()
+    };
+    let (wrote, seen) = (none(), none());
+    let over = AtomicBool::new(false);
+    let mut lost = vec![false; far + 1];
+    let (mut took, mut away) = (Vec::new(), Vec::new());
+    std::thread::scope(|threads| {
+        for id in 0..writers {
+            let at = id % (far + 1);
+            let (side, wrote, seen, over) = (&sides[at], &wrote, &seen, &over);
+            threads.spawn(move || {
+                let mut dice = Dice(seed ^ (id as u64 + 1) << 20);
+                let mut number = 0;
+                // All of its own part first, as a program that fills its memory.
+                let fills = at * PART + id / (far + 1)..(at + 1) * PART;
+                let mut fills = fills.step_by(2).filter(|page| *page >= DATA);
+                while !over.load(Ordering::Relaxed) {
+                    let page = match (fills.next(), dice.roll(4)) {
+                        (Some(page), _) => page,
+                        (None, 0) => DATA + dice.roll(pages - DATA),
+                        (None, _) => at * PART + DATA + dice.roll(PART - DATA),
+                    };
+                    number += 1;
+                    wrote[id * pages + page].store(number, Ordering::SeqCst);
+                    side.words(page)[id * 16].store(said_of(page, number), Ordering::SeqCst);
+                    let (other, page) = (dice.roll(writers), DATA + dice.roll(pages - DATA));
+                    if other % (far + 1) == at || dice.roll(8) > 0 {
+                        continue;
+                    }
+                    let found = side.words(page)[other * 16].load(Ordering::SeqCst);
+                    if found != 0 {
+                        assert_eq!(found >> 40, page as u64, "a word of another page");
+                        seen[other * pages + page].fetch_max(found & NUMBER, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+        let mut dice = Dice(seed);
+        for (nth, moment) in moments.iter().enumerate() {
+            std::thread::sleep(*moment);
+            let left: Vec<usize> = (1..=far).filter(|at| !lost[*at]).collect();
+            let at = left[dice.roll(left.len())];
+            away.push(puts.away());
+            let since = Instant::now();
+            match nth % 2 {
+                0 => sides[at].half.stops("it is to be lost"),
+                _ => home.line.lock().ways[at - 1].leave(),
+            }
+            while !home.line.lock().ways[at - 1].is_seen_to && !home.is_over() {
+                assert_eq!(home.fallen(), None, "the machine ends");
+                assert!(since.elapsed() < PATIENCE, "it does not go on");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            took.push(since.elapsed());
+            lost[at] = true;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        over.store(true, Ordering::Relaxed);
+    });
+    let is_right = |when: &str| {
+        for (at, wrote) in wrote.iter().enumerate() {
+            let (id, page) = (at / pages, at % pages);
+            let found = sides[0].words(page)[id * 16].load(Ordering::SeqCst);
+            let wrote = wrote.load(Ordering::SeqCst);
+            let of = format!("writer {id}, page {page:#x}, {when}");
+            if !lost[id % (far + 1)] {
+                let wants = if wrote == 0 { 0 } else { said_of(page, wrote) };
+                assert_eq!(found, wants, "{of}");
+                continue;
+            }
+            let seen = seen[at].load(Ordering::SeqCst);
+            assert!(found == 0 || found >> 40 == page as u64, "{of}: {found:#x}");
+            let found = found & NUMBER;
+            assert!(
+                (seen..=wrote).contains(&found),
+                "{of}: {found}, seen {seen} of {wrote}"
+            );
+        }
+    };
+    is_right("with the others there");
+    assert_eq!(home.fallen(), None, "the machine goes on");
+    home.gather().expect("it is brought together");
+    assert!(home.is_over());
+    is_right("whole at home");
+    let count = |of: &AtomicU64| of.load(Ordering::Relaxed);
+    println!(
+        "{far} far, {pages} pages: lost after {moments:?}, seen to in {took:?}, with {away:?} pages on the disk then and {} at the end; lots waited {} ms for it, {} words were written",
+        puts.away(),
+        count(&home.counts.disk_us) / 1000,
+        wrote.iter().filter(|wrote| count(wrote) > 0).count(),
+    );
+    let since = Instant::now();
+    while (sides.iter()).any(|side| Arc::strong_count(&side.half) > 1) && since.elapsed() < PATIENCE
     {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -1084,6 +1241,7 @@ fn parted_with(home_held: Held, pages: usize) -> Vec<Whose> {
         theirs,
         others: pages,
         whole: true,
+        kept: true,
     };
     let far_held = Held::make(size).expect("a memory in the host module");
     vec![

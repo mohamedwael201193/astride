@@ -74,6 +74,10 @@ message HalvesPart {
   // The most of the machine's memory that its own worker is to hold, in bytes:
   // 0 for as much as there is.
   uint64 room = 2;
+  // What that worker's host module keeps in memory before it puts away what is used
+  // least, in bytes, where its file has room for all that is beyond `room`. The
+  // machine then goes on without any of the lenders. 0 where it has not.
+  uint64 keep = 3;
 }
 
 message HalvesLender {
@@ -196,6 +200,9 @@ message HalvesHouse {
   uint64 others = 3;
   // All of the memory has room at home, whatever has its place here.
   bool whole = 4;
+  // Home keeps the bytes of all that is elsewhere, on its disk what it has no
+  // room for: this worker tells it all that is written here.
+  bool kept = 5;
 }
 
 message HalvesTable {

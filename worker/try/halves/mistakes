@@ -363,6 +363,14 @@ MISTAKES = [
      "worker/bin/src/peers.rs", ".symmetric_difference(here)", ".difference(here)", "worker peers"),
     ("library-once", "a machine that is lent processors in between is not given its library",
      "worker/bin/src/services/library.rs", "const WHOLE_WITHIN: Duration = Duration::from_secs(5);", "const WHOLE_WITHIN: Duration = Duration::ZERO;", "worker services::library"),
+    ("disk-not-trusted", "a machine whose home has its disk for what it has no room for ends with a lender all the same",
+     HALVES + "lost.rs", "        if !self.is_kept() {", "        if self.is_housed() {", TWO),
+    ("file-too-small", "a worker keeps what is elsewhere though its file has no room for it",
+     "worker/bin/src/work/lent.rs", "    match beyond <= file && all", "    match all", "worker lent"),
+    ("real-disk-has-nothing", "home lets go of what it gives away of a machine that it has no room for",
+     HALVES + "home.rs", "            true => home.memory.part_and_keep(),", "            true if half.is_housed() => home.memory.part(true),\n            true => home.memory.part_and_keep(),", "several a_machine_larger_than_any_half"),
+    ("real-disk-not-told", "a lender of a machine that home has no room for does not tell home what is written there",
+     HALVES + "far.rs", "        if half.is_kept() {\n", "        if !half.is_housed() {\n", "several a_machine_larger_than_any_half"),
 ]
 
 

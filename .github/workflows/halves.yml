@@ -46,7 +46,7 @@ jobs:
           [ -d "/lib/modules/$(uname -r)/build" ] || sudo apt-get install -y -qq "linux-headers-$(uname -r)" > /dev/null
           VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load
           built=$(cargo test -p virtax-vmm --lib --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
-          sudo "$built" --ignored --test-threads 1 halves::two
+          sudo "$built" --ignored --test-threads 1 halves::two halves::disk
           # The tests of two halves leave their memory to the module, as a vmm that ends does, and no worker is here to have it
           # forgotten: these begin with a module that holds nothing, or they could not turn its put-away off again.
           VIRTAX_HOST_MODULE=/dev/null worker/try/halves/module load

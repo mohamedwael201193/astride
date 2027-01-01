@@ -25,7 +25,7 @@
 //!   [`chains`]: what followed each page the last times.
 //! - [`need`], [`usage`]: which processors are away, by what each does.
 //! - [`rooms`]: where each part of the memory has its place, and a machine with
-//!   more of it than any of its workers.
+//!   more of it than any of its workers; [`disk`]: what home keeps of that on its disk.
 //! - [`kept`]: nobody sees anything of a far half that home could not go on from
 //!   without it; [`marks`]: which pages are looked at for that and which are
 //!   protected; [`parts`]: only what changed in them is said; [`lost`]: how it
@@ -44,6 +44,7 @@ mod along;
 mod chains;
 mod clock;
 mod devices;
+mod disk;
 pub mod far;
 mod faults;
 mod follows;
@@ -158,6 +159,10 @@ const GONE_AFTER: Duration = Duration::from_secs(30);
 /// take it for gone costs the way home and back, and no more. One packet that is
 /// lost comes again within half of it.
 const SILENT_AFTER: Duration = Duration::from_millis(400);
+/// And for one of a machine that home has no room for all of: it gets no other in its place
+/// for as long as it runs, so to take one for gone that was only held up costs much more than
+/// the wait.
+const SILENT_AFTER_WITH_DISK: Duration = Duration::from_secs(3);
 /// How often it is looked for that.
 const LOOKS_FOR_IT: Duration = Duration::from_millis(50);
 
@@ -377,6 +382,8 @@ pub struct Counts {
     pub waits: AtomicU64,
     pub again: AtomicU64,
     pub in_vain: AtomicU64,
+    /// How long home took nothing in for its disk, in microseconds.
+    pub disk_us: AtomicU64,
 }
 
 pub struct Half {
@@ -401,6 +408,8 @@ pub struct Half {
     /// all of it; and there are nearly too many pages of the others here.
     rooms: Option<rooms::Rooms>,
     crowded: Condvar,
+    /// At home: where that goes of the memory for which there is no room.
+    disk: Option<disk::Disk>,
     /// The machine has more processors than its own worker.
     is_larger: bool,
     ended: Mutex<Option<String>>,
@@ -480,6 +489,7 @@ struct Begun<'a> {
     /// How far ahead of this host's count of time the machine's is.
     time_offset: u64,
     rooms: Option<rooms::Rooms>,
+    disk: Option<disk::Disk>,
     is_larger: bool,
 }
 
@@ -497,6 +507,7 @@ impl Half {
             mapped,
             time_offset,
             rooms,
+            disk,
             is_larger,
         } = begun;
         let slot = standin::Slot::new(&vm)?;
@@ -525,6 +536,7 @@ impl Half {
             all_came: Condvar::new(),
             rooms,
             crowded: Condvar::new(),
+            disk,
             is_larger,
             ended: Mutex::new(None),
             over: AtomicBool::new(false),

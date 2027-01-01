@@ -261,6 +261,9 @@ struct Shape {
     others: &'static [u32],
     /// How much of the memory a half may hold, when no half may hold all.
     room: Option<u64>,
+    /// How much the host module keeps in memory before it puts away what is used least:
+    /// with that home goes on without the others though it has no room for all.
+    keep: Option<u64>,
     /// Tell the machine's kernel of a node for each half, with this much
     /// memory in each.
     nodes: Option<u64>,
@@ -270,6 +273,7 @@ const SMALL: Shape = Shape {
     memory: 512 * MIB,
     others: &[1, 1],
     room: None,
+    keep: None,
     nodes: None,
 };
 
@@ -359,7 +363,13 @@ impl Machine {
         }
         let many = lenders.len();
         let room = shape.room.unwrap_or(0);
-        let parted = self.asks(Order::Part(HalvesPart { lenders, room })).await;
+        let parted = self
+            .asks(Order::Part(HalvesPart {
+                lenders,
+                room,
+                keep: shape.keep.unwrap_or(0),
+            }))
+            .await;
         assert!(parted.parted && parted.lenders as usize == many);
         // From here on processors move when a test says so.
         self.sends(&[]).await;
@@ -950,6 +960,7 @@ const HOUSES: Shape = Shape {
     memory: 768 * MIB,
     others: &[1, 1],
     room: None,
+    keep: None,
     nodes: Some(256 * MIB),
 };
 
@@ -1388,6 +1399,7 @@ const LARGE: Shape = Shape {
     memory: 1536 * MIB,
     others: &[1, 1],
     room: Some(ROOM),
+    keep: None,
     nodes: Some(512 * MIB),
 };
 
@@ -1453,5 +1465,197 @@ async fn control_the_same_machine_with_more_room_is_held_beyond_that_bound() {
             "one holds more than 640 MiB, and it is seen: {} MiB",
             mib(&most)
         ),
+    );
+}
+
+/// The host module puts memory away for as long as this is there.
+struct PutsAway {
+    control: Control,
+    file: PathBuf,
+    /// How much it keeps in memory.
+    keep: u64,
+}
+
+impl PutsAway {
+    /// Beyond `more` than it has now.
+    fn beyond(more: u64) -> Self {
+        // The same path each time: whatever of another machine on this server went into the
+        // file stays there until it is used, and the module takes no other meanwhile.
+        let file = PathBuf::from("/var/tmp/virtax-halves-away");
+        let control = Control::open().expect("the host module is loaded");
+        // One in which another machine has something is taken as it is, and never made anew.
+        let is_free = matches!(control.put_away(None, None), Ok(Ok(_)));
+        if is_free && std::fs::metadata(&file).map_or(0, |file| file.len()) != 2 << 30 {
+            let mut made = std::fs::File::create(&file).expect("a file");
+            let some = vec![0; 8 << 20];
+            (0..256).for_each(|_| made.write_all(&some).expect("room on the disk"));
+            made.sync_all().expect("it is written");
+        }
+        // What killed halves left there goes as the next ones are made.
+        let listed = control.regions().expect("it answers").unwrap_or_default();
+        let left = listed
+            .iter()
+            .filter(|one| !one.taken && one.own.to_string().starts_with("half-"));
+        let left: u64 = left.map(|one| one.held.0).sum();
+        let now = control.held().expect("it says what it has").in_memory.0;
+        let now = now.saturating_sub(left);
+        let made = Self {
+            control,
+            file,
+            keep: now + more,
+        };
+        made.keeps(Some(made.keep));
+        made
+    }
+
+    fn keeps(&self, keep: Option<u64>) {
+        let file = virtax_machine::HostFile::from(self.file.clone());
+        let done = self.control.put_away(Some(&file), keep.map(Bytes));
+        done.expect("the host module answers")
+            .expect("it puts away");
+    }
+
+    /// How much of this machine's memory at home is in the file: of no other's.
+    fn away(&self, machine: &Machine) -> u64 {
+        let listed = self
+            .control
+            .regions()
+            .expect("it answers")
+            .unwrap_or_default();
+        let own = listed
+            .iter()
+            .find(|one| one.own.to_string() == machine.name);
+        own.expect("its memory is there").away.0
+    }
+}
+
+/// Kills that half, and what it had goes with it, as with a server of its own: all halves
+/// share one host module here.
+fn kill_with_its_memory(machine: &mut Machine, other: usize) {
+    let of = format!("half-{}-", machine.others[other].child.id());
+    kill(machine, &[other]);
+    let control = Control::open().expect("the host module is loaded");
+    let since = Instant::now();
+    loop {
+        let listed = control.regions().expect("it answers").unwrap_or_default();
+        let mut left = listed
+            .iter()
+            .filter(|one| one.own.to_string().starts_with(&of))
+            .peekable();
+        if left.peek().is_none() {
+            return;
+        }
+        left.for_each(|one| drop(control.remove(&one.region)));
+        assert!(since.elapsed() < patience(), "its memory stays");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The machine goes on: how long it took until every processor of it had run a program, which is
+/// slow while what was lost comes from the disk. If it does not, how much room the file had: with
+/// none left everything waits, and that says nothing of the halves.
+async fn goes_on_with_room(machine: &mut Machine, puts: &PutsAway) -> Duration {
+    let since = Instant::now();
+    let came = machine.comes_of_it(patience()).await;
+    let held = puts.control.held().expect("it says what it has");
+    assert_eq!(came, Came::GoesOn, "{held:?}, to keep {}", puts.keep);
+    since.elapsed()
+}
+
+impl Drop for PutsAway {
+    fn drop(&mut self) {
+        let file = virtax_machine::HostFile::from(self.file.clone());
+        let _ = self.control.put_away(Some(&file), None);
+        if matches!(self.control.put_away(None, None), Ok(Ok(_))) {
+            let _ = std::fs::remove_file(&self.file);
+        }
+    }
+}
+
+/// How much of the machine home has on its disk before anything is lost.
+const ON_DISK_AT_LEAST: u64 = 64 * MIB;
+
+/// A machine with more memory than any half may hold, whose home has the rest on its disk, is
+/// filled and read back by programs on all three, each word known by its place and its round,
+/// while first the one half is killed and then the other.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all() {
+    let times: u32 =
+        std::env::var("SEVERAL_TIMES").map_or(1, |many| many.parse().expect("a number"));
+    let mut said = Vec::new();
+    for time in 0..times {
+        let puts = PutsAway::beyond(900 * MIB);
+        let mut machine = Machine::new(Shape {
+            keep: Some(puts.keep),
+            ..LARGE
+        })
+        .await;
+        machine.sends(&[2, 3]).await;
+        let fills = machine.runs(&["/large", "700", "4", "6"]);
+        let look = machine.asks(Order::Look(HalvesLook {})).await;
+        let ends: Vec<_> = look.if_lost.iter().map(|one| one.ends.as_str()).collect();
+        assert_eq!(ends, ["", ""], "why it would end without one of them");
+        // Once much of it is on the disk, and a little later each time.
+        // Others on this server have memory in the module too, more or less of it at any time: so
+        // it is to keep less and less until this machine's is among what goes.
+        let (since, mut less) = (Instant::now(), 0);
+        while puts.away(&machine) < ON_DISK_AT_LEAST {
+            assert!(since.elapsed() < patience(), "little goes to the disk");
+            if since.elapsed().as_secs() > 10 + less && less < 20 {
+                less += 1;
+                puts.keeps(Some(puts.keep - 16 * less * MIB));
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(370 * u64::from(time))).await;
+        let before = puts.away(&machine);
+        kill_with_its_memory(&mut machine, 1 - time as usize % 2);
+        let one = goes_on_with_room(&mut machine, &puts).await;
+        let first = told(&machine);
+        let between = puts.away(&machine);
+        kill_with_its_memory(&mut machine, 0);
+        let other = goes_on_with_room(&mut machine, &puts).await;
+        let is_over = fills.runs.is_finished();
+        let ran = fills.ends_within(8 * patience()).await;
+        assert!(
+            ran.ended == "0" && ran.output.contains("WRONG 0"),
+            "{ran:?}"
+        );
+        let after = puts.away(&machine);
+        // Once they are back it is on all of them again. What they have takes the room of this one
+        // server too, beside all that is at home by now.
+        let keep = puts.keep + 800 * MIB;
+        puts.keeps(Some(keep));
+        let shape = Shape {
+            keep: Some(keep),
+            ..LARGE
+        };
+        machine.is_on_others_again(shape).await;
+        machine.sends(&[2, 3]).await;
+        let fills = || machine.runs(&["/large", "700", "4", "1"]);
+        let mut again = fills().ends_within(8 * patience()).await;
+        if again.output.is_empty() && again.ended.starts_with("unheard") {
+            // The connection to its init ended while the machine was slow: the next call makes one.
+            println!("a call was not heard: {}", again.ended);
+            again = fills().ends_within(8 * patience()).await;
+        }
+        assert!(
+            again.ended == "0" && again.output.contains("WRONG 0"),
+            "{again:?}"
+        );
+        said.push(format!(
+            "without one ({first}), then without the other{}, and all 700 MiB were right in each of 6 rounds, and once more with new halves in the place of the lost; all processors had run a program {one:.1?} after the first loss and {other:.1?} after the second; the disk had {} MiB, {} and {} at the end",
+            if is_over { " once it was done" } else { "" },
+            before / MIB,
+            between / MIB,
+            after / MIB
+        ));
+        println!("{}", said.last().expect("it was said"));
+        assert!(!is_over, "it was filled and read before all were lost");
+    }
+    did(
+        "a machine of 1536 MiB on three halves with room for 640 MiB each, whose home has the rest on its disk, goes on",
+        &said.join("; "),
     );
 }

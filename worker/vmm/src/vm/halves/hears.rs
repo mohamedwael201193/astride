@@ -22,7 +22,8 @@ impl Half {
     pub(super) fn hear(self: &Arc<Self>, way: usize, mut from: Heard) -> anyhow::Result<()> {
         // A half that goes silent in the middle of a message is as gone as
         // one that does between two.
-        let silent = match self.side == Side::Home && !self.is_housed() {
+        let silent = match self.side == Side::Home && self.is_kept() {
+            true if self.is_housed() => SILENT_AFTER_WITH_DISK,
             true => SILENT_AFTER,
             false => GONE_AFTER,
         };
@@ -60,6 +61,7 @@ impl Half {
                 held = None;
                 // Nothing of it is acted on before all of it is here.
                 let lot = kept::lot(&mut from, &head)?;
+                self.waits_for_disk();
                 let _inside = self.gate.enters();
                 match self.hear_lot(way, &lot, &mut left, &mut room) {
                     Ok(true) => continue,
@@ -70,6 +72,9 @@ impl Half {
                 return Ok(());
             }
             if head.kind.is_of_a_page() {
+                if step.is_none() {
+                    self.waits_for_disk();
+                }
                 let talk = step.get_or_insert_with(|| {
                     let talk = self.line.lock();
                     // What came with it is taken in the same step.

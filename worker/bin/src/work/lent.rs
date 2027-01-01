@@ -30,7 +30,9 @@
 //! record refuses that before, and one that lost a lender goes on without if it
 //! can at all. It is not made here before every lender answers, and its command
 //! begins only once each has its part, so that this worker never has to hold
-//! all that the machine writes.
+//! all that the machine writes. Where this worker puts memory away and its file has
+//! room for the rest ([`keeps_the_rest`]), its vmm keeps what is elsewhere all the
+//! same, and goes on without any lender.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -218,6 +220,42 @@ fn room_of(lent: &Lent) -> u64 {
 /// hold only a part of; true for any other machine.
 pub(super) fn is_laid_out(running: &super::Running, wanted: &Machine) -> bool {
     wanted.kept.is_none() || running.lenders == Lenders::of(&wanted.lent)
+}
+
+/// What is left free of the file that memory is put away in: what is written to it goes in
+/// batches, and its size is given in round numbers.
+const FREE_IN_FILE: u64 = 128 << 20;
+
+/// What `node`'s host module keeps of machines' memory before it puts some away, where all of
+/// the memory of each machine that is on it, and what it may hold of others', has room there
+/// and in the file together; and the file alone for what those have that are larger than
+/// this worker. A machine with more memory than this worker is to hold then has its vmm keep
+/// all that is elsewhere, and loses nothing with a lender. 0 where it has not as much room or
+/// puts nothing away: a part of the machine is nowhere else then, and it ends with that.
+pub(super) fn keeps_the_rest<'a>(
+    machines: impl Iterator<Item = &'a Machine>,
+    node: &NodeName,
+    held: Option<crate::memory::PutAwayHeld>,
+) -> u64 {
+    let Some(held) = held else {
+        return 0;
+    };
+    let file = (held.put_away.saturating_add(held.room)).saturating_sub(FREE_IN_FILE);
+    let (mut all, mut beyond) = (0u64, 0u64);
+    for machine in machines {
+        let memory = machine.most().memory;
+        if machine.on.as_ref() == Some(node) {
+            all = all.saturating_add(memory);
+            beyond =
+                beyond.saturating_add(machine.kept.map_or(0, |kept| memory - memory.min(kept)));
+        }
+        let lent = machine.lent.iter().filter(|lent| lent.by == *node);
+        all = lent.fold(all, |all, lent| all.saturating_add(lent.room));
+    }
+    match beyond <= file && all <= held.keep.saturating_add(file) {
+        true => held.keep,
+        false => 0,
+    }
 }
 
 fn look() -> Order {
@@ -614,12 +652,23 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             });
             return Err(error);
         }
+        let keep = match wanted.kept {
+            None => 0,
+            Some(_) => {
+                let state = self.shared.parts.cluster.state();
+                let held = self.shared.parts.memory.put_away_held();
+                let keep = keeps_the_rest(state.machines.values(), &self.shared.node(), held);
+                tracing::info!(%id, keeps = keep > 0, "whether this worker keeps what the others have of the machine's memory, on its disk what it has no room for");
+                keep
+            }
+        };
         let (lent, waits): (Vec<Lent>, Vec<_>) = lenders.into_iter().unzip();
         let parted = halves(
             &mut running.orders,
             Order::Part(orders::HalvesPart {
                 lenders: waits.clone(),
                 room: wanted.kept.unwrap_or(0),
+                keep,
             }),
         )
         .await;
