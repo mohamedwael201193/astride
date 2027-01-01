@@ -301,9 +301,9 @@ class Looks:
 class Machine:
     """A machine whose home is this worker, unless it is said to go on another."""
 
-    def __init__(self, processors, memory="2G", on=None, more=(), disk=None, name=None, files=(), spreads=True):
+    def __init__(self, processors, memory="2G", on=None, more=(), disk=None, name=None, files=(), spreads=True, runs=("sleep", "infinity")):
         # Told to spread, its programs see all of its processors; if not, those of its home alone.
-        self.processors, self.id = processors, None
+        self.processors, self.id, self.runs = processors, None, runs
         more = [*more, *(["--env", "VIRTAX_SPREAD=1"] if spreads else [])]
         source = disk or named("disk", os.environ["DISK"])
         self.disk = asked("disk", "copy", source, "--name", f"measure-{random.randrange(1 << 30)}")["id"]
@@ -320,7 +320,7 @@ class Machine:
 
     def made(self, name, processors, memory, on, more):
         words = ["machine", "create", self.disk, "--name", name or f"measured-{processors}", "--cpus", processors, "--memory", memory,
-                 "--net", f"eth0={named('network', os.environ['NETWORK'])}", *on, *more, "--json", "--", "sleep", "infinity"]
+                 "--net", f"eth0={named('network', os.environ['NETWORK'])}", *on, *more, "--json", "--", *self.runs]
         return json.loads(vx(*words))["id"]
 
     def up(self, seconds=60):

@@ -7,8 +7,9 @@ are back, the machine goes on from that point by itself: the same boot of its ke
 program in the middle of what it did.
 
 A client outside of all the servers has connections open to a program in the machine, by a relay on
-the first server, which begins again with it: what the machine says goes there only once a point has
-it. Each number that it sends is written to a file there, the file is made to reach the disk, and
+the first server, half of it on the server and half in a small machine there, as a server's own
+programs reach no machine of another. Both begin again with the server, and what the machine says goes there only once a point
+has it. Each number that it sends is written to a file there, the file is made to reach the disk, and
 only then the number comes back. A connection through a server that lost its memory ends, so the
 client makes it once more, and is told how many numbers the file has: never fewer than were
 confirmed. Programs compute on every processor meanwhile, and each line that they write has to be
@@ -133,9 +134,10 @@ def once(say, every, number, given, reference):
     # The relay is not at the machine's home: what is heard there is not held back.
     door, home, *_ = every
     machine = Machine(2 * home.cpus, given.memory, on=home, name=f"together-{number}", disk=named("disk", os.environ.get("PROGRAMS_DISK", "programs")))
-    kept, other, clients = None, None, []
+    kept, other, relay, clients = None, None, None, []
     try:
-        door.do(BEGINS + shlex.quote(RELAY.replace("ADDRESS", machine.address())), 20)
+        relay = Machine(1, "512M", on=door, name=f"relay-{number}", disk=named("disk", os.environ.get("PROGRAMS_DISK", "programs")), spreads=False, runs=("python3", "-c", RELAY.replace("ADDRESS", machine.address())))
+        door.do(BEGINS + shlex.quote(RELAY.replace("ADDRESS", relay.address())), 20)
         until(120, lambda: len(machine.lent()) >= 1, "nobody lends to it", 0.3)
         machine.do("python3", "-c", "import sys; open('/program.py', 'w').write(sys.argv[1])", KEEPS)
         machine.do("sh", "-c", "setsid python3 /program.py > /answers.out 2>&1 < /dev/null &")
@@ -175,6 +177,8 @@ def once(say, every, number, given, reference):
         if kept:
             kept.ends()
         door.do(ENDS, 20)
+        if relay:
+            relay.__exit__()
         if other:
             other.__exit__()
         machine.__exit__()
