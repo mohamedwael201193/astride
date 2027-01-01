@@ -201,12 +201,13 @@ lends holds the memory of a machine whose home is elsewhere. Now it gives all of
   secrets and the sockets of other vmms are not refused to it, they are not there.
 - **No file made, no program run, no process begun**, no socket but to files and the network, and there only the ports of the lines between halves (Landlock, seccomp).
   The list of calls is one of what is refused: a call that no test met must not end a machine.
+- **Little that it can use up**: memory of its own up to half of the server's, 4,096 threads, no file over 512 MiB, its log too.
 - **Its own disks**: the storage server knows each vmm by its user, and serves it what its worker gave it.
 - **Its own memory**: the host module binds a vmm to the first memory that it takes, which is before anything of the machine runs, for as long as it lives
   (`worker/kernel/c/bound.c`).
 
 `worker/vmm/tests/jail.rs` tries each attack twice, as root, where it has to work, and in the jail. An attack that fails in both proves nothing, and the
-test fails then. If a server's kernel cannot do all of this, its vmms run as before and their logs say why; `VIRTAX_JAIL=off` in the worker's environment leaves it out.
+test fails then. Where a server cannot have the jail no vmm runs: it ends, and says why. `VIRTAX_JAIL=off` in the worker's environment is how to run without.
 
 What it does not do: a vmm that was taken over still has its own machine, its network and its disks. The kernel itself, KVM and the host module are
 open to it as far as it calls them. And the other servers of a machine still hold its memory, as the section before this one says.

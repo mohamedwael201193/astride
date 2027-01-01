@@ -36,4 +36,4 @@ def jail(given, say, every):
     say(f"\nthe vmms that ran on this server meanwhile: {len(vmms)}, of which {rootless} are users of their own with at most the right to read, and a list of calls that are refused")
     say(f"the machine beside it {'runs on' if runs else 'DOES NOT RUN ON'}: it counted from {before} to {after}")
     say.ends(attacks=len(found), work_as_root=as_root, work_in_the_jail=jailed, vmms=len(vmms), vmms_in_their_jail=rootless, neighbour="runs on" if runs else "DOES NOT")
-    return code == 0 and len(found) >= 28 and as_root == len(found) and jailed == 0 and runs and rootless == len(vmms) > 0
+    return code == 0 and len(found) >= 31 and as_root == len(found) and jailed == 0 and runs and rootless == len(vmms) > 0

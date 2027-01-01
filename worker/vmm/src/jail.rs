@@ -18,9 +18,13 @@
 //!   processes, or change the clock. This is a list of what is refused, not of what is allowed: a call that no test met must not
 //!   end a machine.
 //!
+//! - It can use up little that others need: so much memory of its own beside its machine's, so many threads, files so large
+//!   ([`takes_little`]). Its user is its own, so nobody else counts against these.
+//!
 //! What it reaches in the storage server and the host module is theirs to refuse, by its user.
 //!
-//! It is tried on a child of the vmm first. If a server cannot have it, its vmms run as before, and say why in their logs.
+//! It is tried on a child of the vmm first. If a server cannot have it, the vmm ends and says why: no machine runs there
+//! without it unknown to whoever runs the server. `VIRTAX_JAIL=off` in the worker's environment is how to ask for that.
 
 use std::ffi::{CString, c_int, c_long};
 use std::io::{self, Read as _, Write as _};
@@ -271,6 +275,50 @@ fn may_go_first() -> c_int {
     unsafe { libc::setrlimit(libc::RLIMIT_NICE, &raw const limit) }
 }
 
+/// As many threads as a vmm may have: one on four servers with eight processors has some two hundred.
+pub const THREADS: u64 = 4096;
+/// As long as a file of a vmm may be: its log, which is in the server's memory, and the assets with what its machine gained.
+pub const FILE: u64 = 512 << 20;
+/// Of its own memory it may have half of the server's, and this on any server. What it keeps of lenders' is in it; its machine's
+/// memory is the host module's, and is not.
+const MEMORY: u64 = 2 << 30;
+
+/// How much memory of its own a vmm may have on a server with `all`.
+pub fn memory_of(all: u64) -> u64 {
+    MEMORY.max(all / 2)
+}
+
+/// It may use up so much and no more.
+fn takes_little() -> anyhow::Result<()> {
+    // SAFETY: both calls take plain numbers.
+    let (pages, size) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    let all = u64::try_from(pages).unwrap_or(0) * u64::try_from(size).unwrap_or(0);
+    for (which, most) in [
+        (libc::RLIMIT_DATA, memory_of(all)),
+        (libc::RLIMIT_NPROC, THREADS),
+        (libc::RLIMIT_FSIZE, FILE),
+        (libc::RLIMIT_CORE, 0),
+    ] {
+        let limit = libc::rlimit {
+            rlim_cur: most,
+            rlim_max: most,
+        };
+        // SAFETY: the limit lives through the call.
+        done("a limit", unsafe {
+            libc::setrlimit(which, &raw const limit)
+        })?;
+    }
+    // A write past the end of what it may write fails, and does not end the vmm.
+    // SAFETY: a signal that is ignored has no handler.
+    unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) };
+    Ok(())
+}
+
 /// It is `user` from here on, with no capability but [`READS`], and can gain none.
 fn is_nobody(user: u32) -> anyhow::Result<()> {
     // SAFETY: calls of plain numbers, and a list of none.
@@ -286,6 +334,7 @@ fn is_nobody(user: u32) -> anyhow::Result<()> {
             }
         }
         done("its threads' turns", may_go_first())?;
+        takes_little()?;
         done("no other group", libc::setgroups(0, std::ptr::null()))?;
         done("its group", libc::setresgid(GROUP, GROUP, GROUP))?;
         done("its user", libc::setresuid(user, user, user))?;
