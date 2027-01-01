@@ -472,7 +472,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             let (live, from) = match saves.ends.get(volume).filter(|_| has_base) {
                 Some((live, from)) => (live.clone(), *from),
                 // Nothing of it is asked for, only how far it is.
-                None => (LayerName(String::new()), u64::MAX),
+                None => (LayerName("none".into()), u64::MAX),
             };
             self.parts.link.order(Order::Holds {
                 volume: volume.clone(),
