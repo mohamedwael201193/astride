@@ -249,7 +249,12 @@ Linux](worker/try/halves/locks.c) shows the fault at once where it is planted ag
 bytes again for ever. The home had seen that a point was ready and let its answers go, but the cluster had not agreed on that point yet, and the only one
 who knew was gone. Now an answer waits [for the cluster's own word](worker/bin/src/work/unseen.rs).
 
-**9. Our own recording looked right and was not.** Eight chess engines on four servers, one server reset, and the game went on. But the engines had
+**9. Who wants to be safe has to come home first, it seemed.** A point is all of a machine at one instant, and ours is on four servers. So each point
+brought it home, and an answer that waits for one took five seconds. Then we saw that the home had it all already: it must be able to go on without
+the others at any moment, so what it has is always a whole machine, a few hundredths of a second old. A point is taken of that now, while the others
+compute on, six or seven times a second. Nothing is brought home, and [nobody has seen](worker/vmm/src/vm/halves/point.rs) what is missing in it.
+
+**10. Our own recording looked right and was not.** Eight chess engines on four servers, one server reset, and the game went on. But the engines had
 too much memory to be worth sending, so all eight were at home and the reset took nothing away. The recorder now writes down where each engine is, and
 the ten games shown here were played with [an engine that computes in little memory](worker/try/plug/engine.c).
 
