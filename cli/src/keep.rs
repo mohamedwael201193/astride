@@ -955,7 +955,9 @@ impl Keep {
                     Err(failure) if passes(&failure) => Vec::new(),
                     Err(failure) => return Err(failure.into()),
                 };
-                for machine in new_ones(machines, &kept.iter().map(|one| one.is_now()).collect()) {
+                let seen: Vec<Seen> = machines.into_iter().map(Seen::from).collect();
+                let now = kept.iter().map(|one| one.is_now()).collect();
+                for machine in new_ones(&seen, &now) {
                     let keeper = Arc::new(self.keeper(client.clone(), out, machine.clone()));
                     self.says(out, &machine);
                     kept.push(Arc::clone(&keeper));
@@ -980,25 +982,46 @@ impl Keep {
     }
 }
 
-/// Those that nobody keeps here yet. One that went on a moment ago is kept under the name of the
-/// one that it was before.
-fn new_ones(machines: Vec<Machine>, kept: &BTreeSet<MachineId>) -> Vec<MachineId> {
-    let is_kept = |machine: &Machine| {
-        let was = machine.labels.get(FROM);
-        kept.contains(&machine.id)
+/// What whoever keeps many has to know of one.
+struct Seen {
+    id: MachineId,
+    runs: bool,
+    /// The one that it was before.
+    was: Option<String>,
+    /// Its home died, and it was told to stop for that.
+    goes: bool,
+}
+
+impl From<Machine> for Seen {
+    fn from(mut machine: Machine) -> Self {
+        Self {
+            id: machine.id,
+            runs: matches!(machine.wanted, Phase::Running | Phase::Paused),
+            was: machine.labels.remove(FROM),
+            goes: machine.labels.contains_key(GOES),
+        }
+    }
+}
+
+/// Those that nobody keeps here yet, and never both a machine and the one that it became: without
+/// `--hold` the one that was stays, and says for ever that its home died.
+fn new_ones(all: &[Seen], kept: &BTreeSet<MachineId>) -> Vec<MachineId> {
+    let was = |one: &Seen, other: &Seen| one.was.as_deref() == Some(other.id.as_str());
+    let is_new = |one: &&Seen| {
+        let is_kept = kept.contains(&one.id)
             || kept
                 .iter()
-                .any(|one| was.is_some_and(|was| was == one.as_str()))
+                .any(|kept| one.was.as_deref() == Some(kept.as_str()));
+        // Whoever was at it may have ended in the middle: it is taken up where that was left.
+        let goes_on = match all.iter().find(|next| was(next, one)) {
+            Some(next) => one.goes && !next.runs && !kept.contains(&next.id),
+            None => one.runs || one.goes,
+        };
+        let is_half_made = !one.runs && all.iter().any(|before| was(one, before));
+        !is_kept && goes_on && !is_half_made
     };
-    machines
-        .into_iter()
-        .filter(|machine| !is_kept(machine))
-        .filter(|machine| {
-            matches!(machine.wanted, Phase::Running | Phase::Paused)
-                || machine.labels.contains_key(GOES)
-        })
-        .map(|machine| machine.id)
-        .collect()
+    let new = all.iter().filter(is_new);
+    new.map(|one| one.id.clone()).collect()
 }
 
 #[cfg(test)]
@@ -1027,6 +1050,42 @@ mod tests {
             Some("a"),
             "one that says no time is the oldest"
         );
+    }
+
+    #[test]
+    fn of_a_machine_and_the_one_that_it_became_one_is_kept() {
+        let id = |id: &str| -> MachineId { id.parse().expect("an id") };
+        let seen = |name: &str, runs, was: Option<&str>, goes| Seen {
+            id: id(name),
+            runs,
+            was: was.map(str::to_owned),
+            goes,
+        };
+        let new = |all: &[Seen], kept: &[&str]| {
+            let kept = kept.iter().map(|one| id(one)).collect();
+            let new = new_ones(all, &kept).into_iter();
+            new.map(|one| one.as_str().to_owned()).collect::<Vec<_>>()
+        };
+        let (runs, stopped) = (seen("a", true, None, false), seen("b", false, None, false));
+        assert_eq!(new(&[runs, stopped], &[]), ["a"]);
+        // It went on, and the one that was is there still.
+        let both = [
+            seen("a", false, None, true),
+            seen("b", true, Some("a"), false),
+        ];
+        assert_eq!(new(&both, &["b"]), [""; 0]);
+        assert_eq!(new(&both, &["a"]), [""; 0], "it is being done just now");
+        assert_eq!(new(&both, &[]), ["b"], "whoever keeps them began again");
+        // Whoever was at it ended before the other one ran, or before it was made.
+        let half = [
+            seen("a", false, None, true),
+            seen("b", false, Some("a"), false),
+        ];
+        assert_eq!(new(&half, &[]), ["a"]);
+        assert_eq!(new(&half[..1], &[]), ["a"]);
+        assert_eq!(new(&half, &["a"]), [""; 0]);
+        // The one that was has been removed since.
+        assert_eq!(new(&both[1..], &[]), ["b"]);
     }
 
     #[test]
