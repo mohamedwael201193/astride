@@ -11561,17 +11561,30 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             })?;
             all.entry(disk.volume.clone()).or_default().extend(writes);
         }
-        let volumes: BTreeSet<_> = all.keys().cloned().collect();
-        for (volume, writes) in all {
-            self.parts.link.order(Order::Put { volume, writes });
+        let mut all: Vec<_> = all
+            .into_iter()
+            .map(|(volume, writes)| (volume, pieces::pieces(writes).into_iter()))
+            .collect();
+        loop {
+            let mut volumes = BTreeSet::new();
+            for (volume, pieces) in &mut all {
+                if let Some(writes) = pieces.next() {
+                    volumes.insert(volume.clone());
+                    let volume = volume.clone();
+                    self.parts.link.order(Order::Put { volume, writes });
+                }
+            }
+            if volumes.is_empty() {
+                return Ok(());
+            }
+            self.until_heard(
+                WARMING,
+                "what its point has of its disks to be on them",
+                |order| matches!(order, Order::Put { volume, .. } if volumes.contains(volume)),
+                |heard| volumes.iter().all(|volume| heard.put.contains(volume)),
+            )
+            .await?;
         }
-        self.until_heard(
-            WARMING,
-            "what its point has of its disks to be on them",
-            |order| matches!(order, Order::Put { volume, .. } if volumes.contains(volume)),
-            |heard| volumes.iter().all(|volume| heard.put.contains(volume)),
-        )
-        .await
     }
 
     /// The state of `point`, once this worker's view shows it kept: a
@@ -16241,6 +16254,7 @@ mod lent;
 pub use lent::gather;
 mod mirror;
 mod module_calls;
+mod pieces;
 mod redirect;
 mod restarts;
 pub mod runs;
