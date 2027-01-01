@@ -320,6 +320,8 @@ class Checks:
             self.goes_back(path)
         for path in self.files("held"):
             self.held(path)
+        for path in self.files("together"):
+            self.together(path)
         for path in self.files("known"):
             self.known(path)
         for path in self.files("postgres"):
@@ -399,6 +401,20 @@ class Checks:
                          "waited s middle": f"{middle(12):.1f}", "waited s most": f"{max(float(one[12]) for one in ones):.1f}", "processors away": total(2), "spread percent middle": f"{middle(3):.0f}",
                          **({"an answer after s 19 of 20": f"{middle(14):.2f}"} if all(one[14] for one in ones) else {})})
         self.say(f"  {self.called(path)}: {len(ones)} homes gone for good with {total(4)} connections open, of which {total(9)} went on, {total(10):,} answers, each home with its line")
+
+    def together(self, path):
+        """All servers lost at once: each time has a line, and the sums are of these."""
+        text = path.read_text(encoding="utf-8")
+        ones = re.findall(r"^  (\d+): all (\d+) servers lost their memory at once, with (\d+) numbers confirmed\. ([\d.]+) s after, every client had an answer again, from the machine on \S+, (with the same boot of its kernel|WITH ANOTHER BOOT)\. "
+                          r"(\d+) numbers confirmed in all, (\d+) wrong, files with a confirmed one missing: (\d+)\. Of (\d+) lines computed (\d+) wrong\.$", text, re.M)
+        every_s = re.search(r"^A point every (\S+) s\. ", text, re.M)
+        if not self.holds(bool(ones and every_s), f"{self.called(path)}: does not say what came of each time, or how often a point was taken"):
+            return
+        self.holds([int(one[0]) for one in ones] == list(range(1, len(ones) + 1)), f"{self.called(path)}: its times are not numbered one after another")
+        total, after = lambda at: sum(int(one[at]) for one in ones), sorted(float(one[3]) for one in ones)
+        self.sums(path, {"all servers lost": len(ones), "went on": sum(one[4].startswith("with the same") for one in ones), "answers": total(5), "answers wrong": total(6), "confirmed missing": total(7), "lines wrong": total(9),
+                         "a point every s": every_s[1], "served again after s middle": f"{after[len(after) // 2]:.1f}", "served again after s most": f"{after[-1]:.1f}"})
+        self.say(f"  {self.called(path)}: every server lost at the same moment {len(ones)} times, {total(5):,} numbers confirmed, each time with its line")
 
     def besides(self, path):
         """Two machines on the same servers: each round has a line."""
