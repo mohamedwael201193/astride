@@ -62,7 +62,8 @@ const AT: &str = "kept-at";
 /// How often a point of it is taken then, unless it is said: saves come in between, and a point
 /// is where the ones after it begin.
 const BETWEEN: Duration = Duration::from_secs(2);
-/// On a machine whose worker is to hold back what it sends until a point has it.
+/// On a machine whose worker is to hold back what it sends until another server has what the
+/// machine was at then.
 const HELD: &str = "kept-held";
 /// What the worker of a machine that is held back says once its run has ended there, as when its
 /// server was reset or its vmm was killed (`worker/bin/src/work/unseen.rs`): it does not start it
@@ -103,7 +104,7 @@ pub struct Keep {
     pub once: bool,
     #[arg(
         long,
-        help = "hold back what it sends to other servers until a point has it: connections live through the loss of its home, and each answer waits for the next point"
+        help = "hold back what it sends to other servers until one of them has written down what the machine was at then: connections live through the loss of its home, and each answer waits some milliseconds for that"
     )]
     pub hold: bool,
 }
