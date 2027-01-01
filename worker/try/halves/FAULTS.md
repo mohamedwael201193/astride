@@ -36,6 +36,7 @@ measure looks for it since. The words in quotes are the title of the commit. [LE
 | A word about a stretch of pages was taken for one about its first page | "a word about a stretch of pages is not one about its first" |
 | A machine whose page tables name one another everywhere held up its lender | "a machine whose tables name one another everywhere does not hold up its lender" |
 | `vx machine keep` that itself ended between the stop of the old machine and the start of the new one left a machine that nobody would start again: whoever kept it next took it for one that somebody had stopped | "vx machine keep: ...", before it was first run: the machine has a label before anything is done to it |
+| A machine that was brought together and put on new servers within a tenth of a second was brought together once more: what saw its old halves end had home gather whatever halves it had by then. A test on a real Linux in one server showed it | "vmm: what ends with old halves gathers those alone, and not the new ones of the same machine" |
 | A lender that refuses, or whose KVM fails a processor, ended the machine, though a dead one did not | "a lender that refuses changes nothing of the machine", "What three hostile reviews of the merged code found is repaired, each with a test" |
 | A lender that was dead for good could not be drained | the same |
 | Timers past the sixteenth, or set before a processor was lent, were seen to by chance | the same. On a real Linux they were 1.2 s late at the most before, and 0.8 s after |
@@ -57,3 +58,6 @@ is asked again and again; many programs gain nothing on several servers, and som
 - Virtax keeps 20 GiB of a worker's disk free. The journals of 72 million orders filled a home's disk up to that, and writes waited.
 - A machine was started 0.1 s after the one before had stopped, and refused, as that one still had its place. The table of programs broke off twice.
 - `waits` has a control that is not found, so nothing is taken from it.
+- A new test read a page on a third server by a thread that is in no machine, microseconds after the page was written on another, and had the
+  old one. Home tells every server to let go of a page and does not wait for their answers, as whatever a server hears next comes after that word:
+  inside the machine nobody can tell. The test waits now until it is heard, and HALVES.md, which had said that home waits, was wrong.
