@@ -325,10 +325,8 @@ impl Keeper {
         if now.phase != Phase::Running {
             return Ok(false);
         }
-        if self.hold {
-            if self.waits_for_points(&now).await? {
-                *hurries = Instant::now() + HURRIES;
-            }
+        if self.hold && self.waits_for_points(&now).await? {
+            *hurries = Instant::now() + HURRIES;
         }
         let mut point = handle.capture().name(NAME).label(MARK, "yes");
         if is_first {
