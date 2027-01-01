@@ -93,7 +93,10 @@ pub fn serves(orders: &Orders, at: &Path) -> io::Result<()> {
                 let _entered = runtime.enter();
                 attends(&orders, stream);
             };
-            if let Err(error) = std::thread::Builder::new().name("holds".into()).spawn(attends) {
+            if let Err(error) = std::thread::Builder::new()
+                .name("holds".into())
+                .spawn(attends)
+            {
                 tracing::warn!(%error, "no thread takes the line for holds");
             }
         }

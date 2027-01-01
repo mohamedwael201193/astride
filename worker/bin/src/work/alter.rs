@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -7,7 +8,7 @@ use virtax_init_proto::init;
 use virtax_machine::proto as machine;
 use virtax_vmm as vmm;
 
-use super::{Hand, STILL_AFTER, durable, lock, phase, refused};
+use super::{Hand, STILL_AFTER, blocking, durable, lock, phase, refused};
 use crate::cluster::Cluster;
 use crate::link::Order;
 use crate::names::*;
@@ -720,6 +721,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
 
     async fn plug(&mut self, id: &MachineId, plug: Plug<'_>) -> anyhow::Result<()> {
         self.whole(id).await?;
+        let (mut volumes, mut taps) = (BTreeSet::new(), Vec::new());
+        match &plug {
+            Plug::Block(disk) => drop(volumes.insert(disk.volume.clone())),
+            Plug::Net { tap, .. } => taps.push(tap.clone()),
+        }
         let request = vmm::PlugRequest {
             plug: Some(match plug {
                 Plug::Block(disk) => vmm::plug_request::Plug::Block(vmm::PlugBlock {
@@ -742,6 +748,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .running
             .as_mut()
             .ok_or_else(|| anyhow!("{id} has no vmm here"))?;
+        {
+            let (shared, at) = (Arc::clone(&self.shared), running.socket.clone());
+            blocking(move || (shared.parts.processes).gives(&at, &volumes, &taps, None)).await?;
+        }
         let busy = running
             .orders
             .plug(request)

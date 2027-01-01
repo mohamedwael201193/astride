@@ -12,6 +12,8 @@ pub mod assets;
 pub mod call;
 pub mod fitting;
 pub mod holds;
+#[cfg(target_os = "linux")]
+pub mod jail;
 #[cfg(test)]
 mod lacking;
 pub mod orders;

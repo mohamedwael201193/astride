@@ -19,6 +19,48 @@ struct Flags {
     storage: PathBuf,
     #[arg(long, default_value = virtax_vmm::assets::CACHE)]
     assets: PathBuf,
+    /// Gives up all that a vmm does not need, and is this user from then on.
+    #[arg(long)]
+    user: Option<u32>,
+    /// What a vmm with a user of its own is shown of the host, to read.
+    #[arg(long)]
+    shows: Vec<PathBuf>,
+}
+
+/// What became of the jail, to be said once there is a log.
+enum Kept {
+    NotAsked,
+    In { lacks: Vec<&'static str> },
+    Out(anyhow::Error),
+}
+
+/// Its orders come here from now on, before it can make no socket any more. Then it gives up what it does not need, while it
+/// has one thread.
+fn begins(flags: &Flags) -> anyhow::Result<(std::os::unix::net::UnixListener, Kept)> {
+    let at = &flags.orders;
+    let listener = virtax_program::bind_unix(at)?;
+    let (Some(user), Some(over)) = (flags.user, at.parent()) else {
+        return Ok((listener, Kept::NotAsked));
+    };
+    let storage = flags.storage.parent().map(PathBuf::from);
+    let writes = virtax_vmm::assets::seen::gained_in(&flags.assets);
+    let jail = virtax_vmm::jail::Jail {
+        user,
+        over: over.to_owned(),
+        shows: (storage.into_iter())
+            .chain([flags.assets.clone()])
+            .chain(flags.shows.iter().cloned())
+            .filter(|path| path.exists())
+            .collect(),
+        writes: Some(writes).filter(|path| path.exists()),
+    };
+    let kept = match virtax_vmm::jail::is_possible(&jail) {
+        Ok(()) => Kept::In {
+            lacks: virtax_vmm::jail::enters(&jail)?,
+        },
+        Err(why) => Kept::Out(why),
+    };
+    Ok((listener, kept))
 }
 
 /// For tests: how long the closing waits before it closes the telemetry (VIRTAX_VMM_TEST_CLOSE_DELAY_MS), so that
@@ -32,6 +74,14 @@ fn close_delay() -> Option<Duration> {
 }
 
 fn main() -> ExitCode {
+    let flags = Flags::parse();
+    let (listener, kept) = match begins(&flags) {
+        Ok(begun) => begun,
+        Err(error) => {
+            eprintln!("the vmm does not begin: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -44,7 +94,19 @@ fn main() -> ExitCode {
     };
     let code = runtime.block_on(async {
         let telemetry = virtax_program::telemetry::init_vmm();
-        let (ran, closing) = run(Flags::parse(), telemetry.clone()).await;
+        match &kept {
+            Kept::NotAsked => {}
+            Kept::In { lacks } if lacks.is_empty() => {
+                tracing::info!(user = flags.user, "the vmm may do nothing but run a machine");
+            }
+            Kept::In { lacks } => {
+                tracing::warn!(user = flags.user, lacks = lacks.join(", "), "the vmm may do little but run a machine: this kernel does not have all that keeps it");
+            }
+            Kept::Out(why) => {
+                tracing::warn!("the vmm runs as root, with all that root may do: {why:#}");
+            }
+        }
+        let (ran, closing) = run(flags, listener, telemetry.clone()).await;
         let code = match ran {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -74,6 +136,7 @@ enum Closing {
 /// Serves until stopped, then closes: answers how serving ended, and how its last telemetry's close ended.
 async fn run(
     flags: Flags,
+    listener: std::os::unix::net::UnixListener,
     telemetry: virtax_program::telemetry::VmmTelemetry,
 ) -> (anyhow::Result<()>, Closing) {
     let stop = match virtax_program::stop_on_signals() {
@@ -108,10 +171,11 @@ async fn run(
             .await;
         })
     };
-    let served = virtax_program::serve_unix(
+    let served = virtax_program::serve_unix_on(
         Server::builder().add_service(layer.layer(virtax_program::passed::CutIsFailure(
             VmmServer::new(orders.clone()),
         ))),
+        listener,
         &flags.orders,
         stop.clone(),
     )

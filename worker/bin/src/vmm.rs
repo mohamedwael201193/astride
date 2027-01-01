@@ -11,7 +11,10 @@ use anyhow::{Context, bail};
 use tonic::transport::Channel;
 use virtax_program::telemetry::grpc::{GrpcClientService, measured_channel, orders_trace_mode};
 use virtax_program::telemetry::{BatchKind, VmmBatch, VmmForwarder};
+use virtax_storage::vmms;
 use virtax_vmm::vmm_client::VmmClient;
+
+use crate::names::VolumeName;
 
 const STARTING: Duration = Duration::from_secs(20);
 /// How long a vmm is given to exit once it is told to, before it is killed.
@@ -197,6 +200,18 @@ pub trait Processes: Send + Sync + 'static {
         self.end(socket, within)
     }
 
+    /// The vmm of `socket` is about to be handed a machine, or a device of it: it may have these volumes from now on, and
+    /// open these taps, and the assets are there for it to read.
+    fn gives(
+        &self,
+        _socket: &Path,
+        _volumes: &BTreeSet<VolumeName>,
+        _taps: &[String],
+        _assets: Option<&virtax_vmm::Assets>,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     fn make_tap(&self, tap: &str) -> anyhow::Result<()>;
 
     fn remove_tap(&self, tap: &str);
@@ -217,6 +232,8 @@ pub struct Program {
     pub program: PathBuf,
     pub blocks: PathBuf,
     pub assets: Option<PathBuf>,
+    /// What each vmm is shown of this server, if it may do no more than run its machine ([`virtax_vmm::jail`]).
+    pub shows: Option<Vec<PathBuf>>,
 }
 
 /// What the vmm's allocator is told. A machine on several workers has two threads for each of
@@ -272,6 +289,15 @@ impl Processes for Program {
                 std::env::var("VIRTAX_LOG").unwrap_or_else(|_| "info".into()),
             )
             .envs(GIVES_BACK)
+            .args(self.shows.iter().flat_map(|shows| {
+                let user = vmms::user_of(socket).to_string();
+                let shows = shows
+                    .iter()
+                    .flat_map(|path| ["--shows".into(), path.clone().into_os_string()]);
+                ["--user".into(), std::ffi::OsString::from(user)]
+                    .into_iter()
+                    .chain(shows)
+            }))
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
@@ -294,8 +320,14 @@ impl Processes for Program {
             }
         }
         let socket = socket.to_owned();
+        let (blocks, is_kept_in) = (self.blocks.clone(), self.shows.is_some());
         tokio::spawn(async move {
             let ended = child.wait().await;
+            if is_kept_in {
+                vmms::takes_back(&blocks, vmms::user_of(&socket));
+                // Where its socket is, it could take nothing away itself.
+                let _ = std::fs::remove_file(&socket);
+            }
             held(&SPAWNED).remove(&socket);
             let ours = held(&ENDED_HERE).remove(&socket);
             let signal = ended
@@ -329,6 +361,30 @@ impl Processes for Program {
             {
                 tracing::warn!(log = %log.display(), %error, "the log of a vmm ended as asked stays");
             }
+        }
+        Ok(())
+    }
+
+    fn gives(
+        &self,
+        socket: &Path,
+        volumes: &BTreeSet<VolumeName>,
+        taps: &[String],
+        assets: Option<&virtax_vmm::Assets>,
+    ) -> anyhow::Result<()> {
+        if self.shows.is_none() {
+            return Ok(());
+        }
+        let user = vmms::user_of(socket);
+        let volumes = (volumes.iter()).map(|volume| volume.0.as_str().into());
+        vmms::gives(&self.blocks, user, &volumes.collect())
+            .context("the vmm is given no volume")?;
+        for tap in taps {
+            owns_tap(tap, user).with_context(|| format!("the vmm is not given the tap {tap}"))?;
+        }
+        if let Some(assets) = assets {
+            let from = assets.from.iter().map(PathBuf::from).collect();
+            virtax_vmm::assets::Assets { from }.is_made(&self.assets())?;
         }
         Ok(())
     }
@@ -612,6 +668,43 @@ pub(crate) fn make_tap(name: &str) -> anyhow::Result<()> {
     ip(&["link", "set", name, "up"])
 }
 
+/// Only `user` and root may open the tap `name` from now on.
+fn owns_tap(name: &str, user: u32) -> anyhow::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    nix::ioctl_write_int!(set_interface, b'T', 202);
+    nix::ioctl_write_int!(set_owner, b'T', 204);
+    const TAP: u32 = 2;
+    /// What a second opening of the device would else change: its frames without a head, their own head, its many queues.
+    const SAME: u32 = 0x1000 | 0x4000 | 0x0100;
+    let of = Path::new("/sys/class/net").join(name);
+    let says = |what: &str| -> anyhow::Result<String> {
+        Ok(std::fs::read_to_string(of.join(what))?.trim().to_owned())
+    };
+    if says("owner")? == user.to_string() {
+        return Ok(());
+    }
+    let flags = u32::from_str_radix(says("tun_flags")?.trim_start_matches("0x"), 16)?;
+    let mut asked = [0u8; 40];
+    let name = name.as_bytes();
+    anyhow::ensure!(name.len() < 16, "no name of a tap");
+    asked[..name.len()].copy_from_slice(name);
+    let flags = u16::try_from(TAP | (flags & SAME))?;
+    asked[16..18].copy_from_slice(&flags.to_ne_bytes());
+    let open = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/net/tun")?;
+    // SAFETY: TUNSETIFF reads an ifreq, which these 40 bytes are, and TUNSETOWNER takes a number; both on a descriptor that is open.
+    unsafe {
+        set_interface(
+            open.as_raw_fd(),
+            asked.as_ptr() as nix::sys::ioctl::ioctl_param_type,
+        )?;
+        set_owner(open.as_raw_fd(), user.into())?;
+    }
+    Ok(())
+}
+
 fn remove_tap(name: &str) {
     if let Err(error) = ip(&["link", "del", name]) {
         tracing::debug!("{error:#}");
@@ -713,6 +806,7 @@ mod tests {
             program,
             blocks: vmms.path().join("blocks"),
             assets: None,
+            shows: None,
         };
         starts.spawn(&socket).expect("it starts");
         let since = Instant::now();
@@ -758,6 +852,7 @@ mod tests {
             program: PathBuf::from("/nonexistent/virtax-vmm"),
             blocks: PathBuf::from("/nonexistent/blocks"),
             assets: None,
+            shows: None,
         }
     }
 
@@ -838,6 +933,7 @@ mod tests {
             program: PathBuf::from("/bin/true"),
             blocks: PathBuf::from("/nonexistent/blocks"),
             assets: None,
+            shows: None,
         };
         program.spawn(&socket).expect("started");
         let mode = std::fs::metadata(log_of(&socket))
@@ -863,6 +959,7 @@ mod tests {
             program: PathBuf::from("/bin/true"),
             blocks: PathBuf::from("/nonexistent/blocks"),
             assets: None,
+            shows: None,
         };
         program.spawn(&socket).expect("started");
         let mode = std::fs::metadata(log_of(&socket))
@@ -888,6 +985,7 @@ mod tests {
             program: takes_no_connection(vmms.path()),
             blocks: PathBuf::from("/nonexistent/blocks"),
             assets: None,
+            shows: None,
         };
         program.spawn(&socket).expect("started");
         let started = Instant::now();

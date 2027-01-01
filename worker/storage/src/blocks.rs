@@ -18,7 +18,7 @@ use vmm_sys_util::eventfd::{EFD_NONBLOCK, EventFd};
 
 use crate::engine::{Disk, Engine, EngineError};
 use crate::link::Link;
-use crate::vhost;
+use crate::{vhost, vmms};
 
 const SOCKET_NAME: usize = 32;
 const SOCKET_PATH: usize = 107;
@@ -308,6 +308,8 @@ enum Refused {
     CannotServe(#[source] Cause),
     #[error("the caller cannot be told apart from other programs on the worker")]
     UnknownCaller,
+    #[error("its worker did not give this vmm the volume")]
+    NotGiven,
     #[error("its disk {volume} is served here to machine {machine}, which still runs")]
     Attached {
         volume: VolumeName,
@@ -353,7 +355,7 @@ impl Refused {
                     machine: machine.to_string(),
                 },
             ),
-            Self::UnknownCaller => virtax_program::failure(
+            Self::UnknownCaller | Self::NotGiven => virtax_program::failure(
                 tonic::Code::PermissionDenied,
                 self,
                 "virtax.storage.UnknownCaller",
@@ -370,6 +372,13 @@ fn peer<T>(request: &Request<T>) -> Result<Pid, Refused> {
         .and_then(|info| info.peer_cred)
         .and_then(|credentials| credentials.pid())
         .map(Pid)
+        .ok_or(Refused::UnknownCaller)
+}
+
+fn user<T>(request: &Request<T>) -> Result<u32, Refused> {
+    let info = request.extensions().get::<UdsConnectInfo>();
+    info.and_then(|info| info.peer_cred)
+        .map(|credentials| credentials.uid())
         .ok_or(Refused::UnknownCaller)
 }
 
@@ -576,6 +585,7 @@ impl Blocks {
                 _ => {}
             }
             let listener = UnixListener::bind(&path).map_err(io)?;
+            vmms::lets_in(&path, 0o660).map_err(io)?;
             sockets.insert(volume.clone(), generation);
             listener
         };
@@ -889,6 +899,11 @@ impl crate::storage_server::Storage for Blocks {
             .map(MachineId::from);
         let attached = async {
             let pid = peer(&request)?;
+            let user = user(&request)?;
+            if !vmms::may_have(&self.inner.vhost, user, &volume) {
+                tracing::warn!(%volume, %pid, user, "a vmm asks for a volume that its worker did not give it, and does not get it");
+                return Err(Refused::NotGiven);
+            }
             Blocks::attach(self, pid, machine, volume.clone(), block).await
         }
         .await;

@@ -154,6 +154,22 @@ pub async fn serve_unix(router: Router, at: &Path, stop: CancellationToken) -> R
     Ok(virtax_guest_program::serve_unix(router, at, stop).await?)
 }
 
+/// Listens at `at`, where a socket may lie that a program left which is gone.
+pub fn bind_unix(at: &Path) -> Result<std::os::unix::net::UnixListener, Error> {
+    Ok(virtax_guest_program::bind_unix(at)?)
+}
+
+/// As [`serve_unix`], on a socket that [`bind_unix`] made at `at` before: for a program that gives something up in
+/// between, or lets others reach it first.
+pub async fn serve_unix_on(
+    router: Router,
+    listener: std::os::unix::net::UnixListener,
+    at: &Path,
+    stop: CancellationToken,
+) -> Result<(), Error> {
+    Ok(virtax_guest_program::serve_unix_on(router, listener, at, stop).await?)
+}
+
 /// The most one message of a call to a guest service may be at each hop on its way, as the vmm takes it each way and
 /// tonic's default takes it everywhere else.
 pub const LARGEST_CALL_MESSAGE: usize = 4 * 1024 * 1024;

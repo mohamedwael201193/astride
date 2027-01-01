@@ -227,6 +227,31 @@ pub fn kept(cache: &Path, name: &SeenName) -> PathBuf {
     cache.join(SEEN).join(format!("{name}.assets"))
 }
 
+/// Whether whoever wrote the file is this user or root: any vmm may put files where the assets are kept that a machine
+/// gained, and what one of them wrote is for its own machine alone.
+pub fn is_trusted(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    // SAFETY: takes nothing and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    std::fs::metadata(path).is_ok_and(|file| file.uid() == 0 || file.uid() == own)
+}
+
+/// Where the vmms keep the assets with what their machines gained: each may write there, and take away only its own.
+#[cfg(target_os = "linux")]
+pub fn lets_vmms_in(cache: &Path) -> io::Result<()> {
+    // SAFETY: takes nothing and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        return Ok(());
+    }
+    let directory = gained_in(cache);
+    std::fs::create_dir_all(&directory)?;
+    virtax_storage::vmms::lets_in(&directory, 0o1770)
+}
+
+pub fn gained_in(cache: &Path) -> PathBuf {
+    cache.join(SEEN)
+}
+
 static MAKING: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `header` and then the image that `read` gives, `bytes` long, as
@@ -286,7 +311,7 @@ pub fn write(
         }
     };
     let path = kept(cache, &name);
-    if path.exists() {
+    if path.exists() && is_trusted(&path) {
         let _ = std::fs::remove_file(&making);
     } else {
         std::fs::rename(&making, &path).map_err(kept_in)?;

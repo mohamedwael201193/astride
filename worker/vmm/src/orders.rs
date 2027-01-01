@@ -114,6 +114,24 @@ enum Holding {
 const ONE_OF_MANY: Duration = Duration::from_secs(10);
 const SAYS_A_SAVE_EACH: u64 = 10_000;
 
+/// Listens for another half at one of the ports that are for that: a vmm in its jail may have no other.
+fn listens(at: std::net::IpAddr) -> std::io::Result<std::net::TcpListener> {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    // Each vmm begins elsewhere, and each line of one after the last: two seldom try the same.
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let lines = crate::jail::LINES;
+    let many = lines.end() - lines.start() + 1;
+    let first = (std::process::id() % u32::from(many)) as u16;
+    for _ in 0..many {
+        let next = first.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % many;
+        match std::net::TcpListener::bind((at, lines.start() + next)) {
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
+            bound => return bound,
+        }
+    }
+    std::net::TcpListener::bind((at, 0))
+}
+
 /// How often the machine's state was taken, and when it was the last time.
 #[derive(Default)]
 struct Saves {
@@ -1036,8 +1054,7 @@ impl Shared {
             return Err(wrong_phase(held.phase));
         };
         let started = std::time::Instant::now();
-        let (mut state, mut steps) =
-            vm.save_timed(in_smm).map_err(|error| not_saved(&error))?;
+        let (mut state, mut steps) = vm.save_timed(in_smm).map_err(|error| not_saved(&error))?;
         let mut last = std::time::Instant::now();
         if let Some(shown) = held.shown(&self.assets).map_err(unshown)? {
             let (name, _) = shown.seen(&self.assets).map_err(unseen)?;
@@ -1934,7 +1951,7 @@ impl vmm_server::Vmm for Orders {
             if !matches!(*holding, Holding::Spare) {
                 return Err(occupied());
             }
-            let listener = std::net::TcpListener::bind((at, 0)).map_err(cannot)?;
+            let listener = listens(at).map_err(cannot)?;
             let port = listener.local_addr().map_err(cannot)?.port();
             let guest = far::Guest {
                 key: key.clone(),

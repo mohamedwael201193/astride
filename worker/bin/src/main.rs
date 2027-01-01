@@ -1231,6 +1231,17 @@ async fn serve<C: cluster::Cluster>(
         program: paths.vmm.clone(),
         blocks: paths.blocks.clone(),
         assets: flags.vmm_assets.clone(),
+        shows: (std::env::var_os("VIRTAX_JAIL").is_none_or(|jail| jail != "off")).then(|| {
+            let beside = |path: &Option<PathBuf>| path.as_ref()?.parent().map(PathBuf::from);
+            let mut shows: Vec<PathBuf> = [beside(&flags.kernel), beside(&flags.firmware)]
+                .into_iter()
+                .chain([flags.assets.clone(), Some(own.keep.join(GUEST_SERVICES))])
+                .flatten()
+                .collect();
+            shows.sort();
+            shows.dedup();
+            shows
+        }),
     });
     let gateway = net::gateway(nodes.common().addresses.as_str().parse()?);
     let names = network.is_some().then(|| {

@@ -57,17 +57,31 @@ pub fn stop_on_signals() -> Result<CancellationToken, Error> {
 }
 
 pub async fn serve_unix(router: Router, at: &Path, stop: CancellationToken) -> Result<(), Error> {
-    let listener = bind_unix(at).map_err(|source| Error::Listen {
-        at: at.display().to_string(),
-        source,
-    })?;
+    serve_unix_on(router, bind_unix(at)?, at, stop).await
+}
+
+/// As [`serve_unix`], on a socket that [`bind_unix`] made at `at` before.
+pub async fn serve_unix_on(
+    router: Router,
+    listener: std::os::unix::net::UnixListener,
+    at: &Path,
+    stop: CancellationToken,
+) -> Result<(), Error> {
+    let listener = (listener.set_nonblocking(true))
+        .and_then(|()| UnixListener::from_std(listener))
+        .map_err(|source| Error::Listen {
+            at: at.display().to_string(),
+            source,
+        })?;
     tracing::info!(at = %at.display(), "listening");
     let served = router.serve_with_incoming_shutdown(
         UnixListenerStream::new(listener),
         stop.clone().cancelled_owned(),
     );
     let served = within_grace(served, &stop, GRACE).await;
-    if let Err(error) = std::fs::remove_file(at) {
+    if let Err(error) = std::fs::remove_file(at)
+        && error.kind() != io::ErrorKind::NotFound
+    {
         tracing::warn!(at = %at.display(), %error, "cannot remove socket");
     }
     served.map_err(|source| Error::Serve {
@@ -94,20 +108,28 @@ pub async fn within_grace<T>(
     }
 }
 
-fn bind_unix(at: &Path) -> io::Result<UnixListener> {
-    if let Some(parent) = at.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    match UnixListener::bind(at) {
-        Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
-            if std::os::unix::net::UnixStream::connect(at).is_ok() {
-                return Err(error);
-            }
-            std::fs::remove_file(at)?;
-            UnixListener::bind(at)
+/// Listens at `at`, where a socket may lie that a program left which is gone.
+pub fn bind_unix(at: &Path) -> Result<std::os::unix::net::UnixListener, Error> {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let bound = || {
+        if let Some(parent) = at.parent() {
+            std::fs::create_dir_all(parent)?;
         }
-        bound => bound,
-    }
+        match UnixListener::bind(at) {
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                if UnixStream::connect(at).is_ok() {
+                    return Err(error);
+                }
+                std::fs::remove_file(at)?;
+                UnixListener::bind(at)
+            }
+            bound => bound,
+        }
+    };
+    bound().map_err(|source| Error::Listen {
+        at: at.display().to_string(),
+        source,
+    })
 }
 
 pub fn unix_channel(at: impl Into<PathBuf>) -> Channel {

@@ -13080,7 +13080,19 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .get(id)
             .map(|held| held.taps.clone())
             .unwrap_or_default();
+        let volumes: BTreeSet<_> = (wanted.disks.iter())
+            .map(|disk| disk.volume.clone())
+            .collect();
+        let given = taps.clone();
         let (request, services) = self.shared.handed(id, wanted, taps, state);
+        {
+            let (shared, at) = (Arc::clone(&self.shared), socket.socket().to_owned());
+            let assets = (request.fittings.as_ref()).and_then(|fittings| fittings.assets.clone());
+            blocking(move || {
+                (shared.parts.processes).gives(&at, &volumes, &given, assets.as_ref())
+            })
+            .await?;
+        }
         let machine_kind = match (&wanted.boot, &wanted.begin) {
             (_, Some(_)) => crate::metered::MachineKind::Oci,
             (Boot::Firmware { .. }, None) => crate::metered::MachineKind::Efi,
@@ -13207,11 +13219,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             running.phase = Phase::Paused;
             // The hold is over though the machine does not run on: what waited
             // on it is answered as a paused machine answers, not left waiting.
-            if let Err(status) = running
-                .orders
-                .pause(vmm::PauseRequest::default())
-                .await
-            {
+            if let Err(status) = running.orders.pause(vmm::PauseRequest::default()).await {
                 tracing::warn!(%id, %status, "the vmm was not told that the hold is over");
             }
         }
@@ -13456,7 +13464,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             let still = held_for == HeldFor::Point && *kept == Kept::ForCallers;
             running
                 .orders
-                .pause(vmm::PauseRequest { still, apart: false })
+                .pause(vmm::PauseRequest {
+                    still,
+                    apart: false,
+                })
                 .await
                 .map_err(refused("pause"))?;
         }

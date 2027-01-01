@@ -1344,8 +1344,8 @@ async fn what_is_asked_of_a_machine_held_still_waits_for_the_hold_and_is_carried
         still: true,
         ..PauseRequest::default()
     })
-        .await
-        .expect("the machine is held still");
+    .await
+    .expect("the machine is held still");
     let mut asking = vmm.clone();
     let asked = tokio::spawn(async move { which(&mut asking).await });
     let mut execing = vmm.clone();
@@ -1422,8 +1422,8 @@ async fn what_waits_on_a_hold_ends_when_the_machine_is_stopped() {
         still: true,
         ..PauseRequest::default()
     })
-        .await
-        .expect("the machine is held still");
+    .await
+    .expect("the machine is held still");
     let mut asking = vmm.clone();
     let asked = tokio::spawn(async move { which(&mut asking).await });
     let mut execing = vmm.clone();

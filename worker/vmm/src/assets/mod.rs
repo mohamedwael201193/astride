@@ -67,6 +67,8 @@ impl Assets {
     /// whose digest was kept (see [`look`]): a take, a capture or a move
     /// looks at the directories, and reads them only after they changed.
     fn made(&self, cache: &Path) -> Result<Made, Unmade> {
+        #[cfg(target_os = "linux")]
+        let _ = seen::lets_vmms_in(cache);
         let look = Look::of(&self.from)?;
         if let Some(made) = look
             .remembered(cache)
@@ -120,6 +122,11 @@ impl Assets {
 }
 
 impl Assets {
+    /// Has them made into the cache if they are not there: a vmm in its jail can only read most of it.
+    pub fn is_made(&self, cache: &Path) -> Result<(), Unmade> {
+        self.made(cache).map(drop)
+    }
+
     /// The assets made before from files of `digest`, when they are kept
     /// and can be read.
     fn kept_under(cache: &Path, digest: &str) -> Option<Made> {
@@ -130,6 +137,9 @@ impl Assets {
             .parse::<SeenName>()
             .ok()?;
         let path = seen::kept(cache, &name);
+        if !seen::is_trusted(&path) {
+            return None;
+        }
         match seen::open(&path) {
             Ok(opened) => {
                 tracing::debug!(assets = %name, "the assets are already made");

@@ -60,5 +60,10 @@ virtax-init-proto.workspace = true
 virtax-program = { workspace = true, features = ["testing"] }
 virtio-queue = { workspace = true, features = ["test-utils"] }
 
+# It tries each attack in a child of its own: that needs a process with one thread.
+[[test]]
+name = "jail"
+harness = false
+
 [lints]
 workspace = true

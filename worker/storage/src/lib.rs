@@ -15,6 +15,7 @@ pub mod private;
 /// storage server does.
 #[doc(hidden)]
 pub mod vhost;
+pub mod vmms;
 #[cfg(feature = "testing")]
 pub use blocks::paused as attach_paused;
 #[cfg(feature = "testing")]
@@ -93,6 +94,8 @@ pub enum Error {
     Room(#[source] std::io::Error),
     #[error("cannot read or name the local store: {0}")]
     Store(#[source] std::io::Error),
+    #[error("cannot let the vmms of this worker reach the storage server: {0}")]
+    Vmms(#[source] std::io::Error),
 }
 
 type Pools = std::collections::HashMap<engine::PoolName, Arc<dyn engine::PoolIo>>;
@@ -558,11 +561,15 @@ pub async fn serve(
     });
     let blocks_layer = GrpcServerLayer::new(GrpcTrust::Internal, METHODS, always_traced);
     let link_layer = GrpcServerLayer::new(GrpcTrust::Internal, METHODS, metrics_only);
+    // Before anybody is told that it is here.
+    let listener = virtax_program::bind_unix(&sockets.blocks)?;
+    vmms::lets_in(&sockets.blocks, 0o660).map_err(Error::Vmms)?;
     let served = tokio::try_join!(
-        virtax_program::serve_unix(
+        virtax_program::serve_unix_on(
             Server::builder().add_service(
                 blocks_layer.layer(storage_server::StorageServer::from_arc(blocks.clone())),
             ),
+            listener,
             &sockets.blocks,
             stop.clone(),
         ),
