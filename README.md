@@ -207,7 +207,8 @@ home. Programs are told of nothing and need no change, no wrapper and no word fr
 
 **With the home gone** four more parts work together: points of the whole machine that virtax already takes, a server that follows the machine from one of them
 change by change, a queue of Linux's own at the home that lets nothing out before that server has it, and one new rule of the cluster by which a machine that
-nobody has heard may go on without a word of its server.
+nobody has heard may go on without a word of its server. What is decided there is [a few plain functions](worker/bin/src/followed/rules.rs) too, and
+[a test asks them](worker/bin/src/followed/model.rs) in every order of losses, false alarms and broken lines.
 
 | To read | What is there |
 |---|---|

@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, watch};
 use super::{
     Cluster, HeldRegion, LayerName, MachineId, NodeName, Order, Processes, Shared, blocking, lock,
 };
+use crate::followed::rules::{Counts, counts, is_there};
 use crate::followed::{Got, Place, Save, differs};
 use crate::memory::PagesOut;
 use crate::names::{PointId, RegionName, VolumeName};
@@ -63,7 +64,7 @@ const READ_BY_MORE: usize = 1 << 19;
 /// How many pages are known at the most: 128 MiB of them.
 const KNOWN_MOST: usize = 1 << 15;
 /// After so many saves it is said what they took.
-const SAYS_EACH: u64 = 100;
+const SAYS_EACH: u64 = 10_000;
 
 #[derive(Default)]
 pub(crate) struct Mirrors(Mutex<BTreeMap<MachineId, Arc<Mirror>>>);
@@ -607,7 +608,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let (place, mut says) = self.sends(id, &mut saves, changed).await?;
         let until_sent = began.elapsed();
         drop(saves);
-        let said = says.wait_for(|said| said.is_some_and(|said| said >= place));
+        let said = says.wait_for(|said| is_there(*said, place));
         match tokio::time::timeout(SAYS_WITHIN, said).await {
             Ok(Ok(_)) => {}
             Ok(Err(_)) => bail!("the worker that follows it takes no save any more"),
@@ -679,13 +680,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             for (region, at, size) in &placed {
                 if !has_base {
                     // All that was written so far is in the point.
-                    memory.written(region, *size)?;
+                    memory.written_again(region, *size)?;
                     continue;
                 }
                 let began = Instant::now();
                 let found = match known.looks {
                     true => memory.looked(region, *size)?,
-                    false => memory.written(region, *size)?,
+                    false => memory.written_again(region, *size)?,
                 };
                 listed += began.elapsed();
                 let began = Instant::now();
@@ -827,10 +828,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         state: &[u8],
     ) -> Option<Place> {
         saves.there.as_ref()?;
-        let had_base = saves.has_base;
+        let agreed = self.parts.cluster.agreed();
+        let is_ready = |point: &PointId| agreed.points.get(point).is_some_and(|one| one.ready);
+        let counts = counts(saves.has_base && saves.needed(is_ready).is_some());
+        drop(agreed);
         let changes = self.changes(id, saves).await;
         let taken = match changes {
-            Ok((pages, disks, ends)) if had_base => {
+            Ok((pages, disks, ends)) if counts == Counts::AsASave => {
                 let changed = Changed {
                     state: state.to_vec(),
                     pages,
@@ -840,6 +844,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 self.sends(id, saves, changed).await.map(drop)
             }
             Ok((_, _, ends)) => {
+                // Those before it have no save after them that is there.
+                saves.points.clear();
                 saves.at.seq += 1;
                 (saves.ends, saves.state) = (ends, state.to_vec());
                 (saves.has_base, saves.sends_whole) = (true, true);

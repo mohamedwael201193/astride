@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 use virtax_network::HeldBack;
 
 use super::{Cluster, SeenFile, lock};
+use crate::followed::rules::{NO_POINT, Next, Point, next};
 use crate::names::{MachineId, NodeName, PointId};
-use crate::state::{Machine, Phase, Point};
+use crate::state::{Machine, Phase};
 use crate::waiting::{self, Source};
 
 /// The label of a machine that is so.
@@ -31,8 +32,6 @@ pub(crate) const LABEL: &str = virtax_cluster::rules::HELD_BACK;
 /// How often it is looked whether a point can be gone on from: all that waits, waits for this
 /// as well.
 const LOOKS: Duration = Duration::from_millis(10);
-/// With no new point for so long nobody keeps the machine any more.
-const NO_POINT: Duration = Duration::from_secs(60);
 /// Why a machine that is held back is not started again here after its run ended unseen: its
 /// server was reset, or its vmm killed. Whoever keeps it knows it by these words, and has it go on
 /// from its last point (`cli/src/keep.rs`).
@@ -71,38 +70,9 @@ struct Held {
 #[derive(Debug, Default)]
 pub(crate) struct Unseen(Arc<Mutex<Held>>);
 
-/// What is to be done about a machine whose frames are held back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Next {
-    /// The point that is waited for has what came before the mark, and the cluster knows it.
-    Goes,
-    /// The point will never be one: the mark is the next one's.
-    NoPoint,
-    Waits,
-    /// It is here, and is not to be held back any more.
-    Opens,
-    /// It is not this worker's any more.
-    Leaves,
-    /// Nobody takes points of it, as it seems from here.
-    NobodyKeepsIt,
-}
-
 /// Whether the machine is this worker's, and is to run.
 fn is_here(machine: Option<&Machine>, here: &NodeName) -> bool {
     machine.is_some_and(|one| one.on.as_ref() == Some(here) && one.wanted != Phase::Stopped)
-}
-
-/// `point`: the one that is waited for, if any is, as the cluster has it, if it does.
-fn next(is_here: bool, is_held: bool, point: Option<Option<&Point>>, last: Duration) -> Next {
-    match point {
-        _ if !is_here => Next::Leaves,
-        _ if !is_held => Next::Opens,
-        Some(Some(point)) if point.ready => Next::Goes,
-        Some(Some(point)) if point.failed => Next::NoPoint,
-        Some(None) => Next::NoPoint,
-        _ if last > NO_POINT => Next::NobodyKeepsIt,
-        _ => Next::Waits,
-    }
 }
 
 impl Unseen {
@@ -341,7 +311,13 @@ async fn follows<C: Cluster>(
             // the machine go on knows no more than that. Were it let go by a report that is
             // lost with this worker, a client would have heard what the last point has not.
             let agreed = cluster.agreed();
-            let point = queue.point.as_ref().map(|point| agreed.points.get(point));
+            let agreed = |point| {
+                agreed.points.get(point).map(|point| Point {
+                    ready: point.ready,
+                    failed: point.failed,
+                })
+            };
+            let point = queue.point.as_ref().map(agreed);
             next(
                 is_here,
                 cluster.is_held_back(&id),

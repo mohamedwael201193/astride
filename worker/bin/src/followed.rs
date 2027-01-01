@@ -21,8 +21,15 @@ use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Context as _, ensure};
+use anyhow::{Context as _, bail, ensure};
 use prost::Message as _;
+
+#[cfg(test)]
+mod model;
+pub mod rules;
+
+pub use rules::Place;
+use rules::Takes;
 
 /// How many files a journal has, and how large each is.
 const FILES: usize = 8;
@@ -59,13 +66,6 @@ pub struct Got {
     pub name: String,
     #[prost(message, repeated, tag = "2")]
     pub writes: Vec<virtax_storage::Written>,
-}
-
-/// Where a save is: in which row, and where in it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Place {
-    pub epoch: u64,
-    pub seq: u64,
 }
 
 /// All the saves after a point, laid over each other.
@@ -227,22 +227,16 @@ impl Journal {
 
     /// Writes the save down, and has it on the disk as this returns. None before `needed` is kept.
     fn takes(&mut self, place: Place, needed: u64, payload: &[u8]) -> anyhow::Result<()> {
-        ensure!(
-            !self.dir.join(CLOSED).exists(),
-            "the machine went on here: no save of it is taken any more"
-        );
-        let begins = place.epoch > self.last.epoch;
-        let goes_on = place.epoch == self.last.epoch && place.seq == self.last.seq + 1;
-        ensure!(
-            begins || goes_on,
-            "the save {} of row {} does not go on from {:?}",
-            place.seq,
-            place.epoch,
-            self.last
-        );
         let mut save = Save::decode(payload).context("a save is not read")?;
+        let went_on_here = self.dir.join(CLOSED).exists();
+        let begins = match rules::takes(self.last, went_on_here, place, save.is_whole) {
+            Ok(takes) => takes == Takes::Begins,
+            Err(refused) => bail!(
+                "no save {place:?} is taken after {:?}: {refused:?}",
+                self.last
+            ),
+        };
         if begins {
-            ensure!(save.is_whole, "a row begins with a whole state");
             self.has.fill(None);
             self.state.clear();
             self.recent.clear();
@@ -415,35 +409,18 @@ impl Followed {
             }
         }
         all.sort_by_key(|(place, _)| *place);
-        let Some((last, _)) = all.last() else {
-            // It was followed, and sent nothing since.
-            return Ok(Some(Since::default()));
+        let places: Vec<Place> = all.iter().map(|(place, _)| *place).collect();
+        let first = match rules::after(point, &places) {
+            Ok(first) => first,
+            Err(why) => bail!("the machine does not go on from {point:?}: {why:?}"),
         };
-        let last = *last;
-        // It was not followed as this point was taken: what was let out before it was so by a
-        // save that is older than the point, and what was let out after it by a point.
-        let Some(point) = point else {
-            return Ok(Some(Since::default()));
-        };
-        // A row that began after the point began with another point.
-        ensure!(
-            last.epoch <= point.epoch,
-            "the machine was followed from a later point on than this one"
-        );
-        let mut since = Since::default();
-        let (mut state, mut next) = (Vec::new(), point.seq + 1);
-        for (place, save) in all {
+        let (mut since, mut state) = (Since::default(), Vec::new());
+        for (number, (_, save)) in all.into_iter().enumerate() {
             // Each file begins with the whole state, so what comes before the point is laid too.
             save.lays(&mut state)?;
-            if place <= point {
+            if number < first {
                 continue;
             }
-            ensure!(
-                place.seq == next,
-                "the save {next} of the machine is not there, and {} is",
-                place.seq
-            );
-            next += 1;
             since.saves += 1;
             since.pages.extend(save.pages);
             since.disks.extend(save.disks);
