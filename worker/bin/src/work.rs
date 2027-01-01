@@ -10453,6 +10453,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
         if local == Some(Phase::Running) && wanted.on.as_ref() == Some(&self.node()) {
             self.resume_held(id).await;
+            if let Some(running) = &self.running {
+                let is_apart = running.is_apart();
+                let orders = running.orders.clone();
+                self.shared.mirrors(id, wanted, &orders, is_apart).await;
+            }
         }
         if local == Some(Phase::Paused)
             && matches!(wanted.phase, Phase::Stopped | Phase::Hibernated)
@@ -11447,13 +11452,58 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         .await
     }
 
+    /// What this worker has of the machine that the point was taken of since then, where it followed
+    /// that one and it is gone: this machine goes on from there.
+    async fn since(
+        &self,
+        id: &MachineId,
+        wanted: &Machine,
+        taken: &Taken,
+        place: Option<crate::followed::Place>,
+    ) -> anyhow::Result<Option<crate::followed::Since>> {
+        let of = (taken.of.clone())
+            .filter(|of| of != id && !self.parts.cluster.agreed().machines.contains_key(of));
+        let (Some(of), Some(followed)) = (of, self.shared.followed.clone()) else {
+            return Ok(None);
+        };
+        // It ran already, and what was saved of the one before is in what it did since.
+        if matches!(wanted.phase, Phase::Running | Phase::Paused) {
+            return Ok(None);
+        }
+        let began = Instant::now();
+        let machine = of.0.clone();
+        let since = blocking(move || followed.since(&machine, place)).await?;
+        if let Some(since) = &since {
+            tracing::info!(%id, %of, saves = since.saves, pages = since.pages.len(), took = ?began.elapsed(), "the machine goes on from what was saved of it here since its point");
+        }
+        Ok(since)
+    }
+
+    /// Lays the pages that were saved since the point into the machine's memory, before it runs.
+    async fn lays_since(
+        &self,
+        id: &MachineId,
+        since: crate::followed::Since,
+    ) -> anyhow::Result<()> {
+        let (memory, name) = (Arc::clone(&self.parts.memory), memory_name(id));
+        blocking(move || {
+            for (at, page) in &since.pages {
+                memory.write(&name, *at, page)?;
+            }
+            memory.unmap(&name);
+            anyhow::Ok(())
+        })
+        .await
+        .context("what was saved of its memory since its point is not laid there")
+    }
+
     /// Has on the machine's disks what its point has of them beside their layers.
     async fn put_beside(
         &self,
         wanted: &Machine,
         beside: crate::hibernated::Writes,
     ) -> anyhow::Result<()> {
-        let mut volumes = BTreeSet::new();
+        let mut all = BTreeMap::<VolumeName, Vec<crate::link::Written>>::new();
         for (name, writes) in beside {
             let disk = wanted.disks.iter().find(|disk| disk.name == name);
             let disk = disk.ok_or_else(|| {
@@ -11461,11 +11511,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     "its point has what was written to its disk {name}, and it has no such disk"
                 )
             })?;
-            volumes.insert(disk.volume.clone());
-            self.parts.link.order(Order::Put {
-                volume: disk.volume.clone(),
-                writes,
-            });
+            all.entry(disk.volume.clone()).or_default().extend(writes);
+        }
+        let volumes: BTreeSet<_> = all.keys().cloned().collect();
+        for (volume, writes) in all {
+            self.parts.link.order(Order::Put { volume, writes });
         }
         self.until_heard(
             WARMING,
@@ -12019,11 +12069,24 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let _landed = Landed(Arc::clone(&self.shared.landing), id.clone());
         // What its point has of its disks beside their layers is not for its vmm.
         let mut beside = crate::hibernated::Writes::new();
+        let mut since = None;
         if let Some(taken) = from.as_mut() {
             beside = crate::hibernated::writes(&taken.state)
                 .context("what its point has of its disks is not read")?;
-            if !beside.is_empty() {
+            let place = crate::hibernated::place(&taken.state)
+                .context("its point does not say at which save it was taken")?;
+            if !beside.is_empty() || place.is_some() {
                 taken.state = crate::hibernated::without_connections(&taken.state);
+            }
+            since = self.since(id, wanted, taken, place).await?;
+            if let Some(since) = since.as_mut() {
+                if let Some(state) = since.state.take() {
+                    taken.state = Saved(state);
+                }
+                for got in std::mem::take(&mut since.disks) {
+                    let writes = got.writes.into_iter().map(Into::into).collect();
+                    beside.push((BlockName(got.name), writes));
+                }
             }
         }
         let mut switched = None;
@@ -12184,6 +12247,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 }
             }
         };
+        if let Some(since) = since.filter(|since| !since.pages.is_empty()) {
+            self.lays_since(id, since).await?;
+        }
         let vmm_from = seen.elapsed().as_micros();
         if let Err(refused) = runs::may_start(&self.shared.runs, id, self.toward_here(id)) {
             durable::Window::ends(window);
@@ -13089,6 +13155,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             )
             .await;
         }
+        let mut saves = match &mirror {
+            Some(mirror) => Some(mirror.saves.lock().await),
+            None => None,
+        };
         let apart = was == Phase::Running
             && held_for == HeldFor::Point
             && *kept == Kept::ForCallers
@@ -13125,6 +13195,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 .await
                 .map_err(refused("save"))?
                 .into_inner();
+            let place = match saves.as_mut() {
+                Some(saves) => {
+                    self.shared
+                        .takes_point(id, saves, point, &saved.bytes)
+                        .await
+                }
+                None => None,
+            };
             let seen = seen_now(Some(&*running)).await?;
             // Every region frozen in one call off the runtime: a task aborted
             // as the worker stops never leaves some of them frozen and the
@@ -13145,11 +13223,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     .collect::<anyhow::Result<Vec<_>>>()
             })
             .await?;
-            anyhow::Ok((saved, frozen, seen))
+            anyhow::Ok((saved, frozen, seen, place))
         }
         .await;
         let resume = |kept: &Kept| was == Phase::Running && *kept == Kept::ForCallers;
-        let (saved, frozen, seen) = match still {
+        let (saved, frozen, seen, place) = match still {
             Ok(still) => still,
             Err(error) => {
                 if was == Phase::Running {
@@ -13370,6 +13448,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 }
             }
         }
+        drop(saves);
         match held_kept {
             Some(writing) => held_written(writing).await?,
             None => self.keep_held(durable::Keeping::InHeldStill),
@@ -13378,7 +13457,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let mut taken = Taken {
             of: Some(id.clone()),
             on: self.shared.node(),
-            state: crate::hibernated::with_writes(Saved(saved.bytes), beside),
+            state: crate::hibernated::with_place(
+                crate::hibernated::with_writes(Saved(saved.bytes), beside),
+                place,
+            ),
             memory: held
                 .regions
                 .iter()

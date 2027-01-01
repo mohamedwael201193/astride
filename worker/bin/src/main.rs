@@ -6,6 +6,7 @@ mod control;
 mod dns;
 mod ending;
 mod fits;
+mod followed;
 mod gic;
 mod hibernated;
 mod inside;
@@ -63,6 +64,8 @@ use crate::state::{Boot, Disk, Image, Net, Phase, Shape, State, Stretch, Wanted}
 
 const VMMS: &str = "/run/virtax/vmm";
 const COMMAND_LINE: &str = "console=ttyS0 root=/dev/vda rw panic=-1";
+/// Where the journals are of machines that this worker follows for others.
+const FOLLOWED: &str = "/var/lib/virtax/worker/followed";
 const HELD: &str = "/var/lib/virtax/worker/held.json";
 /// Where the worker keeps the table that keeps the host from answering for
 /// its machines' connections, which the host loads as it boots
@@ -1102,6 +1105,8 @@ async fn serve<C: cluster::Cluster>(
         }
     };
     let showing = peers.showing();
+    let followed = followed::Followed::at(FOLLOWED.into());
+    let peers = peers.following(followed.clone());
     let workers = {
         let peers_layer = virtax_program::telemetry::grpc::GrpcServerLayer::new(
             virtax_program::telemetry::grpc::GrpcTrust::Internal,
@@ -1294,7 +1299,8 @@ async fn serve<C: cluster::Cluster>(
             .map(|(assets, name)| services::library::Library::in_assets(assets, name)),
     )
     .with_vmm_telemetry(vmm_telemetry)
-    .with_showing(showing);
+    .with_showing(showing)
+    .with_followed(followed);
     let worker = match speaks {
         Some(said) => {
             let (told, telling) = tokio::sync::watch::channel(None);
