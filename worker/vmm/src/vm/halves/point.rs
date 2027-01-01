@@ -85,7 +85,7 @@ impl Gate {
         self.changed.notify_all();
     }
 
-    fn is_shut(&self) -> bool {
+    pub(super) fn is_shut(&self) -> bool {
         lock(&self.state).shut
     }
 }
@@ -94,6 +94,35 @@ impl Drop for Inside<'_> {
     fn drop(&mut self) {
         lock(&self.0.state).inside -= 1;
         self.0.changed.notify_all();
+    }
+}
+
+/// How long something has been waited for that only a machine which runs can bring: the time in
+/// which home's processors were held still does not count, up to a limit.
+pub(super) struct Runs {
+    began: Instant,
+    last: Instant,
+    counted: Duration,
+}
+
+impl Runs {
+    /// The longest that is waited with the machine held: whoever holds it may wait for this.
+    const AT_MOST: Duration = Duration::from_secs(120);
+
+    pub(super) fn since(now: Instant) -> Self {
+        Self {
+            began: now,
+            last: now,
+            counted: Duration::ZERO,
+        }
+    }
+
+    pub(super) fn is_over(&mut self, now: Instant, is_held: bool, within: Duration) -> bool {
+        if !is_held {
+            self.counted += now.saturating_duration_since(self.last);
+        }
+        self.last = now;
+        self.counted >= within || now.saturating_duration_since(self.began) >= Self::AT_MOST
     }
 }
 
@@ -140,6 +169,11 @@ impl Half {
             self.gate.opens();
         }
         is_good
+    }
+
+    /// Said before home's processors are held still, and after they run again.
+    pub fn is_held(&self, held: bool) {
+        self.held.store(held, Ordering::Release);
     }
 
     /// Lots are acted on again.
@@ -191,6 +225,26 @@ impl Half {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_in_which_the_machine_is_held_still_does_not_count() {
+        let (began, second) = (Instant::now(), Duration::from_secs(1));
+        let within = 20 * second;
+        let mut runs = Runs::since(began);
+        assert!(!runs.is_over(began + 5 * second, false, within));
+        assert!(!runs.is_over(began + 50 * second, true, within));
+        assert!(
+            !runs.is_over(began + 64 * second, false, within),
+            "nineteen"
+        );
+        assert!(runs.is_over(began + 65 * second, false, within), "twenty");
+        let mut runs = Runs::since(began);
+        assert!(!runs.is_over(began + 119 * second, true, within));
+        assert!(
+            runs.is_over(began + 120 * second, true, within),
+            "not for ever"
+        );
+    }
 
     #[test]
     fn a_lot_that_is_acted_on_is_through_before_the_gate_is_shut() {

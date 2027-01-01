@@ -146,6 +146,30 @@ impl Half {
         Ok(())
     }
 
+    /// As [`Half::all_made`], for whoever sees to a loss: a device that waits for the machine to
+    /// run again is not one that does not answer.
+    pub(super) fn all_made_as_it_runs(&self, within: Duration) -> anyhow::Result<()> {
+        let (made, all) = std::sync::mpsc::channel();
+        let accesses = lock(&self.accesses).clone();
+        let accesses = accesses.context("no device is reached any more")?;
+        accesses
+            .send(Turn::Reached(made))
+            .context("the thread that serves the devices has ended")?;
+        let mut runs = point::Runs::since(Instant::now());
+        loop {
+            match all.recv_timeout(Duration::from_millis(1)) {
+                Ok(()) => return Ok(()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(error) => return Err(error).context("a device does not answer"),
+            }
+            let is_held = self.held.load(Ordering::Acquire);
+            anyhow::ensure!(
+                !runs.is_over(Instant::now(), is_held, within),
+                "a device does not answer"
+            );
+        }
+    }
+
     /// At home: whether what a processor asked of a device on a half that is gone could be
     /// made to its end.
     pub(super) fn reaches_devices(&self) -> bool {

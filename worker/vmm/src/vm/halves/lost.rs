@@ -98,7 +98,7 @@ impl Half {
         // From here on no lock is held: whatever is asked of the machine or its
         // devices may need a page, one that another half has perhaps.
         self.are_home(way, &kept)?;
-        self.all_made(HERE_WITHIN)?;
+        self.all_made_as_it_runs(HERE_WITHIN)?;
         self.go_on(way, &there)?;
         self.are_here(&there)?;
         // One of them may have needed a page that was there to be set.
@@ -144,7 +144,7 @@ impl Half {
         }
         if asked {
             // Seen by nobody else yet: whoever asked goes on after it.
-            self.all_made(HERE_WITHIN)?;
+            self.all_made_as_it_runs(HERE_WITHIN)?;
         }
         self.asked();
         Ok(())
@@ -152,14 +152,18 @@ impl Half {
 
     /// Waits until these processors are here.
     fn are_here(&self, processors: &[usize]) -> anyhow::Result<()> {
-        let since = Instant::now();
+        let mut runs = point::Runs::since(Instant::now());
         let is_here = |id: &usize| {
             self.seat(*id)
                 .is_ok_and(|seat| seat.here.load(Ordering::Acquire))
         };
         while !processors.iter().all(is_here) {
             anyhow::ensure!(
-                since.elapsed() < HERE_WITHIN,
+                !runs.is_over(
+                    Instant::now(),
+                    self.held.load(Ordering::Acquire),
+                    HERE_WITHIN
+                ),
                 "its processors do not come home"
             );
             std::thread::sleep(NUDGE);

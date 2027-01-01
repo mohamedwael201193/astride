@@ -382,8 +382,12 @@ impl Half {
                 Err(_) => return Ok(false),
             }
             // A move ends by itself, soon. Another loss takes as long as the machine's memory
-            // is large, and this one waits for its turn.
-            if self.sees_to_a_loss.load(Ordering::Acquire) {
+            // is large, and this one waits for its turn. Nor does anything move while the machine is
+            // held still for a point, however long that is.
+            if self.sees_to_a_loss.load(Ordering::Acquire)
+                || self.held.load(Ordering::Acquire)
+                || self.gate.is_shut()
+            {
                 until = Instant::now() + MOVES_WITHIN;
             }
             if self.is_done() {

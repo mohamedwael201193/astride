@@ -436,6 +436,9 @@ pub struct Half {
     sees_to_a_loss: AtomicBool,
     /// Shut while a point is taken of what home has.
     gate: point::Gate,
+    /// Home's own processors are held still, or about to be: nothing that one of their threads
+    /// is asked for is done meanwhile, nor is a device sure to answer.
+    held: AtomicBool,
     /// Some processor is asked for something: for the thread that calls them.
     asks: Mutex<bool>,
     asked: Condvar,
@@ -541,6 +544,7 @@ impl Half {
             moving: Mutex::default(),
             sees_to_a_loss: AtomicBool::new(false),
             gate: point::Gate::default(),
+            held: AtomicBool::new(false),
             asks: Mutex::default(),
             asked: Condvar::new(),
             by_itself: AtomicBool::new(true),

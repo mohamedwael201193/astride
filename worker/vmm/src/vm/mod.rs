@@ -2120,6 +2120,7 @@ impl Vm {
             self.paused.send_replace(true);
             self.running.set(false);
             self.maker.joins.hold();
+            half.is_held(true);
             let paused = self.processors.pause();
             let stands = match paused {
                 vcpu::Paused::Whole => self.stands_with_devices(&half),
@@ -2141,6 +2142,7 @@ impl Vm {
                     }
                     self.paused.send_replace(false);
                     self.processors.resume();
+                    half.is_held(false);
                     self.running.set(true);
                     anyhow::ensure!(
                         started.elapsed() < halves::point::TRIES_FOR && self.half().is_some(),
@@ -2199,9 +2201,10 @@ impl Vm {
         }
         // It goes on with no word to it: the others ran all along.
         #[cfg(target_arch = "x86_64")]
-        if stood.is_some() {
+        if let Some(half) = &stood {
             self.paused.send_replace(false);
             self.processors.resume();
+            half.is_held(false);
             self.running.set(true);
             return Ok(());
         }
