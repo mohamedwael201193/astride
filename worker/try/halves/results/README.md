@@ -34,6 +34,10 @@ by `echo b > /proc/sysrq-trigger`, as in `killed.py`.
 
 **On GitHub's own runners,** which anybody can ask for by hand: [`on-github/losses.txt`](on-github/losses.txt), a line from each. The halves are processes there, not servers.
 
+**A run that says two confirmed writes were missing** is [`not-passed/held-on-6503d89b.txt`](not-passed/held-on-6503d89b.txt), of an earlier build. The tool asked the machine for its files with a command, and took one
+that was refused for a file without words; commands were refused now and then while that build saved a machine. In twenty more homes lost with the same build, with a tool that asks again, none was missing. That this was the cause is likely and not
+proved, as the old file does not say what the command answered. The build that is here makes such a command wait.
+
 **What failed is kept too:** [`marathon-ended-early`](marathon-ended-early) and [`marathon-earlier-builds`](marathon-earlier-builds) say why each run is in no sum.
 [`not-passed/lost-held.txt`](not-passed/lost-held.txt) is a whole run of this build that did not pass. In its 16 losses nothing was lost. But where the disk reads
 straight from memory that programs write (`direct`), the machine on four servers was so slow with nothing lost that 3 of 8 programs did not end in their time. [`lost-held.txt`](lost-held.txt) is its other half (`forks`), asked again alone.
