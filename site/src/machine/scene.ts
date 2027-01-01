@@ -21,6 +21,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  type Object3D,
   PerspectiveCamera,
   PlaneGeometry,
   PMREMGenerator,
@@ -45,6 +46,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUTTON, DEEP, FOOT, HIGH, INSTRUMENT, PITCH, rowY, squareAt, valveX, WIDE } from './size';
 import { CPUS, type Pose, SERVERS } from './state';
 import { Table } from './table';
+
+/** The layer of what is not mirrored in the floor. */
+const BARE = 1;
+const bare = (one: Object3D) => one.traverse((each) => each.layers.set(BARE));
 
 export type Colours = { night: string; lit: string; hot: string; home: string; lender: string; ink: string; text: string };
 export type Tag = 'page' | 'lot' | 'point';
@@ -177,7 +182,7 @@ const SHOWN = {
 const PRINT = {
   vertexShader: /* glsl */ `varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
   fragmentShader: /* glsl */ `
-    uniform sampler2D uPicture; uniform sampler2D uSharp; uniform vec2 uSize; uniform float uDot; uniform vec2 uHand; uniform float uLens; uniform float uFine; varying vec2 vAt;
+    uniform sampler2D uPicture; uniform sampler2D uSharp; uniform vec2 uSize; uniform float uDot; uniform vec2 uHand; uniform float uLens; uniform float uFine; uniform float uEdges; varying vec2 vAt;
     float two(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
     float bayer(vec2 a) { return two(0.25 * a) * 0.0625 + two(0.5 * a) * 0.25 + two(a); }
     // Khronos' neutral tone mapping: what is bright keeps its colour.
@@ -188,6 +193,23 @@ const PRINT = {
       float g = 1.0 - 1.0 / (0.15 * (peak - now) + 1.0); return mix(c, vec3(now), g);
     }
     vec3 shown(vec3 c) { return pow(max(vec3(0.0), tone(c)), vec3(1.0 / 2.2)); }
+    vec3 seen(vec2 at) { return shown(texture2D(uSharp, at).rgb); }
+    float grey(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+    // Edges made soft along themselves (FXAA, by T. Lottes), for a chip that is too weak to see each point four times.
+    vec3 soft(vec2 at) {
+      vec2 px = 1.0 / uSize;
+      vec3 m = seen(at);
+      float nw = grey(seen(at + vec2(-1.0, 1.0) * px)); float ne = grey(seen(at + px)); float sw = grey(seen(at - px)); float se = grey(seen(at + vec2(1.0, -1.0) * px)); float c = grey(m);
+      float low = min(c, min(min(nw, ne), min(sw, se))); float high = max(c, max(max(nw, ne), max(sw, se)));
+      if (high - low < max(0.03, high * 0.11)) return m;
+      // Along the edge: across it it is from dark to light. Up is +y here.
+      vec2 way = vec2((sw + se) - (nw + ne), (ne + se) - (nw + sw));
+      way = clamp(way / (min(abs(way.x), abs(way.y)) + max((nw + ne + sw + se) * 0.03125, 0.0078)), -8.0, 8.0) * px;
+      vec3 a = 0.5 * (seen(at - way / 6.0) + seen(at + way / 6.0));
+      vec3 b = a * 0.5 + 0.25 * (seen(at - way * 0.5) + seen(at + way * 0.5));
+      float g = grey(b);
+      return g < low || g > high ? a : b;
+    }
     // Six inks of each kind, from the black of the page to paper.
     vec3 warm(float i) { return i < 0.5 ? vec3(0.043, 0.039, 0.035) : i < 1.5 ? vec3(0.235, 0.105, 0.03) : i < 2.5 ? vec3(0.505, 0.225, 0.04) : i < 3.5 ? vec3(0.86, 0.42, 0.07) : i < 4.5 ? vec3(1.0, 0.68, 0.23) : vec3(1.0, 0.95, 0.83); }
     vec3 cool(float i) { return i < 0.5 ? vec3(0.043, 0.039, 0.035) : i < 1.5 ? vec3(0.14, 0.135, 0.13) : i < 2.5 ? vec3(0.32, 0.31, 0.3) : i < 3.5 ? vec3(0.55, 0.535, 0.51) : i < 4.5 ? vec3(0.8, 0.78, 0.735) : vec3(0.98, 0.965, 0.92); }
@@ -197,7 +219,7 @@ const PRINT = {
       float b = bayer(cell);
       float d = distance(px, uHand * uSize);
       float through = max(uFine, smoothstep(uLens, uLens * 0.62, d));
-      if (through > b * 0.96 + 0.02) { gl_FragColor = vec4(shown(texture2D(uSharp, vAt).rgb), 1.0); return; }
+      if (through > b * 0.96 + 0.02) { gl_FragColor = vec4(uEdges > 0.5 ? soft(vAt) : seen(vAt), 1.0); return; }
       vec3 c = shown(texture2D(uPicture, (cell + 0.5) * uDot / uSize).rgb);
       // What is nearly dark is dark: an empty wall has no dots.
       float light = pow(max(0.0, max(c.r, max(c.g, c.b)) - 0.085) / 0.915, 1.05);
@@ -311,7 +333,7 @@ export class Machine {
   private back = new Scene();
   private picture: WebGLRenderTarget;
   private sharp: WebGLRenderTarget;
-  private print: { scene: Scene; uniforms: { uPicture: { value: unknown }; uSharp: { value: unknown }; uSize: { value: Vector2 }; uDot: { value: number }; uHand: { value: Vector2 }; uLens: { value: number }; uFine: { value: number } } };
+  private print: { scene: Scene; uniforms: { uPicture: { value: unknown }; uSharp: { value: unknown }; uSize: { value: Vector2 }; uDot: { value: number }; uHand: { value: Vector2 }; uLens: { value: number }; uFine: { value: number }; uEdges: { value: number } } };
   /** How far the hand sees through the dots, in pixels of the page; 0 while there is none. */
   lens = 0;
   /** 1: no dots at all. */
@@ -350,8 +372,8 @@ export class Machine {
   constructor(readonly canvas: HTMLCanvasElement, colours: Colours) {
     this.colours = Object.fromEntries(Object.entries(colours).map(([key, value]) => [key, new Color(value)])) as never;
     const touch = matchMedia('(pointer: coarse)').matches;
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 1.75));
+    this.renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
     this.renderer.setClearColor(this.colours.night);
     const rooms = new PMREMGenerator(this.renderer);
     this.scene.environment = rooms.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -425,6 +447,8 @@ export class Machine {
     this.column = new Mesh(new PlaneGeometry(0.98, PITCH * SERVERS + 0.2), new MeshBasicMaterial({ color: this.colours.home, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending }));
     this.column.position.set(0, FOOT + (PITCH * SERVERS) / 2 + 0.1, -0.9);
     this.frame.add(this.page, this.lot, this.point, this.column);
+    [this.column, this.meter, halo, this.far, ...this.table.light].forEach(bare);
+    this.camera.layers.enable(BARE);
     this.world = this.leads.pop()!;
 
     // The air of the hall, a third as fine as the picture: there is nothing sharp in it.
@@ -441,8 +465,8 @@ export class Machine {
     this.air = { scene: air, target, uniforms };
     this.back.add(full(new ShaderMaterial({ ...SHOWN, uniforms: { uAir: { value: target.texture }, uNight: { value: this.colours.night } }, depthTest: false, depthWrite: false })));
     this.picture = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: 2 });
-    this.sharp = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: touch ? 2 : 4 });
-    this.print = { scene: new Scene(), uniforms: { uPicture: { value: this.picture.texture }, uSharp: { value: this.picture.texture }, uSize: { value: new Vector2(1, 1) }, uDot: { value: 3 }, uHand: { value: new Vector2(-1, -1) }, uLens: { value: 0 }, uFine: { value: 0 } } };
+    this.sharp = new WebGLRenderTarget(8, 8, { type: HalfFloatType, samples: touch ? 0 : 4 });
+    this.print = { scene: new Scene(), uniforms: { uPicture: { value: this.picture.texture }, uSharp: { value: this.picture.texture }, uSize: { value: new Vector2(1, 1) }, uDot: { value: 3 }, uHand: { value: new Vector2(-1, -1) }, uLens: { value: 0 }, uFine: { value: 0 }, uEdges: { value: touch ? 1 : 0 } } };
     this.print.scene.add(full(new ShaderMaterial({ ...PRINT, uniforms: this.print.uniforms, depthTest: false, depthWrite: false, toneMapped: false })));
 
     const motes = touch ? 160 : 420;
@@ -534,6 +558,7 @@ export class Machine {
       target.position.y = y + 0.6;
       target.userData.row = row;
       this.targets.push(target);
+      bare(bulb);
       frame.add(chassis, bulb, target);
 
       if (!row) continue;
@@ -545,7 +570,9 @@ export class Machine {
       const lead = new CatmullRomCurve3([[x - 0.2, y], [x + out * 0.7, y - 0.05], [x + out, y - 0.55], [x + out, rowY(0) + 0.55], [x + out * 0.7, rowY(0) + 0.05], [x - 0.2, rowY(0)]].map(([px, py]) => new Vector3(px, py, z)), false, 'catmullrom', 0.4);
       const material = new ShaderMaterial({ ...LEAD, uniforms: { uGlow: { value: this.colours.lit.clone().multiplyScalar(1.2) }, uCold: { value: new Color(0x23272c) }, uTime: { value: 0 }, uOn: { value: 1 }, uSpeed: { value: 0.55 }, uMany: { value: row } } });
       this.leads.push(material);
-      frame.add(new Mesh(new TubeGeometry(lead, 70, 0.05, 8), material));
+      const tube = new Mesh(new TubeGeometry(lead, 70, 0.05, 8), material);
+      bare(tube);
+      frame.add(tube);
     }
 
     // The world is on home's line alone.
@@ -601,6 +628,8 @@ export class Machine {
     light.position.z = 0.1;
     light.renderOrder = 5;
     box.add(housing, collar, cap, light);
+    bare(collar);
+    bare(light);
     box.position.set(x, rowY(row) + y, z);
     this.frame.add(box);
     return { box, cap, red, halo, down: 0 };
@@ -920,7 +949,10 @@ export class Machine {
     frame.scale.y = -1;
     frame.position.y = -0.24;
     this.dust.visible = this.sparks.visible = this.orb.visible = false;
+    // What is small, or only light, is not missed in the floor.
+    camera.layers.disable(BARE);
     renderer.render(this.scene, camera);
+    camera.layers.enable(BARE);
     frame.scale.y = 1;
     frame.position.y = 0;
     renderer.clearDepth();
@@ -931,8 +963,18 @@ export class Machine {
     renderer.render(this.scene, camera);
   }
 
-  /** A slow screen gets fewer pixels rather than fewer pictures. */
+  /** Whether each point is still seen four times. */
+  get isLavish() {
+    return this.sharp.samples > 0;
+  }
+  /** A slow screen gets softer edges first, and then fewer pixels, rather than fewer pictures. */
   coarser() {
+    if (this.isLavish) {
+      this.sharp.samples = 0;
+      this.sharp.dispose();
+      this.print.uniforms.uEdges.value = 1;
+      return true;
+    }
     const now = this.renderer.getPixelRatio();
     if (now <= 0.8) return false;
     this.renderer.setPixelRatio(Math.max(0.8, now * 0.78));

@@ -86,7 +86,14 @@ export class Play implements Source {
     this.tells();
   }
 
+  /** It is asked for several times for one picture, and is worked out once. */
+  private known: Recorded | null = null;
   told(): Recorded {
+    const { known } = this;
+    if (known && known.t === this.t && known.game === this.game && known.deaths === this.began) return known;
+    return (this.known = this.works());
+  }
+  private works(): Recorded {
     const { game, t, head } = this;
     const look = game ? lookAt(game, t) : head.first;
     const thought = Math.min(3, thoughtAt(head, look));

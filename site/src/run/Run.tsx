@@ -144,7 +144,7 @@ function Chart({ record, t, onScrub, children }: { record: Record; t: number; on
           </span>
         )}
         {record.events.map((event) => (
-          <button key={event.at} className="tape__event" data-edge={event.at / seconds > 0.8 || undefined} style={{ left: `${(event.at / seconds) * 100}%` }} onClick={() => onScrub(Math.max(0, event.at - 0.5))}>
+          <button key={event.at} className="tape__event" aria-label={said(event, record)} data-edge={event.at / seconds > 0.8 || undefined} style={{ left: `${(event.at / seconds) * 100}%` }} onClick={() => onScrub(Math.max(0, event.at - 0.5))}>
             <span>{said(event, record)}</span>
             <i aria-hidden>{inShort(event)}</i>
           </button>

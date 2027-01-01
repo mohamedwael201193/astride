@@ -27,3 +27,4 @@ They come from [Fontsource](https://fontsource.org). The text of the licence is 
 ## Known ways of doing things
 
 Ordered dithering is by B. E. Bayer (1973). The tone curve is the neutral one of the [Khronos Group](https://github.com/KhronosGroup/ToneMapping), written out again. `public/rules.wasm` is this repository's own code, built from [`rules/`](rules).
+Edges are made soft by the way of T. Lottes (FXAA, 2009), written out again for what is seen here.

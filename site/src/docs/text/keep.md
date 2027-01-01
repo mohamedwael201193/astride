@@ -48,7 +48,7 @@ What the machine sends to other servers waits in a queue at its home, until the 
 
 ## All it can be told
 
-| | |
+| Option | What it does |
 |---|---|
 | `--every SECONDS` | How often a point is taken: 15 unless you say otherwise |
 | `--hold` | Nothing leaves before a point has it, so that connections go on |

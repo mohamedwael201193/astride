@@ -170,19 +170,31 @@ export function Stage() {
         const made = new Acts(stage.current, canvas.current, coloursOf(host.current), quiet, words.current!.getContext('2d'), sources.current.source);
         show.current = made;
         // For the walks of try/, which press where a piece is.
-        if (import.meta.env.DEV) Object.assign(window, { __at: (square: string) => made.machine.placeOf(square) });
+        if (import.meta.env.DEV) Object.assign(window, { __at: (square: string) => made.machine.placeOf(square), __show: made });
         for (const name of ['page', 'lot', 'point'] as const) made.tag(name, tags.current[name]!);
         // The page keeps a place for the computer; the scene is laid into it, and the buttons of the page onto its buttons.
+        let laid = 0;
         const lays = () => {
+          laid++;
           const [all, of] = [host.current!.getBoundingClientRect(), box.current!.getBoundingClientRect()];
           made.stand(of.left - all.left, of.top - all.top, of.width);
         };
+        // Measured only when something has moved, and written only when it is another than before.
+        let [measured, dx, dy, wide, high] = ['', 0, 0, 0, 0];
+        const wrote: string[] = [];
         made.button = (row, x, y, there) => {
           const one = caps.current[row];
           if (!one) return;
-          const [near, all] = [stage.current!.getBoundingClientRect(), box.current!.getBoundingClientRect()];
-          const unit = all.width / 100;
-          one.style.transform = `translate(-50%, -50%) translate(${(near.left + x - all.left - parseFloat(one.style.left) * unit).toFixed(1)}px, ${(near.top + y - all.top - (parseFloat(one.style.top) * all.height) / 100).toFixed(1)}px)`;
+          const now = `${scrollY} ${laid}`;
+          if (now !== measured) {
+            const [near, all] = [stage.current!.getBoundingClientRect(), box.current!.getBoundingClientRect()];
+            [measured, dx, dy, wide, high] = [now, near.left - all.left, near.top - all.top, all.width, all.height];
+          }
+          const place = `translate(-50%, -50%) translate(${(dx + x - (parseFloat(one.style.left) * wide) / 100).toFixed(1)}px, ${(dy + y - (parseFloat(one.style.top) * high) / 100).toFixed(1)}px)`;
+          const all = `${place} ${there.toFixed(2)}`;
+          if (wrote[row] === all) return;
+          wrote[row] = all;
+          one.style.transform = place;
           one.style.opacity = there.toFixed(2);
           one.style.pointerEvents = there > 0.6 ? '' : 'none';
         };

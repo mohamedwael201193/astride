@@ -9,6 +9,7 @@
   padding: 0 2vw;
 }
 .end__name button {
+  min-width: 24px;
   color: #ffedcf;
   font: 520 min(28vw, 540px) / 0.9 var(--lamps);
   letter-spacing: -0.02em;

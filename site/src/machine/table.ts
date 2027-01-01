@@ -180,6 +180,8 @@ type Piece = { kind: Kind; side: 0 | 1; square: string; x: number; z: number; y:
 
 export class Table {
   readonly group = new Group();
+  /** What of it is only light. */
+  readonly light: Mesh[];
   private meshes = new Map<Kind, { mesh: InstancedMesh; lit: InstancedBufferAttribute; side: InstancedBufferAttribute }>();
   private pieces: Piece[] = [];
   private show = { value: 0 };
@@ -235,6 +237,7 @@ export class Table {
     arcs.frustumCulled = false;
     arcs.renderOrder = 6;
     this.group.add(arcs);
+    this.light = [arcs];
   }
 
   private lay(board: Board) {

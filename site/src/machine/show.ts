@@ -142,9 +142,10 @@ export abstract class Show {
     this.before = now;
     const dt = Math.min(0.05, real);
     this.time += dt;
-    // Forty slow pictures in a row, not one: a page that has just been opened is always slow for a moment.
-    this.slow = this.time > 2 && real > 0.021 && real < 0.2 ? this.slow + 1 : Math.max(0, this.slow - 2);
-    if (this.slow > 40) {
+    // Many slow pictures in a row, not one: a page that has just been opened is always slow for a moment. What costs the
+    // most and is missed the least goes soon; sharpness only after forty.
+    this.slow = this.time > 0.8 && real > 0.021 && real < 0.2 ? this.slow + 1 : Math.max(0, this.slow - 2);
+    if (this.slow > (this.machine.isLavish ? 12 : 40)) {
       this.slow = 0;
       this.machine.coarser();
     }

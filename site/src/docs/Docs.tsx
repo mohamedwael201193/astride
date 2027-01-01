@@ -67,7 +67,7 @@ export default function Docs() {
       </Nav>
       <i className="docs__read" ref={read} aria-hidden />
       <div className="docs__three wrap">
-        <aside className="tree" data-open={open || undefined}>
+        <aside className="tree" aria-label="All of the docs" data-open={open || undefined}>
           <button className="tree__open" aria-expanded={open} onClick={() => setOpen(!open)}>
             {PAGES[at]!.part}: {page.title}
           </button>
@@ -119,7 +119,7 @@ export default function Docs() {
             )}
           </nav>
         </main>
-        <aside className="toc">
+        <aside className="toc" aria-label="This page">
           {toc.length > 1 && (
             <nav aria-label="On this page">
               <p>On this page</p>

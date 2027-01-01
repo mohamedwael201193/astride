@@ -298,8 +298,10 @@
   .there__numbers dd {
     font-size: 15cqw;
   }
-  .there__steps button {
-    font-size: 14px;
+  /* In rows of eight, so that a finger can mean one. */
+  .there__steps {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 }
 
