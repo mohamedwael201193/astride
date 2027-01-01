@@ -208,7 +208,6 @@ async fn tidies_up(client: Client, machine: MachineId) {
 }
 
 impl Keeper {
-
     /// Takes one point after another, for ever. One that cannot be taken now, as while the
     /// machine moves, is left out.
     async fn takes(&self, machine: &MachineId) -> Failure {
@@ -219,7 +218,10 @@ impl Keeper {
                 Ok(()) => {
                     said.clear();
                     // Nobody waits for the old ones to go.
-                    if tidies.as_ref().is_none_or(tokio::task::JoinHandle::is_finished) {
+                    if tidies
+                        .as_ref()
+                        .is_none_or(tokio::task::JoinHandle::is_finished)
+                    {
                         tidies = Some(tokio::spawn(tidies_up(
                             self.client.clone(),
                             machine.clone(),

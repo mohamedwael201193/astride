@@ -190,7 +190,10 @@ mod tests {
     fn a_lot_that_is_acted_on_is_through_before_the_gate_is_shut() {
         let gate = Gate::default();
         let inside = gate.enters();
-        assert!(!gate.shuts(Duration::from_millis(5)), "one is in the middle");
+        assert!(
+            !gate.shuts(Duration::from_millis(5)),
+            "one is in the middle"
+        );
         assert!(!gate.is_shut(), "it is open again for the others");
         drop(inside);
         assert!(gate.shuts(Duration::from_millis(5)));
