@@ -846,6 +846,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             Ok((_, _, ends)) => {
                 // Those before it have no save after them that is there.
                 saves.points.clear();
+                // Until it is ready nothing goes by a save.
+                if let Some(mirror) = self.mirrors.of(id) {
+                    mirror.is_live.store(false, Ordering::Release);
+                }
                 saves.at.seq += 1;
                 (saves.ends, saves.state) = (ends, state.to_vec());
                 (saves.has_base, saves.sends_whole) = (true, true);
