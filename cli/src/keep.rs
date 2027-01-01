@@ -85,11 +85,10 @@ pub struct Keep {
     #[arg(
         long,
         value_name = "SECONDS",
-        default_value_t = 15.0,
         value_parser = seconds,
-        help = "how often a point of it is taken, 0 for one after another: so much is done again at the most, and what a point takes to be ready"
+        help = "how often a point of it is taken, 0 for one after another: so much is done again at the most, and what a point takes to be ready. 15 unless given, and 0 with --hold"
     )]
-    pub every: f64,
+    pub every: Option<f64>,
     #[arg(
         long,
         help = "end once it went on, rather than keep the machine that it is then"
@@ -709,10 +708,12 @@ impl Keep {
     pub async fn run(self, cx: &mut Cx) -> Ran {
         let client = cx.client().await?.clone();
         let machine = client.machine(self.machine).get().await?;
+        // With --hold somebody waits for the next one.
+        let every = self.every.unwrap_or(if self.hold { 0.0 } else { 15.0 });
         let keeper = Keeper {
             client,
             out: cx.out,
-            every: Duration::from_secs_f64(self.every),
+            every: Duration::from_secs_f64(every),
             hold: self.hold,
             once: self.once,
             now: Mutex::new(machine.id.clone()),
@@ -720,9 +721,12 @@ impl Keep {
         cx.out.status(
             Status::Doing,
             &format!(
-                "Keeping machine {}: a point of it every {} s, and it goes on from the last one if its home dies{}",
+                "Keeping machine {}: a point of it {}, and it goes on from the last one if its home dies{}",
                 machine.id,
-                self.every,
+                match every {
+                    0.0 => "after another".to_owned(),
+                    every => format!("every {every} s"),
+                },
                 if self.hold { "; what it sends waits for the next one" } else { "" }
             ),
         );

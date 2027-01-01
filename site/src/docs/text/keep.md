@@ -10,7 +10,7 @@ A server that lends may vanish at any moment, and nothing has to be done for tha
 vx machine keep "$M" --every 15
 ```
 
-It takes a **point** of the machine every 15 seconds: all of its memory, its processors and its disks at one instant. Points lie in the pool, and the last two are left. The machine runs on while one is taken, and it is lent its processors again right after.
+It takes a **point** of the machine every 15 seconds: all of its memory, its processors and its disks at one instant. Points lie in the pool, and the last two are left. The machine runs on while one is taken, on all of its servers.
 
 ::figure keep
 
@@ -25,17 +25,17 @@ And with a program that is not ours: {{known-home}}.
 What was done since the last point is done once more. If somebody outside has heard of it already, the two no longer agree, and the connection ends. So with `--hold` nobody hears of anything before a point has it.
 
 ```sh
-vx machine keep "$M" --hold --every 5
+vx machine keep "$M" --hold
 ```
 
-What the machine sends to other servers waits in a queue at its home, until the cluster has agreed that a point with it is ready. If the home dies in between, nobody has heard it, and the machine says it again from where it goes on, under the address that it had. Nor does it wait until the cluster is sure: it goes on elsewhere once its home has said nothing for 3 seconds.
+What the machine sends to other servers waits in a queue at its home, until the cluster has agreed that a point with it is ready. If the home dies in between, nobody has heard it, and the machine says it again from where it goes on, under the address that it had. Nor does it wait until the cluster is sure: it goes on elsewhere once its home has said nothing for 0.3 seconds.
 
 {{held}}.
 
 ## What it costs
 
 - **Time for each answer.** One to another server waits for the next point. That is for a database whose clients count on every answer, and not for a game.
-- **Work.** A point brings the machine together for a moment. The more often one is taken, the less it computes on what it borrows.
+- **Work.** The home writes what changed since the last point into the pool, one point after another. `--every` has it do so less often, and each answer waits for that long.
 - **Room.** Another server needs room for the machine.
 
 ## Where it ends
@@ -50,7 +50,7 @@ What the machine sends to other servers waits in a queue at its home, until the 
 
 | Option | What it does |
 |---|---|
-| `--every SECONDS` | How often a point is taken: 15 unless you say otherwise |
+| `--every SECONDS` | How often a point is taken: 15 unless you say otherwise, and with `--hold` one after another |
 | `--hold` | Nothing leaves before a point has it, so that connections go on |
 | `--once` | End once the machine went on, rather than keep the one that it is then |
 | `--json` | Say where it went on as one object |

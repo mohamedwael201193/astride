@@ -9,7 +9,7 @@ import './index.css';
 /** What people come for, and the page that has it. */
 const WANTS = [
   ['start', 'Make a machine larger than a server', 'vx machine create "$DEBIAN" --cpus 8 --memory 2G'],
-  ['keep', 'Have it go on when its home dies', 'vx machine keep "$M" --hold --every 5'],
+  ['keep', 'Have it go on when its home dies', 'vx machine keep "$M" --hold'],
   ['commands', 'See what each loss would cost', 'sudo halves look "$M"'],
   ['measures', 'Count our numbers again', './verify'],
 ] as const;

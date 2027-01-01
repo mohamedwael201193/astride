@@ -62,18 +62,18 @@ A borrowed server costs nothing when it goes. One server is different: the machi
 kept with one command, from any other computer:
 
 ```sh
-vx machine keep "$M" --hold --every 5
+vx machine keep "$M" --hold
 ```
 
 It takes points of the whole running machine, on all its servers, and what the machine sends to other servers waits at its home until a point has it.
-So nobody has ever heard anything that a point does not know. When the home is silent for 3 seconds, the machine goes on from the last point on
+So nobody has ever heard anything that a point does not know. When the home is silent for 0.3 seconds, the machine goes on from the last point on
 another server, **with the same kernel, the same address and the connections that were open.**
 
 <!--held-->10 homes were taken away for good with 40 connections open to the machine: all of them went on. Of 48,544 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 5.8 s after the loss at the middle, and the longest that a client waited for one answer was 10.7 s. With a point every 5 s an answer took 5.00 s, and the machine was on several servers 74% of the time. On 2 physical servers: 6 homes were taken away for good, their power cut, with 24 connections open to the machine: all of them went on. Of 16,042 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 3.6 s after the loss at the middle, and the longest that a client waited for one answer was 10.9 s. With a point every 5 s an answer took 5.03 s, and the machine was on several servers 87% of the time<!--/-->.
 
-It has a price, and `--every` says how you pay it: an answer to another server waits for the next point, and each point brings the machine
-together for a moment. Taken more often, <!--held-each-second-->this is being measured on this build<!--/-->. [How it works, and where it
-ends](HALVES.md#with-its-connections-open).
+It has a price: an answer to another server waits for the next point. But nothing has to be brought home for one. At any moment the home could go on
+without all of the others, so what it has at one instant is the whole machine already, and that is what a point is taken of while the others compute
+on. [How it works, and where it ends](HALVES.md#with-its-connections-open).
 
 ## What a client saw confirmed is there
 

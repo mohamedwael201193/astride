@@ -59,7 +59,7 @@ Then the cluster lends the machine processors again.
 The home is the one server that the machine needs. On another computer, have it kept:
 
 ```sh
-vx machine keep "$M" --hold --every 5
+vx machine keep "$M" --hold
 ```
 
 Now reset its home as well. The machine goes on elsewhere, with its connections open. [What that costs](/docs/keep) is worth reading first.

@@ -279,7 +279,7 @@ have to be made again: for a computation that is a pause, for a database whose c
 ### With its connections open
 
 ```sh
-vx machine keep MACHINE --hold --every 1
+vx machine keep MACHINE --hold
 ```
 
 A connection ends with its home for one reason: the other side has heard something that the last point does not know. So nobody is told
@@ -305,7 +305,7 @@ quarter of a second the machine is brought together for the point, as `vx machin
 
 What it costs, and where it ends:
 
-- An answer to another server waits for the next point to be ready: with `--every 0`, which takes one after another, as long as a point takes to be
+- An answer to another server waits for the next point to be ready: they are taken one after another, so it waits as long as a point takes to be
   in the pool and agreed on. Home writes what changed into the pool each time, so `--every` says what that may cost.
 - Whoever is on the same server as the machine hears it at once, and is lost with it. What the home sends out by its own address, to
   somebody outside the cluster, does not wait either.

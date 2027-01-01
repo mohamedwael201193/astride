@@ -467,7 +467,7 @@ class Counted(unittest.TestCase):
 
         clock = types.SimpleNamespace(time=lambda: passes(0.01), sleep=passes)
         with mock.patch.multiple(goes_back, STEPS=10), mock.patch.multiple(held, STEPS=10, LINES=20, Machine=Made, Holds=kept, asked=lambda *_: {"points": []}, time=clock, looks=lambda *_: {"lenders": 1, "away": [2, 3]}, far=lambda _: [20] * 4,
-                                                                           is_back=lambda *_: None, until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: Made(), run=lambda *_, **__: ("", 0), cut=lambda *_: None, named=lambda *_: "dsk_1"):
+                                                                           is_back=lambda *_: None, until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: Made(), run=lambda *_, **__: ("", 0), cut=lambda *_: 0.0, named=lambda *_: "dsk_1"):
             return self.said("held", held.held, types.SimpleNamespace(memory="1G", each_s=5, times=2, after=None, cut=None), every)
 
     def test_homes_lost_with_connections_open_are_counted_from_their_lines(self):
@@ -538,7 +538,7 @@ class Counted(unittest.TestCase):
             return types.SimpleNamespace(poll=lambda: None, communicate=lambda **_: (said, None))
 
         clock = types.SimpleNamespace(time=lambda: 10.0, sleep=lambda _: None)
-        with mock.patch.multiple(postgres, Machine=machine, Client=lambda _: types.SimpleNamespace(begins=begins), named=lambda *_: "d", run=lambda *_: ("", 0), cut=lambda *_: None, is_back=lambda *_: None, looks=lambda *_: {"lenders": 2}, time=clock):
+        with mock.patch.multiple(postgres, Machine=machine, Client=lambda _: types.SimpleNamespace(begins=begins), named=lambda *_: "d", run=lambda *_: ("", 0), cut=lambda *_: 0.0, is_back=lambda *_: None, looks=lambda *_: {"lenders": 2}, time=clock):
             return self.said("postgres", postgres.postgres, types.SimpleNamespace(memory="4G", times=2, after=None, cut=None), every)
 
     def test_what_a_client_saw_confirmed_has_to_be_in_the_database(self):
