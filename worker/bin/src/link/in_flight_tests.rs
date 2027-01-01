@@ -121,6 +121,7 @@ async fn a_break_after_many_answered_orders_gives_again_exactly_those_unanswered
         volume: VolumeName::from("vol_frozen"),
         live: LayerName::from("lay_live"),
         if_written: false,
+        leaves_at_most: 0,
     };
     given(&heard, &mut in_flight, unchain("vol_done", 0));
     given(&heard, &mut in_flight, unchain("vol_waits", 0));

@@ -412,6 +412,11 @@ fn brought(
 /// How many layers the host module lets a region of memory have under it.
 const MOST_LAYERS: usize = 64;
 
+/// The most that a point of a machine that is held back has of a disk beside the disk's layers.
+/// Its points come one after another, and each layer takes whole segments of the pool for as long
+/// as the disk is there: so a layer is made for so much written, and not for each point.
+const BESIDE_AT_MOST: u64 = 16 << 20;
+
 /// A freeze of a machine's memory in words: the host module refuses one
 /// more layer under a region that has as many as it may have with no room
 /// (ENOSPC), and that is said as what it is, never as an OS error.
@@ -6500,6 +6505,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 volume,
                 live,
                 if_written: false,
+                leaves_at_most: 0,
             });
         }
     }
@@ -11426,6 +11432,35 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         .await
     }
 
+    /// Has on the machine's disks what its point has of them beside their layers.
+    async fn put_beside(
+        &self,
+        wanted: &Machine,
+        beside: crate::hibernated::Writes,
+    ) -> anyhow::Result<()> {
+        let mut volumes = BTreeSet::new();
+        for (name, writes) in beside {
+            let disk = wanted.disks.iter().find(|disk| disk.name == name);
+            let disk = disk.ok_or_else(|| {
+                anyhow!(
+                    "its point has what was written to its disk {name}, and it has no such disk"
+                )
+            })?;
+            volumes.insert(disk.volume.clone());
+            self.parts.link.order(Order::Put {
+                volume: disk.volume.clone(),
+                writes,
+            });
+        }
+        self.until_heard(
+            WARMING,
+            "what its point has of its disks to be on them",
+            |order| matches!(order, Order::Put { volume, .. } if volumes.contains(volume)),
+            |heard| volumes.iter().all(|volume| heard.put.contains(volume)),
+        )
+        .await
+    }
+
     /// The state of `point`, once this worker's view shows it kept: a
     /// storage server that answers that it is not whole yet is asked again,
     /// for [`HANDED`] at most.
@@ -11890,7 +11925,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let mut adopted = None;
         let mut prepared = None;
         let mut mapped: Option<Mapped> = None;
-        let from = match &wanted.from {
+        let mut from = match &wanted.from {
             Some(point) => {
                 self.in_cluster(Some(id), &format!("point {point} to be taken"), || {
                     self.taken(point)
@@ -11967,6 +12002,15 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             None => None,
         };
         let _landed = Landed(Arc::clone(&self.shared.landing), id.clone());
+        // What its point has of its disks beside their layers is not for its vmm.
+        let mut beside = crate::hibernated::Writes::new();
+        if let Some(taken) = from.as_mut() {
+            beside = crate::hibernated::writes(&taken.state)
+                .context("what its point has of its disks is not read")?;
+            if !beside.is_empty() {
+                taken.state = crate::hibernated::without_connections(&taken.state);
+            }
+        }
         let mut switched = None;
         if wanted.from.is_none()
             && let Some((last, regions, ready, mapping, waited)) = self.last_here(id).await
@@ -12089,6 +12133,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 }
             }
             return Err(error);
+        }
+        if !beside.is_empty() && adopted.is_none() {
+            self.put_beside(wanted, beside).await?;
         }
         for disk in &wanted.disks {
             if let Some(live) = state
@@ -13127,6 +13174,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             _ => BTreeMap::new(),
         };
         let mut ordered: Vec<LayerName> = Vec::new();
+        // Its points come one after another: what was written to its disks since the last freeze
+        // goes with the point, as long as it is little. Only where every worker that it could
+        // go on at knows of that.
+        let is_kept = held_for == HeldFor::Point
+            && *kept == Kept::ForCallers
+            && self.parts.cluster.rules() >= virtax_cluster::rules::EIGHTEENTH
+            && self.parts.cluster.is_held_back(id);
         let mut targets: Vec<(VolumeName, LayerName)> = Vec::new();
         // The layer each disk's last step freezes, by this worker's orders:
         // the top of the point's disk where its storage server froze it on a
@@ -13204,10 +13258,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     volume: volume.clone(),
                     live: step,
                     if_written,
+                    leaves_at_most: if is_kept { BESIDE_AT_MOST } else { 0 },
                 });
             }
         }
         let freezing = Instant::now();
+        let mut beside = crate::hibernated::Writes::new();
         let waited = self
             .until_heard(
                 FREEZING,
@@ -13242,6 +13298,15 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         // layer its last freeze froze, however many steps a storage server
         // behind the view took to it, or the top frozen layer of a disk it
         // left as it is.
+        if is_kept {
+            let left = disks
+                .iter()
+                .filter(|disk| unfrozen.contains_key(&disk.volume));
+            beside.extend(left.map(|disk| {
+                let holds = self.parts.link.heard.takes_holds(&disk.volume);
+                (disk.name.clone(), holds)
+            }));
+        }
         let tops: BTreeMap<BlockName, LayerName> = match tenth && *kept == Kept::ForCallers {
             true => self.parts.link.heard.read(|heard| {
                 disks
@@ -13290,7 +13355,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let mut taken = Taken {
             of: Some(id.clone()),
             on: self.shared.node(),
-            state: Saved(saved.bytes),
+            state: crate::hibernated::with_writes(Saved(saved.bytes), beside),
             memory: held
                 .regions
                 .iter()
@@ -13494,7 +13559,18 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             return;
         }
         let seen = self.unseen.beside(&self.parts.cluster, point, seen);
-        lock(&self.sent).insert(point.clone(), taken.state.clone());
+        // Only a hibernation reads it back before the machine is given up. A capture's would
+        // stay in this worker's memory for as long as it runs.
+        let is_capture = self
+            .parts
+            .cluster
+            .agreed()
+            .points
+            .get(point)
+            .is_some_and(|point| point.kept == Kept::ForCallers);
+        if !is_capture {
+            lock(&self.sent).insert(point.clone(), taken.state.clone());
+        }
         self.parts.link.order(Order::Keep {
             point: point.clone(),
             state: taken.state.clone(),

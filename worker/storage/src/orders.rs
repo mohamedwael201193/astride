@@ -9,7 +9,7 @@ use virtax_machine::VolumeName;
 use crate::blocks::Blocks;
 use crate::engine::{
     AnyLayer, DropFor, Engine, EngineError, LayerName, LocalLayer, PointId, PoolName, Refused,
-    SeenFile, Tail, Told,
+    SeenFile, Tail, Told, Written,
 };
 use crate::link::Link;
 use crate::memory::Module;
@@ -58,6 +58,11 @@ enum Job {
         volume: VolumeName,
         live: LayerName,
         if_written: bool,
+        leaves_at_most: u64,
+    },
+    Put {
+        volume: VolumeName,
+        writes: Vec<Written>,
     },
     Unchain {
         volume: VolumeName,
@@ -127,6 +132,7 @@ impl Job {
         match self {
             Self::Warm { volume, .. }
             | Self::Freeze { volume, .. }
+            | Self::Put { volume, .. }
             | Self::Unchain { volume, .. }
             | Self::Drop { volume, .. }
             | Self::Grow { volume, .. }
@@ -158,10 +164,16 @@ impl Job {
                     volume,
                     live,
                     if_written,
+                    leaves_at_most,
                 } => crate::ordered::Order::Freeze(crate::OrderFreeze {
                     volume: volume.as_str().to_owned(),
                     live: live.as_str().to_owned(),
                     if_written: *if_written,
+                    leaves_at_most: *leaves_at_most,
+                }),
+                Self::Put { volume, writes } => crate::ordered::Order::Put(crate::OrderPut {
+                    volume: volume.as_str().to_owned(),
+                    writes: writes.iter().map(crate::wire::written_wire).collect(),
                 }),
                 Self::Unchain { volume, layers } => {
                     crate::ordered::Order::Unchain(crate::OrderUnchain {
@@ -281,6 +293,7 @@ impl Job {
         match self {
             Self::Warm { .. } => Some("warm"),
             Self::Freeze { .. } => Some("freeze"),
+            Self::Put { .. } => Some("put"),
             Self::Unchain { .. } => Some("unchain"),
             Self::Save(_) => Some("save"),
             Self::Bring(_) => Some("bring"),
@@ -413,7 +426,13 @@ impl Orders {
         order: Order,
         trace: Option<virtax_program::TraceContext>,
     ) {
-        tracing::info!(?order, "ordered");
+        match &order {
+            // What a state is says nothing to anybody, and a log of it would be many times as long.
+            Order::Keep { point, state, seen } => {
+                tracing::info!(%point, bytes = state.len(), ?seen, "ordered to keep a point's state");
+            }
+            order => tracing::info!(?order, "ordered"),
+        }
         let jobs = match order {
             Order::Pin(layers) => {
                 self.engine.pin(&layers);
@@ -435,11 +454,14 @@ impl Orders {
                 volume,
                 live,
                 if_written,
+                leaves_at_most,
             } => vec![Job::Freeze {
                 volume,
                 live,
                 if_written,
+                leaves_at_most,
             }],
+            Order::Put { volume, writes } => vec![Job::Put { volume, writes }],
             Order::Unchain { volume, layers } => vec![Job::Unchain { volume, layers }],
             Order::Save(layer) => vec![Job::Save(layer)],
             Order::Bring(layers) => layers.into_iter().map(Job::Bring).collect(),
@@ -681,6 +703,7 @@ impl Orders {
                 volume,
                 live,
                 if_written: false,
+                ..
             } => {
                 self.engine.freeze(volume, live.clone())?;
             }
@@ -688,9 +711,12 @@ impl Orders {
                 volume,
                 live,
                 if_written: true,
+                leaves_at_most,
             } => {
-                self.engine.freeze_if_written(volume, live.clone())?;
+                self.engine
+                    .freeze_if_written(volume, live.clone(), *leaves_at_most)?;
             }
+            Job::Put { volume, writes } => self.engine.put(volume, writes)?,
             Job::Unchain { volume, layers } => {
                 self.engine.unchain(volume, layers)?;
                 self.link.tell(Told::Unchained {

@@ -223,13 +223,29 @@ message TellUnchained {
 }
 
 // An OrderFreeze with if_written whose volume's live layer was not written
-// since it was made: nothing is frozen, and `live` is the live layer that
-// goes on as it is.
+// since it was made, or holds no more than the order leaves in it: nothing is
+// frozen, and `live` is the live layer that goes on as it is.
 message TellUnwritten {
   string volume = 1;
   string live = 2;
   // The volume's top frozen layer here; empty for a volume with none.
   string top = 3;
+  // All that the live layer holds, for an order with `leaves_at_most`.
+  repeated Written holds = 4;
+}
+
+// What one stretch of a disk holds.
+message Written {
+  // Where on the disk, in bytes.
+  uint64 at = 1;
+  bytes data = 2;
+  // With no data: so many bytes that read as zeros.
+  uint64 zeros = 3;
+}
+
+// An OrderPut done: all of it is on the volume, and safe on this worker's disk.
+message TellPut {
+  string volume = 1;
 }
 
 message TellWarm {
@@ -357,6 +373,7 @@ message Told {
     TellUnwritten unwritten = 24;
     TellUnchained unchained = 25;
     TellEmpty empty = 26;
+    TellPut put = 27;
   }
 }
 
@@ -535,6 +552,16 @@ message OrderFreeze {
   // with no frozen layer). False: frozen whatever it holds, answered
   // TellFrozen, as before.
   bool if_written = 3;
+  // With if_written: a live layer that holds no more bytes than this is left
+  // as it is too, and what it holds is told with TellUnwritten. 0: none is.
+  uint64 leaves_at_most = 4;
+}
+
+// Write this to the volume, in this order, before its machine runs: what a
+// point has of the machine's disk beside the disk's layers. Answered TellPut.
+message OrderPut {
+  string volume = 1;
+  repeated Written writes = 2;
 }
 
 message OrderSave {
@@ -640,6 +667,7 @@ message Ordered {
     OrderUnpin unpin = 23;
     OrderLetGo let_go = 24;
     OrderUnchain unchain = 25;
+    OrderPut put = 26;
   }
   optional TraceContext trace = 11;
 }

@@ -150,6 +150,29 @@ impl Segment {
     }
 }
 
+/// What one stretch of a disk holds, `at` in bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Written {
+    pub at: u64,
+    pub what: What,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum What {
+    Data(Vec<u8>),
+    Zeros(u64),
+}
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (what, bytes) = match &self.what {
+            What::Data(data) => ("data", data.len() as u64),
+            What::Zeros(zeros) => ("zeros", *zeros),
+        };
+        write!(f, "{bytes} bytes of {what} at {}", self.at)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Told {
     /// The volume is warm here, and the layer its writes go to; `held` while
@@ -167,13 +190,17 @@ pub enum Told {
         top: Option<LayerName>,
     },
     /// A freeze ordered only if the volume's live layer was written since it
-    /// was made: it was not, so `live` goes on as it is and nothing is
+    /// was made: it was not, or what it `holds` is so little that it is told
+    /// here, so `live` goes on as it is and nothing is
     /// frozen. `top` is the volume's top frozen layer here, if it has one.
     Unwritten {
         volume: VolumeName,
         live: LayerName,
         top: Option<LayerName>,
+        holds: Vec<Written>,
     },
+    /// What was ordered put on the volume is.
+    Put(VolumeName),
     /// Frozen disk layers whole in the pool that hold nothing: no extent at
     /// all, so that no read of a chain changes without them.
     Empty(Vec<LayerName>),

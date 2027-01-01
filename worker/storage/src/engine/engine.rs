@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::cluster::{
     AnyLayer, Asking, LayerName, LiveLeft, LocalLayer, MemoryLayerName, PointId, PoolName, Segment,
-    Told, Use, VolumeName,
+    Told, Use, VolumeName, What, Written,
 };
 use super::disk::{Chain, Disk};
 use super::extents::ExtentMap;
@@ -241,6 +241,52 @@ enum Holder {
     Own,
     /// Its caller's, put before it and left as it is.
     Callers,
+}
+
+/// In more stretches than this a live layer is not told in a point: it is frozen.
+const STRETCHES: usize = 1 << 14;
+
+/// All that `layer`, the live one of `disk`, holds, in the order of the disk; none if that is more
+/// than `most` bytes.
+fn held_by(disk: &Disk, layer: &Layer, most: u64) -> Result<Option<Vec<Written>>, EngineError> {
+    let extents = layer.map_extents();
+    let held = extents.iter().filter(|extent| extent.place.is_some());
+    if most == 0
+        || extents.len() > STRETCHES
+        || held.map(|extent| extent.sectors * 512).sum::<u64>() > most
+    {
+        return Ok(None);
+    }
+    // What a machine writes one after another lies side by side.
+    let mut stretches: Vec<(u64, u64, bool)> = Vec::new();
+    for extent in extents {
+        let (at, bytes) = (extent.sector * 512, extent.sectors * 512);
+        match stretches.last_mut() {
+            Some((from, len, is_data))
+                if *from + *len == at && *is_data == extent.place.is_some() =>
+            {
+                *len += bytes;
+            }
+            _ => stretches.push((at, bytes, extent.place.is_some())),
+        }
+    }
+    let told = stretches.into_iter().map(|(at, bytes, is_data)| {
+        if !is_data {
+            let what = What::Zeros(bytes);
+            return Ok(Written { at, what });
+        }
+        let length = usize::try_from(bytes).unwrap_or(usize::MAX);
+        let mut data = vec![0; length];
+        disk.read(at, &mut data).map_err(|error| {
+            EngineError::Invalid(format!(
+                "what layer {} holds is not read: {error}",
+                layer.name
+            ))
+        })?;
+        let what = What::Data(data);
+        Ok(Written { at, what })
+    });
+    told.collect::<Result<_, _>>().map(Some)
 }
 
 impl Engine {
@@ -3793,10 +3839,16 @@ impl Engine {
     /// on as it is, told so, and a capture or a hibernation names the
     /// volume's layers as they are; for a volume with no frozen layer, none.
     /// A live layer frozen into `live` already is told frozen again.
+    ///
+    /// One that holds no more than `leaves_at_most` bytes is not frozen either:
+    /// what it holds is told. A machine whose points come one after another
+    /// would else have a layer for each, and each takes whole segments of the
+    /// pool for as long as the disk is there.
     pub fn freeze_if_written(
         &self,
         volume: &VolumeName,
         live: LayerName,
+        leaves_at_most: u64,
     ) -> Result<(), EngineError> {
         let disk = self
             .disk(volume)
@@ -3805,15 +3857,44 @@ impl Engine {
         let Some(old) = chain.live.clone() else {
             return Err(EngineError::NoLiveLayer(volume.clone()));
         };
-        if old.is_released() || old.name == live || old.written() {
+        if old.is_released() || old.name == live {
             return self.freeze(volume, live);
         }
-        tracing::info!(%volume, live = %old.name, "a volume's live layer was not written since it was made: it is not frozen, and goes on as it is");
+        let holds = match old.written() {
+            true => match held_by(&disk, &old, leaves_at_most)? {
+                Some(holds) => holds,
+                None => return self.freeze(volume, live),
+            },
+            false => Vec::new(),
+        };
+        tracing::info!(%volume, live = %old.name, holds = holds.len(), "a volume's live layer was not written since it was made, or holds little: it is not frozen, and goes on as it is");
         self.shared.tell(Told::Unwritten {
             volume: volume.clone(),
             live: old.name.clone(),
             top: chain.frozen.last().map(|layer| layer.name.clone()),
+            holds,
         });
+        Ok(())
+    }
+
+    /// Writes this to `volume`, in this order, and makes it safe here.
+    pub fn put(&self, volume: &VolumeName, writes: &[Written]) -> Result<(), EngineError> {
+        let disk = self
+            .disk(volume)
+            .ok_or_else(|| EngineError::NotWarm(volume.clone()))?;
+        let refused = |error: super::disk::DiskError| {
+            EngineError::Invalid(format!("volume {volume} does not take it: {error}"))
+        };
+        for write in writes {
+            match &write.what {
+                What::Data(data) => disk.write(write.at, data),
+                What::Zeros(zeros) => disk.write_zeroes(write.at, *zeros),
+            }
+            .map_err(refused)?;
+        }
+        disk.flush().map_err(refused)?;
+        tracing::info!(%volume, writes = writes.len(), "what a point has of a disk beside its layers is on the volume");
+        self.shared.tell(Told::Put(volume.clone()));
         Ok(())
     }
 

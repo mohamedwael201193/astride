@@ -1,5 +1,6 @@
 //! A machine's connections kept with its hibernation, in the hibernation's
-//! own state, and put back at its wake as a move carries them.
+//! own state, and put back at its wake as a move carries them. And what a point has of the
+//! machine's disks beside their layers, where it is little.
 //!
 //! A vmm's state is its header ("virtax-s" and its version) and a protobuf
 //! message, which every vmm reads skipping the fields it does not know. The
@@ -13,12 +14,65 @@ use std::time::{Duration, SystemTime};
 
 use prost::Message;
 
+use crate::link::Written;
+use crate::names::BlockName;
 use crate::proto as wire;
 use crate::state::Saved;
 
 /// The head of a vmm's state: its mark and its version, before the message.
 const MARK: &[u8; 8] = b"virtax-s";
 const HEAD: usize = MARK.len() + 4;
+
+/// What a point has of the machine's disks that is in no layer of them: of a machine whose points
+/// come one after another ([`crate::work::HELD_BACK`]). Each disk by its name in the machine.
+#[derive(Clone, PartialEq, Message)]
+struct Beside {
+    #[prost(message, repeated, tag = "1002")]
+    disks: Vec<OfADisk>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct OfADisk {
+    #[prost(string, tag = "1")]
+    name: String,
+    #[prost(message, repeated, tag = "2")]
+    writes: Vec<virtax_storage::Written>,
+}
+
+/// What each of these disks holds beside its layers, by its name in the machine.
+pub type Writes = Vec<(BlockName, Vec<Written>)>;
+
+/// `state` with these in it, in their order. Nothing is added for none of them.
+pub fn with_writes(mut state: Saved, writes: Writes) -> Saved {
+    let of = |(name, writes): (BlockName, Vec<Written>)| OfADisk {
+        name: name.0,
+        writes: writes.into_iter().map(Into::into).collect(),
+    };
+    let disks: Vec<_> = writes
+        .into_iter()
+        .filter(|(_, writes)| !writes.is_empty())
+        .map(of)
+        .collect();
+    if !disks.is_empty() {
+        let beside = Beside { disks };
+        state.0.reserve(beside.encoded_len());
+        beside
+            .encode(&mut state.0)
+            .expect("a Vec grows to hold the fields");
+    }
+    state
+}
+
+/// What `state` has of the machine's disks. It has to be said whole or not at all, so a state that
+/// does not read is an error and never taken for one that has nothing.
+pub fn writes(state: &Saved) -> Result<Writes, prost::DecodeError> {
+    let body = state.0.get(HEAD..).unwrap_or_default();
+    let of = |of: OfADisk| {
+        let writes = of.writes.into_iter().map(Into::into).collect();
+        (BlockName(of.name), writes)
+    };
+    Ok(Beside::decode(body)?.disks.into_iter().map(of).collect())
+}
 
 /// The worker's own fields, at tags far past any of the vmm's.
 #[derive(Clone, PartialEq, Message)]
@@ -70,7 +124,7 @@ pub fn kept(state: &Saved) -> Option<(virtax_network::Connections, SystemTime)> 
     Some((crate::peers::connections_of(&connections), at))
 }
 
-/// `state` without the connections the worker keeps in it: the vmm's own
+/// `state` without what the worker keeps in it: the vmm's own
 /// part, as the vmm gave it.
 pub fn without_connections(state: &Saved) -> Saved {
     let Some(body) = state
@@ -89,7 +143,7 @@ pub fn without_connections(state: &Saved) -> Saved {
         let Some((tag, wire)) = key(body, &mut at) else {
             return state.clone();
         };
-        if tag == u64::from(CONNECTIONS) || tag == u64::from(AT) {
+        if [CONNECTIONS, AT, WRITES].map(u64::from).contains(&tag) {
             vmms = start;
             break;
         }
@@ -105,6 +159,7 @@ pub fn without_connections(state: &Saved) -> Saved {
 /// The worker's fields' tags, as in [`Kept`].
 const CONNECTIONS: u32 = 1000;
 const AT: u32 = 1001;
+const WRITES: u32 = 1002;
 
 /// A field's key at `at` in `body`: its tag and its wire type.
 fn key(body: &[u8], at: &mut usize) -> Option<(u64, u8)> {
@@ -231,6 +286,47 @@ mod tests {
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     use super::*;
+
+    #[test]
+    fn what_a_point_has_of_the_disks_is_read_back_and_is_not_for_the_vmm() {
+        let saved = Saved(
+            [
+                MARK.as_slice(),
+                &virtax_vmm::saved::VERSION.to_le_bytes(),
+                &[16, 4],
+            ]
+            .concat(),
+        );
+        let data = |at, byte| Written {
+            at,
+            data: vec![byte; 512],
+            zeros: 0,
+        };
+        let zeros = Written {
+            at: 4096,
+            data: Vec::new(),
+            zeros: 8192,
+        };
+        let boot = (
+            BlockName("boot".into()),
+            vec![data(0, 1), zeros, data(0, 2)],
+        );
+        let idle = (BlockName("idle".into()), Vec::new());
+        let with = with_writes(saved.clone(), vec![boot.clone(), idle.clone()]);
+        assert_eq!(
+            writes(&with),
+            Ok(vec![boot]),
+            "in their order, and none of an idle disk"
+        );
+        assert_eq!(without_connections(&with), saved);
+        assert_eq!(writes(&saved), Ok(Vec::new()));
+        assert_eq!(with_writes(saved.clone(), vec![idle]), saved);
+        let cut = Saved(with.0[..with.0.len() - 1].to_vec());
+        assert!(
+            writes(&cut).is_err(),
+            "never taken for one that has nothing"
+        );
+    }
 
     fn flow(other_port: u16) -> virtax_network::Flow {
         virtax_network::Flow {

@@ -53,10 +53,18 @@ pub enum Order {
     /// Freeze the volume's live layer into `live`; with `if_written`, from
     /// the tenth rules, only if it was written since it was last frozen, or
     /// if the volume has no frozen layer yet: else it is answered unwritten.
+    /// So it is too if the live layer holds no more bytes than
+    /// `leaves_at_most`, with all that it holds.
     Freeze {
         volume: VolumeName,
         live: LayerName,
         if_written: bool,
+        leaves_at_most: u64,
+    },
+    /// Write this to the volume, before its machine runs.
+    Put {
+        volume: VolumeName,
+        writes: Vec<Written>,
     },
     Save(MemoryLayerName),
     Bring(Vec<MemoryLayerName>),
@@ -153,6 +161,33 @@ pub enum Order {
     },
 }
 
+/// What one stretch of a disk holds, `at` in bytes: this, or with none of it so many zeros.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Written {
+    pub at: u64,
+    pub data: Vec<u8>,
+    pub zeros: u64,
+}
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (at, data, zeros) = (self.at, self.data.len(), self.zeros);
+        write!(f, "at {at}: {data} bytes and {zeros} zeros")
+    }
+}
+
+impl From<Written> for wire::Written {
+    fn from(Written { at, data, zeros }: Written) -> Self {
+        Self { at, data, zeros }
+    }
+}
+
+impl From<wire::Written> for Written {
+    fn from(wire::Written { at, data, zeros }: wire::Written) -> Self {
+        Self { at, data, zeros }
+    }
+}
+
 impl From<Order> for wire::Ordered {
     fn from(order: Order) -> Self {
         ordered_wire(order, None)
@@ -182,10 +217,16 @@ fn ordered_wire(order: Order, trace: Option<virtax_program::TraceContext>) -> wi
                 volume,
                 live,
                 if_written,
+                leaves_at_most,
             } => O::Freeze(wire::OrderFreeze {
                 volume: volume.0,
                 live: live.0,
                 if_written,
+                leaves_at_most,
+            }),
+            Order::Put { volume, writes } => O::Put(wire::OrderPut {
+                volume: volume.0,
+                writes: writes.into_iter().map(Into::into).collect(),
             }),
             Order::Save(layer) => O::Save(wire::OrderSave { layer: layer.0 }),
             Order::Bring(layers) => O::Bring(wire::OrderBring {
@@ -315,6 +356,11 @@ impl TryFrom<wire::Ordered> for Order {
                 volume: freeze.volume.into(),
                 live: freeze.live.into(),
                 if_written: freeze.if_written,
+                leaves_at_most: freeze.leaves_at_most,
+            },
+            O::Put(put) => Order::Put {
+                volume: put.volume.into(),
+                writes: put.writes.into_iter().map(Into::into).collect(),
             },
             O::Save(save) => Order::Save(save.layer.into()),
             O::Bring(bring) => Order::Bring(bring.layers.into_iter().map(Into::into).collect()),
@@ -505,6 +551,10 @@ pub struct Heard {
     /// Each volume whose storage server said, to a freeze ordered only if
     /// it was written, that it was not: the live layer that goes on.
     pub unwritten: BTreeMap<VolumeName, LayerName>,
+    /// What the live layer of each of those holds, where it was asked for.
+    pub holds: BTreeMap<VolumeName, Vec<Written>>,
+    /// The volumes that what was ordered put on them is on.
+    pub put: BTreeSet<VolumeName>,
     /// The top frozen layer each volume's storage server said it has in its
     /// last answer to a freeze: the layer it froze, or its top one where it
     /// left the volume unwritten. None where it has none, or froze it on a
@@ -597,6 +647,7 @@ impl Heard {
     fn forget_what_the_link_said(&mut self) {
         self.said_here.clear();
         self.unwritten.clear();
+        self.holds.clear();
         self.sized = false;
         self.held.clear();
         self.behind.clear();
@@ -722,6 +773,7 @@ impl Order {
             Order::Warm(_)
             | Order::WarmHeld(_)
             | Order::Freeze { .. }
+            | Order::Put { .. }
             | Order::Save(_)
             | Order::Bring(_)
             | Order::Keep { .. }
@@ -754,6 +806,7 @@ impl Order {
         match self {
             Order::Warm(_)
             | Order::WarmHeld(_)
+            | Order::Put { .. }
             | Order::Keep { .. }
             | Order::Fetch { .. }
             | Order::Drop { .. }
@@ -1060,7 +1113,15 @@ impl Hearing {
     pub fn forget_unwritten(&self, volume: &VolumeName) {
         self.change(|heard| {
             heard.unwritten.remove(volume);
+            heard.holds.remove(volume);
         });
+    }
+
+    /// What `volume`'s live layer holds, as its storage server said with its last answer.
+    pub fn takes_holds(&self, volume: &VolumeName) -> Vec<Written> {
+        let mut holds = Vec::new();
+        self.change(|heard| holds = heard.holds.remove(volume).unwrap_or_default());
+        holds
     }
 
     /// Forgets that the module had no room for `layers`, as they are
@@ -1431,6 +1492,9 @@ impl Link {
                 heard.fetched.remove(point);
                 heard.seen.remove(point);
             }),
+            Order::Put { volume, .. } => self.heard.change(|heard| {
+                heard.put.remove(volume);
+            }),
             Order::Freeze { .. }
             | Order::Save(_)
             | Order::Bring(_)
@@ -1448,6 +1512,9 @@ impl Link {
         match &order {
             Order::Keep { point, state, seen } => {
                 tracing::info!(%point, bytes = state.0.len(), assets = ?seen.as_ref().map(|seen| &seen.assets), "ordering the storage server to keep a point's state");
+            }
+            Order::Put { volume, writes } => {
+                tracing::info!(%volume, writes = writes.len(), "ordering the storage server to put what a point has of a disk on it");
             }
             order => tracing::info!(?order, "ordering the storage server"),
         }
@@ -2223,6 +2290,7 @@ async fn hear<C: Cluster>(
                             None => heard.tops.remove(&volume),
                         };
                         heard.unwritten.remove(&volume);
+                        heard.holds.remove(&volume);
                         heard.frozen.insert(volume, live);
                     });
                 }
@@ -2244,7 +2312,8 @@ async fn hear<C: Cluster>(
                         LayerName::from(unwritten.live),
                         named(unwritten.top),
                     );
-                    tracing::info!(%volume, %live, ?top, "told unwritten: the live layer goes on, nothing frozen");
+                    let holds: Vec<Written> = unwritten.holds.into_iter().map(Into::into).collect();
+                    tracing::info!(%volume, %live, ?top, holds = holds.len(), "told unwritten: the live layer goes on, nothing frozen");
                     heard.answered(|order| {
                         matches!(order, Order::Freeze { volume: ordered, if_written: true, .. } if *ordered == volume)
                     });
@@ -2253,7 +2322,17 @@ async fn hear<C: Cluster>(
                             Some(top) => heard.tops.insert(volume.clone(), top),
                             None => heard.tops.remove(&volume),
                         };
+                        heard.holds.insert(volume.clone(), holds);
                         heard.unwritten.insert(volume, live);
+                    });
+                }
+                T::Put(put) => {
+                    tracing::info!(volume = put.volume, "told put");
+                    heard.answered(
+                        |order| matches!(order, Order::Put { volume, .. } if volume.0 == put.volume),
+                    );
+                    heard.change(|heard| {
+                        heard.put.insert(put.volume.into());
                     });
                 }
                 T::Resumed(resumed) => {
@@ -2557,6 +2636,7 @@ fn change(told: wire::told::Told, node: &NodeName) -> Option<Change> {
         | T::Deleted(_)
         | T::Deleting(_)
         | T::Unwritten(_)
+        | T::Put(_)
         | T::Unchained(_)
         | T::Empty(_)
         | T::Waiting(_)

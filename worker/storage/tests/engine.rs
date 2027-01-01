@@ -11054,7 +11054,7 @@ fn a_freeze_if_written_leaves_a_live_layer_unwritten_since_it_was_made_as_it_is(
         let disk = engine.warm(&volume).expect("warm");
         // No frozen layer and nothing written: left as it is, named by nothing.
         engine
-            .freeze_if_written(&volume, LayerName::from("v-1"))
+            .freeze_if_written(&volume, LayerName::from("v-1"), 0)
             .expect("a freeze left undone");
         assert_eq!(unwritten(&place), 1);
         assert_eq!(top(&place), None, "no frozen layer");
@@ -11064,7 +11064,7 @@ fn a_freeze_if_written_leaves_a_live_layer_unwritten_since_it_was_made_as_it_is(
         scribble(&mut model, &disk, 70, 20);
         disk.flush().expect("a flush");
         engine
-            .freeze_if_written(&volume, LayerName::from("v-1"))
+            .freeze_if_written(&volume, LayerName::from("v-1"), 0)
             .expect("freeze");
         assert!(frozen_into(&place, "v-1"), "a written live layer is frozen");
         assert_eq!(top(&place).as_deref(), Some("v-0"), "the layer frozen");
@@ -11074,7 +11074,7 @@ fn a_freeze_if_written_leaves_a_live_layer_unwritten_since_it_was_made_as_it_is(
         let told_before = place.record.told().len();
         for _ in 0..100 {
             engine
-                .freeze_if_written(&volume, LayerName::from("v-2"))
+                .freeze_if_written(&volume, LayerName::from("v-2"), 0)
                 .expect("a freeze left undone");
         }
         assert_eq!(unwritten(&place), 101);
@@ -11091,7 +11091,7 @@ fn a_freeze_if_written_leaves_a_live_layer_unwritten_since_it_was_made_as_it_is(
         scribble(&mut model, &disk, 71, 50);
         disk.flush().expect("a flush");
         engine
-            .freeze_if_written(&volume, LayerName::from("v-2"))
+            .freeze_if_written(&volume, LayerName::from("v-2"), 0)
             .expect("freeze");
         assert!(frozen_into(&place, "v-2"), "a written live layer is frozen");
         assert_eq!(top(&place).as_deref(), Some("v-1"));
@@ -11107,7 +11107,7 @@ fn a_freeze_if_written_leaves_a_live_layer_unwritten_since_it_was_made_as_it_is(
     let disk = engine.warm(&volume).expect("warm again");
     let before = unwritten(&place);
     engine
-        .freeze_if_written(&volume, LayerName::from("v-3"))
+        .freeze_if_written(&volume, LayerName::from("v-3"), 0)
         .expect("a freeze left undone");
     assert_eq!(
         unwritten(&place),
@@ -11118,10 +11118,61 @@ fn a_freeze_if_written_leaves_a_live_layer_unwritten_since_it_was_made_as_it_is(
     scribble(&mut model, &disk, 72, 20);
     disk.flush().expect("a flush");
     engine
-        .freeze_if_written(&volume, LayerName::from("v-3"))
+        .freeze_if_written(&volume, LayerName::from("v-3"), 0)
         .expect("freeze");
     assert!(frozen_into(&place, "v-3"));
     assert_eq!(top(&place).as_deref(), Some("v-2"));
+    model.check(&disk);
+    let _ = engine.stop();
+}
+
+/// A live layer that holds little is left as it is, and what it holds is told: put on another
+/// volume with the same frozen layers it makes that volume the same. One that holds more is frozen.
+#[test]
+fn what_a_live_layer_holds_is_told_while_it_is_little_and_makes_another_volume_the_same() {
+    let size = 16 * MIB;
+    let place = Place::small();
+    place.record.put("v", size, &[], Some("v-0"), None);
+    let volume = VolumeName::from("v");
+    let engine = place.worker("worker-0");
+    let disk = engine.warm(&volume).expect("warm");
+    let mut model = Model::new(size);
+    scribble(&mut model, &disk, 90, 60);
+    disk.flush().expect("a flush");
+    engine.freeze(&volume, LayerName::from("v-1")).expect("freeze");
+    place.record.put("v", size, &["v-0"], Some("v-1"), None);
+    settle(&engine);
+    scribble(&mut model, &disk, 91, 30);
+    engine
+        .freeze_if_written(&volume, LayerName::from("v-2"), size)
+        .expect("a freeze left undone");
+    let holds = place
+        .record
+        .told()
+        .iter()
+        .rev()
+        .find_map(|told| match told {
+            Told::Unwritten { holds, .. } => Some(holds.clone()),
+            _ => None,
+        })
+        .expect("what it holds");
+    assert!(!holds.is_empty());
+    assert_eq!(disk.layers(), vec!["v-0", "v-1"], "nothing is frozen");
+    // Written on meanwhile: what was told is what it was.
+    let told = Model {
+        bytes: model.bytes.clone(),
+    };
+    scribble(&mut model, &disk, 92, 20);
+    let other = VolumeName::from("w");
+    place.record.put("w", size, &["v-0"], Some("w-0"), None);
+    let copy = engine.warm(&other).expect("warm");
+    engine.put(&other, &holds).expect("put");
+    told.check(&copy);
+    // More than it may leave there.
+    engine
+        .freeze_if_written(&volume, LayerName::from("v-2"), 512)
+        .expect("freeze");
+    assert_eq!(disk.layers().len(), 3, "it is frozen");
     model.check(&disk);
     let _ = engine.stop();
 }

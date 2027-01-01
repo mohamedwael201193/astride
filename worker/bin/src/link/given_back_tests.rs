@@ -216,6 +216,22 @@ fn a_freeze_only_if_written_and_an_unchain_cross_the_link_as_they_are() {
             volume: VolumeName::from("dsk_a"),
             live: LayerName::from("dsk_a-2"),
             if_written: true,
+            leaves_at_most: 4096,
+        },
+        Order::Put {
+            volume: VolumeName::from("dsk_a"),
+            writes: vec![
+                crate::link::Written {
+                    at: 512,
+                    data: vec![7; 512],
+                    zeros: 0,
+                },
+                crate::link::Written {
+                    at: 4096,
+                    data: Vec::new(),
+                    zeros: 8192,
+                },
+            ],
         },
         Order::Unchain {
             volume: VolumeName::from("dsk_a"),

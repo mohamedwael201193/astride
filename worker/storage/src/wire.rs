@@ -4,7 +4,7 @@ use virtax_machine::VolumeName;
 use crate::engine::{
     AnyLayer, Chain, LayerName, LiveLeft, NewestCheckpoint, NoSuchDiskLayer, NoSuchLayer,
     NoSuchPoint, NoSuchVolume, NodeName, PointId, PoolFull, PoolName, SeenFile, Segment, Tail,
-    Told, Use, Volume,
+    Told, Use, Volume, What, Written,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -353,16 +353,23 @@ pub fn told(told: &Told) -> crate::Told {
                         .collect(),
                 })
             }
-            Told::Unwritten { volume, live, top } => {
-                crate::told::Told::Unwritten(crate::TellUnwritten {
-                    volume: volume.as_str().to_owned(),
-                    live: live.as_str().to_owned(),
-                    top: top
-                        .as_ref()
-                        .map(|top| top.as_str().to_owned())
-                        .unwrap_or_default(),
-                })
-            }
+            Told::Unwritten {
+                volume,
+                live,
+                top,
+                holds,
+            } => crate::told::Told::Unwritten(crate::TellUnwritten {
+                volume: volume.as_str().to_owned(),
+                live: live.as_str().to_owned(),
+                top: top
+                    .as_ref()
+                    .map(|top| top.as_str().to_owned())
+                    .unwrap_or_default(),
+                holds: holds.iter().map(written_wire).collect(),
+            }),
+            Told::Put(volume) => crate::told::Told::Put(crate::TellPut {
+                volume: volume.as_str().to_owned(),
+            }),
             Told::Pushed {
                 layer,
                 through,
@@ -506,6 +513,13 @@ pub enum Order {
         volume: VolumeName,
         live: LayerName,
         if_written: bool,
+        /// Nor if it holds no more bytes than this: what it holds is told.
+        leaves_at_most: u64,
+    },
+    /// Write this to the volume before its machine runs.
+    Put {
+        volume: VolumeName,
+        writes: Vec<Written>,
     },
     Save(MemoryLayerName),
     Bring(Vec<MemoryLayerName>),
@@ -571,6 +585,28 @@ pub enum Order {
     Delete(Vec<(PoolName, u64, Option<AnyLayer>)>),
 }
 
+pub fn written(written: crate::Written) -> Written {
+    Written {
+        at: written.at,
+        what: match written.data.is_empty() {
+            true => What::Zeros(written.zeros),
+            false => What::Data(written.data),
+        },
+    }
+}
+
+pub fn written_wire(written: &Written) -> crate::Written {
+    let (data, zeros) = match &written.what {
+        What::Data(data) => (data.clone(), 0),
+        What::Zeros(zeros) => (Vec::new(), *zeros),
+    };
+    crate::Written {
+        at: written.at,
+        data,
+        zeros,
+    }
+}
+
 pub fn order(ordered: crate::Ordered) -> Result<Order, Unreadable> {
     match ordered.order {
         Some(crate::ordered::Order::Warm(warm)) => Ok(Order::Warm {
@@ -589,6 +625,11 @@ pub fn order(ordered: crate::Ordered) -> Result<Order, Unreadable> {
             volume: volume_name(freeze.volume)?,
             live: layer_name(freeze.live)?,
             if_written: freeze.if_written,
+            leaves_at_most: freeze.leaves_at_most,
+        }),
+        Some(crate::ordered::Order::Put(put)) => Ok(Order::Put {
+            volume: volume_name(put.volume)?,
+            writes: put.writes.into_iter().map(written).collect(),
         }),
         Some(crate::ordered::Order::Save(save)) => memory_layer_name(save.layer).map(Order::Save),
         Some(crate::ordered::Order::Bring(bring)) => bring
@@ -756,6 +797,7 @@ mod tests {
                 volume: String::from("v"),
                 live: String::from("v-2"),
                 if_written,
+                leaves_at_most: 4096,
             })),
             trace: None,
         };
@@ -766,6 +808,7 @@ mod tests {
                     volume: VolumeName::from("v"),
                     live: LayerName::from("v-2"),
                     if_written,
+                    leaves_at_most: 4096,
                 })
             );
         }
@@ -773,11 +816,34 @@ mod tests {
             volume: VolumeName::from("v"),
             live: LayerName::from("v-1"),
             top: Some(LayerName::from("v-0")),
+            holds: vec![
+                Written {
+                    at: 512,
+                    what: What::Data(vec![7; 512]),
+                },
+                Written {
+                    at: 4096,
+                    what: What::Zeros(8192),
+                },
+            ],
         })
         .told
         .expect("a tell") else {
             panic!("told unwritten");
         };
+        let writes: Vec<Written> = unwritten.holds.into_iter().map(written).collect();
+        assert_eq!(writes.len(), 2);
+        assert_eq!(writes[0].what, What::Data(vec![7; 512]));
+        assert_eq!((writes[1].at, &writes[1].what), (4096, &What::Zeros(8192)));
+        let put = crate::Ordered {
+            order: Some(crate::ordered::Order::Put(crate::OrderPut {
+                volume: "v".into(),
+                writes: writes.iter().map(written_wire).collect(),
+            })),
+            trace: None,
+        };
+        let volume = VolumeName::from("v");
+        assert_eq!(order(put), Ok(Order::Put { volume, writes }));
         assert_eq!(
             (
                 unwritten.volume.as_str(),

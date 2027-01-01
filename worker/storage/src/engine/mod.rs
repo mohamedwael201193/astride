@@ -29,7 +29,7 @@ use std::sync::Arc;
 pub use cluster::{
     AnyLayer, Asking, Chain, Cluster, DiskUsage, LayerName, LiveLeft, LocalLayer, MemoryLayerName,
     NoSuchDiskLayer, NoSuchLayer, NoSuchPoint, NoSuchVolume, NodeName, PointId, PoolFull, PoolName,
-    SeenFile, Segment, Told, Use, Volume, VolumeName,
+    SeenFile, Segment, Told, Use, Volume, VolumeName, What, Written,
 };
 pub use disk::{Chunks, Disk};
 #[cfg(feature = "testing")]
