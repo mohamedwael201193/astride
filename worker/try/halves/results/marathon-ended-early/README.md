@@ -25,3 +25,7 @@ They are in no sum. Each is here as it was written.
   the machine did not say its log. That was build `986c9cd7`. At that hour it was found that where a kernel guards itself against Meltdown, as on these Intel processors, each
   program has two top tables and only one was known; that was repaired in "halves: both top tables of a program are known where the machine's kernel guards itself against
   Meltdown". That this was the reason here is likely and was not shown. The later builds went through forty power cuts on the same two servers, and it did not come again.
+- `store-killed`, 1 January 2027, four servers of Google with 2 processors each: after 225 losses, up to three servers at once, and 107,449,648 confirmed orders none of the three came back. We had
+  ended their store ourselves: it stands in for a bucket, keeps all in memory on the server that also builds, and a search through five million states there took the last of that. Without it no worker
+  begins. The machine ran on at its home alone, with all 1,000 connections, for the five minutes that the tool waited: 120,837,512 orders by then, no answer wrong, no connection broken, nobody
+  waited longer than 0.126 s. Its journals were not read at the end, so it is in no sum.

@@ -1,0 +1,735 @@
+[    0.000000] Linux version 6.18.66 (virtax@virtax) (gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 SMP PREEMPT_DYNAMIC Mon Nov 30 11:54:05 UTC 2026
+[    0.000000] Command line: nohz=off transparent_hugepage=always relax_domain_level=2 sysctl.vm.compaction_proactiveness=0 sysctl.vm.stat_interval=120 nohz_full=2-7 rcutree.rcu_nocb_gp_stride=1 console=ttyS0 quiet panic=-1 root=/dev/pmem0 rootfstype=erofs rootflags=dax ro init=/init/root -- --library 372de7376b8d69c3f5eddf5723864c3b2e4a04dbff29bd1da043a8aff0913318
+[    0.000000] [Firmware Bug]: TSC doesn't count with P0 frequency!
+[    0.000000] BIOS-provided physical RAM map:
+[    0.000000] BIOS-e820: [mem 0x0000000000000000-0x000000000009fbff] usable
+[    0.000000] BIOS-e820: [mem 0x000000000009fc00-0x00000000000fffff] reserved
+[    0.000000] BIOS-e820: [mem 0x0000000000100000-0x000000007fffffff] usable
+[    0.000000] BIOS-e820: [mem 0x00000000e0000000-0x00000000e00fffff] reserved
+[    0.000000] NX (Execute Disable) protection: active
+[    0.000000] APIC: Static calls initialized
+[    0.000000] DMI not present or invalid.
+[    0.000000] Hypervisor detected: KVM
+[    0.000000] last_pfn = 0x80000 max_arch_pfn = 0x10000000000
+[    0.000000] kvm-clock: Using msrs 4b564d01 and 4b564d00
+[    0.000002] kvm-clock: using sched offset of 1300067889 cycles
+[    0.000005] clocksource: kvm-clock: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns
+[    0.000009] tsc: Detected 2695.950 MHz processor
+[    0.002495] e820: update [mem 0x00000000-0x00000fff] usable ==> reserved
+[    0.002500] e820: remove [mem 0x000a0000-0x000fffff] usable
+[    0.002504] last_pfn = 0x80000 max_arch_pfn = 0x10000000000
+[    0.003464] MTRR map: 0 entries (0 fixed + 0 variable; max 16), built from 8 variable MTRRs
+[    0.003495] x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT  
+[    0.008266] Using GB pages for direct mapping
+[    0.008348] ACPI: Early table checksum verification disabled
+[    0.008351] ACPI: RSDP 0x00000000000E0000 000024 (v02 VIRTAX)
+[    0.008355] ACPI: XSDT 0x00000000000E1570 00004C (v01 VIRTAX VIRTAXVM 00000001 RVAT 01000000)
+[    0.008359] ACPI: FACP 0x00000000000E1200 000114 (v06 VIRTAX VIRTAXVM 00000001 RVAT 01000000)
+[    0.008363] ACPI: DSDT 0x00000000000E0100 0010F4 (v06 VIRTAX VIRTAXVM 00000001 RVAT 01000000)
+[    0.008365] ACPI: APIC 0x00000000000E1320 000078 (v05 VIRTAX VIRTAXVM 00000001 RVAT 01000000)
+[    0.008366] ACPI: MCFG 0x00000000000E13A0 00003C (v01 VIRTAX VIRTAXVM 00000001 RVAT 01000000)
+[    0.008367] ACPI: SRAT 0x00000000000E13E0 000150 (v03 VIRTAX VIRTAXVM 00000001 RVAT 01000000)
+[    0.008368] ACPI: SLIT 0x00000000000E1530 00003C (v01 VIRTAX VIRTAXVM 00000001 RVAT 01000000)
+[    0.008368] ACPI: Reserving FACP table memory at [mem 0xe1200-0xe1313]
+[    0.008369] ACPI: Reserving DSDT table memory at [mem 0xe0100-0xe11f3]
+[    0.008370] ACPI: Reserving APIC table memory at [mem 0xe1320-0xe1397]
+[    0.008370] ACPI: Reserving MCFG table memory at [mem 0xe13a0-0xe13db]
+[    0.008370] ACPI: Reserving SRAT table memory at [mem 0xe13e0-0xe152f]
+[    0.008370] ACPI: Reserving SLIT table memory at [mem 0xe1530-0xe156b]
+[    0.008575] ACPI: SRAT: Node 0 PXM 0 [mem 0x00000000-0x1fffffff]
+[    0.008577] ACPI: SRAT: Node 1 PXM 1 [mem 0x20000000-0x3fffffff]
+[    0.008578] ACPI: SRAT: Node 2 PXM 2 [mem 0x40000000-0x5fffffff]
+[    0.008578] ACPI: SRAT: Node 3 PXM 3 [mem 0x60000000-0x7fffffff]
+[    0.008656] NODE_DATA(0) allocated [mem 0x1fffb740-0x1fffffff]
+[    0.008910] NODE_DATA(1) allocated [mem 0x3fffb740-0x3fffffff]
+[    0.009146] NODE_DATA(2) allocated [mem 0x5fffb740-0x5fffffff]
+[    0.009380] NODE_DATA(3) allocated [mem 0x7fffa740-0x7fffefff]
+[    0.022533] Zone ranges:
+[    0.022534]   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+[    0.022537]   DMA32    [mem 0x0000000001000000-0x000000007fffffff]
+[    0.022538]   Normal   empty
+[    0.022538]   Device   empty
+[    0.022538] Movable zone start for each node
+[    0.022539] Early memory node ranges
+[    0.022539]   node   0: [mem 0x0000000000001000-0x000000000009efff]
+[    0.022541]   node   0: [mem 0x0000000000100000-0x000000001fffffff]
+[    0.022541]   node   1: [mem 0x0000000020000000-0x000000003fffffff]
+[    0.022541]   node   2: [mem 0x0000000040000000-0x000000005fffffff]
+[    0.022542]   node   3: [mem 0x0000000060000000-0x000000007fffffff]
+[    0.022542] Initmem setup node 0 [mem 0x0000000000001000-0x000000001fffffff]
+[    0.022544] Initmem setup node 1 [mem 0x0000000020000000-0x000000003fffffff]
+[    0.022545] Initmem setup node 2 [mem 0x0000000040000000-0x000000005fffffff]
+[    0.022546] Initmem setup node 3 [mem 0x0000000060000000-0x000000007fffffff]
+[    0.022754] On node 0, zone DMA: 1 pages in unavailable ranges
+[    0.025531] On node 0, zone DMA: 97 pages in unavailable ranges
+[    0.442604] IOAPIC[0]: apic_id 0, version 17, address 0xfec00000, GSI 0-23
+[    0.442614] ACPI: Using ACPI (MADT) for SMP configuration information
+[    0.442616] TSC deadline timer available
+[    0.442620] CPU topo: Max. logical packages:   1
+[    0.442621] CPU topo: Max. logical dies:       1
+[    0.442622] CPU topo: Max. dies per package:   1
+[    0.442625] CPU topo: Max. threads per core:   1
+[    0.442625] CPU topo: Num. cores per package:     8
+[    0.442626] CPU topo: Num. threads per package:   8
+[    0.442626] CPU topo: Allowing 8 present CPUs plus 0 hotplug CPUs
+[    0.442738] kvm-guest: APIC: eoi() replaced with kvm_guest_apic_eoi_write()
+[    0.442842] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.442844] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.442845] [mem 0x80000000-0xdfffffff] available for PCI devices
+[    0.442846] Booting paravirtualized kernel on KVM
+[    0.442848] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645519600211568 ns
+[    0.448355] setup_percpu: NR_CPUS:64 nr_cpumask_bits:8 nr_cpu_ids:8 nr_node_ids:4
+[    0.553106] percpu: Embedded 55 pages/cpu s185112 r8192 d31976 u1048576
+[    0.553114] pcpu-alloc: s185112 r8192 d31976 u1048576 alloc=1*2097152
+[    0.553117] pcpu-alloc: [0] 0 1 [1] 2 3 [2] 4 5 [3] 6 7 
+[    0.553365] Kernel command line: nohz=off transparent_hugepage=always relax_domain_level=2 sysctl.vm.compaction_proactiveness=0 sysctl.vm.stat_interval=120 nohz_full=2-7 rcutree.rcu_nocb_gp_stride=1 console=ttyS0 quiet panic=-1 root=/dev/pmem0 rootfstype=erofs rootflags=dax ro init=/init/root -- --library 372de7376b8d69c3f5eddf5723864c3b2e4a04dbff29bd1da043a8aff0913318
+[    0.553435] random: crng init done
+[    0.553436] printk: log buffer data + meta data: 262144 + 917504 = 1179648 bytes
+[    0.554404] Fallback order for Node 0: 0 1 2 3 
+[    0.554407] Fallback order for Node 1: 1 2 3 0 
+[    0.554409] Fallback order for Node 2: 2 3 0 1 
+[    0.554410] Fallback order for Node 3: 3 0 1 2 
+[    0.554412] Built 4 zonelists, mobility grouping on.  Total pages: 524190
+[    0.554413] Policy zone: DMA32
+[    0.554414] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.556290] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=8, Nodes=4
+[    0.557960] Dynamic Preempt: voluntary
+[    0.559050] rcu: Preemptible hierarchical RCU implementation.
+[    0.559051] rcu: 	RCU event tracing is enabled.
+[    0.559060] rcu: 	RCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=8.
+[    0.559062] 	Trampoline variant of Tasks RCU enabled.
+[    0.559063] 	Tracing variant of Tasks RCU enabled.
+[    0.559064] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.559065] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=8
+[    0.559076] RCU Tasks: Setting shift to 3 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=8.
+[    0.559079] RCU Tasks Trace: Setting shift to 3 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=8.
+[    0.561836] NR_IRQS: 4352, nr_irqs: 472, preallocated irqs: 0
+[    0.562106] NO_HZ: Full dynticks CPUs: 2-7.
+[    0.562109] rcu: 	Offload RCU callbacks from CPUs: 2-7.
+[    0.562111] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.562147] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.562954] Console: colour dummy device 80x25
+[    0.563220] printk: legacy console [ttyS0] enabled
+[    0.563249] ACPI: Core revision 20250807
+[    0.563623] APIC: Switch to symmetric I/O mode setup
+[    0.566861] x2apic enabled
+[    0.570268] APIC: Switched APIC routing to: physical x2apic
+[    0.570303] kvm-guest: APIC: send_IPI_mask() replaced with kvm_send_ipi_mask()
+[    0.570311] kvm-guest: APIC: send_IPI_mask_allbutself() replaced with kvm_send_ipi_mask_allbutself()
+[    0.570314] kvm-guest: setup PV IPIs
+[    0.571372] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x26dc4ce6f76, max_idle_ns: 440795342657 ns
+[    0.571380] Calibrating delay loop (skipped) preset value.. 5391.90 BogoMIPS (lpj=10783800)
+[    0.574579] RDSEED32 is broken. Disabling the corresponding CPUID bit.
+[    0.575376] x86/cpu: User Mode Instruction Prevention (UMIP) activated
+[    0.575376] Last level iTLB entries: 4KB 64, 2MB 64, 4MB 32
+[    0.575376] Last level dTLB entries: 4KB 128, 2MB 128, 4MB 64, 1GB 0
+[    0.575376] mitigations: Enabled attack vectors: user_kernel, user_user, SMT mitigations: auto
+[    0.575376] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl
+[    0.575376] Transient Scheduler Attacks: Mitigation: Clear CPU buffers: user/kernel boundary
+[    0.575376] Spectre V2 : Mitigation: Enhanced / Automatic IBRS
+[    0.575376] Speculative Return Stack Overflow: Vulnerable: Microcode, no safe RET
+[    0.575376] Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
+[    0.575376] Spectre V2 : Enabling IBPB for BPF
+[    0.575376] Spectre V2 : mitigation: Enabling conditional Indirect Branch Prediction Barrier
+[    0.575376] x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'
+[    0.575376] x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'
+[    0.575376] x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'
+[    0.575376] x86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'
+[    0.575376] x86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'
+[    0.575376] x86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'
+[    0.575376] x86/fpu: Supporting XSAVE feature 0x200: 'Protection Keys User registers'
+[    0.575376] x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256
+[    0.575376] x86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64
+[    0.575376] x86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512
+[    0.575376] x86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024
+[    0.575376] x86/fpu: xstate_offset[9]: 2432, xstate_sizes[9]:    8
+[    0.575376] x86/fpu: Enabled xstate features 0x2e7, context size is 2440 bytes, using 'compacted' format.
+[    0.575376] Freeing SMP alternatives memory: 68K
+[    0.575376] pid_max: default: 32768 minimum: 301
+[    0.575376] LSM: initializing lsm=capability,selinux
+[    0.575376] SELinux:  Initializing.
+[    0.575376] Dentry cache hash table entries: 262144 (order: 9, 2097152 bytes, vmalloc hugepage)
+[    0.575376] Inode-cache hash table entries: 131072 (order: 8, 1048576 bytes, vmalloc)
+[    0.575376] VFS: Disk quotas dquot_6.6.0
+[    0.575376] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+[    0.575376] Mount-cache hash table entries: 4096 (order: 3, 32768 bytes, vmalloc)
+[    0.575376] Mountpoint-cache hash table entries: 4096 (order: 3, 32768 bytes, vmalloc)
+[    0.575376] smpboot: CPU0: AMD 1a/02 (family: 0x1a, model: 0x2, stepping: 0x1)
+[    0.575376] Performance Events: PMU not available due to virtualization, using software events only.
+[    0.575728] signal: max sigframe size: 3376
+[    0.575980] rcu: Hierarchical SRCU implementation.
+[    0.575982] rcu: 	Max phase no-delay instances is 1000.
+[    0.581235] Timer migration: 2 hierarchy levels; 8 children per group; 1 crossnode level
+[    0.585904] smp: Bringing up secondary CPUs ...
+[    0.589341] smpboot: x86: Booting SMP configuration:
+[    0.589343] .... node  #0, CPUs:      #1
+[    0.593115] .... node  #1, CPUs:   #2 #3
+[    0.601487] .... node  #2, CPUs:   #4 #5
+[    0.608914] .... node  #3, CPUs:   #6 #7
+[    0.786000] smp: Brought up 4 nodes, 8 CPUs
+[    0.786008] smpboot: Total of 8 processors activated (43135.20 BogoMIPS)
+[    0.798184] Memory: 1999888K/2096760K available (22349K kernel code, 3251K rwdata, 8604K rodata, 3216K init, 932K bss, 83456K reserved, 0K cma-reserved)
+[    0.799413] devtmpfs: initialized
+[    0.799554] x86/mm: Memory block size: 128MB
+[    0.804467] posixtimers hash table entries: 4096 (order: 4, 65536 bytes, vmalloc)
+[    0.809025] futex hash table entries: 512 (32768 bytes on 4 NUMA nodes, total 128 KiB, linear).
+[    0.810744] PM: RTC time: 10:15:15, date: 2027-01-01
+[    1.024374] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    1.024507] audit: initializing netlink subsys (disabled)
+[    1.024899] audit: type=2000 audit(1798798515.461:1): state=initialized audit_enabled=0 res=1
+[    1.024899] thermal_sys: Registered thermal governor 'step_wise'
+[    1.027457] cpuidle: using governor menu
+[    1.040855] acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
+[    1.087650] PCI: ECAM [mem 0xe0000000-0xe00fffff] (base 0xe0000000) for domain 0000 [bus 00-00]
+[    1.088166] kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible.
+[    1.099525] HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+[    1.099525] HugeTLB: 16380 KiB vmemmap can be freed for a 1.00 GiB page
+[    1.099525] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+[    1.099525] HugeTLB: 28 KiB vmemmap can be freed for a 2.00 MiB page
+[    1.195376] ACPI: Added _OSI(Module Device)
+[    1.195376] ACPI: Added _OSI(Processor Device)
+[    1.195376] ACPI: Added _OSI(Processor Aggregator Device)
+[    1.195376] ACPI: 1 ACPI AML tables successfully acquired and loaded
+[    1.207157] ACPI: Interpreter enabled
+[    1.207157] ACPI: PM: (supports S0 S5)
+[    1.207157] ACPI: Using IOAPIC for interrupt routing
+[    1.207157] PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug
+[    1.207157] PCI: Using E820 reservations for host bridge windows
+[    1.217464] ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00])
+[    1.217472] acpi PNP0A08:00: _OSC: OS supports [ExtendedConfig ASPM ClockPM Segments MSI HPX-Type3]
+[    1.219578] acpi PNP0A08:00: _OSC: OS requested [PME PCIeCapability LTR]
+[    1.219582] acpi PNP0A08:00: _OSC: platform willing to grant [PME PCIeCapability LTR]
+[    1.219584] acpi PNP0A08:00: _OSC: platform retains control of PCIe features (AE_NOT_FOUND)
+[    1.219922] acpiphp: Slot [1] registered
+[    1.219990] acpiphp: Slot [2] registered
+[    1.220167] acpiphp: Slot [3] registered
+[    1.220279] acpiphp: Slot [4] registered
+[    1.220433] acpiphp: Slot [5] registered
+[    1.220489] acpiphp: Slot [6] registered
+[    1.220658] acpiphp: Slot [7] registered
+[    1.220749] acpiphp: Slot [8] registered
+[    1.220815] acpiphp: Slot [9] registered
+[    1.221001] acpiphp: Slot [10] registered
+[    1.221069] acpiphp: Slot [11] registered
+[    1.221132] acpiphp: Slot [12] registered
+[    1.222009] acpiphp: Slot [13] registered
+[    1.222218] acpiphp: Slot [14] registered
+[    1.222292] acpiphp: Slot [15] registered
+[    1.222420] acpiphp: Slot [16] registered
+[    1.222480] acpiphp: Slot [17] registered
+[    1.222700] acpiphp: Slot [18] registered
+[    1.222833] acpiphp: Slot [19] registered
+[    1.222952] acpiphp: Slot [20] registered
+[    1.223012] acpiphp: Slot [21] registered
+[    1.223129] acpiphp: Slot [22] registered
+[    1.223305] acpiphp: Slot [23] registered
+[    1.223368] acpiphp: Slot [24] registered
+[    1.223545] acpiphp: Slot [25] registered
+[    1.223614] acpiphp: Slot [26] registered
+[    1.223765] acpiphp: Slot [27] registered
+[    1.223830] acpiphp: Slot [28] registered
+[    1.224044] acpiphp: Slot [29] registered
+[    1.224107] acpiphp: Slot [30] registered
+[    1.224167] acpiphp: Slot [31] registered
+[    1.224231] PCI host bridge to bus 0000:00
+[    1.224235] pci_bus 0000:00: Unknown NUMA node; performance will be reduced
+[    1.224238] pci_bus 0000:00: root bus resource [mem 0xc0000000-0xdfffffff window]
+[    1.224240] pci_bus 0000:00: root bus resource [mem 0x100000000-0x10ffffffff window]
+[    1.224242] pci_bus 0000:00: root bus resource [bus 00]
+[    1.225090] pci 0000:00:01.0: [1af4:1042] type 00 class 0x018000 PCIe Root Complex Integrated Endpoint
+[    1.228064] pci 0000:00:01.0: BAR 0 [mem 0xc0000000-0xc0007fff 64bit]
+[    1.235942] pci 0000:00:02.0: [1af4:1041] type 00 class 0x020000 PCIe Root Complex Integrated Endpoint
+[    1.237892] pci 0000:00:02.0: BAR 0 [mem 0xc0008000-0xc000ffff 64bit]
+[    1.244511] pci 0000:00:03.0: [1af4:1053] type 00 class 0x078000 PCIe Root Complex Integrated Endpoint
+[    1.246534] pci 0000:00:03.0: BAR 0 [mem 0xc0010000-0xc0017fff 64bit]
+[    1.252977] pci 0000:00:04.0: [1af4:105b] type 00 class 0x058000 PCIe Root Complex Integrated Endpoint
+[    1.255644] pci 0000:00:04.0: BAR 0 [mem 0xc0018000-0xc001ffff 64bit]
+[    1.263845] pci 0000:00:05.0: [1af4:1045] type 00 class 0x050000 PCIe Root Complex Integrated Endpoint
+[    1.266482] pci 0000:00:05.0: BAR 0 [mem 0xc0020000-0xc0027fff 64bit]
+[    1.288565] iommu: Default domain type: Translated
+[    1.288569] iommu: DMA domain TLB invalidation policy: lazy mode
+[    1.305540] SCSI subsystem initialized
+[    1.307046] libata version 3.00 loaded.
+[    1.307132] ACPI: bus type USB registered
+[    1.307286] usbcore: registered new interface driver usbfs
+[    1.307295] usbcore: registered new interface driver hub
+[    1.307304] usbcore: registered new device driver usb
+[    1.307317] pps_core: LinuxPPS API ver. 1 registered
+[    1.307318] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    1.307376] PTP clock support registered
+[    1.309038] Advanced Linux Sound Architecture Driver Initialized.
+[    1.323321] NetLabel: Initializing
+[    1.323324] NetLabel:  domain hash size = 128
+[    1.323325] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
+[    1.323343] NetLabel:  unlabeled traffic allowed by default
+[    1.324316] PCI: Using ACPI for IRQ routing
+[    1.324319] PCI: pci_cache_line_size set to 64 bytes
+[    1.327451] e820: reserve RAM buffer [mem 0x0009fc00-0x0009ffff]
+[    1.327451] vgaarb: loaded
+[    1.347756] clocksource: Switched to clocksource kvm-clock
+[    1.380286] pnp: PnP ACPI init
+[    1.380574] system 00:01: [mem 0xe0000000-0xe00fffff] has been reserved
+[    1.380578] system 00:01: [mem 0xe0100000-0xe010000f] has been reserved
+[    1.380580] system 00:01: [mem 0xe0101000-0xe01013ff] has been reserved
+[    1.383781] pnp: PnP ACPI: found 2 devices
+[    1.416631] NET: Registered PF_INET protocol family
+[    1.426696] IP idents hash table entries: 32768 (order: 6, 262144 bytes, vmalloc)
+[    1.432863] tcp_listen_portaddr_hash hash table entries: 1024 (order: 2, 16384 bytes, vmalloc)
+[    1.439565] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, vmalloc)
+[    1.455849] TCP established hash table entries: 16384 (order: 5, 131072 bytes, vmalloc)
+[    1.941939] hrtimer: interrupt took 420424247 ns
+[    1.964484] TCP bind hash table entries: 16384 (order: 7, 524288 bytes, vmalloc)
+[    1.972464] TCP: Hash tables configured (established 16384 bind 16384)
+[    1.977066] UDP hash table entries: 1024 (order: 4, 65536 bytes, vmalloc)
+[    1.978427] UDP-Lite hash table entries: 1024 (order: 4, 65536 bytes, vmalloc)
+[    1.984138] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    1.992901] RPC: Registered named UNIX socket transport module.
+[    1.992908] RPC: Registered udp transport module.
+[    1.992908] RPC: Registered tcp transport module.
+[    1.992909] RPC: Registered tcp-with-tls transport module.
+[    1.992909] RPC: Registered tcp NFSv4.1 backchannel transport module.
+[    2.002757] NET: Registered PF_XDP protocol family
+[    2.002832] pci_bus 0000:00: resource 4 [mem 0xc0000000-0xdfffffff window]
+[    2.002842] pci_bus 0000:00: resource 5 [mem 0x100000000-0x10ffffffff window]
+[    2.004629] PCI: CLS 0 bytes, default 64
+[    2.020131] clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x26dc4ce6f76, max_idle_ns: 440795342657 ns
+[    2.056614] clocksource: Switched to clocksource tsc
+[    2.058154] platform rtc_cmos: registered platform RTC device (no PNP device found)
+[    2.106922] Initialise system trusted keyrings
+[    2.122002] workingset: timestamp_bits=40 max_order=19 bucket_order=0
+[    2.128010] NFS: Registering the id_resolver key type
+[    2.128095] Key type id_resolver registered
+[    2.128098] Key type id_legacy registered
+[    2.128114] nfs4filelayout_init: NFSv4 File Layout Driver Registering...
+[    2.128124] nfs4flexfilelayout_init: NFSv4 Flexfile Layout Driver Registering...
+[    2.129954] fuse: init (API version 7.45)
+[    2.130115] 9p: Installing v9fs 9p2000 file system support
+[    2.166335] NET: Registered PF_ALG protocol family
+[    2.166350] Key type asymmetric registered
+[    2.166356] Asymmetric key parser 'x509' registered
+[    2.166948] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 248)
+[    2.168100] io scheduler mq-deadline registered
+[    2.168103] io scheduler kyber registered
+[    2.173144] input: Power Button as /devices/platform/PNP0C0C:00/input/input0
+[    2.173317] ACPI: button: Power Button [PWRB]
+[    2.177134] virtio-pci 0000:00:01.0: enabling device (0000 -> 0002)
+[    2.181737] virtio-pci 0000:00:02.0: enabling device (0000 -> 0002)
+[    2.185180] virtio-pci 0000:00:03.0: enabling device (0000 -> 0002)
+[    2.188801] virtio-pci 0000:00:04.0: enabling device (0000 -> 0002)
+[    2.192354] virtio-pci 0000:00:05.0: enabling device (0000 -> 0002)
+[    2.207439] Free page reporting enabled
+[    2.208799] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled
+[    2.210853] 00:00: ttyS0 at I/O 0x3f8 (irq = 25, base_baud = 115200) is a 16550A
+[    2.217050] Non-volatile memory driver v1.3
+[    2.217057] Linux agpgart interface v0.103
+[    2.218255] ACPI: bus type drm_connector registered
+[    2.355542] loop: module loaded
+[    2.356804] virtio_blk virtio0: 4/0/0 default/read/poll queues
+[    2.381450] virtio_blk virtio0: [vda] 20971520 512-byte logical blocks (10.7 GB/10.0 GiB)
+[    2.434623] nd_pmem namespace0.0: unable to guarantee persistence of writes
+[    2.455600] wireguard: WireGuard 1.0.0 loaded. See www.wireguard.com for information.
+[    2.455611] wireguard: Copyright (C) 2015-2019 Jason A. Donenfeld <Jason@zx2c4.com>. All Rights Reserved.
+[    2.577682] tun: Universal TUN/TAP device driver, 1.6
+[    2.627650] e100: Intel(R) PRO/100 Network Driver
+[    2.627805] e100: Copyright(c) 1999-2006 Intel Corporation
+[    2.627825] e1000: Intel(R) PRO/1000 Network Driver
+[    2.627826] e1000: Copyright (c) 1999-2006 Intel Corporation.
+[    2.627896] e1000e: Intel(R) PRO/1000 Network Driver
+[    2.627902] e1000e: Copyright(c) 1999 - 2015 Intel Corporation.
+[    2.627916] sky2: driver version 1.30
+[    2.628949] usbcore: registered new interface driver usblp
+[    2.628962] usbcore: registered new interface driver usb-storage
+[    2.629116] i8042: PNP: No PS/2 controller found.
+[    2.631292] rtc_cmos rtc_cmos: probe with driver rtc_cmos failed with error -22
+[    2.639524] device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+[    2.640328] amd_pstate: The CPPC feature is supported but currently disabled by the BIOS.
+               Please enable it if your BIOS has the CPPC option.
+[    2.640337] amd_pstate: the _CPC object is not present in SBIOS or ACPI disabled
+[    2.640397] hid: raw HID events driver (C) Jiri Kosina
+[    2.641649] usbcore: registered new interface driver usbhid
+[    2.641652] usbhid: USB HID core driver
+[    2.644424] GACT probability NOT on
+[    2.644436] Mirror/redirect action on
+[    2.644454] netem: version 1.3
+[    2.644457] u32 classifier
+[    2.644458]     input device check on
+[    2.644458]     Actions configured
+[    2.660388] xt_time: kernel timezone is -0000
+[    2.660416] IPVS: Registered protocols (TCP, UDP, SCTP)
+[    2.660424] IPVS: Connection hash table configured (size=4096, memory=32Kbytes)
+[    2.660972] IPVS: ipvs loaded.
+[    2.660975] IPVS: [rr] scheduler registered.
+[    2.660976] IPVS: [wrr] scheduler registered.
+[    2.660977] IPVS: [lc] scheduler registered.
+[    2.660978] IPVS: [wlc] scheduler registered.
+[    2.660978] IPVS: [sh] scheduler registered.
+[    2.660979] IPVS: [mh] scheduler registered.
+[    2.660980] IPVS: [sed] scheduler registered.
+[    2.660981] IPVS: [nq] scheduler registered.
+[    2.661087] ipip: IPv4 and MPLS over IPv4 tunneling driver
+[    2.662096] Initializing XFRM netlink socket
+[    2.662115] IPsec XFRM device driver
+[    2.663147] NET: Registered PF_INET6 protocol family
+[    2.668246] Segment Routing with IPv6
+[    2.668256] In-situ OAM (IOAM) with IPv6
+[    2.668634] sit: IPv6, IPv4 and MPLS over IPv4 tunneling driver
+[    2.668954] NET: Registered PF_PACKET protocol family
+[    2.668961] NET: Registered PF_KEY protocol family
+[    2.669992] Bridge firewalling registered
+[    2.670140] 8021q: 802.1Q VLAN Support v1.8
+[    2.670173] 9pnet: Installing 9P2000 support
+[    2.670195] Key type dns_resolver registered
+[    2.671252] NET: Registered PF_VSOCK protocol family
+[    2.708093] IPI shorthand broadcast: enabled
+[    2.722673] sched_clock: Marking stable (2712166438, 9229855)->(2945370245, -223973952)
+[    2.732002] registered taskstats version 1
+[    2.739357] Loading compiled-in X.509 certificates
+[    2.751057] Demotion targets for Node 0: null
+[    2.751070] Demotion targets for Node 1: null
+[    2.751071] Demotion targets for Node 2: null
+[    2.751071] Demotion targets for Node 3: null
+[    2.751427] PM:   Magic number: 11:820:273
+[    2.751481] tty tty10: hash matches
+[    2.752436] net lo: hash matches
+[    2.752468] netconsole: network logging started
+[    2.753894] cfg80211: Loading compiled-in X.509 certificates for regulatory database
+[    2.754600] kworker/u32:0 (114) used greatest stack depth: 14216 bytes left
+[    2.755955] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'
+[    2.756061] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'
+[    2.756310] faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2
+[    2.756317] cfg80211: failed to load regulatory.db
+[    2.756375] ALSA device list:
+[    2.756378]   No soundcards found.
+[    2.759073] check access for rdinit=/init failed: -2, ignoring
+[    2.759082] md: Waiting for all devices to be available before autodetect
+[    2.759086] md: If you don't use raid, use raid=noautodetect
+[    2.759090] md: Autodetecting RAID arrays.
+[    2.759094] md: autorun ...
+[    2.759095] md: ... autorun DONE.
+[    2.760576] erofs (device pmem0): mounted with root inode @ nid 0.
+[    2.760657] VFS: Mounted root (erofs filesystem) readonly on device 259:0.
+[    2.761099] devtmpfs: error mounting -2
+[    2.781932] Freeing unused kernel image (initmem) memory: 3216K
+[    2.782015] Write protecting the kernel read-only data: 32768k
+[    2.788317] Freeing unused kernel image (text/rodata gap) memory: 176K
+[    2.796955] Freeing unused kernel image (rodata/data gap) memory: 1636K
+[    2.822890] x86/mm: Checked W+X mappings: passed, no W+X pages found.
+[    2.833520] Run /init/root as init process
+[    2.833526]   with arguments:
+[    2.834212]     /init/root
+[    2.834214]     --library
+[    2.834214]     372de7376b8d69c3f5eddf5723864c3b2e4a04dbff29bd1da043a8aff0913318
+[    2.834215]   with environment:
+[    2.834215]     HOME=/
+[    2.834216]     TERM=linux
+[    2.882329] knock (117) used greatest stack depth: 13296 bytes left
+[    2.945463] virtax_guest: loading out-of-tree module taints kernel.
+[    2.950181] virtax_guest: /dev/urandom cannot be opened: a carry's randomness is taken by the work that follows its notice
+[    2.950185] virtax_guest: ready at sequence 0
+[    3.045536] EXT4-fs (vda): mounted filesystem b16c5b4c-155b-43d2-aac6-4445b67d34bd r/w with ordered data mode. Quota mode: none.
+[    3.060656] tokio-rt-worker (123) used greatest stack depth: 13032 bytes left
+[    3.136561] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[    3.138112] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[    3.144179] virtax-init: INFO the image is given the locale C.UTF-8 wrote=ConfAndDefault
+[    3.275084] virtax-init: INFO the command runs pid=130 command=["sleep", "infinity"]
+[    4.726289] mkdir (158) used greatest stack depth: 13008 bytes left
+[   31.433886] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[   31.438034] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[   36.659371] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[   36.659452] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[   36.792087] kworker/u32:0 (13) used greatest stack depth: 12936 bytes left
+[   36.799116] kworker/u32:3 (91) used greatest stack depth: 12544 bytes left
+[   59.034507] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[   59.035446] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[   67.767642] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[   67.767789] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[   92.550749] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[   92.575026] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  112.150151] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  112.151306] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  123.210508] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  123.210519] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  127.978153] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  127.983432] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  152.075382] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  152.075953] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  161.586632] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  161.591833] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  178.613926] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  178.615480] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  195.193174] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  195.194865] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  216.937223] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  216.941971] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  219.282470] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  219.282604] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  246.136855] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  246.138417] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  261.730115] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  261.730197] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  282.725704] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  282.728390] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  289.179447] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  289.179532] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  309.518177] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  309.525537] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  317.278537] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  317.278628] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  326.855277] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  326.856320] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  347.096509] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  347.096603] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  367.591058] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  367.591841] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  377.140648] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  377.140790] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  386.665743] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  386.666666] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  415.425687] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  415.426870] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  426.944561] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  426.944572] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  433.923236] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  433.926103] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  455.587302] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  455.590290] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  464.408848] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  464.408926] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  472.160327] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  472.161703] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  500.584092] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  500.590498] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  512.040988] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  512.040997] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  516.550101] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  516.550185] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  537.207667] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  537.210915] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  546.005969] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  546.006069] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  557.255619] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  557.256685] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  575.004392] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  575.004469] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  596.715977] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  596.728193] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  602.700763] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  602.700858] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  624.368465] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  624.374330] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  635.732036] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  635.732374] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  640.463869] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  640.464827] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  659.156574] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  659.156659] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  679.793260] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  679.797799] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  694.486975] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  694.488086] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  706.156970] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  706.156984] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  711.056354] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  711.057118] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  736.465930] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  736.468848] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  739.067204] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  739.067293] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  751.463613] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  751.464447] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  770.320420] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  770.320504] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  797.317041] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  797.321065] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  800.934985] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  800.935155] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  826.650620] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  826.651767] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  836.953064] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  836.953144] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  851.444339] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  851.446964] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  873.465142] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  873.465225] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  893.746347] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  893.746833] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  908.705245] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  908.706441] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  920.095901] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  920.095978] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  929.121044] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  929.121130] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  950.036304] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  950.046094] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[  957.595105] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  957.595182] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[  988.936476] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[  988.937706] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1006.351165] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1006.352203] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1022.831179] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1022.840177] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1027.660874] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1027.661145] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1049.233250] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1049.233781] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1055.462523] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1055.462621] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1076.839766] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1076.840602] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1085.430559] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1085.431670] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1091.347628] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1091.348648] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1109.487869] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1109.487956] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1132.951583] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1132.952478] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1144.166764] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1144.167601] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1149.280540] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1149.285900] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1164.392033] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1164.392115] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1186.330570] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1186.332572] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1213.427486] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1213.428552] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1225.020099] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1225.020109] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1231.063262] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1231.063276] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1240.492941] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1240.503511] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1257.286583] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1257.286715] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1282.400780] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1282.407621] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1288.443608] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1288.444212] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1315.013783] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1315.014818] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1319.700610] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1319.700701] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1339.969031] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1339.969498] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1345.309104] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1345.311139] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1375.099435] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1375.118110] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1382.587363] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1382.587440] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1404.295444] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1404.300238] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1408.216595] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1408.216694] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1436.093915] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1436.094859] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1449.452051] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1449.453281] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1460.838930] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1460.838939] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1470.666161] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1470.666249] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1490.205706] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1490.211238] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1502.172777] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1502.172856] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1514.287127] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1514.288543] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1531.753006] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1531.753087] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1552.212323] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1552.213186] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1559.155795] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1559.155891] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1577.556095] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1577.556969] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1588.155965] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1588.156043] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1612.658287] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1612.659513] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1618.736846] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1618.736921] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1648.022933] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1648.023358] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1657.140810] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1657.140902] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1682.375497] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1682.379598] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1689.751585] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1689.751803] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1694.660665] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1694.669317] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1714.648572] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1714.648788] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1741.454324] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1741.455455] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1752.878277] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1752.878354] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1774.964049] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1774.964861] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1777.486298] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1777.486379] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1801.410798] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1801.411205] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1811.640381] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1811.640464] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1831.868662] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1831.885789] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1842.390205] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1842.390291] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1864.114646] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1864.115589] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1877.992779] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1877.996904] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1894.058391] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1894.064104] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1914.932211] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1914.935519] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1926.544520] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1926.544530] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1931.962975] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1931.963061] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1954.019122] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1954.019556] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1957.893902] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1957.893985] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 1980.383106] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1980.383908] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 1990.179107] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 1990.179189] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2015.877842] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2015.878795] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2024.516526] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2024.516601] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2048.888547] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2048.891275] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2052.488181] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2052.489160] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2075.158937] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2075.159670] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2079.134782] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2079.134872] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2101.174245] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2101.174659] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2105.440545] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2105.440628] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2129.117260] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2129.118718] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2139.644460] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2139.644550] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2164.201263] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2164.209240] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2169.011669] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2169.012168] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2190.734156] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2190.735049] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2200.919574] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2200.919659] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2222.326929] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2222.333522] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[ 2228.121076] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2228.121633] rcu: RCU calculated value of scheduler-enlistment delay is 150 jiffies.
+[ 2235.631514] rcu: RCU calculated value of scheduler-enlistment delay is 52 jiffies.
+[ 2235.632542] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
