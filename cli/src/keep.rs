@@ -771,7 +771,13 @@ mod tests {
             stays: true,
             ..taken(id, Some(seconds))
         };
-        let points = || vec![taken("d", Some(4)), taken("c", Some(3)), taken("b", Some(2))];
+        let points = || {
+            vec![
+                taken("d", Some(4)),
+                taken("c", Some(3)),
+                taken("b", Some(2)),
+            ]
+        };
         let gone = |more: Vec<Taken>| {
             let all = points().into_iter().chain(more).collect();
             let spare = spare(all).into_iter();
