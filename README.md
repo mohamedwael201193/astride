@@ -149,6 +149,8 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
+<!--builds-->These are of an earlier vmm until they are measured again: `metal/goes-back`, `metal/programs` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120. All others were made with the one that is here<!--/-->.
+
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md).
 
 ## Real programs
@@ -159,7 +161,7 @@ write the same memory, as a database's do, and it can be far slower than one ser
 
 <!--programs-in-short-->Of 23 programs, [named before they were run](worker/try/halves/programs), 4 gained on 4 servers (build 429626d3), 4 stayed within 5%, 13 were slower and 2 failed. The best was openssl with 3.56 times what one server did, the worst openblas with 0.10 times what one server did ([all of them](worker/try/halves/results/earlier-builds/429626d3/programs.txt))<!--/-->.
 
-<!--programs-untold-->This is being measured on this build<!--/-->.
+<!--programs-untold-->What they do where nobody tells them how many threads to begin is being measured on this build<!--/-->.
 
 Nobody tells the machine what to send away. It decides by itself for each thread, ten times a second:
 

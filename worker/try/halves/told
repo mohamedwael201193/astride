@@ -176,10 +176,28 @@ def untold_in_short(name, every, ran_, failed):
 
 def programs_untold():
     """Programs that begin as many threads as they see processors, on a machine that nobody has told to spread."""
+    if not (HERE / "results" / f"{under}programs-untold.txt").exists():
+        return "What they do where nobody tells them how many threads to begin is being measured on this build"
     every = numbers("programs-untold")
     slowest = min((row for row in rows_of(text("programs-untold")) if row["times"] is not None), key=lambda row: row["times"])
     return (f"Left to themselves, {every['programs']} of them see the processors of their home and begin a thread for each: {int(every['gain']) + int(every['the same'])} took as long as on one server or less, within 5%"
             f"{', ' + every['lose'] + ' took longer' if every['lose'] != '0' else ''}{', ' + every['failed'] + ' failed' if every['failed'] != '0' else ''}. The slowest was {slowest['name']}, with {slowest['times']:.2f} times what one server did")
+
+
+def builds():
+    """With which vmm each result was made, where that is not the one that is here."""
+    # The newest of those that are kept, which ./verify holds against the files that are here: a copy without git has no other word for it.
+    here = max((path.read_text(encoding="utf-8").split("\n", 1)[0] for path in (HERE / "builds").glob("*.txt")), key=lambda said: int(said.split()[4])).split()[-1]
+    others = {}
+    for where, says in ((HERE / "results", ""), (HERE / "results/metal", "metal/")):
+        for path in sorted(where.glob("*.txt")):
+            of = re.search(r"worker/vmm is the git tree ([\w.-]+)", path.read_text(encoding="utf-8"))
+            if of and not of[1].startswith("virtax-") and not (here or of[1]).startswith(of[1]):
+                others.setdefault(of[1][:8], []).append(f"`{says}{path.stem}`")
+    if not others:
+        return "Every result in the folder was made with the vmm that is here"
+    said = "; ".join(f"{', '.join(names)} with build {tree}" for tree, names in sorted(others.items()))
+    return f"These are of an earlier vmm until they are measured again: {said}. All others were made with the one that is here"
 
 
 def goes_back():
@@ -487,7 +505,7 @@ NUMBERS = {
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
     "goes-back": both("goes-back", goes_back), "held": both("held", held), "together": together, "together-in-short": together_in_short, "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
-    "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short, "programs-untold": programs_untold,
+    "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short, "programs-untold": programs_untold, "builds": builds,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
     "moves": both("moves", lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(
