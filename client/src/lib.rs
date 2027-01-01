@@ -12,7 +12,7 @@ use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
 
 pub use name::{Api, ApiName, InvalidApi, InvalidApiName, InvalidOutsideApi, OutsideApi};
 pub use proof::{Carry, InvalidProof, Proof};
-pub use route::Route;
+pub use route::{Route, hurries};
 pub use virtax_cluster_proto::Control;
 pub use virtax_control_api as api;
 pub use wait::{LEADER_WAIT, Waiting};

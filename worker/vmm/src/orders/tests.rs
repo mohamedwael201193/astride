@@ -1224,3 +1224,15 @@ fn a_register_this_host_does_not_take_is_said_as_such_and_any_other_failure_cann
         .is_some()
     );
 }
+
+#[test]
+fn a_save_is_said_when_it_is_the_first_in_a_while_and_then_each_so_many() {
+    let begun = std::time::Instant::now();
+    let mut saves = Saves::default();
+    let said = (0..25_000)
+        .filter(|at| saves.is_said(begun + Duration::from_millis(50) * *at))
+        .collect::<Vec<_>>();
+    assert_eq!(said, [0, 10_000, 20_000]);
+    let later = begun + Duration::from_millis(50) * 25_000 + ONE_OF_MANY;
+    assert!(saves.is_said(later), "a point taken hours later is said");
+}

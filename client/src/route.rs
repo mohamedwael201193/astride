@@ -1,6 +1,7 @@
 use std::fmt;
 use std::future::poll_fn;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -26,6 +27,21 @@ const FIRST_PAUSE: Duration = Duration::from_millis(250);
 /// How long a connection to a leader at an address of its own may take before it is not followed.
 const LEADER_WITHIN: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+/// The same for a program that [`hurries`]: what it waits for begins with an answer.
+const HURRIED: Duration = Duration::from_secs(1);
+static HURRIES: AtomicBool = AtomicBool::new(false);
+
+/// This program is here to act as soon as a control node answers again, as whoever keeps a machine
+/// is once all servers were lost at once. So it does not ask ever more seldom while none answers.
+pub fn hurries() {
+    HURRIES.store(true, Ordering::Relaxed);
+}
+
+/// How long to rest before a node that did not answer is asked once more, after `before`.
+fn rests(before: Duration, hurries: bool) -> Duration {
+    let longest = if hurries { HURRIED } else { LONGEST_PAUSE };
+    (before * 2).min(longest)
+}
 /// How often a connection to a control node is asked whether the node is
 /// still there, and how long its answer may take: a node gone silent is
 /// called no more within about six seconds, and a ping is a few bytes on a
@@ -371,10 +387,14 @@ pub(crate) fn wide(endpoint: Endpoint) -> Endpoint {
 }
 
 async fn follow(shared: Arc<Shared>, at: SocketAddr, carry: Carry) {
-    let endpoint = endpoint(at).connect_timeout(CONNECT_WITHIN);
     let mut pause = FIRST_PAUSE;
     loop {
-        match endpoint.connect().await {
+        // A server that lost its power answers nothing: a connection to it is not refused.
+        let within = match HURRIES.load(Ordering::Relaxed) {
+            true => HURRIED,
+            false => CONNECT_WITHIN,
+        };
+        match endpoint(at).connect_timeout(within).connect().await {
             Ok(channel) => {
                 shared.change(|state| state.node(at, Node::Answering(channel.clone())));
                 match listen(&shared, channel, carry.clone(), &mut pause).await {
@@ -390,7 +410,7 @@ async fn follow(shared: Arc<Shared>, at: SocketAddr, carry: Carry) {
             }
         }
         tokio::time::sleep(pause).await;
-        pause = (pause * 2).min(LONGEST_PAUSE);
+        pause = rests(pause, HURRIES.load(Ordering::Relaxed));
     }
 }
 
@@ -503,5 +523,21 @@ async fn watch_leader(shared: Arc<Shared>, at: SocketAddr, channel: Channel, car
     if let Heard::Broken = heard {
         tracing::debug!(%at, "the leader stopped answering");
         shared.change(|state| state.unlead(at));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_hurries_asks_a_silent_node_at_least_each_second() {
+        let pauses = |hurries| {
+            let all =
+                std::iter::successors(Some(FIRST_PAUSE), move |pause| Some(rests(*pause, hurries)));
+            all.take(12).collect::<Vec<_>>()
+        };
+        assert!(pauses(true).iter().all(|pause| *pause <= HURRIED));
+        assert_eq!(pauses(false).last(), Some(&LONGEST_PAUSE));
     }
 }

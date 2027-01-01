@@ -967,6 +967,8 @@ impl Keep {
     }
 
     pub async fn run(self, cx: &mut Cx) -> Ran {
+        // All servers may be lost at once, the cluster's own record with them: it goes on once that is back.
+        virtax_client::hurries();
         let client = cx.client().await?.clone();
         let Some(machine) = self.machine.clone() else {
             return self.keeps_all(client, cx.out).await;

@@ -107,6 +107,27 @@ enum Holding {
     Lending(String),
 }
 
+/// A save so soon after the one before it is one of many, and only each of so many is said.
+const ONE_OF_MANY: Duration = Duration::from_secs(10);
+const SAYS_A_SAVE_EACH: u64 = 10_000;
+
+/// How often the machine's state was taken, and when it was the last time.
+#[derive(Default)]
+struct Saves {
+    many: u64,
+    last: Option<std::time::Instant>,
+}
+
+impl Saves {
+    /// Whether this one is said in the log.
+    fn is_said(&mut self, now: std::time::Instant) -> bool {
+        let last = self.last.replace(now);
+        let is_one_of_many = last.is_some_and(|last| now - last < ONE_OF_MANY);
+        self.many = if is_one_of_many { self.many + 1 } else { 0 };
+        self.many.is_multiple_of(SAYS_A_SAVE_EACH)
+    }
+}
+
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 struct Shared {
     storage: Storage,
@@ -121,6 +142,7 @@ struct Shared {
     changes: watch::Sender<proto::HoldingAnswer>,
     out: crate::vm::serial::Output,
     runs: std::sync::atomic::AtomicU64,
+    saves: Mutex<Saves>,
     telemetry: Option<virtax_program::telemetry::VmmSink>,
 }
 
@@ -735,6 +757,7 @@ impl Orders {
                 ended: std::sync::Condvar::new(),
                 changes,
                 out,
+                saves: Mutex::default(),
                 runs: std::sync::atomic::AtomicU64::new(0),
                 telemetry,
             }),
@@ -1896,13 +1919,16 @@ impl vmm_server::Vmm for Orders {
                 .iter()
                 .map(|(step, us)| format!("{step}={us}"))
                 .collect();
-            tracing::info!(
-                machine = %held.machine.id,
-                bytes = bytes.len(),
-                total_us = started.elapsed().as_micros(),
-                steps_us = steps.join(" "),
-                "the machine's state is taken"
-            );
+            // One that is kept is saved some dozen times a second, for days: this log is in memory.
+            if lock(&shared.saves).is_said(started) {
+                tracing::info!(
+                    machine = %held.machine.id,
+                    bytes = bytes.len(),
+                    total_us = started.elapsed().as_micros(),
+                    steps_us = steps.join(" "),
+                    "the machine's state is taken"
+                );
+            }
             Ok(Response::new(proto::Saved { bytes }))
         })
         .await
