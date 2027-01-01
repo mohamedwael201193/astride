@@ -50,6 +50,10 @@ const AGAIN: Duration = Duration::from_secs(2);
 const PAGES_MOST: u64 = 24 << 20;
 const CHUNK: usize = 1 << 20;
 const PAGE: usize = 4096;
+/// What the host module has one word of marks for.
+const WORD: u64 = 64 * 4096;
+/// How many saves a word is looked at in vain.
+const IN_VAIN: u32 = 16;
 /// How many pages are known at the most: 128 MiB of them.
 const KNOWN_MOST: usize = 1 << 15;
 /// After so many saves it is said what they took.
@@ -100,6 +104,10 @@ pub(super) struct Saves {
     /// The pages that it writes again and again, as whoever follows it has them: of such a one only
     /// what changed is sent.
     known: HashMap<u64, Box<[u8]>>,
+    /// For how many saves nothing in each word of sixty-four pages changed, though it is looked at.
+    vain: HashMap<u64, u32>,
+    /// The words that are looked at no more after the next save: a write to them is told again.
+    cold: Vec<u64>,
     /// What the saves took, for the log.
     took: Took,
 }
@@ -142,17 +150,27 @@ impl Saves {
         self.has_base = false;
         self.points.clear();
         self.known.clear();
+        self.vain.clear();
+        self.cold.clear();
     }
 
     /// What is sent of these pages: what changed of those that are known there, and the others
     /// whole.
     fn differ(&mut self, pages: Vec<(u64, Vec<u8>)>) -> Vec<virtax_storage::Written> {
         let mut all = Vec::new();
+        // To look at a page costs less than a microsecond, and to have a write to it told costs
+        // the machine a fault of some: so those that are written again and again are looked at.
+        let mut changed = HashMap::<u64, bool>::new();
         for (from, run) in pages {
             for (number, page) in run.chunks(PAGE).enumerate() {
                 let at = from + (number * PAGE) as u64;
+                let word = changed.entry(at / WORD).or_default();
                 self.took.pages += 1;
                 if let Some(known) = self.known.get_mut(&at) {
+                    if known[..] == *page {
+                        continue;
+                    }
+                    *word = true;
                     all.extend(differs(known, page).into_iter().map(|mut piece| {
                         piece.at += at;
                         piece
@@ -160,6 +178,7 @@ impl Saves {
                     known.copy_from_slice(page);
                     continue;
                 }
+                *word = true;
                 all.push(virtax_storage::Written {
                     at,
                     data: page.to_vec(),
@@ -172,6 +191,16 @@ impl Saves {
                 self.known.insert(at, page.into());
             }
         }
+        let mut vain = HashMap::with_capacity(changed.len());
+        for (word, changed) in changed {
+            let times = self.vain.get(&word).copied().unwrap_or_default() + 1;
+            match changed {
+                true => drop(vain.insert(word, 0)),
+                false if times < IN_VAIN => drop(vain.insert(word, times)),
+                false => self.cold.push(word),
+            }
+        }
+        self.vain = vain;
         all
     }
 
@@ -263,6 +292,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 points: VecDeque::new(),
                 reader: None,
                 known: HashMap::new(),
+                vain: HashMap::new(),
+                cold: Vec::new(),
                 took: Took::default(),
             })),
             is_live: AtomicBool::new(false),
@@ -522,14 +553,17 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         };
         let memory = Arc::clone(&self.parts.memory);
         let has_base = saves.has_base;
+        let cold = std::mem::take(&mut saves.cold);
         let pages = blocking(move || {
             let (mut pages, mut bytes) = (Vec::new(), 0);
             for (region, at, size) in &placed {
-                for (from, len) in memory.written(region, *size)? {
+                if !has_base {
+                    // All that was written so far is in the point.
+                    memory.written(region, *size)?;
+                    continue;
+                }
+                for (from, len) in memory.looked(region, *size)? {
                     bytes += len;
-                    if !has_base {
-                        continue;
-                    }
                     anyhow::ensure!(
                         bytes <= PAGES_MOST,
                         "it wrote more of its memory than a save carries"
@@ -537,6 +571,12 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     let mut page = vec![0; usize::try_from(len)?];
                     reader.read(at + from, &mut page)?;
                     pages.push((at + from, page));
+                }
+                // The machine stands still, so they are as they were read just now.
+                for word in &cold {
+                    if let Some(from) = (word * WORD).checked_sub(*at).filter(|from| from < size) {
+                        memory.protects(region, from, (from + WORD).min(*size))?;
+                    }
                 }
             }
             Ok(pages)

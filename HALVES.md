@@ -307,7 +307,7 @@ Where it goes on, its memory is there before it is needed. The first of the serv
 point only what changed since the one before has to come (`worker/bin/src/work/ahead.rs`). Whoever has the machine go on asks that server first. It is a
 copy and no more: where it would take more than half of what the server has left there is none, and the memory comes from the pool then.
 
-What was written to the disks since virtax last made a layer of them goes with the point, as long as it is no more than 16 MiB, and is put on the copies
+What was written to the disks since virtax last made a layer of them goes with the point, as long as it is no more than 3 MiB, and is put on the copies
 of the disks before the machine runs. A layer for each point would take whole segments of the pool for as long as the disk is there, and points come six
 times a second. What a machine is shown of its release, 12 MB that never change, lies beside the first point, which stays.
 

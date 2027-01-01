@@ -105,6 +105,19 @@ pub trait Memory: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
+    /// The same pages, and they are told again the next time: nothing is protected for it, and the
+    /// machine pays nothing. [`Memory::protects`] ends that for those that it writes no more.
+    fn looked(&self, region: &RegionName, size: u64) -> anyhow::Result<Vec<(u64, u64)>> {
+        self.written(region, size)
+    }
+
+    /// From now on a page of these is told once the machine has written it again. In steps of
+    /// sixty-four pages.
+    fn protects(&self, region: &RegionName, from: u64, until: u64) -> anyhow::Result<()> {
+        let _ = (region, from, until);
+        Ok(())
+    }
+
     /// The pages `layer` has of its own: runs of (start in the region, bytes).
     fn holds(&self, layer: &MemoryLayerName) -> anyhow::Result<Vec<(u64, u64)>> {
         let _ = layer;
@@ -1052,6 +1065,27 @@ impl Memory for Module {
             "the host module told the pages written since last asked"
         );
         Ok(runs.iter().map(|run| (run.from.0, run.size.0)).collect())
+    }
+
+    fn looked(&self, region: &RegionName, size: u64) -> anyhow::Result<Vec<(u64, u64)>> {
+        let most = usize::try_from(size.div_ceil(PAGE).div_ceil(2) + 1)?.clamp(1, 1 << 14);
+        let told = control()?
+            .looks_written(&region_name(region)?, most)?
+            .map_err(|_| anyhow::anyhow!("no such region {region}"))?;
+        anyhow::ensure!(
+            told.next.is_none(),
+            "{region} has more pages that were written than are looked at"
+        );
+        let runs = told.runs.iter();
+        Ok(runs.map(|run| (run.from.0, run.size.0)).collect())
+    }
+
+    fn protects(&self, region: &RegionName, from: u64, until: u64) -> anyhow::Result<()> {
+        let protected = control()?
+            .protects(&region_name(region)?, from / PAGE, until / PAGE)?
+            .map_err(|_| anyhow::anyhow!("no such region {region}"))?;
+        anyhow::ensure!(protected, "the loaded host module protects no single pages");
+        Ok(())
     }
 
     fn regions(&self) -> anyhow::Result<Option<Vec<Listed>>> {

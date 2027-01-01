@@ -243,8 +243,9 @@ enum Holder {
     Callers,
 }
 
-/// The most that is told of what a live layer got at once.
-const HOLDS_MOST: u64 = 16 << 20;
+/// The most that is told of what a live layer got at once: one message has four megabytes at the
+/// most.
+const HOLDS_MOST: u64 = 3 << 20;
 /// In more stretches than this a live layer is not told in a point: it is frozen.
 const STRETCHES: usize = 1 << 14;
 

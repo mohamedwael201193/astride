@@ -415,7 +415,8 @@ const MOST_LAYERS: usize = 64;
 /// The most that a point of a machine that is held back has of a disk beside the disk's layers.
 /// Its points come one after another, and each layer takes whole segments of the pool for as long
 /// as the disk is there: so a layer is made for so much written, and not for each point.
-const BESIDE_AT_MOST: u64 = 16 << 20;
+/// And it is said in one message, which has four megabytes at the most.
+const BESIDE_AT_MOST: u64 = 3 << 20;
 
 /// A freeze of a machine's memory in words: the host module refuses one
 /// more layer under a region that has as many as it may have with no room
