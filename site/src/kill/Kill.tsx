@@ -41,7 +41,7 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
             </p>
           ) : (
             <p>
-              <span>It plays chess, on {head.where.replace('servers', 'real servers')} at once. </span>Press a red button, and one of its servers goes dark. It slows down, and makes its move.
+              <span>It plays chess, on {many(head.names.length)} real servers at once. </span>Press a red button, and one of its servers goes dark. It slows down, and makes its move.
             </p>
           )}
         </div>
@@ -92,7 +92,8 @@ function Recording({ play, may, pull, live }: { play: Play; may: boolean; pull: 
         A real game, recorded {day(head.day)}
         {told.faster && !told.over && <b> · now {FASTER} times as fast</b>}
       </Plate>
-      <p className="kill__says" role="status">
+      {/* It is read out once the visitor has done something: until then it would talk without end. */}
+      <p className="kill__says" role={told.deaths ? 'status' : undefined}>
         {says(told, head)}
       </p>
       <Speed told={told} head={head} />

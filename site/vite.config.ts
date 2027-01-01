@@ -5,7 +5,7 @@ import { docs } from './build/text';
 import { brand } from './src/brand';
 
 export default defineConfig({
-  plugins: [docs(brand.source), react()],
+  plugins: [docs(brand.source), react(), { name: 'address', transformIndexHtml: (html) => html.replaceAll('%SITE%', brand.site) }],
   // For development only: LIVE=http://localhost:8790 leads /live to a stand-in (try/standin.ts) or to the servers themselves.
   server: process.env.LIVE ? { proxy: { '/live': { target: process.env.LIVE, rewrite: (path) => path.replace(/^\/live/, '') } } } : undefined,
   build: {

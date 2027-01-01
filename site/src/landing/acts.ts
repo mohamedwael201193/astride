@@ -192,7 +192,7 @@ export class Acts extends Show {
       // On a phone it is above the words, as wide as the window.
       const wide = this.scrolled < 1.5 ? 4.6 : 12.6;
       const fits = mix(w / 4.6, w / 12.6, ramp(this.scrolled, 1, 1.9));
-      then = { x: 0.5 - 0.02 * +(wide > 5), y: 0.33, zoom: Math.min(fits / (h / (2 * 27 * Math.tan(Math.PI / 15))), 2) * 1 };
+      then = { x: 0.5 - 0.02 * +(wide > 5), y: 0.325, zoom: Math.min(fits / (h / (2 * 27 * Math.tan(Math.PI / 15))), 2) * 1 };
       if (this.scrolled < 2) then.zoom = mix(1.05, then.zoom, ramp(this.scrolled, 1, 1.9));
     } else {
       // Beside the words, which end at a third of the window or so.

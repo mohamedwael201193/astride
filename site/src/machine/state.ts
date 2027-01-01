@@ -121,7 +121,7 @@ const VIEWS: View[] = [
   { turn: -0.08, rise: 0.11, far: 27, x: 0, y: 4.7, z: 0 },
   { turn: -0.62, rise: 0.1, far: 17.5, x: -1.2, y: 3.4, z: 0 },
   { turn: 0.38, rise: 0.19, far: 28, x: 0, y: 4.7, z: 0 },
-  { turn: 0.14, rise: 0.28, far: 26, x: 0, y: 4.5, z: 0 },
+  { turn: 0.14, rise: 0.28, far: 28, x: 0, y: 4.5, z: 0 },
   { turn: -0.3, rise: 0.21, far: 31, x: 0.2, y: 3.8, z: 1 },
 ];
 export const CHAPTERS = VIEWS.length - 1;

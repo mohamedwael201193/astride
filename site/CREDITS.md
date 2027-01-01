@@ -1,6 +1,6 @@
 # What this site is made with
 
-Everything that is drawn here, in three dimensions and in dots, was made for it, and so were its sounds. No picture, model, sound or component was taken from anywhere.
+Everything that is drawn here, in three dimensions and in dots, was made for it, the chess pieces too, and so were its sounds. No picture, model, sound or component was taken from anywhere. `public/computer.webp` and `public/computer-small.webp` are pictures of the scene itself, made by [`poster.mjs`](poster.mjs).
 
 ## Programs in the page
 

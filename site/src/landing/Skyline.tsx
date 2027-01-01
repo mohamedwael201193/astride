@@ -7,8 +7,8 @@ import './skyline.css';
 const DOT = 3;
 /** Three rows of racks before the light, the farther the paler: how large a rack is, in dots, how much of the scroll it takes part in, and how much floor is before it. */
 const ROWS = [
-  { ink: '#dd8a24', rack: 46, shelf: 10, shelves: 7, gap: 12, drift: 0.24, floor: 62 },
-  { ink: '#8f4c10', rack: 76, shelf: 16, shelves: 6, gap: 22, drift: 0.13, floor: 26 },
+  { ink: '#dd8a24', rack: 46, shelf: 10, shelves: 7, gap: 12, drift: 0.24, floor: 46 },
+  { ink: '#8f4c10', rack: 76, shelf: 16, shelves: 6, gap: 22, drift: 0.13, floor: 9 },
   { ink: '#0b0a09', rack: 126, shelf: 27, shelves: 4, gap: 40, drift: 0, floor: 3 },
 ];
 

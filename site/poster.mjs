@@ -23,4 +23,13 @@ for (const [name, width] of [['computer', 1000], ['computer-small', 620]]) {
   const { size } = await sharp(png).resize({ width }).webp({ quality: 74, effort: 6 }).toFile(`public/${name}.webp`);
   console.log(name, size);
 }
+// What is shown where somebody sends the link: the same, with the headline.
+const card = await (await browser.newContext({ viewport: { width: 1200, height: 630 } })).newPage();
+await card.route(/\/games(\.json|-[\w-]+\.js)/, (route) => route.abort());
+await card.goto(at);
+await card.waitForSelector('.acts[data-shown="live"]');
+await card.addStyleTag({ content: '.nav nav, .nav .sound, .kill__do .speed, .kill__press, .kill__same, .kill__note, .kill__do .plate { display: none !important; } .kill__words h1 { font-size: 92px !important; } .kill__in { --tall: 600px !important; padding-top: 30px !important; } .kill__words p { font-size: 25px !important; }' });
+await card.waitForTimeout(3500);
+const { size } = await sharp(await card.screenshot()).png({ palette: true, quality: 82, effort: 10 }).toFile('public/share.png');
+console.log('share', size);
 await browser.close();

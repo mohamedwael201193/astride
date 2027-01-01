@@ -83,7 +83,7 @@
   color: rgb(255 255 255 / 0.5);
 }
 .cap[data-out] {
-  color: var(--red-hot);
+  color: #ffc9c0;
 }
 .cap:focus-visible {
   outline-color: #fff;
