@@ -220,7 +220,7 @@ before_manifest=$scratch/before.json
 if [ "$before" = none ]; then
     echo '{}' >"$before_manifest"
 else
-    curl -fsS --retry 3 -o "$before_manifest" "$releases/releases/$before/manifest.json" ||
+    curl -fsSL --retry 3 -o "$before_manifest" "$releases/releases/$before/manifest.json" ||
         { echo "release: cannot read the manifest of the release before, $before" >&2; exit 1; }
 fi
 before_commit=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("commit", ""))' "$before_manifest")
