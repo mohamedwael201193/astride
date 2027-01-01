@@ -49,3 +49,29 @@ All 19 were found. `On("...")` in `Halves.tla` shows what each switches off.
 - Lost before its first lot? Its processors go on from what home sent.
 - An interrupt crosses its processor going home? Home gives it again.
 - May a processor move during a device access? No.
+
+## The home dies: `Kept.tla`
+
+`Halves.tla` never loses its home. `Kept.tla` does, and it is about what the world outside has heard by then: a machine that is kept with `--hold`, the
+server that follows it, the points in the pool, and whoever has it go on. The home may be dead, or alive and only silent, as nobody can tell. Every server may
+lose its memory at the same moment. The line to the server that follows may break at any time.
+
+**Two things have to hold.** Nobody has heard anything that the machine which goes on does not know, then and at any time after. And none of these
+losses leaves it unable to go on.
+
+|Mistake|What it is|Found as|
+|---|---|---|
+|ThePointFoundFirst|**Ours.** It goes on from the newest point that was found at first. A home that is only silent may have another one ready a moment later, and let answers out by it|NothingHeardIsUndone|
+|PointWithoutANumberRefused|**Ours.** The line had broken, and the home was lost just after that. The next point has no number in any row, and was refused|ItGoesOn|
+|SavesPassedOver|**Ours**, and a power cut had found it before: it goes on from the point, and says nothing of the saves since|NothingHeardIsUndone|
+|ByItsOwnWord|**Ours**, and a reset had found it before: the home takes its own word for a point being ready, which the cluster has not agreed on|NothingHeardIsUndone|
+|AnswersBeforeTheDisk|The server that follows says that it has a save before its disk has it|NothingHeardIsUndone|
+|NeverClosed|It takes saves of the home still, after the machine went on there|NothingHeardIsUndone|
+|MarkAfterTheState|What is let out is counted after the machine's state was taken|NothingHeardIsUndone|
+|ReadyThoughRemoved|A point gets ready, and lets answers out, after the machine was removed|NothingHeardIsUndone|
+
+The first two were in the code on 1 January 2027, until this was written. No run had met them: each needs a second thing to go wrong within a few milliseconds
+or seconds of the first.
+
+**Not specified:** time, what a save has of memory and disks (a state is one number here), two keepers of one machine, and the queue that opens when nobody has
+kept the machine for a minute.

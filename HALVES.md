@@ -410,6 +410,7 @@ Numbers on this page that have no link are from the work itself and have no rece
 |---|---|
 | Every order of a page's life for two and for several halves, and every short program | `cargo test -p virtax-vmm --lib halves::` |
 | The same protocol written a second time, in TLA+, by an AI agent that had this page and not the code; 19 planted mistakes found | [`worker/try/halves/tla`](worker/try/halves/tla) |
+| The death of a home, in TLA+: nobody has heard what the machine that goes on does not know. 8 planted mistakes found, of which four had been ours | [`Kept.tla`](worker/try/halves/tla/Kept.tla) |
 | A loss at every point of what home is told, 36 planted mistakes found; every three short programs with two losses with `--ignored` | `... halves::kept_model` |
 | Halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
 | A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
