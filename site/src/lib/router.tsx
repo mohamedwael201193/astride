@@ -1,5 +1,6 @@
 // The few pages of the site, each loaded when it is wanted. Links are plain links: with the program they change the page
 // in place, without it they load it.
+import { late } from './late';
 import { type AnchorHTMLAttributes, type ComponentType, createContext, type MouseEvent, useContext, useEffect, useState } from 'react';
 
 export type PageProps = { path: string };
@@ -26,7 +27,10 @@ export function Router({ first, find, start }: { first: ComponentType<PageProps>
     }
     if (!same) {
       const route = find(path);
-      const { default: Page } = await route.load();
+      // What cannot be loaded in place is loaded whole.
+      const page = await late(route.load, undefined, [300, 1200]).catch(() => null);
+      if (!page) return location.assign(url);
+      const { default: Page } = page;
       document.title = route.title;
       setNow({ path, Page });
     }

@@ -55,9 +55,9 @@ export function Rules() {
     <section className="rules" id="rules" data-ground="night" aria-labelledby="rules-title">
       <div className="wrap">
         <div className="rules__head">
-          <Lit id="rules-title" lines={['Try to read', 'an old page.']} />
+          <Lit id="rules-title" lines={['Try to have', 'a program notice.']} />
           <p>
-            Four servers use one page of memory, and you are the network. Hold a word back, let another through, switch a server off. Who may have the page is decided by{' '}
+            Four servers use one page of memory, and you are the network. Each tag on a line is a message: tap it to let it through, or hold it back, or switch a server off. Nobody may notice that there are four. Who may have the page is decided by{' '}
             <Code at="/blob/main/worker/vmm/src/vm/halves/star.rs">the same code that runs in the vmm</Code>, compiled for your browser. What follows a loss is told after it here, not compiled.
           </p>
         </div>
@@ -153,6 +153,7 @@ function tells(w: World | undefined, storm: boolean) {
   if (!w) return 'The rules are on their way.';
   if (w.wrong) return `${w.mistake === 'none' ? '' : 'Caught. '}${w.wrong}`;
   if (storm) return 'Reads, writes, prints and lost servers by chance, as fast as your browser can.';
+  if (w.past) return w.past;
   if (w.loss) return w.loss;
   if (w.sides.some((one) => one.waits !== null)) return 'A program waits. Let a word through.';
   if (w.onTheWay) return 'Words are on their way. Let them through when you like.';

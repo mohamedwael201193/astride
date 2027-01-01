@@ -4,15 +4,17 @@ The machine has one memory. One server may write a page, or any number may read 
 
 ## Who has a page
 
-Home alone puts all asks in a line, one page at a time. Before it lets one half write, it has heard from each half that could read that it no longer does. So nobody ever reads an old copy while somebody writes a new one.
+Home alone puts all asks in a line, one page at a time. Before it lets one half write, it tells each other half that could read the page to let go of it. It does not wait for their answers. Whatever else a half hears comes from home too, on the same line and behind that word. So a processor there may read the old page for a moment still, but nothing that it has heard by then is younger than that page, and no program can tell.
+
+Only a half that may write has bytes that nobody else has. From that one home gets them back first.
 
 ::figure page
 
-The rules for two halves are in [`pages.rs`](code:worker/vmm/src/vm/halves/pages.rs), and what binds several together is in [`star.rs`](code:worker/vmm/src/vm/halves/star.rs). There is no socket, no clock and no memory in either file, and the vmm runs those same functions. On the [first page](/#rules) you can try to break them: the same code, compiled for your browser.
+The rules for two halves are in [`pages.rs`](code:worker/vmm/src/vm/halves/pages.rs), and what binds several together is in [`star.rs`](code:worker/vmm/src/vm/halves/star.rs). There is no socket, no clock and no memory in either file, and the vmm runs those same functions. You can [try to break them](/play#rules): the same code, compiled for your browser.
 
 ## How it is checked
 
-The tests go through every order in which things can happen to a page. In each state they check that no half reads an old copy, that nobody writes what another still has, and that whoever waits can still be served. A second test runs every short program against the rules and against one plain memory, and wants the same outcomes. That is what makes it x86's memory and not something weaker.
+The tests go through every order in which things can happen to a page. In each state they check that no half reads a copy that is old by anything it has heard, that nobody writes what another was not told to let go of, and that whoever waits can still be served. A second test runs every short program against the rules and against one plain memory, and wants the same outcomes. That is what makes it x86's memory and not something weaker.
 
 Together the tests go through {{states}}.
 

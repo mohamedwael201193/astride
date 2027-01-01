@@ -1,0 +1,26 @@
+.plate {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--fg-3);
+  font: 400 19px/1.15 var(--display);
+}
+.plate i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: var(--red);
+  box-shadow: 0 0 9px 1px rgb(255 40 20 / 0.7);
+}
+.plate[data-now] i {
+  background: var(--lit);
+  box-shadow: 0 0 9px 1px rgb(255 150 40 / 0.8);
+}
+.plate[data-off] i {
+  background: var(--sleep);
+  box-shadow: none;
+}
+.plate b {
+  color: var(--fg);
+  font-weight: 400;
+}

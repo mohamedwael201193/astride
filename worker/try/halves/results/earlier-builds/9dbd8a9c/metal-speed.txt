@@ -1,0 +1,40 @@
+# 2026-12-31 04:15:22 UTC, on 2 servers
+# worker-0, the home: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.28
+# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.03
+# there and back, ms: worker-0 worker-1 0.042
+# worker/vmm is the git tree 9dbd8a9c; virtax-vmm has the sha256 6c848e9b3a1cb20a, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure speed --stop-others --after 'bash /home/boxd/after-reset.sh' --rounds 1 --out results/speed.txt
+
+Programs that compute, each on 16 KiB of its own, for 30 s from a standing start: a machine of 8 processors on each server alone, one machine on 2 to 2
+servers with the processors of all of them and as many programs, and that machine with 8, 32 and 64 programs. The control is the machine of all servers' size
+with every processor kept at home: it has to be no faster than one server. Thousand passes a second.
+The whole run is timed by the clock of this server, outside the machine, from the order to begin to the end of the last program: so a machine whose own clock
+ran slow would gain nothing by it. The seconds and tenths of seconds within a run are the machine's.
+Programs begin at home and go to the other servers one after another once they have computed for a while. That is the ramp, and it is said: the whole run has it in it,
+and `after it` is what is done in a second from 10 s on. How far the clock of the machine went while the programs ran is held against the one out here, and what is
+said by the machine's seconds is put right by it.
+
+round 1, worker-0, 8 processors, 8 programs: the whole run 283.1, for the 30 s of the machine were 30.51 s out here, and its clock went 1.0000 s in a second; after the ramp 288.5, slowest tenth after it 253; second by second: 277 278 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 275 289 289 289 289 289 289 289 289 289 289 289
+round 1, worker-1, 8 processors, 8 programs: the whole run 284.5, for the 30 s of the machine were 30.51 s out here, and its clock went 1.0000 s in a second; after the ramp 289.4, slowest tenth after it 284; second by second: 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289 289
+round 1, worker-0, 32 programs, 8 processors, 32 programs: the whole run 283.3, for the 30 s of the machine were 30.51 s out here, and its clock went 1.0000 s in a second; after the ramp 288.9, slowest tenth after it 282; second by second: 284 282 282 282 288 288 289 289 289 289 289 289 289 289 289 288 289 289 289 289 289 289 289 289 289 289 289 288 289 289
+round 1, 2 servers, 16 processors, 16 programs: the whole run 531.4, for the 30 s of the machine were 30.64 s out here, and its clock went 1.0000 s in a second; after the ramp 560.0, slowest tenth after it 496; second by second: 318 416 440 546 564 555 561 560 560 562 562 558 562 561 564 554 561 557 560 562 558 556 550 555 565 564 563 561 565 562
+round 1, 2 servers, 8 programs, 16 processors, 8 programs: the whole run 282.8, for the 30 s of the machine were 30.51 s out here, and its clock went 1.0000 s in a second; after the ramp 287.7, slowest tenth after it 282; second by second: 287 287 288 288 287 285 288 288 288 287 287 288 288 288 288 288 288 288 288 288 288 288 288 288 288 287 287 288 288 288
+round 1, 2 servers, 32 programs, 16 processors, 32 programs: the whole run 522.8, for the 30 s of the machine were 30.63 s out here, and its clock went 1.0000 s in a second; after the ramp 558.4, slowest tenth after it 520; second by second: 338 397 399 404 526 549 557 559 560 555 558 560 559 562 558 557 556 561 559 556 543 558 560 557 560 560 560 560 561 561
+round 1, 2 servers, 64 programs, 16 processors, 64 programs: the whole run 514.8, for the 30 s of the machine were 31.01 s out here, and its clock went 1.0000 s in a second; after the ramp 564.5, slowest tenth after it 524; second by second: 287 323 326 354 563 564 563 565 562 565 564 566 563 566 565 566 561 567 563 568 566 566 564 565 559 566 560 566 563 564
+round 1, control: none sent, 16 processors, 16 programs: the whole run 281.8, for the 30 s of the machine were 30.51 s out here, and its clock went 1.0000 s in a second; after the ramp 286.5, slowest tenth after it 253; second by second: 286 287 287 287 287 287 286 287 286 287 273 287 287 287 287 287 287 287 287 287 287 287 287 287 287 287 287 287 287 287
+
+middle of 1 (lowest to highest); `times` is of the best server alone in the same span:
+  worker-0                     whole run    283.1 (283.1 to 283.1), after the ramp    288.5 (288.5 to 288.5)
+  worker-1                     whole run    284.5 (284.5 to 284.5), after the ramp    289.4 (289.4 to 289.4)
+  worker-0, 32 programs        whole run    283.3 (283.3 to 283.3), after the ramp    288.9 (288.9 to 288.9)
+  2 servers                    whole run    531.4 (531.4 to 531.4), after the ramp    560.0 (560.0 to 560.0): 1.87 times the whole run, 1.94 after the ramp, 1.35 in the first 3 s; nine tenths of it after 2.7 s at the latest; 97% of what worker-0, worker-1 do side by side
+  2 servers, 8 programs        whole run    282.8 (282.8 to 282.8), after the ramp    287.7 (287.7 to 287.7): 0.99 times the whole run, 0.99 after the ramp, 0.99 in the first 3 s; nine tenths of it after 0.0 s at the latest
+  2 servers, 32 programs       whole run    522.8 (522.8 to 522.8), after the ramp    558.4 (558.4 to 558.4): 1.84 times the whole run, 1.93 after the ramp, 1.31 in the first 3 s; nine tenths of it after 3.9 s at the latest
+  2 servers, 64 programs       whole run    514.8 (514.8 to 514.8), after the ramp    564.5 (564.5 to 564.5): 1.81 times the whole run, 1.95 after the ramp, 1.08 in the first 3 s; nine tenths of it after 3.7 s at the latest
+  control: none sent           whole run    281.8 (281.8 to 281.8), after the ramp    286.5 (286.5 to 286.5): 0.99 times the whole run, 0.99 after the ramp, 0.99 in the first 3 s; nine tenths of it after 0.0 s at the latest
+
+The machine's clock went 1.0000 s in a second of this server at the furthest from it.
+
+The control is as it should be: with every processor at home the machine gains nothing.
+In numbers: rounds: 1; servers: 2; seconds: 30; one server: 284.5; on 2 percent: 97; on 2 ramp s: 2.7; on 2 times: 1.87; on 2 times after the ramp: 1.94; on 2 times in the first 3 s: 1.35; 8 programs times: 0.99; 8 programs times after the ramp: 0.99; 8 programs times in the first 3 s: 0.99; 32 programs times: 1.84; 32 programs times after the ramp: 1.93; 32 programs times in the first 3 s: 1.31; 64 programs times: 1.81; 64 programs times after the ramp: 1.95; 64 programs times in the first 3 s: 1.08; control times: 0.99; control times after the ramp: 0.99; control times in the first 3 s: 0.99; clock furthest: 1.0000

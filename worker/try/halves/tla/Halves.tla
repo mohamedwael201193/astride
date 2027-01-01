@@ -1,6 +1,7 @@
 ------------------------------- MODULE Halves -------------------------------
 (* One virtual machine on a home and some lenders, over one coherent memory. *)
-(* Written from the prose of HALVES.md alone. README.md says what is left    *)
+(* Written from the prose of HALVES.md alone, and brought in step with the   *)
+(* code where that prose was wrong: README.md says where, and what is left   *)
 (* out. Any lender may be lost at any step; home is never lost.              *)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
@@ -48,13 +49,15 @@ VARIABLES
   \* ---- only to check
   clock,    \* writes have names 1, 2, ..; no name is used twice
   author,   \* author[i]  the processor that made write i
+  knew,     \* knew[i]    the newest write to each page that write i comes after:
+            \*            all that its author knew, and what was known to those
   hist,     \* hist[p]    the writes to p that stand (0: the page at the start)
   out       \* out[p]     the newest write to p that the outside knows of
 
 halfv  == <<acc, mem, ps, dirty, want, up>>
 homev  == <<tab, rec, queue, where, kept, gone, devlog, reg, issued>>
 linev  == <<toHome, toL, asks>>
-ghostv == <<clock, author, hist, out>>
+ghostv == <<clock, author, knew, hist, out>>
 vars   == <<halfv, homev, linev, ghostv>>
 
 ------------------------------------------------------------------------------
@@ -62,6 +65,9 @@ Max(S)     == CHOOSE x \in S : \A y \in S : y <= x
 Join(v, w) == [p \in Pages |-> IF v[p] > w[p] THEN v[p] ELSE w[p]]
 Cur(p)     == Max(hist[p])
 Rank(m)    == CASE m = "N" -> 0 [] m = "R" -> 1 [] m = "W" -> 2
+\* Every write that one who knows v can tell was made: those it knows, and
+\* those that the authors of these knew.
+Past(v)    == [p \in Pages |-> Max({v[p]} \cup {knew[v[q]][p] : q \in {x \in Pages : v[x] > 0}})]
 RECURSIVE Sum(_, _)
 Sum(f, D)  == IF D = {} THEN 0
               ELSE LET d == CHOOSE x \in D : TRUE IN f[d] + Sum(f, D \ {d})
@@ -119,6 +125,7 @@ Init ==
   /\ asks   = [l \in Lenders |-> {}]
   /\ clock  = 0
   /\ author = [i \in 1..MaxWrites |-> None]
+  /\ knew   = [i \in 1..MaxWrites |-> [p \in Pages |-> 0]]
   /\ hist   = [p \in Pages |-> {0}]
   /\ out    = [p \in Pages |-> 0]
 
@@ -141,6 +148,7 @@ Write(h, c, p) ==
   /\ LET i == clock + 1 IN
      /\ clock'  = i
      /\ author' = [author EXCEPT ![i] = c]
+     /\ knew'   = [knew EXCEPT ![i] = [Past(ps[h][c].view) EXCEPT ![p] = i]]
      /\ mem'    = [mem EXCEPT ![h][p] = i]
      /\ ps'     = [ps EXCEPT ![h][c].view[p] = i]
      /\ hist'   = IF h # Home /\ gone[h] THEN hist
@@ -176,21 +184,26 @@ HomeDevice(c) ==
   /\ ps'     = [ps EXCEPT ![Home][c].ios = @ + 1, ![Home][c].got = reg + 1]
   /\ out'    = Join(out, ps[Home][c].view)
   /\ UNCHANGED <<acc, mem, dirty, want, up, tab, rec, queue, where, kept, gone,
-                 issued, linev, clock, author, hist>>
+                 issued, linev, clock, author, knew, hist>>
 
-\* Home passes an interrupt on to where it believes that d is. Q is ps then.
-Deliver(d, Q) ==
+\* Home passes an interrupt on to where it believes that d is. Q is ps then, and
+\* s the processor that sent it: whoever has the interrupt knows what s knew.
+Deliver(d, Q, s) ==
+  LET m == Msg("irq", None, "-", d, s, NoLot) IN
   /\ issued' = [issued EXCEPT ![d] = @ + 1]
   /\ IF where[d] = Home
-       THEN ps' = [Q EXCEPT ![Home][d].arr = @ + 1] /\ toL' = toL
-       ELSE ps' = Q /\ toL' = Told(where[d], Msg("irq", None, "-", d, None, NoLot))
+       THEN /\ ps'  = [Q EXCEPT ![Home][d].arr = @ + 1, ![Home][d].view = Join(@, s.view)]
+            /\ toL' = toL
+       ELSE /\ ps'  = Q
+            /\ toL' = IF On("InterruptOvertakes") /\ ~gone[where[d]]
+                        THEN [toL EXCEPT ![where[d]] = <<m>> \o @] ELSE Told(where[d], m)
 
 HomeInterrupts(c, d) ==
   /\ c # d /\ CanRun(Home, c) /\ ps[Home][c].ipis < MaxIPI
-  /\ Deliver(d, [ps EXCEPT ![Home][c].ipis = @ + 1])
+  /\ Deliver(d, [ps EXCEPT ![Home][c].ipis = @ + 1], ps[Home][c])
   /\ out' = Join(out, ps[Home][c].view)
   /\ UNCHANGED <<acc, mem, dirty, want, up, tab, rec, queue, where, kept, gone,
-                 devlog, reg, toHome, asks, clock, author, hist>>
+                 devlog, reg, toHome, asks, clock, author, knew, hist>>
 
 \* Home lends processor c to l, and keeps what it was at.
 SendProc(c, l) ==
@@ -311,7 +324,8 @@ LenderHears(l) ==
             /\ UNCHANGED <<acc, mem, dirty, want, up, toHome, asks>>
        [] m.kind = "irq" ->             \* c may be on its way home: then
             /\ ps'  = IF ps[l][m.c] = None THEN ps    \* home has it for c
-                      ELSE [ps EXCEPT ![l][m.c].arr = @ + 1]
+                      ELSE [ps EXCEPT ![l][m.c].arr = @ + 1,
+                                      ![l][m.c].view = Join(@, m.s.view)]
             /\ toL' = rest
             /\ UNCHANGED <<acc, mem, dirty, want, up, toHome, asks>>
   /\ UNCHANGED <<homev, ghostv>>
@@ -360,7 +374,7 @@ HomeHears(l) ==
                /\ UNCHANGED <<ps, tab, rec, queue, where, issued, asks>>
           [] m.kind = "irq" ->
                /\ kept' = KeptFrom(m.lot)
-               /\ Deliver(m.c, ps)
+               /\ Deliver(m.c, ps, m.s)
                /\ out'  = Join(out, m.s.view)
                /\ UNCHANGED <<tab, rec, queue, where, devlog, reg, asks>>
           [] m.kind = "ret" ->
@@ -372,7 +386,7 @@ HomeHears(l) ==
                /\ where' = IF On("ReturnNotNoted") THEN where
                            ELSE [where EXCEPT ![m.c] = Home]
                /\ UNCHANGED <<tab, rec, queue, devlog, reg, issued, toL, asks, out>>
-  /\ UNCHANGED <<acc, dirty, want, up, gone, clock, author, hist>>
+  /\ UNCHANGED <<acc, dirty, want, up, gone, clock, author, knew, hist>>
 
 \* Home takes up an ask once it has heard all that was said of the page before.
 HomeHearsAsk(l) ==
@@ -401,14 +415,16 @@ Recall(p) ==
   /\ UNCHANGED <<halfv, tab, queue, where, kept, gone, devlog, reg, issued,
                  toHome, asks, ghostv>>
 
+\* One that had the page to read is told to let go of it, and is not waited for:
+\* whatever it hears after that, it hears after that word. Until it has said
+\* that it did, it is not given the page anew. Who wrote it has to answer first,
+\* as the bytes come with that.
 Grant(p) ==
   /\ queue[p] # <<>>
   /\ LET h == Head(queue[p])[1]  m == Head(queue[p])[2]
          way == InTheWay(p, h, m)
      IN
-     /\ IF On("ReadersNotAwaited")
-          THEN \A l \in way : tab[p][l] = "R" /\ rec[p][l] # "-"
-          ELSE way = {}
+     /\ \A l \in way : tab[p][l] = "R" /\ (rec[p][l] # "-" \/ On("ReadersNotTold"))
      /\ h # Home => (rec[p][h] = "-" \/ On("GrantOverRecall"))
      /\ queue' = [queue EXCEPT ![p] = Tail(@)]
      /\ IF h = Home
@@ -457,7 +473,7 @@ TakenForGone(l) ==
      ELSE toHome' = [toHome EXCEPT ![l] = <<>>] /\ asks' = [asks EXCEPT ![l] = {}]
   /\ queue' = [p \in Pages |-> NotOf(l, queue[p])]
   /\ rec'   = [p \in Pages |-> [rec[p] EXCEPT ![l] = "-"]]
-  /\ UNCHANGED <<tab, where, kept, devlog, reg, issued, clock, author, out>>
+  /\ UNCHANGED <<tab, where, kept, devlog, reg, issued, clock, author, knew, out>>
 
 \* The mark on a page is taken away.
 PageBack(l, p) ==
@@ -523,17 +539,26 @@ LiveSpec == Spec /\ Fair
 
 Present == {h \in Halves : h = Home \/ ~gone[h]}  \* not taken for gone
 
-\* 1. One half may write a page, or any number may read it.
+\* On its way to l is the word to let go of page p.
+IsTold(l, p) == \E i \in 1..Len(toL[l]) :
+                  toL[l][i].kind = "recall" /\ toL[l][i].p = p /\ toL[l][i].to = "N"
+
+\* 1. One half may write a page, or any number may read it. Where one may write it,
+\* another that reads it still has been told to let go.
 OneWriterOrReaders ==
   \A p \in Pages, h, i \in Present :
-    (h # i /\ acc[h][p] = "W") => acc[i][p] = "N"
+    (h # i /\ acc[h][p] = "W") =>
+      acc[i][p] = "N" \/ (i # Home /\ acc[i][p] = "R" /\ IsTold(i, p))
 
-\* 2. Whoever may read a page reads its last write. "Last" is one order for
-\* all: that in which the writes were made, less those that went with a lost
-\* server. (So all reads and writes that stand are in one order, not only those
-\* of one page: each takes effect at the moment it is made.)
+\* 2. Whoever may read a page reads its last write, or the one before it for as long as
+\* it has not heard that it is to let go; and no processor there knows of anything
+\* that was made after what it would read was overwritten. "Last" is one order
+\* for all: that in which the writes were made, less those that went with a lost server.
 ReadsLastWrite ==
-  \A p \in Pages, h \in Present : Readable(h, p) => mem[h][p] = Cur(p)
+  \A p \in Pages, h \in Present : Readable(h, p) =>
+    \/ mem[h][p] = Cur(p)
+    \/ /\ h # Home /\ acc[h][p] = "R" /\ IsTold(h, p) /\ mem[h][p] \in hist[p]
+       /\ \A c \in Procs : ps[h][c] # None => Past(ps[h][c].view)[p] <= mem[h][p]
 
 \* Every place where processor c is or is on its way to, but for lost servers.
 Places(c) ==

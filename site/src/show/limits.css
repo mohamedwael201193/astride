@@ -1,0 +1,99 @@
+.limits {
+  padding: clamp(80px, 11vw, 170px) 0 clamp(70px, 9vw, 130px);
+}
+.limits__head {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 24px clamp(32px, 5vw, 88px);
+  align-items: end;
+}
+.limits__head h2 {
+  font-size: clamp(40px, 5.8vw, 94px);
+}
+.limits__head p {
+  max-width: 32em;
+  color: var(--fg-2);
+  font-size: 18.5px;
+}
+.limits ol {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 34px 8px;
+  margin-top: clamp(44px, 5vw, 76px);
+}
+.limits li {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  padding-top: 6px;
+  border-top: 0;
+  text-align: center;
+}
+.limits li .valve-dots {
+  width: min(64px, 74%);
+  height: auto;
+  aspect-ratio: 13 / 19;
+  /* It stands on a shelf. */
+  margin-bottom: 0;
+}
+.limits li::after {
+  content: '';
+  grid-row: 2;
+  width: calc(100% + 8px);
+  height: 7px;
+  margin-bottom: 10px;
+  background: #3a3630;
+}
+.limits li b {
+  font: 400 25px/1 var(--display);
+}
+.limits li span {
+  margin-top: 4px;
+  color: var(--fg-3);
+  font-size: 14px;
+  line-height: 1.2;
+}
+.limits li[data-is='gains'] .valve-dots {
+  filter: drop-shadow(0 0 16px rgb(255 140 30 / 0.8));
+}
+.limits li[data-is='gains'] b {
+  color: var(--lit-hot);
+}
+.limits li[data-is='same'] .valve-dots {
+  --wire: var(--lit-deep);
+}
+.limits li[data-is='loses'] b,
+.limits li[data-is='failed'] b {
+  color: var(--fg-3);
+}
+.limits li[data-is='failed'] .valve-dots {
+  opacity: 0.35;
+}
+.limits__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 30px;
+  margin-top: 40px;
+}
+.limits__foot .link {
+  line-height: 44px;
+}
+@media (max-width: 1000px) {
+  .limits__head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .limits ol {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .limits ol {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 24px 6px;
+  }
+  .limits li .valve-dots {
+    width: 46px;
+  }
+}

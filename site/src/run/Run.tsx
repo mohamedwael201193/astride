@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { day, many, on, which } from '../lib/build';
+import { late } from '../lib/late';
 import { useFrames, useNear, useSeen, useStill } from '../lib/use';
 import { Lit } from '../ui/Lit';
 import { Flat, type State } from '../machine/Flat';
@@ -13,7 +14,7 @@ export function Run() {
   const [runs, setRuns] = useState<Record[]>();
   const [at, setAt] = useState(0);
   useEffect(() => {
-    if (isNear) void import('../data/runs.json').then((all) => setRuns(all.default as unknown as Record[]));
+    if (isNear) void late(() => import('../data/runs.json')).then((all) => setRuns(all.default as unknown as Record[]), () => {});
   }, [isNear]);
   const record = runs?.[at];
   // Nothing recorded for this build yet: then nothing is said.
@@ -39,7 +40,7 @@ export function Run() {
   );
 }
 
-function Replay({ record }: { record: Record }) {
+export function Replay({ record }: { record: Record }) {
   const loss = record.events.find((one) => one.what === 'die' || one.what === 'reset');
   // It begins shortly before what matters, and can be taken back to the start.
   const [t, setT] = useState(loss ? Math.max(0, loss.at - 6) : 0);
@@ -143,7 +144,7 @@ function Chart({ record, t, onScrub, children }: { record: Record; t: number; on
           </span>
         )}
         {record.events.map((event) => (
-          <button key={event.at} className="tape__event" data-edge={event.at / seconds > 0.8 || undefined} style={{ left: `${(event.at / seconds) * 100}%` }} onClick={() => onScrub(Math.max(0, event.at - 0.5))}>
+          <button key={event.at} className="tape__event" aria-label={said(event, record)} data-edge={event.at / seconds > 0.8 || undefined} style={{ left: `${(event.at / seconds) * 100}%` }} onClick={() => onScrub(Math.max(0, event.at - 0.5))}>
             <span>{said(event, record)}</span>
             <i aria-hidden>{inShort(event)}</i>
           </button>

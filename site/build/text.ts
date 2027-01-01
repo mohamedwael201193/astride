@@ -20,6 +20,19 @@ export const slug = (text: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
+const MANY = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+/** What the text may ask for: the sentences of data.py, and what is known of the recorded games. */
+export function factsOf(said: Facts, games: { day: string; many: number; resets: number; where: string } | null): Facts {
+  const word = (many: number) => MANY[many] ?? String(many);
+  return {
+    ...said,
+    'games': games && word(games.many),
+    'games-reset': games && word(games.resets),
+    'games-where': games && games.where,
+    'games-day': games && new Date(`${games.day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+  };
+}
+
 /** Puts the facts in, and takes out each paragraph, item or row that wants one that is not there. */
 export function filled(source: string, facts: Facts) {
   const fenced: string[] = [];
@@ -120,7 +133,7 @@ export function docs(source: string): Plugin {
   let paint: Paint;
   const facts = (): Facts => {
     const read = (name: string) => JSON.parse(readFileSync(resolve(`src/data/${name}.json`), 'utf8'));
-    return read('said');
+    return factsOf(read('said'), read('opening'));
   };
   const code = () => (process.env.VITE_CODE_IS_PUBLIC === '1' ? source : null);
   return {
@@ -143,6 +156,7 @@ export function docs(source: string): Plugin {
     transform(text, id) {
       if (!id.endsWith('.md')) return;
       this.addWatchFile(resolve('src/data/said.json'));
+      this.addWatchFile(resolve('src/data/opening.json'));
       return { code: `export default ${JSON.stringify(page(basename(id, '.md'), text, facts(), paint, code()).page)}`, map: null };
     },
   };

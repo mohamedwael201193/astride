@@ -1,0 +1,159 @@
+.figure {
+  margin: 34px 0 44px;
+}
+.figure__drawn {
+  display: grid;
+  justify-items: center;
+  padding: 26px 24px 18px;
+}
+.figure .flat {
+  max-width: 500px;
+}
+.figure .flat--small {
+  max-width: 300px;
+}
+.figure .flat--lot {
+  max-width: 400px;
+}
+.figure figcaption {
+  padding: 16px 20px 20px;
+  border-top: 2px solid var(--edge);
+}
+.figure figcaption p {
+  min-height: 3em;
+  margin: 0 0 10px;
+}
+.figure__do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.figure__at {
+  margin-left: 6px;
+  color: var(--fg-3);
+}
+.figure .switch {
+  min-height: 44px;
+  background: transparent;
+}
+.figure [aria-pressed='true'].btn--line {
+  --c: var(--on);
+}
+.crate,
+.answer {
+  transition:
+    transform 0.7s steps(12),
+    opacity 0.25s;
+}
+.crate path {
+  fill: var(--home);
+}
+.crate text {
+  fill: #140d04;
+  font: 400 17px var(--display);
+  text-anchor: middle;
+}
+.crate--point path {
+  fill: var(--lit);
+}
+.crate__pool {
+  fill: var(--fg-2);
+  font: 400 16px var(--display);
+  text-anchor: middle;
+  transition: opacity 0.25s;
+}
+.answer path {
+  fill: none;
+  stroke: var(--on);
+  stroke-width: 4;
+}
+.pages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+.pages div {
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  text-align: center;
+}
+.pages b {
+  font: 400 19px/1 var(--display);
+}
+.pages i {
+  width: 58px;
+  height: 74px;
+  border: 3px solid var(--rule-2);
+  background:
+    linear-gradient(var(--ink) 0 0) 9px 12px / 34px 5px no-repeat,
+    linear-gradient(var(--ink) 0 0) 9px 25px / 22px 5px no-repeat,
+    linear-gradient(var(--ink) 0 0) 9px 38px / 29px 5px no-repeat,
+    #fffdf6;
+  transition: opacity 0.25s steps(4);
+}
+.pages [data-may='0'] i {
+  background: none;
+  border-style: dashed;
+}
+.pages [data-may='2'] i {
+  background-color: var(--lit);
+  border-color: var(--lit-deep);
+  box-shadow: 0 0 26px rgb(255 150 40 / 0.6);
+}
+.pages [data-waits] i {
+  animation: waits 1s steps(2) infinite;
+}
+@keyframes waits {
+  50% {
+    border-color: var(--on);
+  }
+}
+.pages span {
+  font-size: 15px;
+  color: var(--fg-2);
+}
+.tables {
+  width: 100%;
+  max-width: 460px;
+}
+.tables text {
+  fill: var(--fg);
+  font: 400 19px var(--display);
+  text-anchor: middle;
+}
+.tables__box {
+  fill: var(--bg);
+  stroke: var(--rule-2);
+  stroke-width: 2;
+}
+.tables__top[data-on] .tables__box {
+  stroke: var(--on);
+  stroke-width: 3;
+}
+.tables__mine {
+  fill: var(--sleep);
+}
+.tables__kernel {
+  fill: var(--lit-deep);
+}
+.tables__none {
+  fill: none;
+  stroke: var(--rule);
+}
+.tables__way {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 3;
+}
+.tables__way[data-on] {
+  stroke: var(--on);
+}
+@media (max-width: 560px) {
+  .pages {
+    grid-template-columns: 1fr 1fr;
+    gap: 22px 12px;
+  }
+}

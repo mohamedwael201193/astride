@@ -1,6 +1,6 @@
 # What this site is made with
 
-Everything that is drawn here, in three dimensions and in dots, was made for it, and so were its sounds. No picture, model, sound or component was taken from anywhere.
+Everything that is drawn here, in three dimensions and in dots, was made for it, the chess pieces too, and so were its sounds. No picture, model, sound or component was taken from anywhere. `public/computer.webp` and `public/computer-small.webp` are pictures of the scene itself, made by [`poster.mjs`](poster.mjs).
 
 ## Programs in the page
 
@@ -27,3 +27,4 @@ They come from [Fontsource](https://fontsource.org). The text of the licence is 
 ## Known ways of doing things
 
 Ordered dithering is by B. E. Bayer (1973). The tone curve is the neutral one of the [Khronos Group](https://github.com/KhronosGroup/ToneMapping), written out again. `public/rules.wasm` is this repository's own code, built from [`rules/`](rules).
+Edges are made soft by the way of T. Lottes (FXAA, 2009), written out again for what is seen here.

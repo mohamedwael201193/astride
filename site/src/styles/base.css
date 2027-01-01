@@ -109,6 +109,9 @@ pre,
   width: min(100% - 2 * var(--gut), var(--wrap));
   margin-inline: auto;
 }
+.nobr {
+  white-space: nowrap;
+}
 .num {
   font-variant-numeric: tabular-nums;
 }
@@ -198,6 +201,25 @@ pre,
 }
 .btn--live:hover::after {
   animation: none;
+}
+/* What kills is red. */
+.btn--red {
+  --c: var(--red);
+  color: #fff;
+}
+.btn--red::after {
+  box-shadow:
+    0 0 18px 4px rgb(255 50 30 / 0.5),
+    0 8px 60px 14px rgb(255 30 10 / 0.42);
+  animation: breathes 2.6s ease-in-out infinite;
+}
+.btn--red:active {
+  --c: #a81d13;
+}
+@media (hover: hover) {
+  .btn--red:hover {
+    --c: #e23b2e;
+  }
 }
 .btn--line {
   --c: var(--rule-2);

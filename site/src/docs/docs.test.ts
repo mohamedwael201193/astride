@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { filled, page, slug } from '../../build/text';
+import { factsOf, filled, page, slug } from '../../build/text';
 import faults from '../data/faults.json';
-import said from '../data/said.json';
+import opening from '../data/opening.json';
+import sentences from '../data/said.json';
 import { find, PATHS } from '../routes';
 import { FIGURES } from './figures';
 import { finds } from './finds';
@@ -11,6 +12,10 @@ import { PAGES } from './pages';
 
 const all = readdirSync('src/docs/text').map((file) => ({ slug: file.replace('.md', ''), source: readFileSync(`src/docs/text/${file}`, 'utf8') }));
 const made = (facts: Record<string, string | null>) => all.map(({ slug: of, source }) => page(of, source, facts, (code) => `<pre>${code}</pre>`, null));
+const places = readdirSync('src', { recursive: true, encoding: 'utf8' })
+  .filter((file) => file.endsWith('.tsx'))
+  .flatMap((file) => [...readFileSync(`src/${file}`, 'utf8').matchAll(/\bid="([\w-]+)"/g)].map((found) => found[1]!));
+const said = factsOf(sentences, opening) as Record<string, string | null>;
 const none = Object.fromEntries(Object.keys(said).map((name) => [name, null]));
 
 describe('the text of the documentation', () => {
@@ -34,7 +39,9 @@ describe('the text of the documentation', () => {
             expect(PATHS, `${one.slug} leads to ${href}`).toContain(path);
             // The heads of the faults come with their list.
             const own = path === '/docs/faults' ? (faults ?? []).map((part) => slug(part.title)) : [];
-            if (id && path !== '/') expect([...own, ...(pages.find((other) => `/docs/${other.page.slug}` === path)?.page.toc.map((head) => head.id) ?? [])]).toContain(id);
+            // Of the other pages the place has to be written somewhere.
+            if (id && !path!.startsWith('/docs')) expect(places, href).toContain(id);
+            else if (id) expect([...own, ...(pages.find((other) => `/docs/${other.page.slug}` === path)?.page.toc.map((head) => head.id) ?? [])]).toContain(id);
           }
       }
   });

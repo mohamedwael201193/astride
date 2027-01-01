@@ -65,6 +65,8 @@ export class World {
   steps: string[] = [];
   /** A rule was broken: what must never be. */
   wrong: string | null = null;
+  /** The last thing that was read, if something newer was written elsewhere by then. */
+  past: string | null = null;
   /** What came of the last server that was lost. */
   loss: string | null = null;
   losses = 0;
@@ -80,7 +82,7 @@ export class World {
   begin(mistake: Mistake = this.mistake) {
     this.rules.begin(this.far);
     const sides = Array.from({ length: this.far + 1 }, (): Side => ({ lives: true, written: 0, waits: null, to: [], from: [] }));
-    Object.assign(this, { sides, latest: 0, uses: 0, heard: 0, steps: [], wrong: null, loss: null, losses: 0, printed: null, mistake });
+    Object.assign(this, { sides, latest: 0, uses: 0, heard: 0, steps: [], wrong: null, loss: null, past: null, losses: 0, printed: null, mistake });
   }
 
   get over() {
@@ -145,6 +147,8 @@ export class World {
     if (one.waits === null || this.has(side) <= one.waits) return;
     this.uses++;
     if (one.waits === WRITE) one.written = ++this.latest;
+    // It may: the word that its copy is old is still on its way, and nothing that it heard before is younger than that copy.
+    this.past = one.waits === READ && one.written !== this.latest ? `${place(side)} reads ${one.written}, and ${this.latest} is written already. It may: the word that its copy is old is still on its way, and it has heard of nothing newer. So no program can tell.` : null;
     this.note(`${place(side)} ${one.waits ? `writes ${this.latest}` : `reads ${one.written}`}`);
     one.waits = null;
   }
@@ -156,6 +160,7 @@ export class World {
     if (!one) return;
     const [from, to] = way === 'to' ? [0, far] : [far, 0];
     this.heard++;
+    this.past = null;
     this.note(`${place(to)} hears from ${place(from)}: “${says(one)}”`);
     if (one.word >= PRINT) return this.lot(one);
     if (this.mistake === 'deaf' && one.word === OLD && to === 2) return this.look();

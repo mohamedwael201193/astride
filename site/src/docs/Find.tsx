@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Found } from '../../build/text';
+import { late } from '../lib/late';
 import { useGo } from '../lib/router';
 import { finds } from './finds';
+import { PAGES } from './pages';
+import './find.css';
+
+const FIRST = ['start', 'keep', 'lots', 'limits', 'game'];
 
 /** Search over all of the documentation, from the keyboard: Ctrl K or a slash, arrows, Enter. */
 export function Find() {
@@ -12,7 +17,7 @@ export function Find() {
   const [at, setAt] = useState(0);
   const go = useGo();
   const open = () => {
-    if (!all.length) void import('virtual:find').then((found) => setAll(found.default));
+    if (!all.length) void late(() => import('virtual:find')).then((found) => setAll(found.default), () => {});
     setAsked('');
     setAt(0);
     if (!box.current?.open) box.current?.showModal();
@@ -28,7 +33,8 @@ export function Find() {
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   });
-  const found = useMemo(() => finds(all, asked), [all, asked]);
+  // Before anything is asked, the pages that most begin with.
+  const found = useMemo(() => (asked.trim() ? finds(all, asked) : FIRST.flatMap((slug) => all.filter((one) => one.slug === slug && !one.id).map((one) => ({ ...one, near: PAGES.find((page) => page.slug === slug)?.about ?? '' })))), [all, asked]);
   const visit = (one?: Found) => {
     if (!one) return;
     box.current?.close();
@@ -72,6 +78,9 @@ export function Find() {
               </li>
             ))}
           </ul>
+          <p className="finder__keys" aria-hidden>
+            <kbd>↑</kbd> <kbd>↓</kbd> to choose, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close
+          </p>
           {asked && all.length > 0 && !found.length && <p>Nothing here has these words. Try one of them alone.</p>}
         </div>
       </dialog>

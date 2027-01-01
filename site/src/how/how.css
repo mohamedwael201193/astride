@@ -1,0 +1,147 @@
+.how__head {
+  padding: clamp(130px, 20vh, 220px) 0 clamp(40px, 6vw, 90px);
+}
+.how__head > .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 8fr) minmax(0, 4.6fr);
+  gap: 26px clamp(32px, 5vw, 88px);
+  align-items: end;
+}
+.how__head h1 {
+  font-size: clamp(44px, 7vw, 116px);
+  line-height: 0.94;
+}
+.how__head p {
+  max-width: 30em;
+  color: var(--fg-2);
+  font-size: 19px;
+  line-height: 1.5;
+}
+.how .figure {
+  margin: 0;
+  background: #0d0b09;
+}
+.how .figure__drawn {
+  align-content: center;
+  min-height: 400px;
+  padding: 40px 30px;
+  background: radial-gradient(circle at 1.5px 1.5px, #231e17 1.2px, transparent 1.7px) 0 0 / 18px 18px;
+}
+.how .figure .flat {
+  max-width: 640px;
+}
+.how .figure .flat--small {
+  max-width: 400px;
+}
+.how .figure .flat--lot {
+  max-width: 520px;
+}
+.how .figure figcaption {
+  background: #15120e;
+}
+.how .figure figcaption p {
+  color: var(--lit-hot);
+  font: 400 23px/1.28 var(--display);
+}
+.how .pages i {
+  width: 92px;
+  height: 116px;
+  background-size:
+    54px 8px,
+    34px 8px,
+    46px 8px;
+  background-position:
+    15px 20px,
+    15px 42px,
+    15px 64px;
+}
+.how .pages b {
+  font-size: 23px;
+}
+.gave {
+  margin-top: 60px;
+}
+.gave > section {
+  padding: 40px 0 60px;
+}
+.gave h2 {
+  font-size: clamp(50px, 8vw, 136px);
+  line-height: 0.9;
+}
+.gave p {
+  max-width: 34em;
+  margin-top: 24px;
+  font-size: 19px;
+}
+.gave dl {
+  margin-top: 50px;
+  border-top: 3px solid var(--ink);
+}
+.gave dl div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px clamp(32px, 5vw, 88px);
+  padding: 20px 0 22px;
+  border-bottom: 3px solid var(--ink);
+}
+.gave dt {
+  color: var(--fg-2);
+  font-size: 18px;
+}
+.gave dd {
+  font: 400 25px/1.2 var(--display);
+}
+.readon {
+  padding: clamp(70px, 9vw, 130px) 0 40px;
+}
+.readon ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 clamp(32px, 5vw, 88px);
+  margin-top: 40px;
+}
+.readon a {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 20px 0 22px 30px;
+  border-top: 2px solid var(--rule);
+  text-decoration: none;
+}
+.readon a::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 30px;
+  width: 11px;
+  height: 11px;
+  background: var(--rule-2);
+}
+.readon a:hover::before {
+  background: var(--lit);
+  box-shadow: 0 0 11px 2px rgb(255 150 40 / 0.75);
+}
+.readon b {
+  font: 400 28px/1.1 var(--display);
+}
+.readon span {
+  color: var(--fg-3);
+}
+@media (max-width: 1000px) {
+  .how__head > .wrap,
+  .readon ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .how .figure {
+    margin-inline: calc(-1 * var(--gut) + 9px);
+  }
+  .how .figure__drawn {
+    min-height: 0;
+    padding: 28px 16px;
+  }
+}
+@media (max-width: 640px) {
+  .gave dl div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

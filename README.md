@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://astride-vm.vercel.app"><img src="docs/readme/kill.gif" width="100%" alt="A chess board and four servers under it, each with the moves that it thinks about. The plug of worker-2 is pulled while the computer thinks. That server goes dark, its two engines go on at worker-0, the count of positions grows more slowly, and the computer makes its move: checkmate."></a>
+  <a href="https://astride-vm.vercel.app"><img src="docs/readme/computer.webp" width="100%" alt="A computer on four servers plays chess: a rack of four shelves with lamps, one for each processor, and a red button on three of them. worker-2 is killed while the computer thinks. Its lamps go out, its two go on at home, it looks at 11.4 million positions a second where it looked at 15.3, and it makes its move: checkmate."></a>
 </p>
 
 # Astride
@@ -9,7 +9,7 @@
 It is one Linux machine, running on four real servers at once, and it is about to beat you at chess. Pull the plug of any server that it borrows
 while it thinks. It slows down, and makes its move.
 
-**[Pull a plug, on your phone](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
+**[Kill it, on your phone](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
 works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
 
 Astride is a fork of virtax. A running machine borrows processors and memory of other servers, and each of those may be gone from one moment to
@@ -31,7 +31,7 @@ really reset in nine of them. Which plug, and when, is up to you.
 | A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
 | A long count, faster than any one server | <!--known:without a loss s middle-->34.7<!--/--> s on four servers, <!--known:alone s-->117.7<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
 | A server reset in the middle of it | done in <!--known:with a loss s middle-->43.8<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
-| The home itself lost for good, with connections open | <!--held-in-short-->on 2 physical servers, 24 of 24 connections went on, 0 answers wrong, 0 confirmed writes missing; it answered again after 3.6 s at the middle<!--/--> | [How](#the-home-dies-too) |
+| The home itself lost for good, with connections open | <!--held-in-short-->40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; it answered again after 5.8 s at the middle. On 2 physical servers: 24 of 24 connections went on, 0 answers wrong, 0 confirmed writes missing; it answered again after 3.6 s at the middle<!--/--> | [How](#the-home-dies-too) |
 | Every loss between separate servers, all builds | <!--history-in-short-->3,059 losses, 796,953,392 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
 
 **Contents:** [the count](#a-server-is-lost-and-the-count-comes-out-right) · [the home dies too](#the-home-dies-too) · [a
@@ -50,7 +50,7 @@ server under the machine is lost. The program is told of nothing and is not star
 
 | | One server alone | All of them | All, and one lost on the way | Right |
 |---|---|---|---|---|
-| Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before) | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
+| Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before) | <!--metal/known:alone s-->49.1<!--/--> s | <!--metal/known:without a loss s middle-->38.5<!--/--> s | <!--metal/known:with a loss s middle-->47.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
 | Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.7<!--/--> s | <!--known:without a loss s middle-->34.7<!--/--> s | <!--known:with a loss s middle-->43.8<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
 **Three files to read:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), what a lender may
@@ -69,7 +69,7 @@ It takes points of the whole running machine, on all its servers, and what the m
 So nobody has ever heard anything that a point does not know. When the home is silent for 3 seconds, the machine goes on from the last point on
 another server, **with the same kernel, the same address and the connections that were open.**
 
-<!--held-->on 2 physical servers, 6 homes were taken away for good, their power cut, with 24 connections open to the machine: all of them went on. Of 16,042 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 3.6 s after the loss at the middle, and the longest that a client waited for one answer was 10.9 s. With a point every 5 s an answer took 5.03 s, and the machine was on several servers 87% of the time<!--/-->.
+<!--held-->10 homes were taken away for good with 40 connections open to the machine: all of them went on. Of 48,544 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 5.8 s after the loss at the middle, and the longest that a client waited for one answer was 10.7 s. With a point every 5 s an answer took 5.00 s, and the machine was on several servers 74% of the time. On 2 physical servers: 6 homes were taken away for good, their power cut, with 24 connections open to the machine: all of them went on. Of 16,042 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 3.6 s after the loss at the middle, and the longest that a client waited for one answer was 10.9 s. With a point every 5 s an answer took 5.03 s, and the machine was on several servers 87% of the time<!--/-->.
 
 It has a price, and `--every` says how you pay it: an answer to another server waits for the next point, and each point brings the machine
 together for a moment. Taken more often, <!--held-each-second-->this is being measured on this build<!--/-->. [How it works, and where it
@@ -109,8 +109,8 @@ it](worker/try/halves/results/reset.txt), line by line.
 
 Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.08 to 0.14 ms<!--/--> apart, and held against the best of them alone:
 
-- **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.84 times (1.94 times on 2 physical servers)<!--/--> the work done once it is spread, and
-  <!--speed-->3.44 times (1.87 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
+- **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.84 times (1.95 times on 2 physical servers)<!--/--> the work done once it is spread, and
+  <!--speed-->3.44 times (1.89 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.2 s<!--/--> that takes.
 
 - **Losses that cost nothing.** Every line of every program was held against a run without a loss.
   - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
@@ -132,7 +132,7 @@ answer after it. Meanwhile the servers are lost, one after another.
   <img src="docs/readme/losses.svg" width="100%" alt="Orders in each second of a long run: a level line of light, and under it a mark for every reset of a server.">
 </p>
 
-<sub><a href="docs/readme/draw">Drawn</a> from the raw file. <a href="https://astride-vm.vercel.app/#printer">The
+<sub><a href="docs/readme/draw">Drawn</a> from the raw file. <a href="https://astride-vm.vercel.app/play#printer">The
 site</a> prints a receipt for each of these losses.</sub>
 
 ## Four days, build by build

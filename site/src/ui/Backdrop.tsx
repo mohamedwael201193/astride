@@ -60,6 +60,13 @@ export function Backdrop() {
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let raf = 0;
     let last = 0;
+    // While the hall is the whole of the window nothing of this is seen.
+    let isCovered = false;
+    const looks = () => {
+      const hall = document.querySelector('.acts[data-shown="live"]');
+      isCovered = !!hall && hall.getBoundingClientRect().bottom > innerHeight;
+    };
+    const covers = setInterval(looks, 250);
     const draw = (now: number) => {
       hand.x += (hand.tx - hand.x) * 0.3;
       hand.y += (hand.ty - hand.y) * 0.3;
@@ -75,8 +82,7 @@ export function Backdrop() {
       raf = requestAnimationFrame(loop);
       if (now - last < 32) return;
       last = now;
-      const hall = document.querySelector('.opening');
-      if (hall && hall.getBoundingClientRect().bottom > innerHeight) return;
+      if (isCovered) return;
       draw(now);
     };
     size();
@@ -88,6 +94,7 @@ export function Backdrop() {
       raf = requestAnimationFrame(loop);
     }
     return () => {
+      clearInterval(covers);
       cancelAnimationFrame(raf);
       removeEventListener('resize', size);
       removeEventListener('pointermove', move);

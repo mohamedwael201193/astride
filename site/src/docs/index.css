@@ -1,0 +1,97 @@
+.index__head {
+  padding: clamp(120px, 18vh, 190px) 0 clamp(50px, 6vw, 90px);
+}
+.index h1 {
+  font-size: clamp(44px, 7.4vw, 122px);
+  line-height: 0.92;
+}
+.index__head ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: clamp(36px, 4.6vw, 70px);
+}
+.index__head a {
+  position: relative;
+  display: grid;
+  gap: 16px;
+  height: 100%;
+  padding: 24px 26px 22px;
+  border: 2px solid #57503f;
+  background: #0d0b09;
+  text-decoration: none;
+  transition: border-color 0.2s;
+}
+.index__head a:hover {
+  border-color: var(--lit);
+}
+.index__head b {
+  font: 400 clamp(25px, 2.3vw, 34px) / 1.1 var(--display);
+}
+.index__head code {
+  overflow: hidden;
+  color: var(--lit-hot);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.index__head code::before {
+  content: '$ ';
+  color: var(--fg-3);
+}
+.index__all {
+  padding: clamp(40px, 5vw, 80px) 0 40px;
+}
+.index__all > .wrap {
+  display: grid;
+  gap: clamp(50px, 6vw, 90px);
+}
+.index__all > .wrap > div {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: 10px clamp(32px, 5vw, 88px);
+}
+.index__all h2 {
+  font-size: clamp(32px, 3.4vw, 54px);
+}
+.index__all ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 clamp(28px, 3vw, 56px);
+}
+.index__all a {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  height: 100%;
+  padding: 16px 0 18px 27px;
+  border-top: 2px solid var(--rule);
+  text-decoration: none;
+}
+.index__all a::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 26px;
+  width: 10px;
+  height: 10px;
+  background: var(--rule-2);
+}
+.index__all a:hover::before {
+  background: var(--lit);
+  box-shadow: 0 0 11px 2px rgb(255 150 40 / 0.75);
+}
+.index__all b {
+  font: 400 25px/1.15 var(--display);
+}
+.index__all span {
+  color: var(--fg-3);
+  font-size: 16px;
+}
+@media (max-width: 860px) {
+  .index__head ul,
+  .index__all > .wrap > div,
+  .index__all ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

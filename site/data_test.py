@@ -30,6 +30,9 @@ In numbers: servers lost: 2; processors that ran there: 4; right after a loss: 2
 LINE = "  {0}: {1}: {2} transactions confirmed, 400 in a second, none for {3} s at the longest; {4} rows of {5}, all sums are one, {6} connections broken, 0 failed, the same start of the database\n"
 END = "In numbers: servers lost: 1; right after a loss: {0}; confirmed transactions: 3000; connections broken: {1}; not a transaction for s most: 2; alone tps: 600; without a loss tps: 500; with a loss tps middle: 400; clean: yes; control: {2}; servers: 4\n"
 
+ROUND = "  {0}: worker-1 is gone for good, with 2 of the machine's 4 processors at other servers, as 62% of the time before, and 4 connections open. 6.3 s after, the machine answered on worker-2, with the same boot of its kernel and the same address. {1}: {2} answers, 0 wrong, the longest after 11.5 s, and before the loss one at the middle after 5.20 s; files with a confirmed number missing: 0. Of 1600 lines computed 0 wrong.\n"
+HELD = "In numbers: homes lost: 2; went on: 2; connections open: 8; connections went on: {0}; answers: {1}; answers wrong: 0; confirmed missing: 0; lines wrong: 0; a point every s: 5; an answer after s middle: 5.20; ran again after s middle: 6.3; waited s middle: 11.5; waited s most: 11.5; processors away: 4; spread percent middle: 62; servers: 4\n"
+
 
 class Read(unittest.TestCase):
     def of(self, name, text, read):
@@ -46,6 +49,23 @@ class Read(unittest.TestCase):
         text = HEAD + "home: sixteen connections that\npostgres (PostgreSQL) 17.12 (Debian)\n" + LINE.format("alone", "no loss", "500", 0, "500", "500", 0) + LINE.format("before", "no loss", "1,000", 0, "1,000", "1,000", 0)
         text += LINE.format("1", "worker-3 without power 10.3 s after it began (lenders 3, then 2)", "2,000", 2, there, "3,000" + bad, broken)
         return self.of("postgres", text + END.format(right, broken, control), data.database)
+
+    def held(self, went="4 connections went on", many=8, answers=7474):
+        return self.of("held", HEAD + ROUND.format(1, "4 connections went on", 3737) + ROUND.format(2, went, 3737) + HELD.format(many, answers), data.held)
+
+    def test_homes_that_died_with_connections_open(self):
+        found = self.held()
+        self.assertEqual((found["open"], found["went"], found["answers"], found["missing"], found["after"], found["every"]), (8, 8, 7474, 0, 6.3, 5))
+        self.assertEqual([one["on"] for one in found["rounds"]], ["worker-2", "worker-2"])
+        self.assertEqual(found["rounds"][0]["away"], 2)
+
+    def test_homes_of_which_a_connection_ended(self):
+        found = self.held("3 connections went on (ENDED: it was closed)", 7)
+        self.assertEqual((found["open"], found["went"], found["rounds"][1]["went"]), (8, 7, 3))
+
+    def test_homes_whose_end_says_other_than_their_lines(self):
+        self.assertIsNone(self.held(many=7))
+        self.assertIsNone(self.held(answers=9000))
 
     def test_a_count_on_four_servers(self):
         found = self.of("known", KNOWN, data.known)
