@@ -82,6 +82,9 @@ const IN_THE_WAY: Duration = Duration::from_secs(60);
 /// does there is heard by nobody.
 const SILENT: Duration = Duration::from_millis(100);
 const KNOCKS: Duration = Duration::from_millis(20);
+/// For how long points come one after another once another worker is to follow the machine: what
+/// it sends waits for them until that one does.
+const HURRIES: Duration = Duration::from_secs(6);
 /// Where a worker listens for the others (`virtax_cluster::ports::WORKERS`).
 const WORKERS: u16 = 7403;
 /// So many points are left: the last one, and the one before it until the next is ready.
@@ -251,9 +254,11 @@ impl Keeper {
         // Whoever kept it before may have left one.
         let mut has_first =
             !self.hold || has_first(&self.client, machine).await.unwrap_or_default();
+        // Whoever follows it has begun by then: it writes its journal once.
+        let mut hurries = Instant::now() + HURRIES;
         loop {
             let began = Instant::now();
-            match self.take(machine, !has_first).await {
+            match self.take(machine, !has_first, &mut hurries).await {
                 Ok(is_ready) => {
                     said.clear();
                     has_first |= is_ready;
@@ -278,7 +283,10 @@ impl Keeper {
                 }
                 Err(failure) => return failure.into(),
             }
-            let rests = self.every.saturating_sub(began.elapsed());
+            let rests = match Instant::now() < hurries {
+                true => Duration::ZERO,
+                false => self.every.saturating_sub(began.elapsed()),
+            };
             // While it is held back somebody waits for the next one.
             tokio::time::sleep(if self.hold && said.is_empty() {
                 rests
@@ -306,14 +314,21 @@ impl Keeper {
     }
 
     /// Takes one, and waits until it is ready.
-    async fn take(&self, machine: &MachineId, is_first: bool) -> Result<bool, virtax::Error> {
+    async fn take(
+        &self,
+        machine: &MachineId,
+        is_first: bool,
+        hurries: &mut Instant,
+    ) -> Result<bool, virtax::Error> {
         let handle = self.client.machine(machine.clone());
         let now = handle.get().await?;
         if now.phase != Phase::Running {
             return Ok(false);
         }
         if self.hold {
-            self.is_followed(&now).await?;
+            if self.waits_for_points(&now).await? {
+                *hurries = Instant::now() + HURRIES;
+            }
         }
         let mut point = handle.capture().name(NAME).label(MARK, "yes");
         if is_first {
@@ -325,24 +340,25 @@ impl Keeper {
 
     /// Has another worker follow the machine: the first that lends to it, as that has its memory
     /// too, or whichever has most room. It stays the same one for as long as that lives: what
-    /// was answered may be there alone.
-    async fn is_followed(&self, machine: &Machine) -> Result<(), virtax::Error> {
+    /// was answered may be there alone. Whether what it sends waits for points for now: that one
+    /// has to begin, or there is none.
+    async fn waits_for_points(&self, machine: &Machine) -> Result<bool, virtax::Error> {
         let Some(home) = machine.on.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let others = self.others(machine, &home).await?;
         let by = machine.labels.get(AT);
         if by.is_some_and(|by| others.iter().any(|other| other.as_str() == by)) {
-            return Ok(());
+            return Ok(false);
         }
         let Some(to) = others.first() else {
-            return Ok(());
+            return Ok(true);
         };
         let mut update = self.client.machine(machine.id.clone()).update();
         for (key, value) in machine.labels.iter().filter(|(key, _)| *key != AT) {
             update = update.label(key, value);
         }
-        update.label(AT, to.as_str()).await.map(drop)
+        update.label(AT, to.as_str()).await.map(|_| true)
     }
 
     /// Waits until the machine is to go on elsewhere: the cluster says that its home is dead, or,
