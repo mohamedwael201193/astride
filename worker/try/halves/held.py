@@ -156,8 +156,9 @@ def once(say, every, number, given, reference):
         before = sorted(took for one in all_ for took, when in zip(one["took"], one["at"]) if from_here < when < at) or [0]
         alone = middle([took for one in all_ for took, when in zip(one["took"], one["at"]) if when < kept.began] or [0])
         sealed, late = middle(before), before[len(before) * 95 // 100]
-        # An answer that was under way as the power went may come a moment after that.
-        heard = sorted(min((when - at for when in one["at"] if when > at + 0.1), default=999) for one in all_)
+        # When exactly the home was gone nobody here can say. So each client's own clock does: the longest that it had no answer
+        # around that time, from its last one to its next.
+        heard = sorted(max((after - before for before, after in zip(one["at"], one["at"][1:]) if at - 2 < after and before < at + 5), default=999) for one in all_)
         numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
                    "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "late": late, "alone": alone, "runs": runs, "heard": heard[0], "heard_all": heard[-1], "back": at - taken_at, "away": len(away), "spread": 100 * spread}
         say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
