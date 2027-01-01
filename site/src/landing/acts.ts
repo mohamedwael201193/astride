@@ -1,8 +1,8 @@
 // What happens in the hall of the first page: first the recorded game over the chess table, then, as one scrolls, the story.
-import type { Play, Told } from '../kill/play';
+import type { Source, Told } from '../kill/source';
 import { type Colours, type Place, Show } from '../machine/show';
-import { type Box, boxOf } from '../machine/size';
-import { CPUS, HOME, lenderOf, type Pose, ramp, SERVERS, still, story, TABLE } from '../machine/state';
+import { type Box, boxOf, SHAPE } from '../machine/size';
+import { CPUS, HOME, KEYS, LEANS, lenderOf, type Pose, ramp, SERVERS, still, story, TABLE, type View } from '../machine/state';
 import { click, ping, scene } from '../sound/pings';
 
 /** Positions in a second at which the needle stands far to the right. */
@@ -17,7 +17,7 @@ export function posed(told: Told): Pose {
   // Until it is heard again, what was heard last still has the lost server in it.
   pose.power = [...look.servers].map((is, server) => (is === 'o' || (silent && server === pulled) ? 0 : 1));
   for (const [on, , , cpu] of look.engines) if (pose.power[on]) pose.lit[on]![cpu] = look.thinks ? 1 : 0.5;
-  pose.world = told.there ? (look.thinks ? Math.min(1, rate / FULL) : 0.12) : 0.75;
+  pose.world = told.there || told.live ? (look.thinks ? Math.min(1, rate / FULL) : 0.12) : 0.75;
   pose.table = 1;
   pose.buttons = 1;
   pose.view = { ...TABLE };
@@ -28,11 +28,10 @@ export class Acts extends Show {
   private wants = 0;
   private scrolled = 0;
   private told: Told;
-  private began = 0;
+  private deaths = 0;
   private mateAt = 0;
   /** Nobody is answered: the whole hall holds its breath. */
   private hush = 0;
-  private box: Box = boxOf();
   private hero = { left: 0, top: 0, width: 1 };
   /** Said where each red button is now, in pixels of the canvas, and how much of it is there. */
   button: (row: number, x: number, y: number, there: number) => void = () => {};
@@ -44,12 +43,29 @@ export class Acts extends Show {
     colours: Colours,
     quiet: boolean,
     pen: CanvasRenderingContext2D | null,
-    private play: Play,
+    public source: Source,
   ) {
     super(host, canvas, colours, quiet, pen);
-    this.told = play.told();
+    this.told = source.told();
     this.pose = posed(this.told);
     this.machine.table.lands = () => ping(5, 0.5);
+  }
+
+  /** How far one leans over the table to play: 0 while it is a recording that is looked at. */
+  private over = 0;
+  private table(): View {
+    const view = { ...TABLE };
+    if (this.over > 0.001) for (const key of KEYS) view[key] = mix(TABLE[key], LEANS[key], this.over * this.over * (3 - 2 * this.over));
+    return view;
+  }
+  /** For somebody who wants no motion: a new picture whenever something has changed. */
+  quietly(source: Source) {
+    return this.quiet ? source.hears(() => this.once()) : undefined;
+  }
+  /** What the visitor has taken up, and where it may go. */
+  picks(square: string | null, to: string[]) {
+    this.machine.table.picks(square, to);
+    if (this.quiet) this.once();
   }
 
   /** The place that the page keeps for the computer, in pixels of the canvas. */
@@ -80,28 +96,28 @@ export class Acts extends Show {
 
   /** What has just happened in the game is made to be seen. */
   private follows(dt: number) {
-    const { play, machine } = this;
-    const told = play.told();
+    const { source, machine } = this;
+    const told = source.told();
     const { look } = told;
     this.told = told;
-    machine.table.stands(play.head.moves, look.moves);
+    machine.table.stands(told.moves, look.moves, told.name);
     const { silent } = told;
     this.hush += ((silent ? 1 : 0) - this.hush) * (1 - Math.exp(-dt * (silent ? 16 : 5)));
     machine.table.thinks(
       look.engines.map(([on, , of]) => (look.thinks && of && !(silent && on === told.pulled) ? of : null)),
       look.engines.map(() => (silent ? 0.3 : 0.8)),
     );
-    machine.asks = told.pulled === null && !told.mate ? 1 : 0;
+    machine.asks = told.pulled === null && (told.live || !told.mate) ? 1 : 0;
     for (let row = 1; row < SERVERS; row++) machine.pressed[row] = told.pulled === row && !told.over ? 1 : 0;
-    if (told.began !== this.began) {
-      this.began = told.began;
+    if (told.deaths !== this.deaths) {
+      this.deaths = told.deaths;
       if (told.pulled !== null) this.dies(told);
     }
     this.mateAt = told.mate ? this.mateAt + dt : 0;
-    if (this.mateAt > 0.8) machine.table.mate();
+    if (this.mateAt > 0.8) machine.table.mate(told.mate === 'you' ? 0 : 1);
   }
   private dies(told: Told) {
-    const { machine, play } = this;
+    const { machine, source } = this;
     const row = told.pulled!;
     machine.shakes = this.quiet ? 0 : 1;
     machine.flash(row);
@@ -109,7 +125,7 @@ export class Acts extends Show {
       if (lenderOf(cpu) !== row) continue;
       machine.bursts(row, cpu, 52, 0.5);
       // For as long as nobody was answered, its light is on the way.
-      machine.flyTo([row, cpu], [HOME, cpu], Math.max(0.25, play.silent), () => {
+      machine.flyTo([row, cpu], [HOME, cpu], Math.max(0.25, source.silence), () => {
         machine.bursts(HOME, cpu, 14, 1.4);
         ping(cpu, 0.9);
       });
@@ -120,6 +136,10 @@ export class Acts extends Show {
   private posesAt(at: number) {
     const pose = story(at);
     const part = 1 - ramp(at, 0.14, 0.5);
+    if (at < 1 && this.over > 0) {
+      const [from, t] = [this.table(), 1 - ramp(at, 0.12, 0.88)];
+      for (const key of KEYS) pose.view[key] += (from[key] - TABLE[key]) * t;
+    }
     if (part > 0) {
       const game = posed(this.told);
       game.lit = game.lit.map((row) => row.map((one) => one * (1 - 0.62 * this.hush)));
@@ -132,6 +152,7 @@ export class Acts extends Show {
   protected poses(dt: number) {
     this.scrolled += (this.wants - this.scrolled) * (1 - Math.exp(-dt * 9));
     if (this.wants < 0.9) this.follows(dt);
+    this.over = Math.min(1, Math.max(0, this.over + (this.told.live ? dt : -dt) * 1.1));
     const pose = this.posesAt(this.scrolled);
     if (this.scrolled < 0.5) {
       // Lamps take a moment, and go out faster than they come.
@@ -149,18 +170,22 @@ export class Acts extends Show {
   }
   protected rests() {
     this.scrolled = Math.round(this.wants);
+    this.over = this.told.live ? 1 : 0;
     if (this.scrolled < 1) this.follows(0);
     return this.posesAt(this.scrolled);
   }
 
   protected places(pose: Pose): Place {
     const { clientWidth: w, clientHeight: h } = this.host;
-    const { machine, box, hero } = this;
+    const { machine, hero } = this;
+    const box: Box = boxOf(this.table());
     // How many pixels a unit of the hall takes with nothing drawn larger or smaller.
     const unit = machine.scale(pose.view.far) / machine.place.zoom;
-    // At the table the page keeps a box for it.
-    const by = hero.width / (box.x1 - box.x0);
-    const at = { x: (hero.left - box.x0 * by) / w, y: (hero.top - box.y0 * by) / h, zoom: by / (h / (2 * TABLE.far * Math.tan(Math.PI / 15))) };
+    // At the table the page keeps a box for it, and it is put into the middle of that, however one looks at it.
+    const high = hero.width / SHAPE;
+    const by = Math.min(hero.width / (box.x1 - box.x0), high / (box.y1 - box.y0));
+    const spare = { x: (hero.width - by * (box.x1 - box.x0)) / 2, y: (high - by * (box.y1 - box.y0)) / 2 };
+    const at = { x: (hero.left + spare.x - box.x0 * by) / w, y: (hero.top + spare.y - box.y0 * by) / h, zoom: by / (h / (2 * TABLE.far * Math.tan(Math.PI / 15))) };
     const t = ramp(this.scrolled, 0.06, 0.9);
     let then: Place;
     if (w < 1000) {

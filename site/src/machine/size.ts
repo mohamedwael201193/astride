@@ -32,6 +32,8 @@ export function boxOf(view: View = TABLE): Box {
   const seen = corners().map((one) => seenAt(view, ...one));
   return { x0: Math.min(...seen.map(([x]) => x)), y0: Math.min(...seen.map(([, y]) => y)), x1: Math.max(...seen.map(([x]) => x)), y1: Math.max(...seen.map(([, y]) => y)) };
 }
+/** How wide that box is against its height: kill.css keeps a place of this shape. */
+export const SHAPE = 0.9037;
 /** Where a point of the hall is in that box, in parts of it. */
 export function inBox(x: number, y: number, z: number, view: View = TABLE) {
   const { x0, y0, x1, y1 } = boxOf(view);

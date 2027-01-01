@@ -3,6 +3,7 @@ import { type PointerEvent as Press, type ReactNode, useEffect, useRef, useState
 import opening from '../data/opening.json';
 import { Kill, type Shown } from '../kill/Kill';
 import type { Games } from '../kill/games';
+import { isLive, type Live } from '../kill/live';
 import { type Head, Play } from '../kill/play';
 import { many } from '../lib/build';
 import type { Colours } from '../machine/show';
@@ -64,7 +65,14 @@ export function Stage() {
   const tags = useRef<Record<string, HTMLSpanElement | null>>({});
   const show = useRef<Acts>();
   const [shown, setShown] = useState<Shown>('still');
-  const live = shown === 'live';
+  const isShown = shown === 'live';
+  // The machine itself, if it is there; and whether it is played now, and not the recording.
+  const [live, setLive] = useState<Live | null>(null);
+  const [isNow, setIsNow] = useState(false);
+  const [from, setFrom] = useState<string | null>(null);
+  const source = isNow && live ? live : play;
+  const sources = useRef({ source });
+  sources.current.source = source;
 
   // The games, and time: it goes by only while the table is seen.
   useEffect(() => {
@@ -79,11 +87,33 @@ export function Stage() {
       // A tab that was away does not leap on.
       const dt = Math.min(0.1, (now - before) / 1000);
       before = now;
-      if (scrollY < innerHeight * 0.55) play.goes(dt);
+      if (scrollY < innerHeight * 0.55 && !document.hidden) sources.current.source.goes(dt);
     };
     raf = requestAnimationFrame(goes);
-    return () => cancelAnimationFrame(raf);
+    // One question to the real servers, and nothing is said of them if it is not answered well.
+    let gone = false;
+    void isLive().then((one) => gone || setLive(one));
+    return () => {
+      gone = true;
+      cancelAnimationFrame(raf);
+    };
   }, [play]);
+  useEffect(() => {
+    if (show.current) show.current.source = source;
+    return show.current?.quietly(source);
+  }, [source, shown]);
+
+  const to = from && live ? live.said().can.filter((move) => move.startsWith(from)).map((move) => move.slice(2, 4)) : [];
+  const press = (square: string | null) => {
+    if (!live) return;
+    if (from && square && to.includes(square)) {
+      void live.moves(from, square);
+      return setFrom(null);
+    }
+    setFrom(square && square !== from && live.said().can.some((move) => move.startsWith(square)) ? square : null);
+  };
+  const targets = to.join(' ');
+  useEffect(() => show.current?.picks(from, targets ? targets.split(' ') : []), [from, targets]);
 
   useEffect(() => {
     let gone = false;
@@ -95,8 +125,10 @@ export function Stage() {
         await document.fonts.load('20px "Jersey 25"', 'worker 0');
         if (gone || !stage.current || !canvas.current || !host.current || !box.current) return;
         const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const made = new Acts(stage.current, canvas.current, coloursOf(host.current), quiet, words.current!.getContext('2d'), play);
+        const made = new Acts(stage.current, canvas.current, coloursOf(host.current), quiet, words.current!.getContext('2d'), sources.current.source);
         show.current = made;
+        // For the walks of try/, which press where a piece is.
+        if (import.meta.env.DEV) Object.assign(window, { __at: (square: string) => made.machine.placeOf(square) });
         for (const name of ['page', 'lot', 'point'] as const) made.tag(name, tags.current[name]!);
         // The page keeps a place for the computer; the scene is laid into it, and the buttons of the page onto its buttons.
         const lays = () => {
@@ -144,7 +176,6 @@ export function Stage() {
           if (event.pointerType === 'mouse' && made.isSeen) made.machine.leansTo((event.clientX / innerWidth) * 2 - 1, (event.clientY / innerHeight) * 2 - 1);
         };
         addEventListener('pointermove', move, { passive: true });
-        if (quiet) undo.push(play.hears(() => made.once()));
         undo.push(() => size.disconnect(), () => seen.disconnect(), () => removeEventListener('scroll', scroll), () => removeEventListener('pointermove', move), () => made.close());
         // Once a picture of it has been made.
         requestAnimationFrame(() => requestAnimationFrame(() => gone || setShown('live')));
@@ -168,8 +199,8 @@ export function Stage() {
   return (
     <div className="acts" data-ground="night" data-shown={shown} ref={host}>
       <div className="acts__stage" ref={stage} aria-hidden>
-        <canvas ref={canvas} className={live ? 'is-live' : ''} />
-        <canvas ref={words} className={`acts__words${live ? ' is-live' : ''}`} />
+        <canvas ref={canvas} className={isShown ? 'is-live' : ''} />
+        <canvas ref={words} className={`acts__words${isShown ? ' is-live' : ''}`} />
         {(['page', 'lot', 'point'] as const).map((name) => (
           <span
             key={name}
@@ -193,14 +224,28 @@ export function Stage() {
         onPointerUp={(event) => {
           const [x, y] = place(event);
           if (!show.current?.up()) return;
+          if (isNow && live) {
+            const can = live.said().can.map((move) => move.slice(0, 2));
+            const square = show.current.machine.squareNear(x, y, from ? [...to, ...can] : can);
+            if (square || from) return press(square);
+          }
           const server = show.current.pressedAt(x, y);
-          if (server > 0 && server < SERVERS) play.pull(server);
+          if (server > 0 && server < SERVERS) source.pull(server);
         }}
         onPointerLeave={() => show.current?.leave()}
         onPointerCancel={() => show.current?.leave()}
       >
         <Kill
           play={play}
+          live={live}
+          isNow={isNow}
+          turns={(now) => {
+            setFrom(null);
+            setIsNow(now);
+            scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+            if (now && !live?.told().there) void live?.begins();
+          }}
+          picks={{ from, to, press }}
           shown={shown}
           box={box}
           caps={(row, one) => {

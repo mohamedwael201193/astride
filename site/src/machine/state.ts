@@ -36,6 +36,8 @@ export type Pose = {
 
 /** Across the table from it: where the page begins. */
 export const TABLE: View = { turn: -0.13, rise: 0.43, far: 40, x: 0, y: 2.5, z: 4.4 };
+/** A little more from above, for whoever plays: the squares are as large as a finger needs them. */
+export const LEANS: View = { turn: -0.04, rise: 0.74, far: 40, x: 0, y: 2.2, z: 5.2 };
 /** When it is the visitor's. */
 export const PLAY: View = { turn: -0.3, rise: 0.1, far: 28, x: 0, y: 4, z: 0 };
 

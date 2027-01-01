@@ -148,6 +148,41 @@
   color: #ffb3a8;
   cursor: default;
 }
+.kill__live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin-top: 16px;
+}
+.kill__live p {
+  flex: 1 1 220px;
+  max-width: 24em;
+  color: var(--fg-2);
+  font-size: 15.5px;
+  line-height: 1.35;
+}
+.byname {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  color: var(--fg-2);
+  font-size: 16px;
+}
+.byname select,
+.byname button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 2px solid var(--rule-2);
+  background: var(--night-2);
+  color: var(--fg);
+  font: 400 19px/1 var(--display);
+}
+.byname button:disabled {
+  color: var(--fg-3);
+  cursor: default;
+}
 .kill__note {
   max-width: 35em;
   margin-top: 20px;
@@ -216,8 +251,15 @@
 .sq[data-dark] {
   fill: var(--night);
 }
+.sq[data-to] {
+  fill: color-mix(in srgb, var(--lit) 46%, var(--night));
+  cursor: pointer;
+}
 .sq[data-last] {
   fill: color-mix(in srgb, var(--lit) 26%, var(--night));
+}
+.piece {
+  pointer-events: none;
 }
 .piece[data-side='you'] {
   fill: var(--night-text);
@@ -339,12 +381,23 @@
     margin: 8px 3px 0;
   }
   .speed {
-    order: 1;
+    order: 2;
     width: 100%;
     margin-top: 18px;
   }
+  /* Whoever plays has no large button, and a larger board. */
+  .kill[data-now] .kill__in {
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 160px);
+  }
+  .kill__live {
+    order: 1;
+    margin-top: 12px;
+  }
+  .byname {
+    order: 1;
+  }
   .kill__note {
-    order: 2;
+    order: 3;
     margin-top: 10px;
   }
 }

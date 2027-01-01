@@ -42,7 +42,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-import { BUTTON, DEEP, HIGH, INSTRUMENT, PITCH, rowY, valveX, WIDE } from './size';
+import { BUTTON, DEEP, HIGH, INSTRUMENT, PITCH, rowY, squareAt, valveX, WIDE } from './size';
 import { CPUS, type Pose, SERVERS } from './state';
 import { Table } from './table';
 
@@ -708,6 +708,22 @@ export class Machine {
   under(x: number, y: number) {
     this.raycaster.setFromCamera(new Vector2(x * 2 - 1, 1 - y * 2), this.camera);
     return (this.raycaster.intersectObjects(this.targets)[0]?.object.userData.row as number | undefined) ?? -1;
+  }
+  /** Where what stands on a square is pressed. */
+  placeOf(square: string) {
+    const [x, z] = squareAt(square);
+    this.seen.set(x, 0.4, z);
+    return this.onCanvas();
+  }
+  /** Of these squares of the board the one that is nearest to a point of the canvas, if a finger there can mean it. */
+  squareNear(x: number, y: number, squares: string[]) {
+    let [best, near]: [string | null, number] = [null, Math.max(26, this.scale(this.camera.position.length()) * 0.75)];
+    for (const square of squares) {
+      const at = this.placeOf(square);
+      const d = Math.hypot(at.x - x, at.y - y);
+      if (d < near) [best, near] = [square, d];
+    }
+    return best;
   }
   leansTo(x: number, y: number) {
     this.stirs.set((x + 1) / 2, (1 - y) / 2);

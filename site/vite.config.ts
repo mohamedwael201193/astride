@@ -6,6 +6,8 @@ import { brand } from './src/brand';
 
 export default defineConfig({
   plugins: [docs(brand.source), react()],
+  // For development only: LIVE=http://localhost:8790 leads /live to a stand-in (try/standin.ts) or to the servers themselves.
+  server: process.env.LIVE ? { proxy: { '/live': { target: process.env.LIVE, rewrite: (path) => path.replace(/^\/live/, '') } } } : undefined,
   build: {
     target: 'es2022',
     // For build/pages.mjs, which puts into each page what that page needs.

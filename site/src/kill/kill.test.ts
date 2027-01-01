@@ -108,12 +108,12 @@ describe('what the page plays', () => {
       const play = begins();
       play.pull(server);
       for (let i = 0; i < 4000 && !play.told().over; i++) play.goes(0.05);
-      expect(play.told()).toMatchObject({ mate: true, over: true, pulled: server });
+      expect(play.told()).toMatchObject({ mate: 'you', over: true, pulled: server });
     }
   });
   it('begins again by itself only while nobody has touched it', () => {
     const play = begins();
     for (let i = 0; i < 900; i++) play.goes(0.05);
-    expect(play.told().mate).toBe(false);
+    expect(play.told().mate).toBeNull();
   });
 });

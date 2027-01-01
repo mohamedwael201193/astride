@@ -1,32 +1,17 @@
-// What the page plays: one of the recorded games at one moment of it. The scene looks at it for every picture, the words
-// of the page only when something in it changed.
+// The recorded games as a source: one of them at one moment of it. The scene looks at it for every picture, the words of the
+// page only when something in it changed.
 import { type Game, type Games, gameOf, type Look, lookAt, nobodys, rateAt, returned, seenAt, seenIn, sum, thoughtAt } from './games';
+import { Hearers, type Source, type Told } from './source';
 
 /** What is there before the games are: enough for the first picture. */
 export type Head = Omit<Games, 'games'> & { first: Look; many: number; resets: number };
-export type Told = {
-  there: boolean;
+/** What is known of a recording beside what any game tells. */
+export type Recorded = Told & {
   game: Game | null;
-  look: Look;
-  t: number;
-  /** The server that the visitor switched off in this game, or null. */
-  pulled: number | null;
-  /** Seconds since then. */
-  since: number;
-  /** Nobody has been answered since then. */
-  silent: boolean;
-  mate: boolean;
-  /** All of the recording has been seen. */
-  over: boolean;
-  faster: boolean;
   /** The thought it is in, from 1 on. */
   thought: number;
-  /** Positions looked at for this move, in a second now, and for the same move in the game that nobody disturbed. */
-  seen: number;
-  rate: number;
+  /** Positions it had looked at for the same move in the game that nobody disturbed. */
   usual: number;
-  /** How many games this visitor has begun. */
-  began: number;
 };
 
 /** After the mate nothing is left to see but the server coming back: that goes by faster, and the page says so. */
@@ -36,12 +21,11 @@ const STAYS = 4;
 /** After how long a game that nobody touched begins again by itself. */
 const AGAIN = 7;
 
-export class Play {
+export class Play implements Source {
   private games: Games | null = null;
   private game: Game | null = null;
-  private heard = new Set<(told: Told) => void>();
+  private hearers = new Hearers();
   private asked: number | null = null;
-  private last = '';
   private mated = Infinity;
   private usual: number[] = [];
   private rested = 0;
@@ -102,44 +86,41 @@ export class Play {
     this.tells();
   }
 
-  told(): Told {
+  told(): Recorded {
     const { game, t, head } = this;
     const look = game ? lookAt(game, t) : head.first;
     const thought = Math.min(3, thoughtAt(head, look));
     const pulled = game?.server != null && t >= game.pulled! ? game.server : null;
     return {
       there: !!game,
+      live: false,
+      name: 'recorded',
+      moves: head.moves,
       game,
       look,
       t,
       pulled,
       since: pulled === null ? 0 : t - game!.pulled!,
       silent: pulled !== null && look.t <= game!.pulled!,
-      mate: look.moves === head.moves.length,
+      mate: look.moves === head.moves.length ? 'you' : null,
       over: !!game && t >= game.looks.at(-1)!.t,
       faster: t > this.mated + STAYS,
       thought,
       seen: game ? seenAt(game, t) : sum(head.first),
       rate: game ? rateAt(game, t) : 0,
       usual: this.usual[thought - 1] ?? 0,
-      began: this.began,
+      deaths: this.began,
     };
   }
-  /** For how long nobody is answered after the plug, in seconds. */
-  get silent() {
+  get silence() {
     return this.game?.pulled != null ? returned(this.game) - this.game.pulled : 0;
   }
 
-  hears(one: (told: Told) => void) {
-    this.heard.add(one);
-    one(this.told());
-    return () => void this.heard.delete(one);
+  hears(one: (told: Recorded) => void) {
+    return this.hearers.add(one as (told: Told) => void, this.told());
   }
   private tells() {
     const now = this.told();
-    const key = `${now.look.t} ${now.pulled} ${now.silent} ${now.faster} ${now.over} ${Math.floor(now.since)}`;
-    if (key === this.last) return;
-    this.last = key;
-    this.heard.forEach((one) => one(now));
+    this.hearers.tell(now, `${now.look.t} ${now.pulled} ${now.silent} ${now.faster} ${now.over} ${Math.floor(now.since)}`);
   }
 }

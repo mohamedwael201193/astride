@@ -8,7 +8,9 @@ import { Lit } from '../ui/Lit';
 import { Plate } from '../ui/Plate';
 import { boardAt, lampsOf, place } from './board';
 import { type Look, rateAt, thoughtLine } from './games';
-import { FASTER, type Head, type Play, type Told } from './play';
+import type { Live, Said } from './live';
+import { FASTER, type Head, type Play, type Recorded } from './play';
+import type { Source, Told } from './source';
 import './kill.css';
 
 const millions = (count: number) => (count / 1e6).toFixed(1);
@@ -16,35 +18,37 @@ const millions = (count: number) => (count / 1e6).toFixed(1);
 export type Shown = 'still' | 'live' | 'flat';
 const CAPS = [1, 2, 3].map((row) => ({ row, ...inBox(BUTTON.x, rowY(row) + BUTTON.y, BUTTON.z + 0.25) }));
 
-/** The first thing on the page: a computer plays chess on four servers, and the visitor kills one of them. */
-export function Kill({ play, shown, box, caps }: { play: Play; shown: Shown; box: RefObject<HTMLDivElement>; caps: (row: number, cap: HTMLButtonElement | null) => void }) {
+export type Picks = { from: string | null; to: string[]; press: (square: string) => void };
+
+/** The first thing on the page: a computer plays chess on four servers, and the visitor kills one of them. First as it was recorded; where the servers are there, also as it is now. */
+export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { play: Play; live: Live | null; isNow: boolean; turns: (now: boolean) => void; picks: Picks; shown: Shown; box: RefObject<HTMLDivElement>; caps: (row: number, cap: HTMLButtonElement | null) => void }) {
   const { head } = play;
-  const [told, setTold] = useState<Told>(() => play.told());
-  useEffect(() => play.hears(setTold), [play]);
+  const source: Source = isNow && live ? live : play;
+  const [told, setTold] = useState<Told>(() => source.told());
+  useEffect(() => source.hears(setTold), [source]);
   const { look, pulled, mate } = told;
-  const may = pulled === null && !mate;
-  const pull = (server: number) => {
-    if (!may) return;
-    play.pull(server);
-  };
-  const again = () => {
-    play.again();
-    click(false);
-  };
+  const may = told.live ? live!.said().may : pulled === null && !mate;
+  const pull = (server: number) => may && source.pull(server);
 
   return (
-    <section className="kill" id="top" aria-labelledby="kill-title" data-after={pulled !== null || undefined} data-mate={mate || undefined}>
+    <section className="kill" id="top" aria-labelledby="kill-title" data-now={told.live || undefined}>
       <div className="wrap kill__in">
         <div className="kill__words">
           <Lit as="h1" id="kill-title" lines={['Kill this', 'computer.']} warm now />
-          <p>
-            <span>It plays chess, on {head.where.replace('servers', 'real servers')} at once. </span>Press a red button, and one of its servers goes dark. It slows down, and makes its move.
-          </p>
+          {told.live ? (
+            <p>
+              You play white<span>. Tap a piece, and then where it goes</span>. The red buttons are real: each resets that server at once<span>, and it takes about a minute to come back</span>.
+            </p>
+          ) : (
+            <p>
+              <span>It plays chess, on {head.where.replace('servers', 'real servers')} at once. </span>Press a red button, and one of its servers goes dark. It slows down, and makes its move.
+            </p>
+          )}
         </div>
 
         <div className="computer" ref={box} data-shown={shown}>
           {shown === 'flat' ? (
-            <Flatly play={play} told={told} pull={pull} may={may} />
+            <Flatly told={told} names={head.names} pull={pull} may={may} picks={told.live ? picks : undefined} />
           ) : (
             <>
               <picture>
@@ -66,41 +70,155 @@ export function Kill({ play, shown, box, caps }: { play: Play; shown: Shown; box
           {mate && (
             <p className="computer__mate" aria-hidden>
               Checkmate.
-              {pulled !== null && <small>with {nameOf(pulled)} dark</small>}
+              {pulled !== null ? <small>with {nameOf(pulled)} dark</small> : mate === 'machine' && <small>You won.</small>}
             </p>
           )}
         </div>
 
-        <div className="kill__do">
-          <Plate>
-            A real game, recorded {day(head.day)}
-            {told.faster && !told.over && <b> · now {FASTER} times as fast</b>}
-          </Plate>
-          <p className="kill__says" role="status">
-            {says(told, head)}
-          </p>
-          <Speed told={told} head={head} />
-          {mate ? (
-            <button className="btn kill__main" onClick={again}>
-              {pulled === null ? 'Again, and kill one' : 'Kill another one'}
-            </button>
-          ) : (
-            <button className="btn btn--red kill__main" onClick={() => pull(2)} aria-disabled={!may}>
-              {may ? 'Kill a server' : `${nameOf(pulled ?? 2)} is dead`}
-            </button>
-          )}
-          <p className="kill__note">
-            {many(head.many)[0]!.toUpperCase() + many(head.many).slice(1)} games were recorded, and a server was really reset in {many(head.resets)} of them. Your press picks the game in which that one was. <a href="/results#losses">All the others that we killed</a>
-          </p>
-        </div>
+        <div className="kill__do">{told.live ? <Now live={live!} told={told} picks={picks} back={() => turns(false)} /> : <Recording play={play} may={may} pull={pull} live={live && (() => turns(true))} />}</div>
       </div>
     </section>
   );
 }
 
+function Recording({ play, may, pull, live }: { play: Play; may: boolean; pull: (server: number) => void; live: (() => void) | null }) {
+  const { head } = play;
+  const [told, setTold] = useState<Recorded>(() => play.told());
+  useEffect(() => play.hears(setTold), [play]);
+  const { pulled, mate } = told;
+  return (
+    <>
+      <Plate>
+        A real game, recorded {day(head.day)}
+        {told.faster && !told.over && <b> · now {FASTER} times as fast</b>}
+      </Plate>
+      <p className="kill__says" role="status">
+        {says(told, head)}
+      </p>
+      <Speed told={told} head={head} />
+      {mate ? (
+        <button
+          className="btn kill__main"
+          onClick={() => {
+            play.again();
+            click(false);
+          }}
+        >
+          {pulled === null ? 'Again, and kill one' : 'Kill another one'}
+        </button>
+      ) : (
+        <button className="btn btn--red kill__main" onClick={() => pull(2)} aria-disabled={!may}>
+          {may ? 'Kill a server' : `${nameOf(pulled ?? 2)} is dead`}
+        </button>
+      )}
+      {live && (
+        <div className="kill__live">
+          <button className="btn btn--line" onClick={live}>
+            Play it live
+          </button>
+          <p>The same four servers, as they are now. Your moves, and your red buttons.</p>
+        </div>
+      )}
+      <p className="kill__note">
+        {many(head.many)[0]!.toUpperCase() + many(head.many).slice(1)} games were recorded, and a server was really reset in {many(head.resets)} of them. Your press picks the game in which that one was. <a href="/results#losses">All the others that we killed</a>
+      </p>
+    </>
+  );
+}
+
+/** The machine as it is now. */
+function Now({ live, told, picks, back }: { live: Live; told: Told; picks: Picks; back: () => void }) {
+  const said = live.said();
+  const begins = () => {
+    void live.begins();
+    click(false);
+  };
+  if (said.gone)
+    return (
+      <>
+        <Plate>Live: nothing is heard</Plate>
+        <p className="kill__says" role="status">
+          The live machine has not answered for {Math.floor(said.unheard)} s. We do not know why. The recorded game is still here.
+        </p>
+        <button className="btn kill__main" onClick={back}>
+          To the recorded game
+        </button>
+      </>
+    );
+  return (
+    <>
+      <Plate>Live: the real servers, now</Plate>
+      <p className="kill__says" role="status">
+        {saysNow(said, told)}
+      </p>
+      <div className="speed">
+        <p className="num">
+          <b>{told.look.thinks ? millions(told.seen) : '–'}</b> million positions {said.thinks && !said.before ? 'looked at for this move' : 'looked at meanwhile'}
+        </p>
+        <p className="speed__rate num">{told.rate ? `${millions(told.rate)} million in a second` : told.silent ? 'Nobody is answered' : ' '}</p>
+      </div>
+      {said.can.length > 0 && <ByName said={said} picks={picks} live={live} />}
+      <div className="kill__live">
+        <button className="btn btn--line" onClick={begins} disabled={said.waits}>
+          New game
+        </button>
+        <button className="btn btn--line" onClick={back}>
+          The recorded game
+        </button>
+      </div>
+      <p className="kill__note">
+        {said.out
+          ? `${said.out.mine ? 'You' : 'Somebody else'} killed ${said.out.name} ${Math.round(said.out.for)} s ago. The next can be killed once it lends again${said.back ? `: the last one took ${Math.round(said.back)} s` : ''}.${said.out.late ? ' This one takes longer than it should.' : ''}`
+          : `${said.pulled.toLocaleString('en-US')} ${said.pulled === 1 ? 'server has' : 'servers have'} been killed under this machine so far. ${said.running ? `It has been running for ${clock(said.running)}.` : ''}`}
+        {said.longest > 0 && ` The longest it was silent was ${said.longest} s.`}
+      </p>
+    </>
+  );
+}
+
+/** The same move, from a list: for a keyboard, and for whoever cannot see the board. */
+function ByName({ said, live, picks }: { said: Said; live: Live; picks: Picks }) {
+  const [move, setMove] = useState('');
+  return (
+    <form
+      className="byname"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (move) void live.moves(move.slice(0, 2), move.slice(2, 4));
+        setMove('');
+        if (picks.from) picks.press(picks.from);
+      }}
+    >
+      <label>
+        Or by name{' '}
+        <select value={said.can.includes(move) ? move : ''} onChange={(event) => setMove(event.target.value)}>
+          <option value="">your move</option>
+          {said.can.map((one) => (
+            <option key={one} value={one}>
+              {one.slice(0, 2)} to {one.slice(2, 4)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button disabled={!said.can.includes(move) || said.waits}>Move</button>
+    </form>
+  );
+}
+
+function saysNow(said: Said, told: Told): string {
+  if (said.no) return `That was not done: ${said.no}.`;
+  if (said.out && told.silent) return `${said.out.name} has no power. Nobody is answered.`;
+  if (said.unheard > 2) return `Nothing heard for ${Math.floor(said.unheard)} s.`;
+  if (said.over) return said.over.how === 'checkmate' ? (said.over.won === 'you' ? 'Checkmate. You beat it.' : 'Checkmate. It beat you.') : `Nobody won: ${said.over.how}.`;
+  if (said.before) return `It plays others as well. ${said.before} ${said.before === 1 ? 'game is' : 'games are'} before yours.`;
+  if (said.thinks) return said.out ? `It thinks, without ${said.out.name}.` : 'It thinks, on all four. Kill one.';
+  if (!told.there) return said.waits ? 'It lays the board.' : 'It is not your game yet. Begin a new one.';
+  return said.check ? 'Check. Your move.' : said.out ? `Your move. ${said.out.name} is dark, and it plays on.` : 'Your move.';
+}
+
 const WAYS: Record<number, string> = { 9: 'You take a pawn that you should have left.', 11: 'You move your rook.', 13: 'Your bishop steps in.' };
 
-function says(told: Told, head: Head): ReactNode {
+function says(told: Recorded, head: Head): ReactNode {
   const { game, pulled, since, mate, look, over, there } = told;
   if (!there) return 'It is your opponent. Kill one of its servers, and see what it does.';
   if (pulled === null) {
@@ -118,7 +236,7 @@ const clock = (seconds: number) => (seconds < 120 ? `${Math.round(seconds)} s` :
 
 const [W, H, LONG, TOP] = [320, 54, 8.2, 20e6];
 /** How many positions it looks at in a second, through one thought, and the same thought in the game that nobody disturbed. */
-function Speed({ told, head }: { told: Told; head: Head }) {
+function Speed({ told, head }: { told: Recorded; head: Head }) {
   const { game, look, pulled } = told;
   // Between two thoughts the last one stays there to be seen.
   const thought = Math.max(1, look.thinks ? told.thought : Math.ceil((look.moves - head.begun) / 2));
@@ -150,12 +268,11 @@ function Speed({ told, head }: { told: Told; head: Head }) {
 
 const S = 9;
 /** Where there is no scene: the board in lamps, and the servers under it. The same game, and the same buttons. */
-function Flatly({ play, told, pull, may }: { play: Play; told: Told; pull: (server: number) => void; may: boolean }) {
-  const { look } = told;
-  const { moves, names } = play.head;
+function Flatly({ told, names, pull, may, picks }: { told: Told; names: string[]; pull: (server: number) => void; may: boolean; picks?: Picks }) {
+  const { look, moves } = told;
   return (
     <div className="flatly">
-      <Squares moves={moves} many={look.moves} />
+      <Squares moves={moves} many={look.moves} picks={picks} />
       <ol aria-label="The four servers under it">
         {names.map((name, server) => {
           const isOut = look.servers[server] === 'o';
@@ -192,15 +309,15 @@ const Engines = ({ here, thinks }: { here: Look['engines']; thinks: boolean }) =
 );
 
 /** Eight by eight, in lamps: the last move glows. */
-function Squares({ moves, many: made }: { moves: string[]; many: number }) {
+function Squares({ moves, many: made, picks }: { moves: string[]; many: number; picks?: Picks }) {
   const board = useMemo(() => boardAt(moves, made), [moves, made]);
   const move = moves[made - 1];
   return (
-    <svg className="squares" viewBox={`0 0 ${8 * S} ${8 * S}`} role="img" aria-label={`A chess board after ${made} moves. The last was ${move}.`}>
+    <svg className="squares" viewBox={`0 0 ${8 * S} ${8 * S}`} role="img" aria-label={`A chess board after ${made} moves.${move ? ` The last was ${move}.` : ''}`}>
       {Array.from({ length: 64 }, (_, i) => {
         const [x, y] = [i % 8, i >> 3];
         const name = `${'abcdefgh'[x]}${8 - y}`;
-        return <rect key={i} x={x * S} y={y * S} width={S} height={S} className="sq" data-dark={(x + y) % 2 || undefined} data-last={move && (move.slice(0, 2) === name || move.slice(2, 4) === name) ? true : undefined} />;
+        return <rect key={i} x={x * S} y={y * S} width={S} height={S} className="sq" onClick={picks && (() => picks.press(name))} data-to={picks?.to.includes(name) || undefined} data-dark={(x + y) % 2 || undefined} data-last={move && (move.slice(0, 2) === name || move.slice(2, 4) === name || picks?.from === name) ? true : undefined} />;
       })}
       {Object.entries(board).map(([square, piece]) => {
         const [x, y] = place(square);

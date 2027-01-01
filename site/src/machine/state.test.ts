@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { boxOf, BUTTON, inBox, rowY, squareAt } from './size';
+import { boxOf, BUTTON, inBox, rowY, SHAPE, squareAt } from './size';
 import { CHAPTERS, CPUS, ENDS, HOME, NEXT, seenAt, SERVERS, somewhere, story, TABLE, Toy } from './state';
 
 const cpus = Array.from({ length: CPUS }, (_, cpu) => cpu);
@@ -88,7 +88,7 @@ describe('the story', () => {
 describe('the place of the computer on the page', () => {
   it('has the shape that its box has in kill.css', () => {
     const { x0, y0, x1, y1 } = boxOf();
-    expect((x1 - x0) / (y1 - y0)).toBeCloseTo(0.9037, 3);
+    expect((x1 - x0) / (y1 - y0)).toBeCloseTo(SHAPE, 3);
   });
   it('has every red button in the box, far enough from the next for a thumb', () => {
     const at = [1, 2, 3].map((row) => inBox(BUTTON.x, rowY(row) + BUTTON.y, BUTTON.z));

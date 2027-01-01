@@ -176,7 +176,7 @@ const THOUGHT = {
     }`,
 };
 
-type Piece = { kind: Kind; side: 0 | 1; square: string; x: number; z: number; y: number; lit: number; wants: number; fall: number; gone: boolean; way: { x0: number; z0: number; x1: number; z1: number; t: number; high: number } | null };
+type Piece = { kind: Kind; side: 0 | 1; square: string; x: number; z: number; y: number; lit: number; wants: number; fall: number; gone: boolean; up: number; lifted: number; way: { x0: number; z0: number; x1: number; z1: number; t: number; high: number } | null };
 
 export class Table {
   readonly group = new Group();
@@ -194,8 +194,10 @@ export class Table {
   private hot = new InstancedBufferAttribute(new Float32Array(THOUGHTS), 1);
   private thought: { move: string; heat: number; wants: number }[] = Array.from({ length: THOUGHTS }, () => ({ move: '', heat: 0, wants: 0 }));
   private many = -1;
+  private name = '';
   private board: Board = {};
   private over = false;
+  private may: string[] = [];
   /** Told when a piece is taken, and where; and when one lands. */
   taken: (x: number, z: number, side: 0 | 1) => void = () => {};
   lands: () => void = () => {};
@@ -240,14 +242,15 @@ export class Table {
     this.pieces = Object.entries(board).map(([square, letter]) => {
       const [x, z] = squareAt(square);
       const side = letter === letter.toLowerCase() ? 1 : 0;
-      return { kind: letter.toLowerCase() as Kind, side, square, x, z, y: 0, lit: side ? 0.62 : 0.8, wants: side ? 0.62 : 0.8, fall: 0, gone: false, way: null };
+      return { kind: letter.toLowerCase() as Kind, side, square, x, z, y: 0, lit: side ? 0.62 : 0.8, wants: side ? 0.62 : 0.8, fall: 0, gone: false, up: 0, lifted: 0, way: null };
     });
   }
 
   /** The game stands after so many of its moves. One more than before is a move that is seen; anything else is laid out anew. */
-  stands(moves: string[], many: number) {
-    if (many === this.many) return;
-    const next = many === this.many + 1;
+  stands(moves: string[], many: number, name = '') {
+    if (many === this.many && name === this.name) return;
+    const next = many === this.many + 1 && name === this.name;
+    this.name = name;
     this.many = many;
     this.over = false;
     this.waves = -1;
@@ -278,17 +281,23 @@ export class Table {
     this.heat[((Number(square[1]) - 1) * 8 + square.charCodeAt(0) - 97) * 4 + channel] = heat;
   }
 
-  /** The game is over: this king has lost. */
-  mate() {
+  /** The game is over: the king of this side has lost. */
+  mate(loses: 0 | 1 = 0) {
     if (this.over) return;
     this.over = true;
-    const king = this.pieces.find((one) => one.kind === 'k' && !one.side);
+    const king = this.pieces.find((one) => one.kind === 'k' && one.side === loses);
     if (!king) return;
     king.wants = 0.04;
     king.fall = 0.0001;
     this.warm(king.square, 1, 1);
     this.wave.set(king.x / SQUARE + 4, 8 - (king.z - TABLE_Z) / SQUARE, 0);
     this.waves = 0;
+  }
+
+  /** The piece that the visitor has taken up, and where it may be put down. */
+  picks(square: string | null, to: string[]) {
+    for (const one of this.pieces) one.up = !!square && one.square === square && !one.side ? 1 : 0;
+    this.may = square ? to : [];
   }
 
   /** What each engine looks at now, and how brightly; nothing for one that is silent. */
@@ -320,6 +329,7 @@ export class Table {
       this.hot.setX(i, one.heat * show);
       if (one.heat > 0.03) this.warm(one.move.slice(2, 4), 2, one.heat);
     });
+    for (const square of this.may) this.warm(square, 2, 0.75 + 0.25 * Math.sin(this.time.value * 5));
     this.hot.needsUpdate = true;
     this.heatMap.needsUpdate = true;
 
@@ -347,7 +357,8 @@ export class Table {
         this.pieces.splice(n, 1);
         continue;
       }
-      one.lit += (one.wants - one.lit) * (1 - Math.exp(-dt * 5));
+      one.lifted += (one.up - one.lifted) * (1 - Math.exp(-dt * 12));
+      one.lit += (one.wants + 0.5 * one.up - one.lit) * (1 - Math.exp(-dt * 5));
       if (one.fall) one.fall = Math.min(1, one.fall + dt * (0.35 + one.fall * 3.2));
       this.puts(one, counts);
     }
@@ -370,7 +381,7 @@ export class Table {
     // A knight looks a little to the side, or nobody would know it. A king that fell lies on its side.
     const y = piece.kind === 'n' ? (piece.side ? 0.5 : Math.PI + 0.5) : 0;
     this.turn.setFromAxisAngle(piece.fall ? this.at.set(0, 0, 1) : this.at.set(0, 1, 0), piece.fall ? -1.45 * piece.fall ** 2 : y);
-    this.place.compose(this.at.set(piece.x + piece.fall * 0.3, piece.y + piece.fall * 0.3, piece.z), this.turn, this.one);
+    this.place.compose(this.at.set(piece.x + piece.fall * 0.3, piece.y + piece.fall * 0.3 + piece.lifted * 0.55, piece.z), this.turn, this.one);
     mesh.setMatrixAt(i, this.place);
     lit.setX(i, piece.lit);
     side.setX(i, piece.side);
