@@ -32,6 +32,8 @@ What the machine sends to other servers waits in a queue at its home, until the 
 
 {{held}}.
 
+The first server that lends to the machine has its memory all along, so it goes on there without waiting for that. If every server loses its power at once, the last point is in the pool still, and the machine goes on from it once they are back.
+
 ## What it costs
 
 - **Time for each answer.** One to another server waits for the next point. That is for a database whose clients count on every answer, and not for a game.

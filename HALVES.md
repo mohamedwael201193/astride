@@ -303,6 +303,17 @@ devices and disks are of the same instant. The others compute on meanwhile. What
 A processor that is at a device just then, or on its way, makes the instant a bad one, and the next is tried 0.7 ms later. If none is good for a
 quarter of a second the machine is brought together for the point, as `vx machine capture` does for anybody else's points.
 
+Where it goes on, its memory is there before it is needed. The first of the servers that lend to it has the memory of its points all along, and of each
+point only what changed since the one before has to come (`worker/bin/src/work/ahead.rs`). Whoever has the machine go on asks that server first. It is a
+copy and no more: where it would take more than half of what the server has left there is none, and the memory comes from the pool then.
+
+What was written to the disks since virtax last made a layer of them goes with the point, as long as it is no more than 16 MiB, and is put on the copies
+of the disks before the machine runs. A layer for each point would take whole segments of the pool for as long as the disk is there, and points come six
+times a second. What a machine is shown of its release, 12 MB that never change, lies beside the first point, which stays.
+
+If every server is lost at once, the one that lends and the cluster's own among them, the last point is in the pool still. Once they are back the home finds
+that the machine's run ended there, does not start it anew from its disks, and it goes on from that point (`worker/bin/src/work/unseen.rs`).
+
 What it costs, and where it ends:
 
 - An answer to another server waits for the next point to be ready: they are taken one after another, so it waits as long as a point takes to be
