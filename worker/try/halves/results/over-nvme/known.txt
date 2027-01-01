@@ -1,0 +1,35 @@
+# 2027-01-01 14:55:57 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.30
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.19
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.18
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.23
+# there and back, ms: worker-0 worker-1 0.131, worker-0 worker-2 0.087, worker-0 worker-3 0.134, worker-1 worker-2 0.145, worker-1 worker-3 0.153, worker-2 worker-3 0.123
+# worker/vmm is the git tree 6503d89bf292; virtax-vmm has the sha256 1406eddbb79f3e50, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure known --times 5 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/over-nvme/known.txt
+
+The programs that `measure lost` and `measure reset` watch are ours, and so are their checks.
+This one is neither: primesieve, as Debian ships it, counts the primes below 10^12 on all
+processors of the machine. There are 37,607,912,018 (https://oeis.org/A006880). While it
+counts, one of the servers that it runs on is reset. It is not told, it has no points that it
+could go on from, and it is not begun again. One wrong word in its memory, or one thread that
+does not come back, and it says another number or none.
+
+primesieve 12.7, <https://github.com/kimwalisch/primesieve>
+control: found: asked for the primes below 10^12 + 1000 it says 37,607,912,055, which is not the number
+
+worker-0 alone, 2 processors:
+  alone: 37,607,912,018: right, 115.3 s, the same boot, nproc says 2
+
+One machine of 8 processors on 4 servers, without a loss and then with one, 5 times:
+  1, no loss: 37,607,912,018: right, 38.4 s, the same boot, nproc says 8
+  1, a loss: 37,607,912,018, with worker-1 reset 6.2 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 45.6 s, the same boot, nproc says 8
+  2, no loss: 37,607,912,018: right, 36.8 s, the same boot, nproc says 8
+  2, a loss: 37,607,912,018, with worker-2 reset 7.4 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 43.1 s, the same boot, nproc says 8
+  3, no loss: 37,607,912,018: right, 34.6 s, the same boot, nproc says 8
+  3, a loss: 37,607,912,018, with worker-3 reset 11.2 s after it began, on which its processors [6, 7] ran (lenders 3, then 2): right, 42.9 s, the same boot, nproc says 8
+  4, no loss: 37,607,912,018: right, 34.4 s, the same boot, nproc says 8
+  4, a loss: 37,607,912,018, with worker-1 reset 11.0 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 43.0 s, the same boot, nproc says 8
+  5, no loss: 37,607,912,018: right, 34.9 s, the same boot, nproc says 8
+  5, a loss: 37,607,912,018, with worker-2 reset 14.3 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 42.9 s, the same boot, nproc says 8
+In numbers: servers lost: 5; processors that ran there: 10; right after a loss: 5; right without: 5; alone s: 115.3; without a loss s middle: 34.9; with a loss s middle: 43.0; with a loss s most: 45.6; control: found; servers: 4

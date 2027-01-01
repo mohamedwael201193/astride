@@ -17,6 +17,7 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `known` | A number that everybody can look up, counted by Debian's own program while a server is lost: reset, or, in `metal`, without power |
 | `known-home` | The same count, and the server that is lost is the home: `vx machine keep` has it go on |
 | `postgres` | A database that is not ours: what its clients saw confirmed is there after each loss of a server under it |
+| `over-nvme/` | Three of the same questions with the pool on a raw NVMe namespace over TCP, in place of a bucket: [how](over-nvme/README.md) |
 | `metal/` | The same questions, asked of two physical servers: [what these are](metal/hardware.md) |
 | `beside` | Two machines on the same servers, and a server lost under both |
 | `memory` | A machine with more memory than any server |

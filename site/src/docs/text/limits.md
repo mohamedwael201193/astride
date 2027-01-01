@@ -25,7 +25,7 @@ Many programs gain nothing by being spread over several servers. Know these befo
 
 ## What was not tried
 
-A machine on several servers together with `put_away`, a pool over NVMe/TCP, hosts that wake a machine, or EVPN. Most of what was measured was measured on virtual servers, and some of it again on {{iron}}.
+A machine on several servers together with `put_away`, hosts that wake a machine, or EVPN. Most of what was measured was measured on virtual servers, and some of it again on {{iron}}.
 
 ## There is a way in, and none back
 

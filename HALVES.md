@@ -406,8 +406,8 @@ while it runs all of these are refused, with that reason.
   A cluster that is upgraded raises its rules [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), unless `raise_after` says otherwise. Lending
   begins then, and from then on the cluster cannot go back to virtax's own releases. A later release of virtax may mean something else by
   the seventeenth rules, so do not put this on a cluster that has to follow virtax.
-- Not tried with a machine on several servers: `put_away`, a pool over NVMe/TCP (all was
-  measured with virtax's test store that speaks S3), hosts that wake a machine, EVPN. Two such machines on the same servers [did 0.95 times the work of one](worker/try/halves/results/beside.txt). A server lends all the processors it has, however busy its own machines keep them.
+- Not tried with a machine on several servers: `put_away`, hosts that wake a machine, EVPN. Most was measured with the pool in virtax's test store that speaks S3; the loss of a home, of a
+  lender and in the middle of a long count [over NVMe/TCP as well](worker/try/halves/results/over-nvme). Two such machines on the same servers [did 0.95 times the work of one](worker/try/halves/results/beside.txt). A server lends all the processors it has, however busy its own machines keep them.
 
 What was measured has its raw file beside it here. The other numbers on this page are sizes and times that the code has, and its files are named where they are.
 
