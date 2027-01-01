@@ -15,6 +15,7 @@
 //! row of saves begins with one of them.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -81,10 +82,81 @@ pub(crate) struct Mirror {
 #[derive(Clone)]
 struct Has {
     orders: Orders,
+    /// Where the orders of its vmm come.
+    at: PathBuf,
     regions: Vec<HeldRegion>,
     disks: Vec<Disk>,
     taps: Vec<String>,
     is_apart: bool,
+}
+
+/// How its vmm is told to hold it still: by a line for that ([`virtax_vmm::holds`]), or order by order if it is of a
+/// build before.
+enum Holds {
+    Line(virtax_vmm::holds::Line),
+    Orders(Orders),
+}
+
+impl Holds {
+    fn of(has: &Has) -> Self {
+        match virtax_vmm::holds::Line::to(&has.at) {
+            Ok(line) => Self::Line(line),
+            Err(error) => {
+                tracing::info!(vmm = %has.at.display(), %error, "the vmm has no line for holds, and is given its orders one by one");
+                Self::Orders(has.orders.clone())
+            }
+        }
+    }
+
+    /// The machine is held still as this returns, on all of its workers if `apart`. Refused, it runs.
+    async fn holds(&mut self, apart: bool) -> anyhow::Result<()> {
+        match self {
+            Self::Line(line) => line.holds(apart).await,
+            Self::Orders(orders) => {
+                let request = virtax_vmm::PauseRequest { still: true, apart };
+                let asked = orders.pause(request).await;
+                asked
+                    .map(drop)
+                    .map_err(|status| anyhow::anyhow!("{}", status.message()))
+            }
+        }
+    }
+
+    /// What the machine is at that is held still, and how long it took to say.
+    async fn is_at(&mut self) -> anyhow::Result<(Vec<u8>, Duration)> {
+        let asked = Instant::now();
+        let state = match self {
+            Self::Line(line) => line.is_at().await,
+            Self::Orders(orders) => {
+                let saved = orders.save(virtax_vmm::SaveRequest::default()).await;
+                saved
+                    .map(|saved| saved.into_inner().bytes)
+                    .map_err(|status| anyhow::anyhow!("{}", status.message()))
+            }
+        };
+        let state = state.context("its state is not taken")?;
+        Ok((state, asked.elapsed()))
+    }
+
+    /// Has it run on: [`Holds::went_on`] says whether it does.
+    async fn goes_on(&mut self) -> anyhow::Result<()> {
+        match self {
+            Self::Line(line) => Ok(line.goes_on().await?),
+            Self::Orders(orders) => {
+                let asked = orders.resume(virtax_vmm::ResumeRequest {}).await;
+                asked
+                    .map(drop)
+                    .map_err(|status| anyhow::anyhow!("it is not resumed: {}", status.message()))
+            }
+        }
+    }
+
+    async fn went_on(&mut self) -> anyhow::Result<()> {
+        match self {
+            Self::Line(line) => line.went_on().await.context("it is not resumed"),
+            Self::Orders(_) => Ok(()),
+        }
+    }
 }
 
 /// The worker that follows it, as long as it does.
@@ -108,6 +180,8 @@ struct Known {
 
 pub(super) struct Saves {
     has: Has,
+    /// What holds it still: none before the first save, and after one that failed.
+    holds: Option<Holds>,
     there: Option<There>,
     /// Where the last save was, or the last point that counted as one.
     at: Place,
@@ -130,6 +204,7 @@ pub(super) struct Saves {
 #[derive(Default)]
 struct Took {
     saves: u64,
+    until_asked: u64,
     until_still: u64,
     held_still: u64,
     resumes: u64,
@@ -257,6 +332,7 @@ impl Known {
 impl Saves {
     /// The row ends: what is saved next is laid over a new point.
     fn breaks(&mut self) {
+        self.holds = None;
         self.there = None;
         self.has_base = false;
         self.points.clear();
@@ -293,7 +369,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         self: &Arc<Self>,
         id: &MachineId,
         wanted: &Machine,
-        orders: &Orders,
+        orders: (&Orders, &Path),
         is_apart: bool,
         held: Option<&mut Saves>,
     ) {
@@ -309,7 +385,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         };
         let taps = wanted.shape.nets.iter();
         let has = Has {
-            orders: orders.clone(),
+            orders: orders.0.clone(),
+            at: orders.1.to_owned(),
             regions,
             disks: wanted.disks.clone(),
             taps: taps
@@ -330,6 +407,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 saves.reader = None;
                 saves.breaks();
             }
+            if saves.has.at != has.at {
+                saves.holds = None;
+            }
             saves.has = has;
             return;
         }
@@ -342,6 +422,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let mirror = Arc::new(Mirror {
             saves: Arc::new(tokio::sync::Mutex::new(Saves {
                 has,
+                holds: None,
                 there: None,
                 at: Place { epoch, seq: 0 },
                 has_base: false,
@@ -536,29 +617,6 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         Ok((There { sends, says }, begun.epoch))
     }
 
-    /// Has the machine held still, where it is, for what `takes` does.
-    async fn stands<T>(
-        has: &mut Has,
-        takes: impl Future<Output = anyhow::Result<T>>,
-    ) -> anyhow::Result<(T, Duration, Duration)> {
-        let request = virtax_vmm::PauseRequest {
-            still: true,
-            apart: has.is_apart,
-        };
-        has.orders
-            .pause(request)
-            .await
-            .map_err(|status| anyhow::anyhow!("it is not held still: {}", status.message()))?;
-        let began = Instant::now();
-        let taken = takes.await;
-        let resumes = Instant::now();
-        has.orders
-            .resume(virtax_vmm::ResumeRequest {})
-            .await
-            .map_err(|status| anyhow::anyhow!("it is not resumed: {}", status.message()))?;
-        Ok((taken?, began.elapsed(), resumes.elapsed()))
-    }
-
     /// One save, and what waited for it goes. Until when the machine is to run now.
     async fn saves_once(
         self: &Arc<Self>,
@@ -572,46 +630,36 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         }
         // What is sent from here on waits for the save after this one.
         self.unseen.marks_a_save(id).await?;
-        let mut has = saves.has.clone();
-        let until = Instant::now() + SAVES_WITHIN;
-        let (changed, held, resumes) = loop {
-            let mut orders = has.orders.clone();
-            let takes = async {
-                saves.took.until_still += us(began.elapsed());
-                let asked = Instant::now();
-                let state = async {
-                    let saved = orders.save(virtax_vmm::SaveRequest::default()).await;
-                    let saved = saved.map_err(|status| {
-                        anyhow::anyhow!("its state is not taken: {}", status.message())
-                    })?;
-                    anyhow::Ok((saved.into_inner().bytes, asked.elapsed()))
-                };
-                let (state, rest) = tokio::join!(state, self.changes(id, &mut saves));
-                let (pages, disks, ends) = rest?;
-                let (state, took) = state?;
-                saves.took.state += us(took);
-                anyhow::Ok(Changed {
-                    state,
-                    pages,
-                    disks,
-                    ends,
-                })
-            };
-            match Self::stands(&mut has, takes).await {
-                Ok(taken) => break taken,
-                // One of its processors was on its way just then.
-                Err(error)
-                    if Instant::now() < until
-                        && format!("{error:#}").starts_with("it is not held still") =>
-                {
-                    tokio::time::sleep(LOOKS).await;
-                }
-                Err(error) => return Err(error),
+        let (until, apart) = (Instant::now() + SAVES_WITHIN, saves.has.is_apart);
+        // If this fails on the way, nobody has it any more, and the vmm has the machine run on.
+        let mut holds = (saves.holds.take()).unwrap_or_else(|| Holds::of(&saves.has));
+        saves.took.until_asked += us(began.elapsed());
+        while let Err(error) = holds.holds(apart).await {
+            // One of its processors was on its way just then.
+            if Instant::now() >= until {
+                return Err(error.context("it is not held still"));
             }
+            tokio::time::sleep(LOOKS).await;
+        }
+        saves.took.until_still += us(began.elapsed());
+        let still_since = Instant::now();
+        let (state, rest) = tokio::join!(holds.is_at(), self.changes(id, &mut saves));
+        let (held, resumes) = (still_since.elapsed(), Instant::now());
+        holds.goes_on().await?;
+        let (runs_since, resumes) = (Instant::now(), resumes.elapsed());
+        let ((state, took), (pages, disks, ends)) = (state?, rest?);
+        saves.took.state += us(took);
+        let changed = Changed {
+            state,
+            pages,
+            disks,
+            ends,
         };
-        let runs_since = Instant::now();
         let (place, mut says) = self.sends(id, &mut saves, changed).await?;
         let until_sent = began.elapsed();
+        // Whoever holds it still next has to find it running.
+        holds.went_on().await?;
+        saves.holds = Some(holds);
         drop(saves);
         let said = says.wait_for(|said| is_there(*said, place));
         match tokio::time::timeout(SAYS_WITHIN, said).await {
@@ -630,6 +678,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         if took.saves >= SAYS_EACH {
             let Took {
                 saves,
+                until_asked,
                 until_still,
                 held_still,
                 resumes,
@@ -644,7 +693,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 bytes,
             } = std::mem::take(took);
             let each = |all: u64| all / saves;
-            tracing::info!(%id, saves, still_us = each(until_still), held_us = each(held_still), resumes_us = each(resumes), state_us = each(state), listed_us = each(listed), read_us = each(read), compared_us = each(compared), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
+            tracing::info!(%id, saves, asked_us = each(until_asked), still_us = each(until_still), held_us = each(held_still), resumes_us = each(resumes), state_us = each(state), listed_us = each(listed), read_us = each(read), compared_us = each(compared), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
         }
         Ok(runs_since + held * RUNS_FOR)
     }

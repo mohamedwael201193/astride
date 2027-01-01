@@ -10669,10 +10669,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             self.resume_held(id).await;
             if let Some(running) = &self.running {
                 let is_apart = running.is_apart();
-                let orders = running.orders.clone();
+                let (orders, at) = (running.orders.clone(), running.socket.clone());
                 let saves = self.saves.as_deref_mut();
                 let shared = Arc::clone(&self.shared);
-                shared.mirrors(id, wanted, &orders, is_apart, saves).await;
+                shared
+                    .mirrors(id, wanted, (&orders, &at), is_apart, saves)
+                    .await;
             }
         }
         if local == Some(Phase::Paused)

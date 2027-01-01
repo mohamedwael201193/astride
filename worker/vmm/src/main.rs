@@ -83,6 +83,10 @@ async fn run(
     let storage = Storage::new(&flags.storage, tokio::runtime::Handle::current());
     let orders =
         Orders::with_telemetry(storage, flags.assets, stop.clone(), Some(telemetry.sink()));
+    // Without it a worker gives the orders one by one, which is right too.
+    if let Err(error) = virtax_vmm::holds::serves(&orders, &flags.orders) {
+        tracing::warn!(%error, "there is no line for holds");
+    }
     let layer = GrpcServerLayer::new(
         GrpcTrust::Internal,
         virtax_vmm::proto::METHODS,

@@ -148,7 +148,7 @@ struct Shared {
     changes: watch::Sender<proto::HoldingAnswer>,
     out: crate::vm::serial::Output,
     runs: std::sync::atomic::AtomicU64,
-    saves: Mutex<Saves>,
+    said: Mutex<Saves>,
     telemetry: Option<virtax_program::telemetry::VmmSink>,
 }
 
@@ -772,6 +772,20 @@ impl Held {
 }
 
 impl Orders {
+    /// As the orders to pause a machine for a moment, to save it and to resume it, for the line that a
+    /// worker has for these three ([`crate::holds`]).
+    pub(crate) fn holds_still(&self, apart: bool) -> Result<(), Status> {
+        self.shared.pauses(true, apart).map(drop)
+    }
+
+    pub(crate) fn is_at(&self) -> Result<Vec<u8>, Status> {
+        self.shared.saves(crate::vm::InSmm::Refused)
+    }
+
+    pub(crate) fn goes_on(&self) -> Result<(), Status> {
+        self.shared.resumes().map(drop)
+    }
+
     /// The run and the connection a call of kind `own` is made on. A machine
     /// held still for a moment is running to whoever calls it: a call asked
     /// meanwhile waits for its resume and is made then (control/inside), as
@@ -861,7 +875,7 @@ impl Orders {
                 changes,
                 still: tokio::sync::Notify::new(),
                 out,
-                saves: Mutex::default(),
+                said: Mutex::default(),
                 runs: std::sync::atomic::AtomicU64::new(0),
                 telemetry,
             }),
@@ -939,6 +953,117 @@ impl Orders {
 }
 
 impl Shared {
+    /// Holds the machine still, if it runs: `still` for a moment, `apart` where it is on several workers.
+    fn pauses(&self, still: bool, apart: bool) -> Result<proto::Busy, Status> {
+        let mut holding = lock(&self.holding);
+        let Holding::Busy(held) = &mut *holding else {
+            return Err(unoccupied());
+        };
+        if held.ending {
+            return Err(ending());
+        }
+        // A hold that leaves its machine paused lets go of its moment: what
+        // waited on it is answered as a paused machine answers.
+        if held.phase == Phase::Paused && !still {
+            held.still = false;
+            let reply = busy(held);
+            self.publish(&holding);
+            self.still.notify_waiters();
+            return Ok(reply);
+        }
+        let (Phase::Running, Some(vm)) = (held.phase, &held.vm) else {
+            return Err(wrong_phase(held.phase));
+        };
+        // A processor whose thread ended leaves the machine ending: its
+        // state is never taken, and it runs on as before until its end
+        // stops or restarts it.
+        if !apart {
+            whole(vm)?;
+        }
+        let paused = match apart {
+            #[cfg(target_arch = "x86_64")]
+            true => vm
+                .pause_apart()
+                .map_err(|error| Status::failed_precondition(format!("{error:#}")))?,
+            _ => vm.pause(),
+        };
+        if paused == crate::vm::vcpu::Paused::Ended {
+            tracing::info!(machine = %held.machine.id, "the machine is not paused: one of its processors ended, and the machine with it");
+            let _ = vm.resume();
+            return Err(ending());
+        }
+        held.phase = Phase::Paused;
+        held.still = still;
+        let reply = busy(held);
+        self.publish(&holding);
+        self.still.notify_waiters();
+        Ok(reply)
+    }
+
+    fn resumes(&self) -> Result<proto::Busy, Status> {
+        let mut holding = lock(&self.holding);
+        let Holding::Busy(held) = &mut *holding else {
+            return Err(unoccupied());
+        };
+        if held.ending {
+            return Err(ending());
+        }
+        let (Phase::Paused, Some(vm)) = (held.phase, &held.vm) else {
+            return Err(wrong_phase(held.phase));
+        };
+        if let Err(lost) = vm.resume() {
+            self.publish(&holding);
+            return Err(blocks_lost(&lost));
+        }
+        held.phase = Phase::Running;
+        held.still = false;
+        let reply = busy(held);
+        self.publish(&holding);
+        self.still.notify_waiters();
+        Ok(reply)
+    }
+
+    /// What the machine is at that is held still.
+    fn saves(&self, in_smm: crate::vm::InSmm) -> Result<Vec<u8>, Status> {
+        let mut holding = lock(&self.holding);
+        let Holding::Busy(held) = &mut *holding else {
+            return Err(unoccupied());
+        };
+        if held.ending {
+            return Err(ending());
+        }
+        let (Phase::Paused, Some(vm)) = (held.phase, &held.vm) else {
+            return Err(wrong_phase(held.phase));
+        };
+        let started = std::time::Instant::now();
+        let (mut state, mut steps) =
+            vm.save_timed(in_smm).map_err(|error| not_saved(&error))?;
+        let mut last = std::time::Instant::now();
+        if let Some(shown) = held.shown(&self.assets).map_err(unshown)? {
+            let (name, _) = shown.seen(&self.assets).map_err(unseen)?;
+            state.assets = name.to_string();
+        }
+        steps.push((String::from("assets"), last.elapsed().as_micros()));
+        last = std::time::Instant::now();
+        let bytes = crate::saved::encode(&state);
+        steps.push((String::from("encode"), last.elapsed().as_micros()));
+        let steps: Vec<String> = steps
+            .iter()
+            .map(|(step, us)| format!("{step}={us}"))
+            .collect();
+        // One that is kept is saved some dozen times a second, for days: this log is in memory.
+        if lock(&self.said).is_said(started) {
+            tracing::info!(
+                machine = %held.machine.id,
+                bytes = bytes.len(),
+                total_us = started.elapsed().as_micros(),
+                steps_us = steps.join(" "),
+                "the machine's state is taken"
+            );
+        }
+        Ok(bytes)
+    }
+
     /// The machine of run `run` let go late of the device `name` whose unplug
     /// was answered NotGivenUp: that unplug is done now, and the change told.
     fn let_go_late(&self, run: u64, kind: crate::proto::saved::Kind, name: &str) {
@@ -1934,81 +2059,16 @@ impl vmm_server::Vmm for Orders {
         request: Request<proto::PauseRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
         let proto::PauseRequest { still, apart } = request.into_inner();
-        self.blocking(move |shared| {
-            let mut holding = lock(&shared.holding);
-            let Holding::Busy(held) = &mut *holding else {
-                return Err(unoccupied());
-            };
-            if held.ending {
-                return Err(ending());
-            }
-            // A hold that leaves its machine paused lets go of its moment: what
-            // waited on it is answered as a paused machine answers.
-            if held.phase == Phase::Paused && !still {
-                held.still = false;
-                let reply = busy(held);
-                shared.publish(&holding);
-                shared.still.notify_waiters();
-                return Ok(Response::new(reply));
-            }
-            let (Phase::Running, Some(vm)) = (held.phase, &held.vm) else {
-                return Err(wrong_phase(held.phase));
-            };
-            // A processor whose thread ended leaves the machine ending: its
-            // state is never taken, and it runs on as before until its end
-            // stops or restarts it.
-            if !apart {
-                whole(vm)?;
-            }
-            let paused = match apart {
-                #[cfg(target_arch = "x86_64")]
-                true => vm
-                    .pause_apart()
-                    .map_err(|error| Status::failed_precondition(format!("{error:#}")))?,
-                _ => vm.pause(),
-            };
-            if paused == crate::vm::vcpu::Paused::Ended {
-                tracing::info!(machine = %held.machine.id, "the machine is not paused: one of its processors ended, and the machine with it");
-                let _ = vm.resume();
-                return Err(ending());
-            }
-            held.phase = Phase::Paused;
-            held.still = still;
-            let reply = busy(held);
-            shared.publish(&holding);
-            shared.still.notify_waiters();
-            Ok(Response::new(reply))
-        })
-        .await
+        self.blocking(move |shared| shared.pauses(still, apart).map(Response::new))
+            .await
     }
 
     async fn resume(
         &self,
         _request: Request<proto::ResumeRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
-        self.blocking(|shared| {
-            let mut holding = lock(&shared.holding);
-            let Holding::Busy(held) = &mut *holding else {
-                return Err(unoccupied());
-            };
-            if held.ending {
-                return Err(ending());
-            }
-            let (Phase::Paused, Some(vm)) = (held.phase, &held.vm) else {
-                return Err(wrong_phase(held.phase));
-            };
-            if let Err(lost) = vm.resume() {
-                shared.publish(&holding);
-                return Err(blocks_lost(&lost));
-            }
-            held.phase = Phase::Running;
-            held.still = false;
-            let reply = busy(held);
-            shared.publish(&holding);
-            shared.still.notify_waiters();
-            Ok(Response::new(reply))
-        })
-        .await
+        self.blocking(|shared| shared.resumes().map(Response::new))
+            .await
     }
 
     async fn save(
@@ -2019,46 +2079,9 @@ impl vmm_server::Vmm for Orders {
             true => crate::vm::InSmm::LetGo,
             false => crate::vm::InSmm::Refused,
         };
-        self.blocking(move |shared| {
-            let mut holding = lock(&shared.holding);
-            let Holding::Busy(held) = &mut *holding else {
-                return Err(unoccupied());
-            };
-            if held.ending {
-                return Err(ending());
-            }
-            let (Phase::Paused, Some(vm)) = (held.phase, &held.vm) else {
-                return Err(wrong_phase(held.phase));
-            };
-            let started = std::time::Instant::now();
-            let (mut state, mut steps) =
-                vm.save_timed(in_smm).map_err(|error| not_saved(&error))?;
-            let mut last = std::time::Instant::now();
-            if let Some(shown) = held.shown(&shared.assets).map_err(unshown)? {
-                let (name, _) = shown.seen(&shared.assets).map_err(unseen)?;
-                state.assets = name.to_string();
-            }
-            steps.push((String::from("assets"), last.elapsed().as_micros()));
-            last = std::time::Instant::now();
-            let bytes = crate::saved::encode(&state);
-            steps.push((String::from("encode"), last.elapsed().as_micros()));
-            let steps: Vec<String> = steps
-                .iter()
-                .map(|(step, us)| format!("{step}={us}"))
-                .collect();
-            // One that is kept is saved some dozen times a second, for days: this log is in memory.
-            if lock(&shared.saves).is_said(started) {
-                tracing::info!(
-                    machine = %held.machine.id,
-                    bytes = bytes.len(),
-                    total_us = started.elapsed().as_micros(),
-                    steps_us = steps.join(" "),
-                    "the machine's state is taken"
-                );
-            }
-            Ok(Response::new(proto::Saved { bytes }))
-        })
-        .await
+        self.blocking(move |shared| shared.saves(in_smm))
+            .await
+            .map(|bytes| Response::new(proto::Saved { bytes }))
     }
 
     async fn seen(

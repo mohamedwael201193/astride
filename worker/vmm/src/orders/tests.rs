@@ -1393,3 +1393,36 @@ async fn a_call_asked_while_its_machine_is_held_still_waits_for_the_resume() {
     };
     assert_eq!(ended.details(), wrong_phase(Phase::Stopped).details());
 }
+
+/// A worker that is refused a hold hears why, and may ask again on the same line; a vmm of a build before has no line.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_that_is_refused_says_why_and_the_line_stays() {
+    let two = two();
+    let cache = tempfile::tempdir().expect("a directory");
+    let orders = Arc::new(orders_in(cache.path()));
+    let (at, another) = (
+        cache.path().join("vmm.sock"),
+        cache.path().join("another.sock"),
+    );
+    crate::holds::serves(&orders, &at).expect("it has a line");
+    assert!(crate::holds::Line::to(&another).is_err());
+
+    let mut line = crate::holds::Line::to(&at).expect("the line");
+    let refused = line.holds(false).await.expect_err("it has no machine");
+    assert!(
+        refused.to_string().contains(unoccupied().message()),
+        "{refused}"
+    );
+    orders
+        .take(Request::new(taking(&two.first, None, None)))
+        .await
+        .expect("taken");
+    phase_of(&orders, Phase::Paused, false);
+    let refused = line.holds(false).await.expect_err("it is paused already");
+    assert!(
+        refused
+            .to_string()
+            .contains(wrong_phase(Phase::Paused).message()),
+        "{refused}"
+    );
+}
