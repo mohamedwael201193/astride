@@ -334,6 +334,9 @@ What it costs, and where it ends:
   three seconds for an answer then, once.
 - The journal takes 256 MB of the disk of the server that follows, and the disk has to be one that keeps what it says it has written.
 - If the home and the server that follows it are both lost for good, the machine does not go on by itself: that is two losses at once.
+- Two lenders lost within the same instant in which the machine is held still for a save, with a disk of it waiting for a page that only the second had: the first loss would wait
+  for the save, the save for the disk, and the disk for the second loss. The machine ends after two minutes then. That was read out of the code; no run has met it, nor the ten in which [two were
+  lost at once](worker/try/halves/results/lost-two.txt).
 - Whoever is on the same server as the machine hears it at once, and is lost with it. What the home sends out by its own address, to
   somebody outside the cluster, does not wait either.
 - A home that is cut off is not a dead one, and may run its machine on. Nothing that it says is heard: no save is said to be there, so its queue
