@@ -24,6 +24,7 @@ const SHUTS_WITHIN: Duration = Duration::from_millis(50);
 /// For how long a good instant is looked for, and how long it is waited between two.
 pub const TRIES_FOR: Duration = Duration::from_millis(250);
 pub const TRIES_AGAIN: Duration = Duration::from_micros(700);
+pub(super) const MOVES: &str = "a processor moves, or a loss is seen to";
 
 /// Lots go through it, and nothing does while it is shut.
 #[derive(Default)]
@@ -119,8 +120,13 @@ impl Half {
             return Err("its devices are not reached".into());
         }
         {
-            // Whoever moves a processor, or sees to a loss, is through first.
-            let _moving = lock(&self.moving);
+            // Whoever moves a processor, or sees to a loss, is through first. It is not waited for
+            // here: one that comes home is taken in by its own thread, and that is held still now.
+            let _moving = match self.moving.try_lock() {
+                Ok(moving) => moving,
+                Err(std::sync::TryLockError::Poisoned(moving)) => moving.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return Err(MOVES.into()),
+            };
             if !self.gate.shuts(SHUTS_WITHIN) {
                 return Err("a lot takes long".into());
             }

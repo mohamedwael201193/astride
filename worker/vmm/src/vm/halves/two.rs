@@ -853,6 +853,27 @@ fn a_second_loss_waits_for_the_first_however_long_that_takes() {
     assert_eq!(home.fallen(), None, "the machine goes on");
 }
 
+/// A processor that comes home is taken in by its own thread. A point holds that thread still, and
+/// waited for the move: each waited for the other, for the twenty seconds that a move may take.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn a_point_does_not_wait_for_a_processor_that_moves() {
+    let _in_time = InTime::new();
+    let sides = halves(DATA + 1, 1);
+    let home = &sides[0].half;
+    home.serve(|_| Vec::new()).expect("devices");
+    assert_eq!(home.stands(), Ok(()), "nothing is in the way");
+    home.goes_on();
+    let moves = lock(&home.moving);
+    let since = Instant::now();
+    assert_eq!(home.stands(), Err(point::MOVES.into()));
+    assert!(since.elapsed() < Duration::from_millis(50));
+    assert!(!home.is_standing(), "lots go through");
+    drop(moves);
+    assert_eq!(home.stands(), Ok(()), "once it has moved");
+    home.goes_on();
+}
+
 /// Whoever waits for what a thread of the vmm does would wait without end if that one were
 /// gone and nobody knew.
 #[test]
