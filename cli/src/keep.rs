@@ -427,14 +427,20 @@ impl Keeper {
     /// point: it is its home's then, as ever.
     async fn goes_on(&self, gone: &Gone) -> Result<Option<(Machine, Taken)>, Failure> {
         let (was, out) = (&gone.machine, self.out);
-        let points = until_done(out, "Its points are looked for", || {
-            ready(&self.client, &was.id)
-        })
-        .await?;
-        let Some(point) = newest(&points).cloned() else {
+        // Somebody waits for an answer: what does not need another is asked for beside it.
+        let (points, begun, ways) = tokio::join!(
+            until_done(out, "Its points are looked for", || ready(
+                &self.client,
+                &was.id
+            )),
+            until_done(out, "Whether it goes on already", || self.begun(&was.id)),
+            self.ways(was),
+        );
+        let (begun, ways) = (begun?, ways?);
+        let Some(point) = newest(&points?).cloned() else {
             return Ok(None);
         };
-        until_done(out, "It is written down that it goes on", || {
+        let is_told = until_done(out, "It is written down that it goes on", || {
             let mut update = self
                 .client
                 .machine(was.id.clone())
@@ -444,16 +450,21 @@ impl Keeper {
                 update = update.label(key, value);
             }
             async { update.await }
-        })
-        .await?;
+        });
         // From here on its server does not run it, should it come back.
-        until_done(out, "The machine that was is told to stop", || {
+        let stops = until_done(out, "The machine that was is told to stop", || {
             let stop = self.client.machine(was.id.clone()).stop().force();
             async { stop.await }
-        })
-        .await?;
-        let begun = until_done(out, "Whether it goes on already", || self.begun(&was.id)).await?;
-        let ways = self.ways(was).await?;
+        });
+        let copies = async {
+            match begun {
+                Some(_) => Ok(Vec::new()),
+                None => self.copies(&point).await,
+            }
+        };
+        let (is_told, stops, copies) = tokio::join!(is_told, stops, copies);
+        (is_told?, stops?);
+        let copies = copies?;
         let machine = match begun {
             Some(machine) => machine,
             None => {
@@ -465,7 +476,7 @@ impl Keeper {
                     })
                     .await?;
                 }
-                self.begins(gone, &point).await?
+                self.begins(gone, &point, copies).await?
             }
         };
         if let Some(cpus) = was.lend.filter(|cpus| *cpus > 0) {
@@ -484,9 +495,9 @@ impl Keeper {
         Ok(Some((machine, point)))
     }
 
-    /// A new machine from the point, with copies of its disks, like the one that was.
-    async fn begins(&self, gone: &Gone, point: &Taken) -> Result<Machine, Failure> {
-        let (was, out) = (&gone.machine, self.out);
+    /// Copies of the disks that the point has, by their names in the machine.
+    async fn copies(&self, point: &Taken) -> Result<Vec<(String, DiskId)>, Failure> {
+        let out = self.out;
         let held = until_done(out, "Its point is read", || {
             let point = self.client.point(point.id.clone());
             async move { point.get().await }
@@ -501,6 +512,17 @@ impl Keeper {
             .await?;
             disks.push((disk.name.clone(), copy.id));
         }
+        Ok(disks)
+    }
+
+    /// A new machine from the point, with these copies of its disks, like the one that was.
+    async fn begins(
+        &self,
+        gone: &Gone,
+        point: &Taken,
+        disks: Vec<(String, DiskId)>,
+    ) -> Result<Machine, Failure> {
+        let (was, out) = (&gone.machine, self.out);
         let boot = disks
             .iter()
             .find_map(|(name, disk)| (name == "boot").then(|| disk.clone()))
