@@ -489,6 +489,25 @@ impl Machine {
         Came::Silence
     }
 
+    /// The machine goes on: after how long each of its processors had run a program that
+    /// computed right. What comes late is told apart from what never comes.
+    async fn goes_on(&mut self) -> Duration {
+        let since = Instant::now();
+        let came = self.comes_of_it(patience().max(KNOWN_WITHIN)).await;
+        let took = since.elapsed();
+        let load = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
+        println!(
+            "several: it is {came:?} after {took:.1?}, at a load of {}",
+            load.trim()
+        );
+        assert_eq!(came, Came::GoesOn);
+        assert!(
+            took < KNOWN_WITHIN * slow(),
+            "it went on only after {took:.1?}"
+        );
+        took
+    }
+
     /// The processors that are on other halves now.
     async fn away(&mut self) -> Vec<u32> {
         self.asks(Order::Look(HalvesLook {})).await.away
@@ -999,7 +1018,7 @@ async fn a_half_is_killed_while_the_memory_moves_in_and_the_machine_goes_on() {
 #[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
 async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
     let mut machine = Machine::new(SMALL).await;
-    let work = Work::begins(&machine, 5000);
+    let work = Work::begins(&machine, 8000);
     work.does(1).await;
     machine.sends(&[2, 3]).await;
     let mut losses = Vec::new();
@@ -1011,8 +1030,10 @@ async fn halves_are_killed_at_any_moment_and_every_program_goes_on() {
             assert_eq!(machine.left_behind(), [""; 0], "a new one takes it out");
         }
         work.does(60).await;
+        // The same before anything is lost: what it takes on this server by itself.
+        machine.goes_on().await;
         kill(&mut machine, &[other]);
-        assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+        machine.goes_on().await;
         let left = [3, 2][other];
         assert_eq!(
             machine.away().await,
@@ -1585,7 +1606,7 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         std::env::var("SEVERAL_TIMES").map_or(1, |many| many.parse().expect("a number"));
     let mut said = Vec::new();
     for time in 0..times {
-        let puts = PutsAway::beyond(900 * MIB);
+        let puts = PutsAway::beyond(1700 * MIB);
         let mut machine = Machine::new(Shape {
             keep: Some(puts.keep),
             ..LARGE
@@ -1625,7 +1646,7 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
                 "little goes to the disk; what the program said: {}",
                 held(&fills.output)
             );
-            if since.elapsed().as_secs() > 10 + less && less < 20 {
+            if since.elapsed().as_millis() > 3000 + 300 * u128::from(less) && less < 80 {
                 less += 1;
                 puts.keeps(Some(puts.keep - 16 * less * MIB));
             }
@@ -1680,5 +1701,59 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
     did(
         "a machine of 1536 MiB on three halves with room for 640 MiB each, whose home has the rest on its disk, goes on",
         &said.join("; "),
+    );
+}
+
+/// What the limit in HALVES.md says, shown: with its file full whoever needs room waits. Home
+/// stands still then, its lenders take it for gone, and nothing is wrong once there is room.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn a_full_file_holds_the_machine_up_until_there_is_room() {
+    let puts = PutsAway::beyond(700 * MIB);
+    let mut machine = Machine::new(Shape {
+        keep: Some(puts.keep),
+        ..LARGE
+    })
+    .await;
+    machine.sends(&[2, 3]).await;
+    let fills = machine.runs(&["/large", "1100", "4", "2"]);
+    let held_now = || puts.control.held().expect("it says what it has");
+    let (since, mut full) = (Instant::now(), None::<Instant>);
+    // Full for so long that the others have taken home for gone.
+    while full.is_none_or(|full| full.elapsed() < Duration::from_secs(45)) {
+        assert!(!fills.runs.is_finished(), "it had room for all");
+        assert!(
+            since.elapsed() < patience(),
+            "it is not full: {:?}",
+            held_now()
+        );
+        full = match held_now().room.0 < 4 * MIB {
+            true => full.or(Some(Instant::now())),
+            false => None,
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (said, when_full) = (held(&fills.output).clone(), held_now());
+    let stood = machine.comes_of_it(Duration::from_secs(10)).await;
+    let as_full = machine.log_line("it goes on without why");
+    println!(
+        "several: full for 45 s: {when_full:?}, the machine is {stood:?}; its program had said {said:?}; lost: {as_full:?}"
+    );
+    puts.keeps(None);
+    let since = Instant::now();
+    let after = machine.comes_of_it(patience()).await;
+    let took = since.elapsed();
+    let ran = fills.ends_within(8 * patience()).await;
+    println!("several: with room again it is {after:?} after {took:.1?}; the program: {ran:?}");
+    assert_eq!((stood, after), (Came::Silence, Came::GoesOn));
+    assert!(
+        ran.ended == "0" && ran.output.contains("WRONG 0"),
+        "{ran:?}"
+    );
+    did(
+        "the file in which home keeps what it has no room for is full",
+        &format!(
+            "the machine stands still; with room again every processor ran a program after {took:.1?}, and all 1100 MiB were right"
+        ),
     );
 }
