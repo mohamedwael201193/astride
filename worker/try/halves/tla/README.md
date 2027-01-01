@@ -83,7 +83,7 @@ or seconds of the first.
 
 **The code is asked the same.** What is decided in all this is a handful of plain functions, in [`rules.rs`](../../../bin/src/followed/rules.rs): whether a save is taken,
 which saves go over a point, whether an answer may go. The worker calls them, and [`model.rs`](../../../bin/src/followed/model.rs) goes through every order of losses,
-breaks and failed points with those very functions: 793,891 states in `cargo test`, and 5,239,661 with `-- --ignored`. Four planted mistakes are found. Writing it found one more of **ours**: `Kept.tla` lets a row of saves lie beside the one before it, and the journal writes over
+breaks and failed points with those very functions: 95,339 states in `cargo test`, and 5,239,661 with `-- --ignored`. Four planted mistakes are found. Writing it found one more of **ours**: `Kept.tla` lets a row of saves lie beside the one before it, and the journal writes over
 that. If the first point of a new row failed, the next one went there as a save, over saves that were still needed, and a home lost just then left a machine that
 did not go on. Nothing was undone by it, and no run had met it.
 

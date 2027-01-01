@@ -18,8 +18,9 @@ struct Most {
     breaks: u8,
 }
 
+/// As few as every mistake is found with still: other tests beside this one go by the clock.
 const FEW: Most = Most {
-    at: 2,
+    at: 1,
     seq: 4,
     points: 4,
     breaks: 1,
