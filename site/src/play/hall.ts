@@ -9,9 +9,13 @@ export const NOTHING: Said = { off: [], gone: false, losses: 0, next: 2, storm: 
 const SILENCE = 0.4;
 /** After how long another server lends in this drawing. */
 const AGAIN = 6;
+/** How high the frame is from its lowest server to its top, as it is seen, in units of the hall. */
+const TALL = 10;
 
 export class Hall extends Show {
   readonly toy = new Toy();
+  /** How much of the canvas is written on from below, in pixels. */
+  written = 200;
   private cuts: { server: number; at: number; told: boolean }[] = [];
   private storm = false;
   private stormAt = 0;
@@ -71,8 +75,10 @@ export class Hall extends Show {
   protected places(): Place {
     const { clientWidth: w, clientHeight: h } = this.host;
     const unit = h / (2 * PLAY.far * Math.tan(Math.PI / 15));
-    // All of it is in the picture, above what is under it.
-    return { x: 0.5, y: w < 1000 ? 0.4 : 0.44, zoom: Math.min(0.94, w / (12.9 * unit)) };
+    // All of it is in the picture, between the head of the page and what is written under it.
+    const [head, foot] = [74, this.written];
+    const room = Math.max(160, h - head - foot);
+    return { x: 0.5, y: (head + room / 2) / h, zoom: Math.min(0.96, w / (12.9 * unit), room / (TALL * unit)) };
   }
   protected rests(): Pose {
     return { ...this.toy.pose(), buttons: 1, view: { ...PLAY } };

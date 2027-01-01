@@ -94,8 +94,4 @@
   .index__all ul {
     grid-template-columns: minmax(0, 1fr);
   }
-  .index .find kbd,
-  .index .sound {
-    display: none;
-  }
 }

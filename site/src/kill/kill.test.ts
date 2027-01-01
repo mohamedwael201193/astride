@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { after, begins, boardAt, lampsOf } from './board';
 import json from '../data/games.json';
 import opening from '../data/opening.json';
-import { type Game, type Games, gameOf, lookAt, nobodys, rateAt, returned, seenAt, seenIn, thoughtAt, thoughtLine } from './games';
+import { type Game, type Games, gameOf, lookAt, nobodys, rateAt, returned, slower, seenAt, seenIn, thoughtAt, thoughtLine } from './games';
 import { type Head, Play } from './play';
 
 const looks = [0, 1, 2, 3].map((t) => ({ t, moves: 9, thinks: true, engines: [[0, t * 100, 'g5g2', 0], [1, t * 50, null, 2]] as [number, number, string | null, number][], servers: 'hlll' }));
@@ -73,6 +73,14 @@ describe('the games as they were recorded', () => {
     }
     const one = gameOf(real, 2, 1)!;
     expect(rateAt(one, one.pulled! + 3.5, 2)).toBeLessThan(rateAt(one, one.pulled! - 0.1, 2) * 0.9);
+  });
+  it('went on slower after every loss, by what the page says of it', () => {
+    for (const one of real.games.filter(({ server }) => server !== null)) {
+      const { before, after } = slower(one)!;
+      expect(after, `${one.server} ${one.thought}`).toBeLessThan(before * 0.9);
+      expect(after).toBeGreaterThan(before * 0.4);
+    }
+    expect(slower(nobodys(real))).toBeNull();
   });
   it('says nothing of a moment in which nothing was written down', () => {
     const one = gameOf(real, 2, 1)!;

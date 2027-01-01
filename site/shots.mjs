@@ -39,7 +39,8 @@ for (const [size, [width, height]] of Object.entries(SIZES)) {
       await page.waitForTimeout(1800);
       await page.screenshot({ path: `${name}-${place}.png` });
     }
-    const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    // Against the size that was asked for: the window of a phone grows with what is in it.
+    const over = (await page.evaluate(() => document.documentElement.scrollWidth)) - width;
     if (over > 0) (wrong++, console.log(`${size} ${path} is ${over} pixels wider than the window`));
   }
 }

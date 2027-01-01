@@ -7,7 +7,7 @@ import { click } from '../sound/pings';
 import { Lit } from '../ui/Lit';
 import { Plate } from '../ui/Plate';
 import { boardAt, lampsOf, place } from './board';
-import { type Look, rateAt, thoughtLine } from './games';
+import { type Look, rateAt, slower, thoughtLine } from './games';
 import type { Live, Said } from './live';
 import { FASTER, type Head, type Play, type Recorded } from './play';
 import type { Source, Told } from './source';
@@ -29,6 +29,7 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
   const { look, pulled, mate } = told;
   const may = told.live ? live!.said().may : pulled === null && !mate;
   const pull = (server: number) => may && source.pull(server);
+  const isDark = (server: number) => look.servers[server] === 'o' || (told.silent && pulled === server);
 
   return (
     <section className="kill" id="top" aria-labelledby="kill-title" data-now={told.live || undefined}>
@@ -59,8 +60,8 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
               <ul aria-label="The servers that can be killed">
                 {CAPS.map(({ row, left, top }) => (
                   <li key={row}>
-                    <button ref={(cap) => caps(row, cap)} className="cap" style={{ left: `${left * 100}%`, top: `${top * 100}%` }} disabled={!may} data-out={pulled === row || undefined} onClick={() => pull(row)} aria-label={`Kill ${nameOf(row)}`}>
-                      <span aria-hidden>{pulled === row ? 'Dead' : 'Kill'}</span>
+                    <button ref={(cap) => caps(row, cap)} className="cap" style={{ left: `${left * 100}%`, top: `${top * 100}%` }} disabled={!may} data-out={isDark(row) || undefined} onClick={() => pull(row)} aria-label={`Kill ${nameOf(row)}`}>
+                      <span aria-hidden>{isDark(row) ? 'Dead' : 'Kill'}</span>
                     </button>
                   </li>
                 ))}
@@ -70,7 +71,7 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
           {mate && (
             <p className="computer__mate" aria-hidden>
               Checkmate.
-              {pulled !== null ? <small>with {nameOf(pulled)} dark</small> : mate === 'machine' && <small>You won.</small>}
+              {pulled !== null ? <small>{isDark(pulled) ? `with ${nameOf(pulled)} dark` : `and ${nameOf(pulled)} is back`}</small> : mate === 'machine' && <small>You won.</small>}
             </p>
           )}
         </div>
@@ -227,9 +228,11 @@ function says(told: Recorded, head: Head): ReactNode {
     return look.thinks ? `It thinks, with ${many(look.engines.length)} engines on ${many(head.names.length)} servers. Kill one.` : (WAYS[look.moves + 1] ?? 'Your move.');
   }
   const name = head.names[pulled]!;
-  if (over && game?.up) return `${name} is back after ${Math.round(game.back!)} s, and has been up for ${clock(game.up[1])}. It was ${clock(game.up[0])} before. The computer never restarted.`;
+  if (over && game?.up) return `${name} is back, up for ${clock(game.up[1])} now and ${clock(game.up[0])} before. The computer never restarted.`;
   if (mate) return `It won, with ${name} dark.`;
   if (told.silent) return `${name} has no power. Nobody is answered.`;
+  const rates = game && look.moves === head.begun + game.thought * 2 - 1 ? slower(game) : null;
+  if (look.thinks && rates && since > rates.at) return `It thinks on, slower: ${millions(rates.after)} million positions in a second, and ${millions(rates.before)} before.`;
   if (look.thinks && since < 9) return `${name} is dark. What it was doing goes on at home.`;
   return look.thinks ? 'It thinks on, slower, with what is left.' : `It made its move without ${name}.`;
 }

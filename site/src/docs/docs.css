@@ -339,10 +339,6 @@
     grid-template-columns: minmax(0, 1fr);
     padding-top: 68px;
   }
-  .find kbd,
-  .docs .sound {
-    display: none;
-  }
   .tree {
     position: sticky;
     z-index: 20;
@@ -370,14 +366,5 @@
   }
   .text {
     padding-top: 34px;
-  }
-}
-@media (max-width: 520px) {
-  .light {
-    display: none;
-  }
-  .find {
-    border: 0;
-    padding: 0 4px;
   }
 }

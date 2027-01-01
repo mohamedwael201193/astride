@@ -105,3 +105,16 @@
     display: none;
   }
 }
+/* All of the head of a page stands in one file: which of two files comes later is not the same once it is built. */
+@media (max-width: 860px) {
+  .find kbd,
+  .docs .sound,
+  .index .sound {
+    display: none;
+  }
+}
+@media (max-width: 520px) {
+  .light {
+    display: none;
+  }
+}

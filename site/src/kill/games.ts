@@ -74,6 +74,13 @@ export function rateAt(game: Game, t: number, over = 1) {
 /** When the machine was first heard again after the plug was pulled. */
 export const returned = ({ pulled, looks }: Game) => (pulled === null ? 0 : (looks.find((look) => look.t > pulled)?.t ?? pulled));
 
+/** Positions in a second in the two seconds before the plug was pulled, and in two from a second after the machine was heard again; null if that thought was over by then. */
+export function slower(game: Game) {
+  if (game.pulled === null) return null;
+  const [was, now] = [game.pulled - 0.1, returned(game) + 3];
+  return lookAt(game, was).moves === lookAt(game, now).moves && lookAt(game, now).thinks ? { before: rateAt(game, was, 2), after: rateAt(game, now, 2), at: now - game.pulled } : null;
+}
+
 /** One thought of a game as a line: positions in a second, for every so many seconds since it began. */
 export function thoughtLine(game: Game, begun: number, thought: number, step = 0.4): { at: number; rate: number }[] {
   const moves = begun + thought * 2 - 1;

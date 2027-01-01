@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { type Games, gameOf } from '../kill/games';
 import { day, many } from '../lib/build';
 import { late } from '../lib/late';
-import { useNarrow, useNear } from '../lib/use';
+import { useNear } from '../lib/use';
 import { Raw } from '../ui/Code';
 import { Show, Window } from '../show/Window';
 import { useTape } from '../show/tape';
@@ -12,7 +12,7 @@ import './moment.css';
 
 const cap = (word: string) => word[0]!.toUpperCase() + word.slice(1);
 const [BEFORE, AFTER] = [2, 3.6];
-const [W, ROW, LEFT] = [720, 46, 96];
+const [W, ROW, LEFT] = [720, 46, 122];
 const x = (at: number) => LEFT + ((at + BEFORE) / (BEFORE + AFTER)) * (W - LEFT);
 
 /** Half a second of a recorded game, as its eight engines went through it. */
@@ -20,7 +20,6 @@ export function Moment() {
   const [near, isNear] = useNear<HTMLDivElement>();
   const [games, setGames] = useState<Games>();
   const [server, setServer] = useState(2);
-  const narrow = useNarrow();
   useEffect(() => {
     if (isNear) void late(() => import('../data/games.json')).then((all) => setGames(all.default as unknown as Games), () => {});
   }, [isNear]);
@@ -71,7 +70,7 @@ export function Moment() {
               <g key={i} transform={`translate(0 ${i * ROW + 6})`} data-lost={row.was === server || undefined}>
                 {i % 2 === 0 && (
                   <text x="0" y="48">
-                    {row.was ? (narrow ? `w-${row.was}` : `worker-${row.was}`) : 'home'}
+                    {row.was ? `worker-${row.was}` : 'home'}
                   </text>
                 )}
                 {row.pieces

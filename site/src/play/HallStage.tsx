@@ -30,6 +30,7 @@ export function HallStage() {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const words = useRef<HTMLCanvasElement>(null);
+  const under = useRef<HTMLDivElement>(null);
   const hall = useRef<Hall>();
   const [live, setLive] = useState(false);
   const [now, setNow] = useState<Said>(NOTHING);
@@ -50,9 +51,14 @@ export function HallStage() {
         const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
         const made = new Hall(stage.current, canvas.current, coloursOf(stage.current), quiet, words.current!.getContext('2d'), setNow);
         hall.current = made;
-        const size = new ResizeObserver(() => made.resize());
+        const lays = () => {
+          made.written = under.current?.offsetHeight ?? 200;
+          made.resize();
+        };
+        const size = new ResizeObserver(lays);
         size.observe(stage.current);
-        made.resize();
+        size.observe(under.current!);
+        lays();
         const seen = new IntersectionObserver(([one]) => made.watch(!!one?.isIntersecting));
         seen.observe(stage.current);
         const move = (event: PointerEvent) => {
@@ -120,7 +126,7 @@ export function HallStage() {
         />
         <canvas ref={words} className={`hall__words${live ? ' is-live' : ''}`} aria-hidden />
       </div>
-      <div className="wrap hall__do">
+      <div className="wrap hall__do" ref={under}>
         <div>
           <Lit as="h1" id="hall-title" lines={['Switch them off.']} now />
           <p role="status">{status}</p>
