@@ -163,13 +163,18 @@ pub enum What {
     Zeros(u64),
 }
 
+impl std::fmt::Debug for What {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            What::Data(data) => write!(f, "{} bytes of data", data.len()),
+            What::Zeros(zeros) => write!(f, "{zeros} bytes of zeros"),
+        }
+    }
+}
+
 impl std::fmt::Debug for Written {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (what, bytes) = match &self.what {
-            What::Data(data) => ("data", data.len() as u64),
-            What::Zeros(zeros) => ("zeros", *zeros),
-        };
-        write!(f, "{bytes} bytes of {what} at {}", self.at)
+        write!(f, "{:?} at {}", self.what, self.at)
     }
 }
 
