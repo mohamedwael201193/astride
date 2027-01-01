@@ -1,98 +1,55 @@
-import { useEffect, useState } from 'react';
-
 import json from '../data/measured.json';
 import said from '../data/said.json';
 import type { Marathon } from '../data/measured';
-import { day } from '../lib/build';
-import { thousands, useNear } from '../lib/use';
-import { Field } from './Field';
-import { HOW } from './how';
-import { type Lamps, longest, seconds } from './lamps';
+import { day, many } from '../lib/build';
+import { thousands } from '../lib/use';
 import { Lit } from '../ui/Lit';
-import { Printer } from './Printer';
+import { HOW } from './how';
 import './losses.css';
 
 const marathons = ((json as { marathons: unknown }).marathons ?? []) as Marathon[];
+const real = marathons.filter((one) => one.real);
+const words = said as Record<string, string | null>;
 
-/** Every loss of one long run, to touch, and to print. */
+/** Hours of losses while customers placed orders, and the shorter tries with programs of other kinds. */
 export function Losses() {
-  const [near, isNear] = useNear<HTMLElement>();
-  const [lamps, setLamps] = useState<Lamps | null>();
-  useEffect(() => {
-    if (isNear) void import('../data/lamps.json').then((all) => setLamps(all.default as unknown as Lamps | null));
-  }, [isNear]);
-  if (!marathons.length || lamps === null) return null;
+  if (!real.length) return null;
+  const sum = (of: 'losses' | 'orders' | 'wrong' | 'broken') => real.reduce((all, one) => all + one[of], 0);
   return (
-    <section className="lamps" id="losses" data-ground="night" aria-labelledby="losses-title" ref={near}>
-      <div className="wrap">{lamps ? <Of lamps={lamps} /> : <div className="lamps__wait" />}</div>
-    </section>
-  );
-}
-
-function Of({ lamps }: { lamps: Lamps }) {
-  const { losses, how } = lamps;
-  const [at, setAt] = useState(() => longest(losses));
-  const [printed, setPrinted] = useState<number>();
-  const one = losses[at]!;
-  const print = (i: number) => {
-    setAt(i);
-    if (i !== printed) setPrinted(i);
-  };
-  const clean = !lamps.wrong && !lamps.broken;
-  const drawn = marathons.find((run) => run.where === lamps.where && run.how === how && run.line.length);
-  return (
-    <>
-      <div className="lamps__head">
-        <Lit id="losses-title" lines={[`${thousands(losses.length)} ${HOW[how][1]}.`, clean ? 'No order lost.' : `${thousands(lamps.wrong)} answers wrong, ${thousands(lamps.broken)} connections broken.`]} />
-        <p>
-          Customers outside placed {thousands(lamps.orders)} orders over {thousands(lamps.connections)} connections while the servers under the machine were lost, one after another. Each lamp is one loss. The higher it hangs, the longer the machine took to go on. Made with build {lamps.tree.slice(0, 8)}, on {lamps.where}.
-        </p>
-      </div>
-      <Field losses={losses} at={at} pick={setAt} print={(i) => {
-        print(i);
-        document.getElementById('printer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }} />
-      <div className="lamps__pick">
-        <input type="range" min={0} max={losses.length - 1} value={at} aria-label="Which loss" aria-valuetext={`Loss ${one[1]}, on again after ${seconds(one[4])}`} onChange={(event) => setAt(+event.target.value)} />
-        <p className="num" aria-hidden>
-          <b>Loss {thousands(one[1])}</b> on again after {seconds(one[4])}
-        </p>
-        <button className="btn btn--line btn--sm" onClick={() => setAt(longest(losses))}>
-          The longest
-        </button>
-        <button className="btn btn--sm" onClick={() => {
-            print(at);
-            document.getElementById('printer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}>
-          Print this one
-        </button>
-      </div>
-
-      <div className="lamps__two">
-        {drawn && <Orders of={drawn} />}
-        <div>
-          <h3>Shorter tries, with programs of other kinds</h3>
-          <dl className="lamps__tries">
-            {(
-              [
-                ['One server at a time, its vmm killed', said.lost],
-                ['One server at a time, reset', said.reset],
-                ['Two at the same moment', said['lost-two']],
-                ['The kernel busy all the time', said['lost-kernel']],
-              ] as [string, string | null][]
-            )
-              .filter(([, came]) => came)
-              .map(([what, came]) => (
-                <div key={what}>
-                  <dt>{what}</dt>
-                  <dd>{came}.</dd>
-                </div>
-              ))}
-          </dl>
+    <section className="lamps" id="losses" data-ground="night" aria-labelledby="losses-title">
+      <div className="wrap">
+        <div className="lamps__head">
+          <Lit id="losses-title" lines={[`${thousands(sum('losses'))} servers lost`, sum('wrong') || sum('broken') ? 'under customers.' : 'and no order.']} />
+          <p>
+            Customers outside placed {thousands(sum('orders'))} orders while the servers under the machine were lost, one after another. {thousands(sum('wrong'))} answers were wrong, and {thousands(sum('broken'))} connections broke. <a href="/play#losses">Print the receipt of any loss</a>.
+          </p>
         </div>
+        <div className="lamps__two">
+          {real.filter((one) => one.line.length).map((one) => <Orders key={one.where + one.how} of={one} />)}
+        </div>
+        <h3 className="lamps__more">Shorter tries, with programs of other kinds</h3>
+        <dl className="lamps__tries">
+          {(
+            [
+              ['One server at a time, its vmm killed', words.lost],
+              ['One server at a time, reset', words.reset],
+              ['Two at the same moment', words['lost-two']],
+              ['The kernel busy all the time', words['lost-kernel']],
+              ['Its home left for another server, and then reset', words.replaced],
+              ['Its home gone for good, and kept by points', words['goes-back']],
+              ['The same, with connections open', words.held],
+            ] as [string, string | null | undefined][]
+          )
+            .filter(([, came]) => came)
+            .map(([what, came]) => (
+              <div key={what}>
+                <dt>{what}</dt>
+                <dd>{came}.</dd>
+              </div>
+            ))}
+        </dl>
       </div>
-      <Printer of={lamps} printed={printed} print={print} />
-    </>
+    </section>
   );
 }
 
@@ -104,8 +61,10 @@ function Orders({ of }: { of: Marathon }) {
   return (
     <figure className="orders">
       <figcaption>
-        <h3>Orders in each second, for five minutes of it</h3>
-        <span className="num">up to {thousands(most)}</span>
+        <h3>
+          {thousands(of.losses)} {HOW[of.how][1]}, in {of.hours === 1 ? 'an hour' : `${many(of.hours)} hours`}
+        </h3>
+        <span className="num">orders in each second, up to {thousands(most)}</span>
       </figcaption>
       <svg viewBox={`0 0 ${W} ${H + 24}`} preserveAspectRatio="none" role="img" aria-label={`Orders in each second for five minutes, with ${of.lost_at.length} losses in them. It falls for a second or two at each and comes back.`}>
         <path className="orders__area" d={`${line}L${W} ${H}L0 ${H}Z`} />
@@ -115,7 +74,7 @@ function Orders({ of }: { of: Marathon }) {
         ))}
       </svg>
       <p>
-        A mark below is a loss. {of.waited && `Nobody at all was answered for ${of.waited.middle.toFixed(2)} s after one at the middle, and ${of.waited.longest.toFixed(2)} s at the most. `}
+        Five minutes of it. A mark below is a loss. {of.waited && `Nobody at all was answered for ${of.waited.middle.toFixed(2)} s after one at the middle, and ${of.waited.longest.toFixed(2)} s at the most. `}
         {day(of.day)}.
       </p>
     </figure>

@@ -43,6 +43,10 @@
   height: 96px;
   background: var(--night);
 }
+/* Where buttons stand at the end of the hall, no dots lie over them. */
+.seam--under::before {
+  display: none;
+}
 .seam::before {
   bottom: -1px;
   mask: url('/dissolve.png') repeat-x 0 0 / 24px 96px;

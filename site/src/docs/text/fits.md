@@ -14,10 +14,10 @@ On servers with two processors each, our own test program did {{speed-after-the-
 - **Builds, and whatever starts many short processes.** The kernel is what all processors share, and starting a process is nothing but work for the kernel.
 - **Work that splits by itself.** If it can be several machines, let it be several machines. That is simpler.
 
-The machine sees most of this by itself and has such threads home: [how it decides](/docs/threads). It is not always right. [Every program that was tried](/results) is listed with what came of it, those that lose as well.
+The machine sees most of this by itself and has such threads home: [how it decides](/docs/threads). It is not always right. [Every program that was tried](/results#programs) is listed with what came of it, those that lose as well.
 
 ## The home
 
-One server is the machine's home. Its memory, its disks and its network are there, and nothing is lost as long as it lives. If it dies, [`vx machine keep`](/docs/commands) has the machine go on from its last point, and with `--hold` its connections go on as well. While the machine runs its home can be left: `vx node drain` moves it to a server that has room.
+One server is the machine's home. Its memory, its disks and its network are there, and nothing is lost as long as it lives. If it dies, [`vx machine keep`](/docs/keep) has the machine go on from its last point, and with `--hold` its connections go on as well. While the machine runs its home can be left: `vx node drain` moves it to a server that has room.
 
 For a loss to cost nothing, home needs room for all of the machine's memory. A machine with more memory than any server has can be made too, but part of it is then on one server only, and `halves look` says that it would end with that one.

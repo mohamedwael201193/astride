@@ -8,9 +8,10 @@ import { Mark } from './Logo';
 import './nav.css';
 
 const LINKS = [
-  ['/docs/idea', 'How it works'],
+  ['/play', 'Play'],
+  ['/how', 'How it works'],
   ['/results', 'Results'],
-  ['/docs/start', 'Docs'],
+  ['/docs', 'Docs'],
 ] as const;
 
 export function Nav({ ground = 'page', children }: { ground?: 'night' | 'page'; children?: React.ReactNode }) {
@@ -23,7 +24,6 @@ export function Nav({ ground = 'page', children }: { ground?: 'night' | 'page'; 
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   }, [open]);
-  const section = path.startsWith('/docs') ? '/docs/start' : path;
   return (
     <header className="nav" data-ground={ground}>
       <a className="skip" href="#main">
@@ -36,7 +36,7 @@ export function Nav({ ground = 'page', children }: { ground?: 'night' | 'page'; 
         </a>
         <nav className={open ? 'is-open' : ''} id="pages" aria-label="Pages">
           {LINKS.map(([to, words]) => (
-            <a key={to} href={to} aria-current={path === to || (to === '/docs/start' && section === to && !LINKS.some(([one]) => one === path)) ? 'page' : undefined}>
+            <a key={to} href={to} aria-current={path === to || path.startsWith(`${to}/`) ? 'page' : undefined}>
               {words}
             </a>
           ))}

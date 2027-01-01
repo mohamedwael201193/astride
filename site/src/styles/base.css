@@ -109,6 +109,9 @@ pre,
   width: min(100% - 2 * var(--gut), var(--wrap));
   margin-inline: auto;
 }
+.nobr {
+  white-space: nowrap;
+}
 .num {
   font-variant-numeric: tabular-nums;
 }

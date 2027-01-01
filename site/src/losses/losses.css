@@ -52,8 +52,9 @@ input[type='range'] {
   gap: clamp(40px, 6vw, 88px);
   margin-top: 84px;
 }
-.lamps__two h3 {
-  font-size: 25px;
+.lamps__two h3,
+.lamps__more {
+  font-size: 27px;
 }
 .orders {
   margin-bottom: 54px;
@@ -87,6 +88,9 @@ input[type='range'] {
 .orders__loss {
   stroke: var(--home);
   stroke-width: 2;
+}
+.lamps__more {
+  margin-top: 30px;
 }
 .lamps__tries {
   margin-top: 14px;

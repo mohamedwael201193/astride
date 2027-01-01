@@ -1,21 +1,5 @@
-/* It lies over the hall, so its ground is its own. */
 .race {
-  position: relative;
-  z-index: 2;
-  padding: clamp(84px, 9vw, 140px) 0 clamp(90px, 10vw, 150px);
-  background:
-    radial-gradient(60% 46% at 74% 60%, rgb(255 130 30 / 0.1), transparent),
-    var(--bg);
-}
-/* Its end is in dots, and the hall comes through them. */
-.race::after {
-  content: '';
-  position: absolute;
-  inset: calc(100% - 1px) 0 auto;
-  height: 96px;
-  background: var(--bg);
-  mask: url('/dissolve-down.png') repeat-x 0 0 / 24px 96px;
-  pointer-events: none;
+  padding: clamp(84px, 9vw, 140px) 0;
 }
 .race__head {
   display: grid;

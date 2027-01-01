@@ -6,22 +6,15 @@ import type { Games } from '../kill/games';
 import { isLive, type Live } from '../kill/live';
 import { type Head, Play } from '../kill/play';
 import { many } from '../lib/build';
-import type { Colours } from '../machine/show';
 import { ENDS, ramp, SERVERS } from '../machine/state';
 import { kept } from '../proof/proofs';
 import { Lit } from '../ui/Lit';
 import { Plate } from '../ui/Plate';
 import type { Acts } from './acts';
+import { coloursOf } from './colours';
 import { headline } from './proof';
 import './stage.css';
 
-const COLOURS = ['night', 'lit', 'home', 'lender', 'ink'] as const;
-/** The colours of the page, for the scene. */
-export function coloursOf(element: Element): Colours {
-  const style = getComputedStyle(element);
-  const token = (of: string) => style.getPropertyValue(`--${of}`).trim();
-  return { ...Object.fromEntries(COLOURS.map((of) => [of, token(of)])), hot: token('lit-hot'), text: token('night-text') } as Colours;
-}
 const cap = (word: string) => word[0]!.toUpperCase() + word.slice(1);
 
 const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = [
@@ -34,7 +27,7 @@ const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = 
     words: 'Its processors go on at home, from the last lot. What they did since then is done once more, and nobody had seen it.',
     happened: headline && (
       <>
-        {cap(headline.what)} {headline.came} <a href="#losses">See all of them</a>
+        {cap(headline.what)} {headline.came} <a href="#hours">See all of them</a>
       </>
     ),
   },

@@ -8,7 +8,7 @@ Home alone puts all asks in a line, one page at a time. Before it lets one half 
 
 ::figure page
 
-The rules for two halves are in [`pages.rs`](code:worker/vmm/src/vm/halves/pages.rs), and what binds several together is in [`star.rs`](code:worker/vmm/src/vm/halves/star.rs). There is no socket, no clock and no memory in either file, and the vmm runs those same functions. On the [first page](/#rules) you can try to break them: the same code, compiled for your browser.
+The rules for two halves are in [`pages.rs`](code:worker/vmm/src/vm/halves/pages.rs), and what binds several together is in [`star.rs`](code:worker/vmm/src/vm/halves/star.rs). There is no socket, no clock and no memory in either file, and the vmm runs those same functions. You can [try to break them](/play#rules): the same code, compiled for your browser.
 
 ## How it is checked
 

@@ -1,0 +1,107 @@
+.find,
+.light {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--fg-2);
+  font: 400 20px/1 var(--display);
+  white-space: nowrap;
+}
+.find:hover,
+.light:hover {
+  color: var(--on);
+}
+.find {
+  border: 2px solid var(--rule);
+}
+.find kbd {
+  color: var(--fg-3);
+  font: 13px var(--mono);
+}
+.docs .nav__in,
+.index .nav__in {
+  gap: 10px;
+}
+.finder {
+  width: min(640px, 100vw - 40px);
+  max-width: none;
+  margin: 12vh auto 0;
+  padding: 0;
+  overflow: visible;
+  background: var(--bg);
+  color: var(--fg);
+}
+.finder::backdrop {
+  background: rgb(6 5 4 / 0.72);
+}
+.finder input {
+  width: 100%;
+  height: 64px;
+  padding: 0 20px;
+  border: 0;
+  border-bottom: 2px solid var(--rule);
+  background: transparent;
+  font-size: 20px;
+}
+.finder input:focus-visible {
+  outline: 0;
+  border-color: var(--on);
+}
+.finder ul {
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.finder li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 14px;
+  padding: 12px 20px 13px;
+  cursor: pointer;
+}
+.finder li[aria-selected='true'] {
+  background: var(--well);
+  box-shadow: inset 4px 0 var(--on);
+}
+.finder li b {
+  font: 400 21px/1.15 var(--display);
+}
+.finder li small {
+  color: var(--fg-3);
+  font-size: 14.5px;
+}
+.finder li span {
+  grid-column: 1 / -1;
+  color: var(--fg-3);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.finder p {
+  padding: 20px;
+}
+
+.finder .finder__keys {
+  order: 2;
+  padding: 12px 20px 14px;
+  border-top: 2px solid var(--rule);
+  color: var(--fg-3);
+  font-size: 14.5px;
+}
+.finder > div {
+  display: flex;
+  flex-direction: column;
+}
+.finder kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--rule-2);
+  font: 13px/1.4 var(--mono);
+  text-align: center;
+}
+@media (hover: none) {
+  .finder .finder__keys {
+    display: none;
+  }
+}

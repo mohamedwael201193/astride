@@ -32,9 +32,10 @@ export function End() {
         </p>
         <nav aria-label="All pages">
           <a href="/">First page</a>
-          <a href="/docs/start">Docs</a>
-          <a href="/docs/idea">How it works</a>
+          <a href="/play">Play</a>
+          <a href="/how">How it works</a>
           <a href="/results">Results</a>
+          <a href="/docs">Docs</a>
           <a href="/docs/faults">Faults we met</a>
           {codeIsPublic && <a href={brand.source}>Code</a>}
         </nav>

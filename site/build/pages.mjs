@@ -28,8 +28,8 @@ const needs = (entries) => {
     ...programs.map((file) => `<link rel="modulepreload" href="/${file}" />`),
   ].join('\n    ');
 };
-const source = (path) =>
-  path === '/' ? ['src/landing/Landing.tsx'] : path === '/results' ? ['src/results/Results.tsx'] : path === '/404' ? ['src/landing/NotFound.tsx'] : ['src/docs/Docs.tsx', `src/docs/text/${path.slice(6)}.md`];
+const OF = { '/': 'src/landing/Landing.tsx', '/play': 'src/play/Play.tsx', '/how': 'src/how/How.tsx', '/results': 'src/results/Results.tsx', '/docs': 'src/docs/Index.tsx', '/404': 'src/landing/NotFound.tsx' };
+const source = (path) => (OF[path] ? [OF[path]] : ['src/docs/Docs.tsx', `src/docs/text/${path.slice(6)}.md`]);
 const quoted = (words) => words.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 for (const path of PATHS) {
   const { title, about, html } = await made(path);

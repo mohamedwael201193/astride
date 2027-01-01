@@ -1,0 +1,50 @@
+.closely {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.closely text {
+  fill: var(--fg-2);
+  font: 400 20px var(--display);
+}
+.closely__did {
+  fill: #b5661a;
+}
+[data-lost] .closely__did {
+  fill: var(--lit);
+}
+.closely__did[data-home] {
+  fill: var(--home);
+}
+.closely__silent {
+  stroke: #57503f;
+  stroke-width: 2;
+  stroke-dasharray: 3 6;
+}
+.closely__cut {
+  stroke: var(--red-hot);
+  stroke-width: 3;
+}
+.closely__line {
+  stroke: #57503f;
+  stroke-width: 2;
+}
+.closely .closely__word {
+  fill: var(--bad-night);
+  font-size: 19px;
+}
+.closely .closely__at {
+  fill: var(--fg-3);
+  font-size: 17px;
+}
+@container (max-width: 640px) {
+  .closely text {
+    font-size: 30px;
+  }
+  .closely .closely__word {
+    font-size: 27px;
+  }
+  .closely .closely__at {
+    font-size: 25px;
+  }
+}

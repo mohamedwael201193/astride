@@ -21,7 +21,7 @@ Astride is a fork of [virtax](https://docs.virtax.dev/), and most of what it nee
 | The host module owns every mapping of a machine's memory | A memory may be in several halves: a fault waits for a page that another has, and home keeps what a page held after it gave it away |
 | A move saves and sets all processors at once | One processor leaves and arrives alone while the others run |
 | Workers reach each other's vmms for a move | The same way leads to those that lend, with a key for each machine |
-| The cluster's rules place a machine | The sixteenth rules lend: who, how many processors, how much memory, and again after every change |
+| The cluster's rules place a machine | The seventeenth rules lend: who, how many processors, how much memory, and again after every change |
 | The guest module and init | They choose which threads go away |
 
 KVM is used as it ships. The machine runs virtax's own Linux with a few more options and a larger guest module, and its programs are told of nothing.
@@ -32,6 +32,8 @@ KVM is used as it ships. The machine runs virtax's own Linux with a few more opt
 2. [Lots and losses](/docs/lots): why a server can be lost with nothing.
 3. [Processors and interrupts](/docs/processors), [time](/docs/time), [disks and network](/docs/disks).
 4. [Placing threads](/docs/threads), where most of the work was.
+
+The same in pictures that move is on [how it works](/how).
 
 In the code, read these four, all in `worker/vmm/src/vm/halves/`: [`pages.rs`](code:worker/vmm/src/vm/halves/pages.rs), [`kept.rs`](code:worker/vmm/src/vm/halves/kept.rs), [`lost.rs`](code:worker/vmm/src/vm/halves/lost.rs) and [`kept_model.rs`](code:worker/vmm/src/vm/halves/kept_model.rs).
 

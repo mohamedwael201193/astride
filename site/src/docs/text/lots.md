@@ -58,7 +58,7 @@ And for hours, while customers outside placed orders:
 The programs of the losses above are ours, and so are their checks. These two are not.
 
 - **A number that everybody can look up:** {{known}}. You can [let it count](/#count).
-- **A database:** {{postgres}}. It is on the first page [step by step](/#database).
+- **A database:** {{postgres}}. Go through it [step by step](/results#database).
 
 ## A program that writes more than the line takes
 
@@ -68,12 +68,6 @@ It cannot run at full speed away from home and be kept whole as well. So it is s
 
 By itself, virtax starts the machine again from its disks once that server is back. {{home}}.
 
-[`vx machine keep`](/docs/commands) does not wait for that. It takes points of the machine while it runs. Once the cluster says that the home is dead, the machine goes on from the last point on another server, in the middle of what its programs did, and its public ports and hosts are sent there: {{goes-back}}.
-
-What was done since that point is done again, and connections have to be made once more. So this is for what computes.
-
-With `--hold` connections go on too. What the machine sends to other servers waits at its home until a point has it, so nobody has heard anything that is taken back. Then the machine need not wait until the cluster is sure either: it goes on once its home has said nothing for 3 seconds, under the address that it had. {{held}}.
-
-That is not free: an answer waits for the next point.
+[`vx machine keep`](/docs/keep) does not wait for that: it takes points of the machine while it runs, and has it go on from the last one on another server. With `--hold` its connections go on too, as nobody is told anything that a point does not know.
 
 To take a home out of service, move the machine off it first with `vx node drain`. {{replaced}}.

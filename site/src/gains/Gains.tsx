@@ -11,20 +11,36 @@ import './gains.css';
 
 const { speed, programs, metal } = json as unknown as { speed: (Speed & { on?: unknown }) | null; programs: Programs | null; metal: { programs: Programs | null; speed: Speed | null } | null };
 
-/** What gets more done on several servers, and what gets less. */
-export function Gains() {
+/** How much more several servers get done than the best one of them. */
+export function Speedup() {
   const curves = speed && 'curves' in speed ? speed : null;
-  if (!curves && !programs) return null;
+  if (!curves) return null;
+  const best = curves.on.at(-1)!;
   return (
-    <section className="gains" id="gains" data-ground="night" aria-labelledby="gains-title">
+    <section className="gains" id="speed" data-ground="night" aria-labelledby="speed-title">
+      <div className="wrap">
+        <div className="gains__head">
+          <Lit id="speed-title" lines={[`${best.after.toFixed(2)} times the work`, `on ${many(best.servers)} servers.`]} />
+          <p>That is the most there is to gain: our own test program, whose threads share nothing. It is held against the best of the same servers alone.</p>
+        </div>
+        <Curves of={curves} />
+        {metal?.speed && 'curves' in metal.speed && <Curves of={metal.speed} />}
+      </div>
+    </section>
+  );
+}
+
+/** What gains on several servers, and what loses. */
+export function Tried() {
+  if (!programs) return null;
+  return (
+    <section className="gains" id="programs" data-ground="night" aria-labelledby="gains-title">
       <div className="wrap">
         <div className="gains__head">
           <Lit id="gains-title" lines={['What gains,', 'what loses.']} />
           <p>It is for long computations that are in one machine already, share little between their threads, and need more processors than its server has. Work that splits into separate machines is simpler that way.</p>
         </div>
-        {curves && <Curves of={curves} />}
-        {metal?.speed && 'curves' in metal.speed && <Curves of={metal.speed} />}
-        {programs && <Table of={programs} />}
+        <Table of={programs} />
         {metal?.programs && <Table of={metal.programs} picked />}
       </div>
     </section>

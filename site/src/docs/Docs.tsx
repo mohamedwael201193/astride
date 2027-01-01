@@ -48,18 +48,33 @@ export default function Docs() {
     });
   };
   const toc = page.toc.filter((one) => one.level < 4);
+  // How far it is read: a wire under the head of the page that gets hot.
+  const read = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const look = () => {
+      const { top, height } = text.current!.getBoundingClientRect();
+      read.current?.style.setProperty('--read', String(Math.min(1, Math.max(0, (innerHeight * 0.5 - top) / Math.max(1, height - innerHeight * 0.3)))));
+    };
+    look();
+    addEventListener('scroll', look, { passive: true });
+    return () => removeEventListener('scroll', look);
+  }, [slug]);
   return (
     <div data-ground="page" className="docs">
       <Nav>
         <Find />
         <Light />
       </Nav>
+      <i className="docs__read" ref={read} aria-hidden />
       <div className="docs__three wrap">
         <aside className="tree" data-open={open || undefined}>
           <button className="tree__open" aria-expanded={open} onClick={() => setOpen(!open)}>
             {PAGES[at]!.part}: {page.title}
           </button>
           <nav aria-label="Documentation">
+            <a className="tree__all" href="/docs">
+              All of the docs
+            </a>
             {parts.map((part) => (
               <div key={part}>
                 <p>{part}</p>
@@ -80,6 +95,9 @@ export default function Docs() {
           <article className="text" ref={text} onClick={press} key={slug}>
             <h1>{page.title}</h1>
             <p className="text__lead" dangerouslySetInnerHTML={{ __html: page.lead }} />
+            <p className="text__about">
+              {PAGES[at]!.part}, {minutes(page.words)}
+            </p>
             {page.blocks.map((block, i) => {
               if ('html' in block) return <div key={i} dangerouslySetInnerHTML={{ __html: block.html }} />;
               const Drawn = FIGURES[block.figure];
@@ -89,7 +107,7 @@ export default function Docs() {
           <nav className="turn" aria-label="Previous and next page">
             {PAGES[at - 1] && (
               <a href={`/docs/${PAGES[at - 1]!.slug}`} rel="prev">
-                <small>Before</small>
+                <small>Previous</small>
                 {PAGES[at - 1]!.name}
               </a>
             )}
@@ -122,6 +140,11 @@ export default function Docs() {
     </div>
   );
 }
+
+const minutes = (words: number) => {
+  const many = Math.max(1, Math.round(words / 200));
+  return many === 1 ? 'a minute to read' : `${many} minutes to read`;
+};
 
 /** The light of the room, for reading. */
 export function Light() {

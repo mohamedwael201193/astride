@@ -13,11 +13,12 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script>
-      // Before anything is painted: the light that was chosen for the pages that are read.
+      // Before anything is painted: the pages that are read are dark as the rest, unless somebody turned the lights on.
       try {
-        var light = localStorage.getItem('light') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-        document.documentElement.dataset.theme = light;
-      } catch (_) {}
+        document.documentElement.dataset.theme = localStorage.getItem('light') === 'light' ? 'light' : 'dark';
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
     </script>
   </head>
   <body>

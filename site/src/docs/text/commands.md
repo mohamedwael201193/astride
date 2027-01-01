@@ -2,6 +2,14 @@
 
 Three commands are new. Everything else is [virtax's own](https://docs.virtax.dev/).
 
+| To | Use |
+|---|---|
+| Make a machine larger than a server | [`vx machine create`](#vx-machine-create) |
+| Lend processors to one that runs | [`vx machine lend`](#vx-machine-lend) |
+| Have it go on if its home dies | [`vx machine keep`](#vx-machine-keep) |
+| See what each loss would cost | [`halves look`](#halves-look) |
+| Empty a server | [`vx node drain`](#vx-node-drain) |
+
 ## vx machine create
 
 A machine with more processors than its server is lent the rest without being asked.
@@ -26,15 +34,13 @@ The API and the TypeScript, Python and Rust SDKs ask for the same.
 
 ## vx machine keep
 
-Keeps a machine through the loss of its home. It takes a point of the machine every so many seconds. If the home dies, the machine goes on from the last one on another server, with its ports and hosts.
+Keeps a machine through the loss of its home. [A page of its own](/docs/keep) says what it does and what it costs.
 
 ```sh
 vx machine keep "$M" --every 15            # until you end it
 vx machine keep "$M" --hold --every 5      # its connections go on too, and each answer waits for a point
 vx machine keep "$M" --once --json         # end once it went on, and say where it is
 ```
-
-Run it on any computer that reaches the API, but not on the home. It keeps nothing itself, so it can be started again at any time.
 
 ## vx machine get
 

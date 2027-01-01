@@ -1,9 +1,14 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
 import faultless from '../data/shelf.json';
 import said from '../data/said.json';
 import { type Build, day, on, which } from '../lib/build';
-import { Light } from '../docs/Docs';
+import { Speedup, Tried } from '../gains/Gains';
+import { Losses } from '../losses/Losses';
+import { Database } from '../proof/Database';
+import { Race } from '../proof/Race';
+import { Run } from '../run/Run';
+import { Backdrop } from '../ui/Backdrop';
 import { Code, codeIsPublic, fileAt } from '../ui/Code';
 import { End } from '../ui/End';
 import { Lit } from '../ui/Lit';
@@ -20,8 +25,84 @@ const sentence = (file: File) => {
 };
 const figure = (value: string) => (/^\d{5,}$/.test(value) ? Number(value).toLocaleString('en-US') : value);
 
-/** Every result, with what was asked, all its numbers, and the file that they are from. */
+const PARTS = [
+  ['speed', 'Speed'],
+  ['count', 'The count'],
+  ['programs', 'Programs'],
+  ['losses', 'Losses'],
+  ['run', 'One run'],
+  ['database', 'Database'],
+  ['files', 'Every file'],
+] as const;
+
+/** What was measured, first what it came to, and then every file with all its numbers. */
 export default function Results() {
+  return (
+    <div data-ground="night" className="results">
+      <Backdrop />
+      <Nav ground="night" />
+      <main id="main" tabIndex={-1} className="before-it">
+        <section className="results__top" data-ground="night" aria-labelledby="results-title">
+          <div className="wrap results__head">
+            <Lit as="h1" id="results-title" lines={['Every number,', 'and its file.']} warm now />
+            <p>
+              Nothing on this site is a number that somebody typed. A tool wrote {files.length ? `${files.length} files` : 'files'} on the servers, a script reads them, and what has no file is not said. <a href="/docs/measures">How to measure it again</a>.
+            </p>
+          </div>
+        </section>
+        <Parts />
+        <Speedup />
+        <Race />
+        <Tried />
+        <Losses />
+        <Run />
+        <Database />
+        <Files />
+      </main>
+      <div className="before-it">
+        <End />
+      </div>
+    </div>
+  );
+}
+
+/** Which part is read, and the way to the others. */
+function Parts() {
+  const [here, setHere] = useState('');
+  const [there, setThere] = useState<string[]>([]);
+  useEffect(() => {
+    setThere(PARTS.map(([id]) => id).filter((id) => document.getElementById(id)));
+    const look = () => setHere(PARTS.map(([id]) => id).filter((id) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) < innerHeight * 0.4).at(-1) ?? '');
+    look();
+    addEventListener('scroll', look, { passive: true });
+    // What is loaded late pushes the rest down.
+    const size = new ResizeObserver(look);
+    size.observe(document.body);
+    return () => {
+      size.disconnect();
+      removeEventListener('scroll', look);
+    };
+  }, []);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const [all, one] = [list.current, list.current?.querySelector<HTMLElement>('[aria-current]')];
+    if (all && one) all.scrollTo({ left: one.offsetLeft - all.clientWidth / 2 + one.offsetWidth / 2, behavior: 'smooth' });
+  }, [here]);
+  return (
+    <nav className="parts" aria-label="Parts of the results">
+      <div className="wrap" ref={list}>
+        {PARTS.filter(([id]) => !there.length || there.includes(id)).map(([id, name]) => (
+          <a key={id} href={`#${id}`} aria-current={here === id || undefined}>
+            {name}
+          </a>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+/** Every result, with what was asked, all its numbers, and the file that they are from. */
+function Files() {
   const [typed, setTyped] = useState('');
   const wanted = useDeferredValue(typed).toLowerCase().trim();
   const groups = useMemo(
@@ -35,16 +116,13 @@ export default function Results() {
     [wanted],
   );
   return (
-    <div data-ground="page" className="results">
-      <Nav>
-        <Light />
-      </Nav>
-      <main id="main" tabIndex={-1} className="wrap">
+    <section className="files" id="files" data-ground="night" aria-labelledby="files-title">
+      <div className="wrap">
         <div className="results__head">
-          <Lit as="h1" lines={['Every number,', 'and its file.']} now />
+          <Lit id="files-title" lines={['All the files.']} />
           <div>
             <p>
-              {files.length ? `${files.length} results, each` : 'Each is'} as the tool wrote it on the servers. A file begins with the servers and the build, has a control that had to be found, and ends with one line of numbers. Here is that line of each. <a href="/docs/measures">How to measure it again</a>.
+              Each begins with the servers and the build, has a control that had to be found, and ends with one line of numbers. Here is that line of each.
             </p>
             {physical > 0 && (
               <p>
@@ -64,8 +142,8 @@ export default function Results() {
           </div>
         </div>
         {groups.map((group) => (
-          <section key={group.title}>
-            <h2>{group.title}</h2>
+          <div className="files__group" key={group.title}>
+            <h3>{group.title}</h3>
             <div>
               {group.files.map((file) => {
                 const path = `worker/try/halves/results/${file.name}.txt`;
@@ -96,7 +174,7 @@ export default function Results() {
                 );
               })}
             </div>
-          </section>
+          </div>
         ))}
         {!files.length && <p className="results__none">They are being measured for the build that is here, and come as they are done.</p>}
         {files.length > 0 && !groups.length && (
@@ -107,8 +185,7 @@ export default function Results() {
             </button>
           </p>
         )}
-      </main>
-      <End />
-    </div>
+      </div>
+    </section>
   );
 }
