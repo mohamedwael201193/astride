@@ -16,6 +16,8 @@
 #include <linux/time64.h>
 #include <linux/timekeeping.h>
 #include <linux/workqueue.h>
+
+#include "peers.h"
 #ifdef CONFIG_X86
 #include <asm/nmi.h>
 
@@ -109,6 +111,7 @@ static void restore(struct work_struct *work)
 	last_why = taken.why;
 	last_resumes = taken.resumes;
 	mutex_unlock(&lock);
+	virtax_peers_hear();
 
 	init = find_get_pid(1);
 	if (init) {

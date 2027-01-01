@@ -1,5 +1,5 @@
 obj-m := virtax_guest.o
-virtax_guest-y := c/main.o guest.o
+virtax_guest-y := c/main.o c/peers.o guest.o
 virtax_guest-$(CONFIG_X86_64) += c/split.o
 ccflags-y := -flto -Werror -Wno-duplicate-decl-specifier
 OBJECT_FILES_NON_STANDARD := y
