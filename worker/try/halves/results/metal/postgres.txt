@@ -1,18 +1,18 @@
-# 2026-12-31 05:30:17 UTC, on 2 servers
+# 2027-01-01 07:47:42 UTC, on 2 servers
 # worker-0, the home: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.27
-# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.12
-# there and back, ms: worker-0 worker-1 0.041
-# worker/vmm is the git tree 9dbd8a9c; virtax-vmm has the sha256 6c848e9b3a1cb20a, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.08
+# there and back, ms: worker-0 worker-1 0.345
+# worker/vmm is the git tree e631a80a5d9c; virtax-vmm has the sha256 92c755b60e2841da, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
 # no other machine of the cluster runs
-# made by: worker/try/halves/measure postgres --stop-others --after 'bash /home/boxd/after-reset.sh' --times 15 --cut /home/boxd/cut --out results/postgres.txt
+# made by: worker/try/halves/measure postgres --stop-others --after 'bash /home/boxd/after-reset.sh' --times 8 --cut /home/boxd/cut --out results/postgres.txt
 
 PostgreSQL as its own project ships it, with nothing changed but how much memory it may use
 and where it runs. By itself much of it stays at the machine's home, as it asks the kernel for
 so much. Here all of it is bound to the processors that other servers run, so that whatever it
 does is done on a server that will be lost. Its client is pgbench, which comes with it, outside
 of the machine, on the server that is its home: sixteen connections that each move money
-between accounts, one transaction after another. In the middle of that one of those servers is
-lost. The database is not told and not started again.
+between accounts, one transaction after another. In the middle of that the one of those servers
+is lost on which most of it runs at that moment. The database is not told and not started again.
 
 What a client saw confirmed has to be there: each transaction leaves one row in a table of its
 own, so there are as many rows as pgbench counted. And what was moved has to add up: the sums
@@ -22,31 +22,24 @@ own programs look through every table, index and checksum.
 postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
 
 worker-0 alone, 8 processors:
-  alone: no loss: 181,803 transactions confirmed, 4544 in a second, none for 0 s at the longest; 181,803 rows of 181,803, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  alone: no loss: 183,544 transactions confirmed, 4588 in a second, none for 0 s at the longest; 183,544 rows of 183,544, all sums are one, 0 connections broken, 0 failed, the same start of the database
 
-One machine of 16 processors on 2 servers, the database bound to [8, 9, 10, 11, 12, 13, 14, 15], which other servers run, 15 losses:
-  before: no loss: 70,550 transactions confirmed, 1831 in a second, none for 3 s at the longest; 70,550 rows of 70,550, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  1: worker-1 without power 17.2 s after it began with 18 of its 23 processes there (lenders 1, then 0): 143,801 transactions confirmed, 3616 in a second, none for 0 s at the longest; 214,351 rows of 214,351, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  2: worker-1 without power 16.3 s after it began with 17 of its 22 processes there (lenders 1, then 0): 109,189 transactions confirmed, 2861 in a second, none for 3 s at the longest; 323,540 rows of 323,540, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  3: worker-1 without power 17.9 s after it began with 17 of its 22 processes there (lenders 1, then 0): 105,078 transactions confirmed, 2716 in a second, none for 3 s at the longest; 428,618 rows of 428,618, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  4: worker-1 without power 16.7 s after it began with 17 of its 22 processes there (lenders 1, then 0): 109,034 transactions confirmed, 2837 in a second, none for 3 s at the longest; 537,652 rows of 537,652, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  5: worker-1 without power 17.6 s after it began with 17 of its 22 processes there (lenders 1, then 0): 112,029 transactions confirmed, 2890 in a second, none for 2 s at the longest; 649,681 rows of 649,681, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  6: worker-1 without power 17.6 s after it began with 17 of its 22 processes there (lenders 1, then 0): 111,214 transactions confirmed, 2897 in a second, none for 2 s at the longest; 760,895 rows of 760,895, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  7: worker-1 without power 12.5 s after it began with 17 of its 22 processes there (lenders 1, then 0): 84,428 transactions confirmed, 2198 in a second, none for 2 s at the longest; 845,323 rows of 845,323, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  8: worker-1 without power 16.3 s after it began with 17 of its 22 processes there (lenders 1, then 0): 103,675 transactions confirmed, 2635 in a second, none for 2 s at the longest; 948,998 rows of 948,998, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  9: worker-1 without power 11.5 s after it began with 17 of its 22 processes there (lenders 1, then 0): 106,029 transactions confirmed, 2651 in a second, none for 1 s at the longest; 1,055,027 rows of 1,055,027, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  10: worker-1 without power 16.2 s after it began with 17 of its 22 processes there (lenders 1, then 0): 102,273 transactions confirmed, 2557 in a second, none for 0 s at the longest; 1,157,300 rows of 1,157,300, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  11: worker-1 without power 11.7 s after it began with 17 of its 22 processes there (lenders 1, then 1): 95,896 transactions confirmed, 2432 in a second, none for 2 s at the longest; 1,253,196 rows of 1,253,196, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  12: worker-1 without power 13.9 s after it began with 17 of its 22 processes there (lenders 1, then 0): 103,391 transactions confirmed, 2585 in a second, none for 1 s at the longest; 1,356,587 rows of 1,356,587, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  13: worker-1 without power 17.9 s after it began with 17 of its 22 processes there (lenders 1, then 0): 99,956 transactions confirmed, 2500 in a second, none for 1 s at the longest; 1,456,543 rows of 1,456,543, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  14: worker-1 without power 10.5 s after it began with 17 of its 22 processes there (lenders 1, then 0): 99,062 transactions confirmed, 2567 in a second, none for 2 s at the longest; 1,555,605 rows of 1,555,605, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  15: worker-1 without power 15.7 s after it began with 17 of its 22 processes there (lenders 1, then 0): 105,273 transactions confirmed, 2684 in a second, none for 1 s at the longest; 1,660,878 rows of 1,660,878, all sums are one, 0 connections broken, 0 failed, the same start of the database
+One machine of 16 processors on 2 servers, the database bound to [8, 9, 10, 11, 12, 13, 14, 15], which other servers run, 8 losses:
+  before: no loss: 67,344 transactions confirmed, 1589 in a second, none for 3 s at the longest; 67,344 rows of 67,344, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  1: worker-1 without power 11.0 s after it began with 17 of its 22 processes there (lenders 1, then 0): 87,708 transactions confirmed, 2314 in a second, none for 1 s at the longest; 155,052 rows of 155,052, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  2: worker-1 without power 10.8 s after it began with 17 of its 22 processes there (lenders 1, then 0): 109,353 transactions confirmed, 2735 in a second, none for 1 s at the longest; 264,405 rows of 264,405, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  3: worker-1 without power 16.9 s after it began with 17 of its 22 processes there (lenders 1, then 0): 104,030 transactions confirmed, 2698 in a second, none for 3 s at the longest; 368,435 rows of 368,435, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  4: worker-1 without power 15.3 s after it began with 17 of its 22 processes there (lenders 1, then 0): 91,565 transactions confirmed, 2376 in a second, none for 2 s at the longest; 460,000 rows of 460,000, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  5: worker-1 without power 11.0 s after it began with 17 of its 22 processes there (lenders 1, then 0): 102,173 transactions confirmed, 2590 in a second, none for 2 s at the longest; 562,173 rows of 562,173, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  6: worker-1 without power 9.9 s after it began with 17 of its 22 processes there (lenders 1, then 0): 103,392 transactions confirmed, 2652 in a second, none for 2 s at the longest; 665,565 rows of 665,565, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  7: worker-1 without power 17.7 s after it began with 17 of its 22 processes there (lenders 1, then 0): 99,782 transactions confirmed, 2500 in a second, none for 1 s at the longest; 765,347 rows of 765,347, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  8: worker-1 without power 17.6 s after it began with 17 of its 22 processes there (lenders 1, then 0): 99,400 transactions confirmed, 2521 in a second, none for 1 s at the longest; 864,747 rows of 864,747, all sums are one, 0 connections broken, 0 failed, the same start of the database
 
-control: found: with one row taken out by hand there are 1,660,877, one too few
+control: found: with one row taken out by hand there are 864,746, one too few
 pg_amcheck --heapallindexed and pg_checksums: nothing wrong
 pg_amcheck: warning: skipping database "template1": amcheck is not installed
 amcheck 0
 Files scanned:   963
-Blocks scanned:  45217
+Blocks scanned:  39694
 Bad checksums:  0
-In numbers: servers lost: 15; processes that ran there: 256; right after a loss: 15; confirmed transactions: 1660878; connections broken: 0; not a transaction for s most: 3; alone tps: 4544; without a loss tps: 1831; with a loss tps middle: 2651; clean: yes; control: found; servers: 2
+In numbers: servers lost: 8; processes that ran there: 136; right after a loss: 8; confirmed transactions: 864747; connections broken: 0; not a transaction for s most: 3; alone tps: 4588; without a loss tps: 1589; with a loss tps middle: 2555; clean: yes; control: found; servers: 2
