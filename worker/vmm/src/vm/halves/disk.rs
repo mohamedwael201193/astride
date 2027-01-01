@@ -39,6 +39,9 @@ const LOOKS_AGAIN: Duration = Duration::from_millis(1);
 /// still, is not to be filled as fast as the line brings it.
 const STILL: Duration = Duration::from_millis(200);
 const MUCH: u64 = 64 << 20;
+/// Once it was waited for in vain, so much is taken in before it is waited for again: what comes
+/// wakes the module.
+const IN_VAIN: u64 = 1 << 20;
 
 /// Whether what the module has too much of gets less.
 struct Falls {
@@ -65,6 +68,8 @@ pub(super) struct Disk {
     control: Control,
     /// What the host module has of machines' memory at the most before it puts some away.
     keep: u64,
+    /// What there was too much of when it was last waited for in vain: 0 once that gets less.
+    in_vain: AtomicU64,
 }
 
 impl Disk {
@@ -72,7 +77,11 @@ impl Disk {
         let control = Control::open().context("this worker has no host module")?;
         // Without it nobody would be slowed to what the disk takes.
         (control.held()).context("the host module does not say what it holds")?;
-        Ok(Self { control, keep })
+        Ok(Self {
+            control,
+            keep,
+            in_vain: AtomicU64::new(0),
+        })
     }
 
     /// How much the module has in memory beyond what it is to, if that is anything: `None`
@@ -86,6 +95,18 @@ impl Disk {
     }
 }
 
+impl Disk {
+    /// Whether it was waited for in vain, and no more than a little has come since.
+    fn is_known_to_be_in_vain(&self, more: u64) -> bool {
+        let before = self.in_vain.load(Ordering::Relaxed);
+        if more < before {
+            self.in_vain.store(0, Ordering::Relaxed);
+            return false;
+        }
+        before > 0 && more < before + IN_VAIN
+    }
+}
+
 impl Half {
     /// At home, before anything that a lender said is acted on and with no lock held: waits
     /// until the host module has put away what it has too much of.
@@ -96,10 +117,14 @@ impl Half {
         let since = Instant::now();
         let mut puts_away = Falls::since(since);
         while let Some(more) = disk.is_behind_by()
-            && puts_away.goes_on(more, Instant::now())
+            && !disk.is_known_to_be_in_vain(more)
             && since.elapsed() < WAITS
             && !self.is_done()
         {
+            if !puts_away.goes_on(more, Instant::now()) {
+                disk.in_vain.store(more, Ordering::Relaxed);
+                break;
+            }
             std::thread::sleep(LOOKS_AGAIN);
         }
         let waited = u64::try_from(since.elapsed().as_micros()).unwrap_or(u64::MAX);
