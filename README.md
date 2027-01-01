@@ -65,17 +65,16 @@ kept with one command, from any other computer:
 vx machine keep "$M" --hold
 ```
 
-It takes points of the whole running machine, on all its servers, and what the machine sends to other servers waits at its home until a point has it.
-So nobody has ever heard anything that a point does not know. When the home is silent for 0.3 seconds, the machine goes on from the last point on
-another server, **with the same kernel, the same address and the connections that were open.**
+One other server follows the machine. What the machine sends waits at its home, for some milliseconds, until that server has written down what the whole
+machine was at when it sent it. So nobody has ever heard anything that is known at one server only. When the home is silent for 0.15 seconds, the machine goes on
+from there on the other one, **with the same kernel, the same address and the connections that were open.**
 
 <!--held-->10 homes were taken away for good with 40 connections open to the machine: all of them went on. Of 48,544 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 5.8 s after the loss at the middle, and the longest that a client waited for one answer was 10.7 s. With a point every 5 s an answer took 5.00 s, and the machine was on several servers 74% of the time. On 2 physical servers: 6 homes were taken away for good, their power cut, with 24 connections open to the machine: all of them went on. Of 16,042 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 3.6 s after the loss at the middle, and the longest that a client waited for one answer was 10.9 s. With a point every 5 s an answer took 5.03 s, and the machine was on several servers 87% of the time<!--/-->.
 
 <!--together-->This is being measured on this build<!--/-->.
 
-It has a price: an answer to another server waits for the next point. But nothing has to be brought home for one. At any moment the home could go on
-without all of the others, so what it has at one instant is the whole machine already, and that is what a point is taken of while the others compute
-on. [How it works, and where it ends](HALVES.md#with-its-connections-open).
+Nothing has to be brought home for that. At any moment the home could go on
+without all of the others, so what it has at one instant is the whole machine already, and only what changed since the last time goes to the server that follows. [How it works, and where it ends](HALVES.md#with-its-connections-open).
 
 ## What a client saw confirmed is there
 
@@ -116,7 +115,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 
 - **Losses that cost nothing.** Every line of every program was held against a run without a loss.
   - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
-  - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.2 to 1.0 s, and went on<!--/-->.
+  - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.2 to 1.5 s, and went on<!--/-->.
   - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 of them not in every way as they should be (2× it answered only after 4 s). Open connections were silent for 0.2 to 1.2 s, and went on<!--/-->.
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.3 to 0.5 s, and went on<!--/-->.
 - **A home that can be left.** With `vx node drain` the machine moves off its home while it runs. Both of the servers that one began on
@@ -201,8 +200,9 @@ through every order in which things can happen to a page, and does. **What goes 
 that computes in its own memory is sent, with its memory ahead of it, and one that keeps the kernel busy or writes what others write stays or is had
 home. Programs are told of nothing and need no change, no wrapper and no word from you.
 
-**With the home gone** three more parts work together: points of the whole machine that virtax already takes, a queue of Linux's own at the home that
-lets nothing out before its point, and one new rule of the cluster by which a machine that nobody has heard may go on without a word of its server.
+**With the home gone** four more parts work together: points of the whole machine that virtax already takes, a server that follows the machine from one of them
+change by change, a queue of Linux's own at the home that lets nothing out before that server has it, and one new rule of the cluster by which a machine that
+nobody has heard may go on without a word of its server.
 
 | To read | What is there |
 |---|---|
@@ -210,7 +210,7 @@ lets nothing out before its point, and one new rule of the cluster by which a ma
 | [`guest/kernel/c/split.c`](guest/kernel/c/split.c) | Which threads leave, when, and what goes with them |
 | [`worker/kernel/zig/Apart.zig`](worker/kernel/zig/Apart.zig) | The host's side: a page that is elsewhere is waited for, on KVM as it ships |
 | [`cluster/src/apply/lent.rs`](cluster/src/apply/lent.rs) | Who lends to whom, and again after every change |
-| [`network/src/held_back.rs`](worker/network/src/held_back.rs), [`work/unseen.rs`](worker/bin/src/work/unseen.rs), [`cli/src/keep.rs`](cli/src/keep.rs) | The home's death with connections open |
+| [`work/mirror.rs`](worker/bin/src/work/mirror.rs), [`followed.rs`](worker/bin/src/followed.rs), [`network/src/held_back.rs`](worker/network/src/held_back.rs), [`cli/src/keep.rs`](cli/src/keep.rs) | The home's death with connections open |
 | [HALVES.md](HALVES.md) | The whole design in one document, with its limits |
 
 ## What was hard, and how it was solved
@@ -253,8 +253,9 @@ who knew was gone. Now an answer waits [for the cluster's own word](worker/bin/s
 
 **9. Who wants to be safe has to come home first, it seemed.** A point is all of a machine at one instant, and ours is on four servers. So each point
 brought it home, and an answer that waits for one took five seconds. Then we saw that the home had it all already: it must be able to go on without
-the others at any moment, so what it has is always a whole machine, a few hundredths of a second old. A point is taken of that now, while the others
-compute on, six or seven times a second. Nothing is brought home, and [nobody has seen](worker/vmm/src/vm/halves/point.rs) what is missing in it.
+the others at any moment, so what it has is always a whole machine, a few hundredths of a second old. A point is taken of that now, and nothing is brought
+home. [Nobody has seen](worker/vmm/src/vm/halves/point.rs) what is missing in it. Then the answer waited 0.3 seconds, and only two thousandths of them were the machine: the rest was
+the pool and the cluster's vote. So [one other server follows it](worker/bin/src/work/mirror.rs) from point to point, and has on its disk what changed before anybody hears of it.
 
 **10. Our own recording looked right and was not.** Eight chess engines on four servers, one server reset, and the game went on. But the engines had
 too much memory to be worth sending, so all eight were at home and the reset took nothing away. The recorder now writes down where each engine is, and
@@ -266,7 +267,7 @@ the ten games shown here were played with [an engine that computes in little mem
 |---|---|
 | The order of memory between processors of all servers | <!--order-->3,545,600 turns, 0 outcomes that x86 forbids<!--/--> |
 | Processors sent over and fetched back all the time | <!--moves-->6 machines, 18,927 processors moved, 0.7 billion additions counted twice, 0 machines not as they should be<!--/--> |
-| Files confirmed with fsync as servers that lend died | <!--files-->8,179 files it had confirmed, 0 lost<!--/--> |
+| Files confirmed with fsync as servers that lend died | <!--files-->11,001 files it had confirmed, 0 lost<!--/--> |
 | A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
 | New machines one after another | <!--soak-->19 machines, 57 jobs, 0 stood still<!--/--> |
 
