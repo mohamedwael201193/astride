@@ -332,6 +332,8 @@ What it costs, and where it ends:
   held still for some milliseconds for each, so a program that computes *and* answers all the time computes less.
 - To begin takes some seconds. The first point has all of the machine's memory, and the machine is brought together for it as for anybody's: a client may wait up to
   three seconds for an answer then, once.
+- One save carries 24 MiB of changed memory. A machine that changes more than that between two of them, which also happens as much of its memory comes home at once, waits for a point
+  in place of it, and then another row begins: an answer took about three seconds then, in one or two of twenty runs of a minute each.
 - The journal takes 256 MB of the disk of the server that follows, and the disk has to be one that keeps what it says it has written.
 - If the home and the server that follows it are both lost for good, the machine does not go on by itself: that is two losses at once.
 - Two lenders lost within the same instant in which the machine is held still for a save, with a disk of it waiting for a page that only the second had: the first loss would wait
