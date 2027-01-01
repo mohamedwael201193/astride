@@ -126,6 +126,10 @@ def changed_since(tree, here):
     return changed
 
 
+# Results with names of their own in a directory: on physical servers, and with the pool on a raw NVMe namespace over TCP.
+APART = ("metal", "over-nvme")
+
+
 class Checks:
     def __init__(self, root, loud=True):
         self.root, self.results, self.loud, self.wrong, self.many = root, root / HALVES / "results", loud, [], 0
@@ -148,8 +152,8 @@ class Checks:
         return dict(one.split(": ", 1) for one in last.removeprefix("In numbers: ").split("; "))
 
     def files(self, *names):
-        """The results of these names, those of physical servers in metal/ among them."""
-        return [path for name in names for where in (self.results, self.results / "metal") for path in sorted(where.glob(f"{name}.txt"))]
+        """The results of these names, those of physical servers and of another kind of pool among them."""
+        return [path for name in names for where in (self.results, *map(self.results.joinpath, APART)) for path in sorted(where.glob(f"{name}.txt"))]
 
     def called(self, path):
         return path.relative_to(self.results).as_posix()
@@ -185,7 +189,7 @@ class Checks:
         if to_come:
             self.say(f"  not measured on this build, or not yet; what earlier ones gave is in earlier-builds: {', '.join(to_come)}")
         left_out = {path.name for path in self.results.glob("*.txt")} - set().union(*found.values())
-        left_out |= {"metal/"} if self.files("*")[len(list(self.results.glob("*.txt"))):] and "metal/" not in named else set()
+        left_out |= {f"{apart}/" for apart in APART if list((self.results / apart).glob("*.txt")) and f"{apart}/" not in named}
         self.holds(not left_out, f"{page.name} does not name {', '.join(sorted(left_out))}")
         for other in sorted(self.results.rglob("README.md")):
             said = other.read_text(encoding="utf-8")
