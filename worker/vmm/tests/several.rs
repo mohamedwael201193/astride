@@ -1592,7 +1592,26 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         })
         .await;
         machine.sends(&[2, 3]).await;
-        let fills = machine.runs(&["/large", "700", "4", "6"]);
+        // A call to its init may find a machine that is too slow to answer, as one is that has just
+        // been parted: the program has begun only once it is there.
+        let mut calls = 0;
+        let fills = loop {
+            calls += 1;
+            let fills = machine.runs(&["/large", "700", "4", "6"]);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let there = machine
+                .ran(&["/bin/sh", "-c", "cat /proc/[0-9]*/comm"])
+                .await;
+            if there.output.lines().any(|name| name == "large") {
+                break fills;
+            }
+            println!("call {calls} did not begin it: {there:?}");
+            // One that was not heard may begin it all the same, later.
+            machine
+                .ran(&["/bin/busybox", "killall", "-9", "large"])
+                .await;
+            assert!(calls < 8, "the program does not begin");
+        };
         let look = machine.asks(Order::Look(HalvesLook {})).await;
         let ends: Vec<_> = look.if_lost.iter().map(|one| one.ends.as_str()).collect();
         assert_eq!(ends, ["", ""], "why it would end without one of them");
@@ -1601,7 +1620,11 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         // it is to keep less and less until this machine's is among what goes.
         let (since, mut less) = (Instant::now(), 0);
         while puts.away(&machine) < ON_DISK_AT_LEAST {
-            assert!(since.elapsed() < patience(), "little goes to the disk");
+            assert!(
+                since.elapsed() < patience(),
+                "little goes to the disk; what the program said: {}",
+                held(&fills.output)
+            );
             if since.elapsed().as_secs() > 10 + less && less < 20 {
                 less += 1;
                 puts.keeps(Some(puts.keep - 16 * less * MIB));
