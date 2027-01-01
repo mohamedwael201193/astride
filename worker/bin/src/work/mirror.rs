@@ -55,7 +55,7 @@ const CHUNK: usize = 1 << 20;
 const KEPT_QUIET: Duration = Duration::from_secs(600);
 const PAGE: usize = 4096;
 /// So many pages that were not written since are read and compared at the most.
-const IN_VAIN: usize = 1000;
+const IN_VAIN: usize = 200;
 /// How often it is looked for this long after a save: who talks with it may say more at once.
 const LOOKS_CLOSELY: Duration = Duration::from_micros(100);
 const CLOSELY_FOR: Duration = Duration::from_millis(20);
@@ -451,7 +451,12 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let (mut looked, mut failed) = (None::<Instant>, None::<Instant>);
         let (mut counted, mut rests_until, mut saved) = (0, Instant::now(), Instant::now());
         loop {
-            tokio::time::sleep(LOOKS).await;
+            // Whoever talks with it asks again as soon as it has an answer: that is looked for at once.
+            let is_talking =
+                mirror.is_live.load(Ordering::Acquire) && saved.elapsed() < CLOSELY_FOR;
+            if !is_talking {
+                tokio::time::sleep(LOOKS).await;
+            }
             if looked.is_none_or(|last| last.elapsed() >= LOOKS_ROUND) {
                 looked = Some(Instant::now());
                 let Some(to) = self.follower_of(id) else {
