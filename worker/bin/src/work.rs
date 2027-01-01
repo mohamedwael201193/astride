@@ -1477,6 +1477,10 @@ struct Shared<C, P> {
     unseen: unseen::Unseen,
     /// The memory of machines that may go on here at any moment.
     ahead: ahead::Ahead,
+    /// Machines here that another worker follows.
+    mirrors: mirror::Mirrors,
+    /// Machines of others that this worker follows.
+    followed: Option<crate::followed::Followed>,
 }
 
 /// The first pause before a registry that answered what may change (too many
@@ -4482,6 +4486,8 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 gate: Arc::default(),
                 unseen: unseen::Unseen::default(),
                 ahead: ahead::Ahead::default(),
+                mirrors: mirror::Mirrors::default(),
+                followed: None,
                 wake,
                 try_now: Mutex::default(),
             }),
@@ -4637,6 +4643,13 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
 
     /// The assets this worker's moves show the workers they go to, as its
     /// peers' server answers for them.
+    /// This worker, which has machines go on that it followed.
+    #[must_use]
+    pub fn with_followed(mut self, followed: crate::followed::Followed) -> Self {
+        self.shared_mut().followed = Some(followed);
+        self
+    }
+
     pub fn with_showing(mut self, showing: crate::peers::Showing) -> Self {
         self.shared_mut().showing = showing;
         self
@@ -10436,6 +10449,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         // is a new one.
         if local.is_some() {
             lock(&self.ended_unseen).remove(id);
+            self.unseen.runs(id);
         }
         if local == Some(Phase::Running) && wanted.on.as_ref() == Some(&self.node()) {
             self.resume_held(id).await;
@@ -10533,10 +10547,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 // cluster agreed before it. The pass that handed this out
                 // found it so, and kept it held, before; one it did not is
                 // found and kept here, still before the start.
-                let has_ended = self.found_gone(id, wanted, state);
-                if has_ended {
+                if self.found_gone(id, wanted, state) {
                     self.keep_held_captures();
                 }
+                // The pass that handed this out may have found it so before.
+                let has_ended = lock(&self.ended_unseen).contains(id);
                 if self
                     .shared
                     .unseen
@@ -13048,8 +13063,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if held_for == HeldFor::Point && *kept == Kept::ForCallers {
             self.shared.unseen.is_kept(id);
             self.holds_back(id, &found).await;
-            self.shared.unseen.marks(id, point).await;
+            match self.shared.mirrors.is_live(id) {
+                true => self.shared.unseen.is_followed(id),
+                false => self.shared.unseen.marks(id, point).await,
+            }
         }
+        // No save of it is taken while it is held still for this.
+        let mirror = match held_for == HeldFor::Point && *kept == Kept::ForCallers {
+            true => self.shared.mirror_of(id),
+            false => None,
+        };
         let running = self
             .running
             .as_mut()
@@ -16088,6 +16111,7 @@ mod laying;
 mod left_over;
 mod lent;
 pub use lent::gather;
+mod mirror;
 mod module_calls;
 mod redirect;
 mod restarts;

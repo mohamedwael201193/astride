@@ -251,6 +251,11 @@ pub trait Cluster: Send + Sync + 'static {
         false
     }
 
+    /// The worker that is to follow the machine save by save, by its label.
+    fn follower(&self, _id: &crate::names::MachineId) -> Option<NodeName> {
+        None
+    }
+
     /// Whether the point stays as long as others of its machine do, by its label.
     fn stays(&self, _point: &crate::names::PointId) -> bool {
         false

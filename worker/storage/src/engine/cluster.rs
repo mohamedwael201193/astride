@@ -204,6 +204,13 @@ pub enum Told {
         top: Option<LayerName>,
         holds: Vec<Written>,
     },
+    /// What the volume's live layer got since a place in its log, and where that ends now.
+    Holds {
+        volume: VolumeName,
+        live: LayerName,
+        end: u64,
+        writes: Vec<Written>,
+    },
     /// What was ordered put on the volume is.
     Put(VolumeName),
     /// Frozen disk layers whole in the pool that hold nothing: no extent at

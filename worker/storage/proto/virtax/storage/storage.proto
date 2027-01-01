@@ -243,6 +243,15 @@ message Written {
   uint64 zeros = 3;
 }
 
+// What a volume's live layer got since a place in its log (OrderHolds).
+message TellHolds {
+  string volume = 1;
+  string live = 2;
+  // The end of the log as this was read: where the next one goes on from.
+  uint64 end = 3;
+  repeated Written writes = 4;
+}
+
 // An OrderPut done: all of it is on the volume, and safe on this worker's disk.
 message TellPut {
   string volume = 1;
@@ -374,6 +383,7 @@ message Told {
     TellUnchained unchained = 25;
     TellEmpty empty = 26;
     TellPut put = 27;
+    TellHolds holds = 28;
   }
 }
 
@@ -557,6 +567,15 @@ message OrderFreeze {
   uint64 leaves_at_most = 4;
 }
 
+// Tell what the volume's live layer got since `from` in its log, while the
+// machine is held still. All of it where the live layer is another than
+// `live`. Answered TellHolds.
+message OrderHolds {
+  string volume = 1;
+  string live = 2;
+  uint64 from = 3;
+}
+
 // Write this to the volume, in this order, before its machine runs: what a
 // point has of the machine's disk beside the disk's layers. Answered TellPut.
 message OrderPut {
@@ -668,6 +687,7 @@ message Ordered {
     OrderLetGo let_go = 24;
     OrderUnchain unchain = 25;
     OrderPut put = 26;
+    OrderHolds holds = 27;
   }
   optional TraceContext trace = 11;
 }

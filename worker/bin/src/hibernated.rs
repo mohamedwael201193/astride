@@ -29,6 +29,11 @@ const HEAD: usize = MARK.len() + 4;
 struct Beside {
     #[prost(message, repeated, tag = "1002")]
     disks: Vec<OfADisk>,
+    /// At which save of which row it was taken, if another worker follows the machine.
+    #[prost(uint64, tag = "1003")]
+    epoch: u64,
+    #[prost(uint64, tag = "1004")]
+    seq: u64,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -54,13 +59,38 @@ pub fn with_writes(mut state: Saved, writes: Writes) -> Saved {
         .map(of)
         .collect();
     if !disks.is_empty() {
-        let beside = Beside { disks };
+        let beside = Beside {
+            disks,
+            ..Beside::default()
+        };
         state.0.reserve(beside.encoded_len());
         beside
             .encode(&mut state.0)
             .expect("a Vec grows to hold the fields");
     }
     state
+}
+
+/// `state` with the place in the row of saves at which it was taken.
+pub fn with_place(mut state: Saved, place: Option<crate::followed::Place>) -> Saved {
+    if let Some(place) = place {
+        let beside = Beside {
+            disks: Vec::new(),
+            epoch: place.epoch,
+            seq: place.seq,
+        };
+        beside
+            .encode(&mut state.0)
+            .expect("a Vec grows to hold the fields");
+    }
+    state
+}
+
+/// At which save `state` was taken, if another worker followed the machine.
+pub fn place(state: &Saved) -> Result<Option<crate::followed::Place>, prost::DecodeError> {
+    let body = state.0.get(HEAD..).unwrap_or_default();
+    let Beside { epoch, seq, .. } = Beside::decode(body)?;
+    Ok((epoch != 0).then_some(crate::followed::Place { epoch, seq }))
 }
 
 /// What `state` has of the machine's disks. It has to be said whole or not at all, so a state that
@@ -143,7 +173,10 @@ pub fn without_connections(state: &Saved) -> Saved {
         let Some((tag, wire)) = key(body, &mut at) else {
             return state.clone();
         };
-        if [CONNECTIONS, AT, WRITES].map(u64::from).contains(&tag) {
+        if [CONNECTIONS, AT, WRITES, EPOCH, SEQ]
+            .map(u64::from)
+            .contains(&tag)
+        {
             vmms = start;
             break;
         }
@@ -160,6 +193,8 @@ pub fn without_connections(state: &Saved) -> Saved {
 const CONNECTIONS: u32 = 1000;
 const AT: u32 = 1001;
 const WRITES: u32 = 1002;
+const EPOCH: u32 = 1003;
+const SEQ: u32 = 1004;
 
 /// A field's key at `at` in `body`: its tag and its wire type.
 fn key(body: &[u8], at: &mut usize) -> Option<(u64, u8)> {
@@ -321,6 +356,14 @@ mod tests {
         assert_eq!(without_connections(&with), saved);
         assert_eq!(writes(&saved), Ok(Vec::new()));
         assert_eq!(with_writes(saved.clone(), vec![idle]), saved);
+        let place = crate::followed::Place { epoch: 7, seq: 9 };
+        let placed = with_place(with.clone(), Some(place));
+        assert_eq!(super::place(&placed), Ok(Some(place)));
+        assert_eq!(
+            (super::place(&with), writes(&placed)),
+            (Ok(None), writes(&with))
+        );
+        assert_eq!(without_connections(&placed), saved);
         let cut = Saved(with.0[..with.0.len() - 1].to_vec());
         assert!(
             writes(&cut).is_err(),

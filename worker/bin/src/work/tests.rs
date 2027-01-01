@@ -2731,6 +2731,12 @@ impl FakeStorage {
                     ..Default::default()
                 }))]
             }
+            O::Holds(holds) => vec![told(wire::told::Told::Holds(wire::TellHolds {
+                volume: holds.volume,
+                live: holds.live,
+                end: 0,
+                writes: Vec::new(),
+            }))],
             O::Put(put) => vec![told(wire::told::Told::Put(wire::TellPut {
                 volume: put.volume,
             }))],

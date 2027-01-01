@@ -102,8 +102,13 @@ fn next(is_here: bool, is_held: bool, point: Option<Option<&Point>>, last: Durat
 }
 
 impl Unseen {
-    /// Whether the machine is not to be started here: its run ended unseen, as it `has_ended`
-    /// now or was found before, and nobody has heard of it what its last point does not know.
+    /// It runs here again.
+    pub(super) fn runs(&self, id: &MachineId) {
+        lock(&self.0).ended.remove(id);
+    }
+
+    /// Whether the machine is not to be started here: its run `has_ended` unseen,
+    /// and nobody has heard of it what its last point does not know.
     /// Started from its disks it would be another machine, and say so to all that are
     /// connected to it.
     pub(super) fn is_left<C: Cluster>(
@@ -117,14 +122,12 @@ impl Unseen {
             held.ended.remove(id);
             return false;
         }
-        if has_ended {
-            held.ended.insert(id.clone(), Instant::now());
-        }
-        let is_left = (held.ended.get(id)).is_some_and(|since| since.elapsed() < KEEPER_WITHIN);
-        if !is_left {
-            held.ended.remove(id);
-        }
-        is_left
+        // It stays known once the time is over: else that would begin again.
+        has_ended
+            && (held.ended.entry(id.clone()))
+                .or_insert_with(Instant::now)
+                .elapsed()
+                < KEEPER_WITHIN
     }
 
     /// What is to be kept beside `point`, whose machine is shown `seen`. That is twelve megabytes
@@ -232,6 +235,29 @@ impl Unseen {
         });
         if let Err(error) = gone.await {
             tracing::warn!(%id, "the queue of the machine before it is in its way: {error}");
+        }
+    }
+
+    /// A save of the machine is about to be taken: a mark goes into what it sends.
+    pub(super) async fn marks_a_save(&self, id: &MachineId) -> anyhow::Result<()> {
+        let mut held = lock(&self.0);
+        held.queues.marks(&id.0)?;
+        if let Some(queue) = held.machines.get_mut(id) {
+            (queue.point, queue.last) = (None, Instant::now());
+        }
+        Ok(())
+    }
+
+    /// Whoever follows the machine has the save: what came before the mark goes.
+    pub(super) async fn lets_go(&self, id: &MachineId) -> anyhow::Result<()> {
+        lock(&self.0).queues.goes(&id.0)?;
+        Ok(())
+    }
+
+    /// A point of the machine is about to be taken, and what it sends waits for saves.
+    pub(super) fn is_followed(&self, id: &MachineId) {
+        if let Some(queue) = lock(&self.0).machines.get_mut(id) {
+            queue.last = Instant::now();
         }
     }
 

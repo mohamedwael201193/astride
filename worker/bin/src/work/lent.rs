@@ -233,6 +233,11 @@ pub async fn gather(orders: &mut Orders) -> anyhow::Result<()> {
 }
 
 impl super::Running {
+    /// Whether others run processors of it, as far as is known here.
+    pub(super) fn is_apart(&self) -> bool {
+        self.lenders != Lenders::Nobody
+    }
+
     /// Has the machine held still for a point where it is, on several workers, if it is on
     /// several: what is saved of it then is what its home has, which is all of it. False if
     /// it is to be brought together for that first.

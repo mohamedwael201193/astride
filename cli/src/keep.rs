@@ -55,6 +55,13 @@ const FROM: &str = "kept-from";
 /// end in the middle, and be started again: the machine is told to stop by then, and has to be told from one
 /// that somebody stopped.
 const GOES: &str = "kept-lost-home";
+/// On a machine that is held back: the worker that follows it, save by save. What was answered
+/// since its last point is there and nowhere else, so that is where it goes on
+/// (`virtax_cluster::rules::FOLLOWED_BY`).
+const AT: &str = "kept-at";
+/// How often a point of it is taken then, unless it is said: saves come in between, and a point
+/// is where the ones after it begin.
+const BETWEEN: Duration = Duration::from_secs(2);
 /// On a machine whose worker is to hold back what it sends until a point has it.
 const HELD: &str = "kept-held";
 /// What the worker of a machine that is held back says once its run has ended there, as when its
@@ -71,8 +78,8 @@ const IN_THE_WAY: Duration = Duration::from_secs(60);
 /// How long a home may say nothing before a machine that is held back goes on elsewhere, and how
 /// often it is knocked at. It does no harm to take one that is slow for gone: what the machine
 /// does there is heard by nobody.
-const SILENT: Duration = Duration::from_millis(300);
-const KNOCKS: Duration = Duration::from_millis(100);
+const SILENT: Duration = Duration::from_millis(150);
+const KNOCKS: Duration = Duration::from_millis(30);
 /// Where a worker listens for the others (`virtax_cluster::ports::WORKERS`).
 const WORKERS: u16 = 7403;
 /// So many points are left: the last one, and the one before it until the next is ready.
@@ -86,7 +93,7 @@ pub struct Keep {
         long,
         value_name = "SECONDS",
         value_parser = seconds,
-        help = "how often a point of it is taken, 0 for one after another: so much is done again at the most, and what a point takes to be ready. 15 unless given, and 0 with --hold"
+        help = "how often a point of it is taken, 0 for one after another: so much is done again at the most, and what a point takes to be ready. 15 unless given, and 2 with --hold, where another server has every change in between"
     )]
     pub every: Option<f64>,
     #[arg(
@@ -273,8 +280,12 @@ impl Keeper {
     /// Takes one, and waits until it is ready.
     async fn take(&self, machine: &MachineId, is_first: bool) -> Result<bool, virtax::Error> {
         let handle = self.client.machine(machine.clone());
-        if handle.get().await?.phase != Phase::Running {
+        let now = handle.get().await?;
+        if now.phase != Phase::Running {
             return Ok(false);
+        }
+        if self.hold {
+            self.is_followed(&now).await?;
         }
         let mut point = handle.capture().name(NAME).label(MARK, "yes");
         if is_first {
@@ -282,6 +293,28 @@ impl Keeper {
         }
         let point = self.client.point(point.await?.id).ready().await?;
         Ok(matches!(point.state, PointState::Ready))
+    }
+
+    /// Has another worker follow the machine: the first that lends to it, as that has its memory
+    /// too, or whichever has most room. It stays the same one for as long as that lives: what
+    /// was answered may be there alone.
+    async fn is_followed(&self, machine: &Machine) -> Result<(), virtax::Error> {
+        let Some(home) = machine.on.clone() else {
+            return Ok(());
+        };
+        let others = self.others(machine, &home).await?;
+        let by = machine.labels.get(AT);
+        if by.is_some_and(|by| others.iter().any(|other| other.as_str() == by)) {
+            return Ok(());
+        }
+        let Some(to) = others.first() else {
+            return Ok(());
+        };
+        let mut update = self.client.machine(machine.id.clone()).update();
+        for (key, value) in machine.labels.iter().filter(|(key, _)| *key != AT) {
+            update = update.label(key, value);
+        }
+        update.label(AT, to.as_str()).await.map(drop)
     }
 
     /// Waits until the machine is to go on elsewhere: the cluster says that its home is dead, or,
@@ -476,6 +509,10 @@ impl Keeper {
             if !self.hold {
                 return self.like(was, point, &boot, &disks).await;
             }
+            if let Some(at) = was.labels.get(AT).filter(|at| **at != gone.home.as_str()) {
+                let on = NodeName::from(at.as_str());
+                return self.like(was, point, &boot, &disks).on(on).await;
+            }
             // The cluster may take the one that is gone for alive still.
             let mut refused = None;
             for on in self.others(was, &gone.home).await? {
@@ -534,7 +571,7 @@ impl Keeper {
         for (key, value) in was
             .labels
             .iter()
-            .filter(|(key, _)| ![FROM, GOES].contains(&key.as_str()))
+            .filter(|(key, _)| ![FROM, GOES, AT].contains(&key.as_str()))
             // Nobody takes points of it after this: nothing is to wait for one.
             .filter(|(key, _)| !(self.once && *key == HELD))
         {
@@ -708,8 +745,10 @@ impl Keep {
     pub async fn run(self, cx: &mut Cx) -> Ran {
         let client = cx.client().await?.clone();
         let machine = client.machine(self.machine).get().await?;
-        // With --hold somebody waits for the next one.
-        let every = self.every.unwrap_or(if self.hold { 0.0 } else { 15.0 });
+        let every = self.every.unwrap_or(match self.hold {
+            true => BETWEEN.as_secs_f64(),
+            false => 15.0,
+        });
         let keeper = Keeper {
             client,
             out: cx.out,

@@ -114,7 +114,7 @@ impl HeldBack {
         if queue.is_marked {
             return Ok(false);
         }
-        tc(&plug(&self.device, queue.band, "change", &["block"]))?;
+        plugs(&self.device, queue.band, BUFFER)?;
         queue.is_marked = true;
         Ok(true)
     }
@@ -124,7 +124,7 @@ impl HeldBack {
         let Some(queue) = self.machines.get_mut(machine).filter(|one| one.is_marked) else {
             return Ok(());
         };
-        tc(&plug(&self.device, queue.band, "change", &["release"]))?;
+        plugs(&self.device, queue.band, RELEASE_ONE)?;
         queue.is_marked = false;
         Ok(())
     }
@@ -205,6 +205,103 @@ fn filter(device: &str, band: u8, address: Ipv4Addr) -> Vec<String> {
     ])
 }
 
+/// What the kernel is told of a queue that exists (`linux/pkt_sched.h`): a mark, and that what
+/// came before it goes.
+const BUFFER: i32 = 0;
+const RELEASE_ONE: i32 = 1;
+
+/// Tells the kernel this of a queue. Somebody waits for it some hundred times a second, and to begin
+/// `tc` takes some milliseconds: so it is said to the kernel here, in the same words.
+fn plugs(device: &str, band: u8, action: i32) -> Result<(), Error> {
+    let failed = |what: &str, error: std::io::Error| Error::HeldBack(format!("{what}: {error}"));
+    let name = std::ffi::CString::new(device)
+        .map_err(|_| Error::HeldBack(format!("no device is called {device}")))?;
+    // SAFETY: a name that ends with a zero byte, read during the call.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    if index == 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(failed(&format!("no device {device}"), error));
+    }
+    let message = change(index, band, action);
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    // SAFETY: a new descriptor or an error, and the descriptor is this one's alone.
+    let socket = unsafe {
+        let kind = libc::SOCK_RAW | libc::SOCK_CLOEXEC;
+        let made = libc::socket(libc::AF_NETLINK, kind, libc::NETLINK_ROUTE);
+        if made < 0 {
+            return Err(failed("no netlink socket", std::io::Error::last_os_error()));
+        }
+        OwnedFd::from_raw_fd(made)
+    };
+    let mut answer = [0u8; 512];
+    // SAFETY: both buffers live through the calls, with their lengths. The kernel answers a
+    // request of this kind before the send returns.
+    let got = unsafe {
+        if libc::send(
+            socket.as_raw_fd(),
+            message.as_ptr().cast(),
+            message.len(),
+            0,
+        ) < 0
+        {
+            return Err(failed(
+                "the queue is not told",
+                std::io::Error::last_os_error(),
+            ));
+        }
+        libc::recv(
+            socket.as_raw_fd(),
+            answer.as_mut_ptr().cast(),
+            answer.len(),
+            0,
+        )
+    };
+    if got < 20 {
+        return Err(failed(
+            "the queue says nothing",
+            std::io::Error::last_os_error(),
+        ));
+    }
+    let number = i32::from_ne_bytes([answer[16], answer[17], answer[18], answer[19]]);
+    let kind = u16::from_ne_bytes([answer[4], answer[5]]);
+    if i32::from(kind) != libc::NLMSG_ERROR || number != 0 {
+        let error = std::io::Error::from_raw_os_error(-number);
+        return Err(failed("the queue does not take it", error));
+    }
+    Ok(())
+}
+
+/// `tc qdisc change dev INDEX parent 1:BAND handle BAND: plug ACTION`, as the kernel reads it.
+fn change(index: u32, band: u8, action: i32) -> Vec<u8> {
+    let (parent, handle) = (
+        (1 << 16) | (u32::from(band) + 1),
+        (16 + u32::from(band)) << 16,
+    );
+    let mut body = Vec::with_capacity(64);
+    // nlmsghdr: its length is set below.
+    body.extend(0u32.to_ne_bytes());
+    body.extend(libc::RTM_NEWQDISC.to_ne_bytes());
+    let flags = libc::NLM_F_REQUEST | libc::NLM_F_ACK;
+    body.extend(u16::try_from(flags).unwrap_or_default().to_ne_bytes());
+    body.extend([0u8; 8]);
+    // tcmsg: the family and what fills it up to four bytes, then four words.
+    body.extend([0u8; 4]);
+    for word in [index, handle, parent, 0] {
+        body.extend(word.to_ne_bytes());
+    }
+    // TCA_KIND, then TCA_OPTIONS with a tc_plug_qopt.
+    body.extend(9u16.to_ne_bytes());
+    body.extend(1u16.to_ne_bytes());
+    body.extend(b"plug\0\0\0\0");
+    body.extend(12u16.to_ne_bytes());
+    body.extend(2u16.to_ne_bytes());
+    body.extend(action.to_ne_bytes());
+    body.extend(0u32.to_ne_bytes());
+    let length = u32::try_from(body.len()).unwrap_or_default();
+    body[..4].copy_from_slice(&length.to_ne_bytes());
+    body
+}
+
 fn tc(words: &[String]) -> Result<(), Error> {
     let ran = Command::new("tc")
         .args(words)
@@ -242,6 +339,18 @@ mod tests {
             filter("tun", 9, Ipv4Addr::new(10, 64, 0, 7)).join(" "),
             "filter add dev tun parent 1: protocol ip pref 9 flower src_ip 10.64.0.7/32 flowid 1:a"
         );
+    }
+
+    #[test]
+    fn a_mark_is_said_to_the_kernel_as_tc_says_it() {
+        let said = change(7, 2, RELEASE_ONE);
+        assert_eq!(said.len(), 16 + 20 + 12 + 12);
+        assert_eq!(said[..4], 60u32.to_ne_bytes());
+        assert_eq!(said[20..24], 7u32.to_ne_bytes());
+        assert_eq!(said[24..28], 0x12_0000u32.to_ne_bytes(), "its handle, 12:");
+        assert_eq!(said[28..32], 0x1_0003u32.to_ne_bytes(), "its class, 1:3");
+        assert_eq!(&said[40..44], b"plug");
+        assert_eq!(said[52..56], RELEASE_ONE.to_ne_bytes());
     }
 
     #[test]

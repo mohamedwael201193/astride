@@ -60,6 +60,11 @@ enum Job {
         if_written: bool,
         leaves_at_most: u64,
     },
+    Holds {
+        volume: VolumeName,
+        live: LayerName,
+        from: u64,
+    },
     Put {
         volume: VolumeName,
         writes: Vec<Written>,
@@ -133,6 +138,7 @@ impl Job {
             Self::Warm { volume, .. }
             | Self::Freeze { volume, .. }
             | Self::Put { volume, .. }
+            | Self::Holds { volume, .. }
             | Self::Unchain { volume, .. }
             | Self::Drop { volume, .. }
             | Self::Grow { volume, .. }
@@ -171,6 +177,13 @@ impl Job {
                     if_written: *if_written,
                     leaves_at_most: *leaves_at_most,
                 }),
+                Self::Holds { volume, live, from } => {
+                    crate::ordered::Order::Holds(crate::OrderHolds {
+                        volume: volume.as_str().to_owned(),
+                        live: live.as_str().to_owned(),
+                        from: *from,
+                    })
+                }
                 Self::Put { volume, writes } => crate::ordered::Order::Put(crate::OrderPut {
                     volume: volume.as_str().to_owned(),
                     writes: writes.iter().map(crate::wire::written_wire).collect(),
@@ -294,6 +307,7 @@ impl Job {
             Self::Warm { .. } => Some("warm"),
             Self::Freeze { .. } => Some("freeze"),
             Self::Put { .. } => Some("put"),
+            Self::Holds { .. } => Some("holds"),
             Self::Unchain { .. } => Some("unchain"),
             Self::Save(_) => Some("save"),
             Self::Bring(_) => Some("bring"),
@@ -431,6 +445,8 @@ impl Orders {
             Order::Keep { point, state, seen } => {
                 tracing::info!(%point, bytes = state.len(), ?seen, "ordered to keep a point's state");
             }
+            // Some hundred times a second.
+            Order::Holds { .. } => tracing::debug!(?order, "ordered"),
             order => tracing::info!(?order, "ordered"),
         }
         let jobs = match order {
@@ -462,6 +478,7 @@ impl Orders {
                 leaves_at_most,
             }],
             Order::Put { volume, writes } => vec![Job::Put { volume, writes }],
+            Order::Holds { volume, live, from } => vec![Job::Holds { volume, live, from }],
             Order::Unchain { volume, layers } => vec![Job::Unchain { volume, layers }],
             Order::Save(layer) => vec![Job::Save(layer)],
             Order::Bring(layers) => layers.into_iter().map(Job::Bring).collect(),
@@ -717,6 +734,7 @@ impl Orders {
                     .freeze_if_written(volume, live.clone(), *leaves_at_most)?;
             }
             Job::Put { volume, writes } => self.engine.put(volume, writes)?,
+            Job::Holds { volume, live, from } => self.engine.holds(volume, live, *from)?,
             Job::Unchain { volume, layers } => {
                 self.engine.unchain(volume, layers)?;
                 self.link.tell(Told::Unchained {

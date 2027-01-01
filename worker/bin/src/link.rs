@@ -61,6 +61,12 @@ pub enum Order {
         if_written: bool,
         leaves_at_most: u64,
     },
+    /// Tell what the volume's live layer got since `from` in its log.
+    Holds {
+        volume: VolumeName,
+        live: LayerName,
+        from: u64,
+    },
     /// Write this to the volume, before its machine runs.
     Put {
         volume: VolumeName,
@@ -224,6 +230,11 @@ fn ordered_wire(order: Order, trace: Option<virtax_program::TraceContext>) -> wi
                 if_written,
                 leaves_at_most,
             }),
+            Order::Holds { volume, live, from } => O::Holds(wire::OrderHolds {
+                volume: volume.0,
+                live: live.0,
+                from,
+            }),
             Order::Put { volume, writes } => O::Put(wire::OrderPut {
                 volume: volume.0,
                 writes: writes.into_iter().map(Into::into).collect(),
@@ -357,6 +368,11 @@ impl TryFrom<wire::Ordered> for Order {
                 live: freeze.live.into(),
                 if_written: freeze.if_written,
                 leaves_at_most: freeze.leaves_at_most,
+            },
+            O::Holds(holds) => Order::Holds {
+                volume: holds.volume.into(),
+                live: holds.live.into(),
+                from: holds.from,
             },
             O::Put(put) => Order::Put {
                 volume: put.volume.into(),
@@ -553,6 +569,9 @@ pub struct Heard {
     pub unwritten: BTreeMap<VolumeName, LayerName>,
     /// What the live layer of each of those holds, where it was asked for.
     pub holds: BTreeMap<VolumeName, Vec<Written>>,
+    /// What the live layer of each got since it was last asked: the layer, the end of its log
+    /// then, and the writes.
+    pub got: BTreeMap<VolumeName, (LayerName, u64, Vec<Written>)>,
     /// The volumes that what was ordered put on them is on.
     pub put: BTreeSet<VolumeName>,
     /// The top frozen layer each volume's storage server said it has in its
@@ -774,6 +793,7 @@ impl Order {
             | Order::WarmHeld(_)
             | Order::Freeze { .. }
             | Order::Put { .. }
+            | Order::Holds { .. }
             | Order::Save(_)
             | Order::Bring(_)
             | Order::Keep { .. }
@@ -807,6 +827,7 @@ impl Order {
             Order::Warm(_)
             | Order::WarmHeld(_)
             | Order::Put { .. }
+            | Order::Holds { .. }
             | Order::Keep { .. }
             | Order::Fetch { .. }
             | Order::Drop { .. }
@@ -1115,6 +1136,13 @@ impl Hearing {
             heard.unwritten.remove(volume);
             heard.holds.remove(volume);
         });
+    }
+
+    /// What `volume`'s live layer got, as it was asked last.
+    pub fn takes_got(&self, volume: &VolumeName) -> Option<(LayerName, u64, Vec<Written>)> {
+        let mut got = None;
+        self.change(|heard| got = heard.got.remove(volume));
+        got
     }
 
     /// What `volume`'s live layer holds, as its storage server said with its last answer.
@@ -1495,6 +1523,9 @@ impl Link {
             Order::Put { volume, .. } => self.heard.change(|heard| {
                 heard.put.remove(volume);
             }),
+            Order::Holds { volume, .. } => self.heard.change(|heard| {
+                heard.got.remove(volume);
+            }),
             Order::Freeze { .. }
             | Order::Save(_)
             | Order::Bring(_)
@@ -1516,6 +1547,8 @@ impl Link {
             Order::Put { volume, writes } => {
                 tracing::info!(%volume, writes = writes.len(), "ordering the storage server to put what a point has of a disk on it");
             }
+            // Some hundred times a second.
+            Order::Holds { .. } => {}
             order => tracing::info!(?order, "ordering the storage server"),
         }
         let trace = match &order {
@@ -2326,6 +2359,16 @@ async fn hear<C: Cluster>(
                         heard.unwritten.insert(volume, live);
                     });
                 }
+                T::Holds(holds) => {
+                    heard.answered(
+                        |order| matches!(order, Order::Holds { volume, .. } if volume.0 == holds.volume),
+                    );
+                    let writes = holds.writes.into_iter().map(Into::into).collect();
+                    heard.change(|heard| {
+                        let got = (holds.live.into(), holds.end, writes);
+                        heard.got.insert(holds.volume.into(), got);
+                    });
+                }
                 T::Put(put) => {
                     tracing::info!(volume = put.volume, "told put");
                     heard.answered(
@@ -2637,6 +2680,7 @@ fn change(told: wire::told::Told, node: &NodeName) -> Option<Change> {
         | T::Deleting(_)
         | T::Unwritten(_)
         | T::Put(_)
+        | T::Holds(_)
         | T::Unchained(_)
         | T::Empty(_)
         | T::Waiting(_)

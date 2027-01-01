@@ -243,13 +243,25 @@ enum Holder {
     Callers,
 }
 
+/// The most that is told of what a live layer got at once.
+const HOLDS_MOST: u64 = 16 << 20;
 /// In more stretches than this a live layer is not told in a point: it is frozen.
 const STRETCHES: usize = 1 << 14;
 
-/// All that `layer`, the live one of `disk`, holds, in the order of the disk; none if that is more
-/// than `most` bytes.
-fn held_by(disk: &Disk, layer: &Layer, most: u64) -> Result<Option<Vec<Written>>, EngineError> {
-    let extents = layer.map_extents();
+/// All that `layer`, the live one of `disk`, holds of what it got `from` there in its log on, in
+/// the order of the disk; none if that is more than `most` bytes. Where it reads as zeros no
+/// place in the log says since when, and that is always told.
+fn held_by(
+    disk: &Disk,
+    layer: &Layer,
+    from: u64,
+    most: u64,
+) -> Result<Option<Vec<Written>>, EngineError> {
+    let mut extents = layer.map_extents();
+    extents.retain(|extent| {
+        let ends = extent.place.map(|at| at + extent.sectors * 512);
+        ends.is_none_or(|end| end > from)
+    });
     let held = extents.iter().filter(|extent| extent.place.is_some());
     if most == 0
         || extents.len() > STRETCHES
@@ -3861,7 +3873,7 @@ impl Engine {
             return self.freeze(volume, live);
         }
         let holds = match old.written() {
-            true => match held_by(&disk, &old, leaves_at_most)? {
+            true => match held_by(&disk, &old, 0, leaves_at_most)? {
                 Some(holds) => holds,
                 None => return self.freeze(volume, live),
             },
@@ -3873,6 +3885,41 @@ impl Engine {
             live: old.name.clone(),
             top: chain.frozen.last().map(|layer| layer.name.clone()),
             holds,
+        });
+        Ok(())
+    }
+
+    /// Tells what `volume`'s live layer got since `from` in its log, or all that it holds if it is
+    /// another one than `live`.
+    pub fn holds(
+        &self,
+        volume: &VolumeName,
+        live: &LayerName,
+        from: u64,
+    ) -> Result<(), EngineError> {
+        let disk = self
+            .disk(volume)
+            .ok_or_else(|| EngineError::NotWarm(volume.clone()))?;
+        let layer =
+            (disk.chain().live.clone()).ok_or_else(|| EngineError::NoLiveLayer(volume.clone()))?;
+        let (_, end) = layer.pushed_and_end();
+        let from = match from {
+            // Only where it ends is asked for.
+            u64::MAX => end,
+            from if layer.name == *live => from,
+            _ => 0,
+        };
+        let writes = match end == from {
+            true => Vec::new(),
+            false => held_by(&disk, &layer, from, HOLDS_MOST)?.ok_or_else(|| {
+                EngineError::Invalid(format!("volume {volume} got too much to be told at once"))
+            })?,
+        };
+        self.shared.tell(Told::Holds {
+            volume: volume.clone(),
+            live: layer.name.clone(),
+            end,
+            writes,
         });
         Ok(())
     }

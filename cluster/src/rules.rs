@@ -301,6 +301,10 @@ pub fn seventeenth_number(rules: u32) -> bool {
 /// it (`vx machine keep --hold`).
 pub const HELD_BACK: &str = "kept-held";
 
+/// The label of such a machine that names the worker which follows it, save by save: what was
+/// answered since its last point is there, and nowhere else, so it goes on there.
+pub const FOLLOWED_BY: &str = "kept-at";
+
 /// The label of the point of such a machine that has beside it what the machine was shown of its
 /// release. It stays as long as others of that machine do, which have only its name.
 pub const SHOWS_ALL: &str = "kept-first";

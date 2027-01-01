@@ -2716,6 +2716,15 @@ impl Cluster for Real {
             .is_some_and(|placed| placed.labels.contains_key(crate::work::HELD_BACK))
     }
 
+    fn follower(&self, id: &MachineId) -> Option<NodeName> {
+        let light = self.cluster.repository().merged_light();
+        let placed = light
+            .table::<virtax_cluster::state::Machines>()
+            .get(&id.0)?;
+        let by = placed.labels.get(virtax_cluster::rules::FOLLOWED_BY)?;
+        Some(NodeName(by.clone()))
+    }
+
     fn stays(&self, point: &PointId) -> bool {
         let light = self.cluster.repository().merged_light();
         light

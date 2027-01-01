@@ -37,6 +37,29 @@ service Workers {
   // caller: a vmm of its own waits for that machine's vmm. Refused with
   // CannotRunHere when this host cannot show the machine what it is shown.
   rpc Lend(LendRequest) returns (LendAnswer);
+  // What changes of a machine that the caller runs, save by save, for it to go
+  // on from here should the caller be lost. Each is answered once it is on this
+  // worker's own disk. The first answer, for no save, says that they may come.
+  rpc Follow(stream FollowChunk) returns (stream Followed);
+}
+
+// A piece of a save: the first of a call says the machine and no save.
+message FollowChunk {
+  string machine = 1;
+  string from = 2;
+  // Which row of saves it is in, by the time at which that began, and where in it:
+  // a row has no gap.
+  uint64 epoch = 3;
+  uint64 seq = 4;
+  // No save before this one is needed any more.
+  uint64 needed = 5;
+  bytes part = 6;
+  bool last = 7;
+}
+
+message Followed {
+  uint64 epoch = 1;
+  uint64 seq = 2;
 }
 
 message LendRequest {

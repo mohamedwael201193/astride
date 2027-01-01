@@ -367,6 +367,17 @@ pub fn told(told: &Told) -> crate::Told {
                     .unwrap_or_default(),
                 holds: holds.iter().map(written_wire).collect(),
             }),
+            Told::Holds {
+                volume,
+                live,
+                end,
+                writes,
+            } => crate::told::Told::Holds(crate::TellHolds {
+                volume: volume.as_str().to_owned(),
+                live: live.as_str().to_owned(),
+                end: *end,
+                writes: writes.iter().map(written_wire).collect(),
+            }),
             Told::Put(volume) => crate::told::Told::Put(crate::TellPut {
                 volume: volume.as_str().to_owned(),
             }),
@@ -516,6 +527,12 @@ pub enum Order {
         /// Nor if it holds no more bytes than this: what it holds is told.
         leaves_at_most: u64,
     },
+    /// Tell what the volume's live layer got since `from` in its log.
+    Holds {
+        volume: VolumeName,
+        live: LayerName,
+        from: u64,
+    },
     /// Write this to the volume before its machine runs.
     Put {
         volume: VolumeName,
@@ -626,6 +643,11 @@ pub fn order(ordered: crate::Ordered) -> Result<Order, Unreadable> {
             live: layer_name(freeze.live)?,
             if_written: freeze.if_written,
             leaves_at_most: freeze.leaves_at_most,
+        }),
+        Some(crate::ordered::Order::Holds(holds)) => Ok(Order::Holds {
+            volume: volume_name(holds.volume)?,
+            live: layer_name(holds.live)?,
+            from: holds.from,
         }),
         Some(crate::ordered::Order::Put(put)) => Ok(Order::Put {
             volume: volume_name(put.volume)?,

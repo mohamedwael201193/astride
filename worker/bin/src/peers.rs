@@ -162,6 +162,8 @@ pub struct Peers {
     /// coming machine's state carries are not compared, and its restore
     /// decides.
     msrs: Option<Arc<std::collections::BTreeSet<u32>>>,
+    /// The machines of other workers that this one follows; none where it has no place for that.
+    followed: Option<crate::followed::Followed>,
 }
 
 pub fn peers() -> (Peers, mpsc::Receiver<Asking>) {
@@ -172,6 +174,7 @@ pub fn peers() -> (Peers, mpsc::Receiver<Asking>) {
             showing: Showing::default(),
             processors: None,
             msrs: None,
+            followed: None,
         },
         asked,
     )
@@ -330,6 +333,15 @@ impl Peers {
         }
     }
 
+    /// These peers, who follow machines of other workers.
+    #[must_use]
+    pub fn following(self, followed: crate::followed::Followed) -> Self {
+        Self {
+            followed: Some(followed),
+            ..self
+        }
+    }
+
     /// These peers, who refuse a coming machine whose state carries an MSR
     /// this host's KVM does not take, one of `here`.
     #[must_use]
@@ -447,6 +459,45 @@ fn kept_otherwise(there: &[u32], here: &std::collections::BTreeSet<u32>) -> Opti
     (!other.is_empty()).then(|| other.join(", "))
 }
 
+/// Takes one save after another of a machine, until its worker sends no more.
+async fn follows(
+    followed: &crate::followed::Followed,
+    first: wire::FollowChunk,
+    chunks: &mut tonic::Streaming<wire::FollowChunk>,
+    say: &mpsc::Sender<Result<wire::Followed, Status>>,
+) -> anyhow::Result<()> {
+    let machine: Arc<str> = first.machine.into();
+    let (begins, of) = (followed.clone(), Arc::clone(&machine));
+    tokio::task::spawn_blocking(move || begins.begins(&of)).await??;
+    tracing::info!(%machine, from = first.from, "the machine is followed here, save by save");
+    let begun = wire::Followed { epoch: 0, seq: 0 };
+    say.send(Ok(begun)).await?;
+    let mut payload = Vec::new();
+    while let Some(chunk) = chunks.message().await? {
+        payload.extend_from_slice(&chunk.part);
+        if !chunk.last {
+            continue;
+        }
+        let place = crate::followed::Place {
+            epoch: chunk.epoch,
+            seq: chunk.seq,
+        };
+        let (takes, of, save) = (
+            followed.clone(),
+            Arc::clone(&machine),
+            std::mem::take(&mut payload),
+        );
+        let taken = move || takes.takes(&of, place, chunk.needed, &save);
+        tokio::task::spawn_blocking(taken).await??;
+        let has = wire::Followed {
+            epoch: place.epoch,
+            seq: place.seq,
+        };
+        say.send(Ok(has)).await?;
+    }
+    Ok(())
+}
+
 #[tonic::async_trait]
 impl Workers for Peers {
     async fn assets(
@@ -466,6 +517,27 @@ impl Workers for Peers {
         let (send, chunks) = mpsc::channel(4);
         tokio::task::spawn_blocking(move || send_assets(&opened, size, &send));
         Ok(Response::new(Box::pin(ReceiverStream::new(chunks))))
+    }
+
+    async fn follow(
+        &self,
+        request: Request<tonic::Streaming<wire::FollowChunk>>,
+    ) -> Result<Response<tonic::codegen::BoxStream<wire::Followed>>, Status> {
+        let followed = (self.followed.clone())
+            .ok_or_else(|| Status::unavailable("this worker follows no machine"))?;
+        let mut chunks = request.into_inner();
+        let first = chunks.message().await?;
+        let first = first.ok_or_else(|| Status::invalid_argument("no machine is said"))?;
+        let (say, said) = mpsc::channel(16);
+        tokio::spawn(async move {
+            if let Err(error) = follows(&followed, first, &mut chunks, &say).await {
+                tracing::warn!("a machine is not followed any more: {error:#}");
+                let _ = say
+                    .send(Err(Status::failed_precondition(format!("{error:#}"))))
+                    .await;
+            }
+        });
+        Ok(Response::new(Box::pin(ReceiverStream::new(said))))
     }
 
     async fn lend(
