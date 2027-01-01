@@ -14,7 +14,7 @@
 //! The journal of a machine is some files that are written once as it begins, over and over after
 //! that: so a write moves nothing else of the file system.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
@@ -45,7 +45,7 @@ pub struct Save {
     pub length: u64,
     #[prost(bool, tag = "3")]
     pub is_whole: bool,
-    /// Its memory, by where that lies.
+    /// Its memory, by where that lies: what changed of each page, or all of it.
     #[prost(message, repeated, tag = "4")]
     pub pages: Vec<virtax_storage::Written>,
     #[prost(message, repeated, tag = "5")]
@@ -73,7 +73,8 @@ pub struct Place {
 pub struct Since {
     /// None if there was none.
     pub state: Option<Vec<u8>>,
-    pub pages: BTreeMap<u64, Vec<u8>>,
+    /// What is to be laid over its memory, in this order.
+    pub pages: Vec<virtax_storage::Written>,
     pub disks: Vec<Got>,
     pub saves: u64,
 }
@@ -404,9 +405,7 @@ impl Followed {
             );
             next += 1;
             since.saves += 1;
-            for page in save.pages {
-                since.pages.insert(page.at, page.data);
-            }
+            since.pages.extend(save.pages);
             since.disks.extend(save.disks);
         }
         since.state = (since.saves > 0).then_some(state);
@@ -515,7 +514,7 @@ mod tests {
         assert_eq!(since.saves, 3);
         assert_eq!(since.state.as_ref(), None.or(Some(&states[3])));
         assert_eq!(
-            since.pages.keys().copied().collect::<Vec<_>>(),
+            since.pages.iter().map(|page| page.at).collect::<Vec<_>>(),
             [5 * 4096, 6 * 4096, 7 * 4096]
         );
         assert_eq!(since.disks.last().expect("a disk").writes[0].data[0], 7);

@@ -14,7 +14,7 @@
 //! follows it says nothing for a while, what is sent waits for the points again, and a new
 //! row of saves begins with one of them.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -49,6 +49,11 @@ const AGAIN: Duration = Duration::from_secs(2);
 /// The most of its memory that one save carries. More goes with a point.
 const PAGES_MOST: u64 = 24 << 20;
 const CHUNK: usize = 1 << 20;
+const PAGE: usize = 4096;
+/// How many pages are known at the most: 128 MiB of them.
+const KNOWN_MOST: usize = 1 << 15;
+/// After so many saves it is said what they took.
+const SAYS_EACH: u64 = 100;
 
 #[derive(Default)]
 pub(crate) struct Mirrors(Mutex<BTreeMap<MachineId, Arc<Mirror>>>);
@@ -92,6 +97,22 @@ pub(super) struct Saves {
     /// The points of this row, and at which save each was taken.
     points: VecDeque<(PointId, u64)>,
     reader: Option<Arc<dyn PagesOut>>,
+    /// The pages that it writes again and again, as whoever follows it has them: of such a one only
+    /// what changed is sent.
+    known: HashMap<u64, Box<[u8]>>,
+    /// What the saves took, for the log.
+    took: Took,
+}
+
+/// What saves took since it was said last, in microseconds, and what they were.
+#[derive(Default)]
+struct Took {
+    saves: u64,
+    held_still: u64,
+    until_sent: u64,
+    until_said: u64,
+    pages: u64,
+    bytes: u64,
 }
 
 /// What changed, taken while the machine was held still.
@@ -120,6 +141,38 @@ impl Saves {
         self.there = None;
         self.has_base = false;
         self.points.clear();
+        self.known.clear();
+    }
+
+    /// What is sent of these pages: what changed of those that are known there, and the others
+    /// whole.
+    fn differ(&mut self, pages: Vec<(u64, Vec<u8>)>) -> Vec<virtax_storage::Written> {
+        let mut all = Vec::new();
+        for (from, run) in pages {
+            for (number, page) in run.chunks(PAGE).enumerate() {
+                let at = from + (number * PAGE) as u64;
+                self.took.pages += 1;
+                if let Some(known) = self.known.get_mut(&at) {
+                    all.extend(differs(known, page).into_iter().map(|mut piece| {
+                        piece.at += at;
+                        piece
+                    }));
+                    known.copy_from_slice(page);
+                    continue;
+                }
+                all.push(virtax_storage::Written {
+                    at,
+                    data: page.to_vec(),
+                    zeros: 0,
+                });
+                // Which are written again shows by itself: it begins anew when there are many.
+                if self.known.len() >= KNOWN_MOST {
+                    self.known.clear();
+                }
+                self.known.insert(at, page.into());
+            }
+        }
+        all
     }
 
     /// The first save that somebody may need still, by the points that are ready.
@@ -209,6 +262,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 ends: BTreeMap::new(),
                 points: VecDeque::new(),
                 reader: None,
+                known: HashMap::new(),
+                took: Took::default(),
             })),
             is_live: AtomicBool::new(false),
         });
@@ -368,6 +423,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         id: &MachineId,
         mirror: &Mirror,
     ) -> anyhow::Result<Duration> {
+        let began = Instant::now();
         let mut saves = mirror.saves.lock().await;
         if !mirror.is_live.load(Ordering::Acquire) || !saves.has_base {
             return Ok(Duration::ZERO);
@@ -408,6 +464,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             }
         };
         let (place, mut says) = self.sends(id, &mut saves, changed).await?;
+        let until_sent = began.elapsed();
         drop(saves);
         let said = says.wait_for(|said| said.is_some_and(|said| said >= place));
         match tokio::time::timeout(SAYS_WITHIN, said).await {
@@ -416,6 +473,25 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             Err(_) => bail!("the worker that follows it does not say that it has a save"),
         }
         self.unseen.lets_go(id).await?;
+        let us = |took: Duration| u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+        let mut saves = mirror.saves.lock().await;
+        let took = &mut saves.took;
+        took.saves += 1;
+        took.held_still += us(held);
+        took.until_sent += us(until_sent);
+        took.until_said += us(began.elapsed());
+        if took.saves >= SAYS_EACH {
+            let Took {
+                saves,
+                held_still,
+                until_sent,
+                until_said,
+                pages,
+                bytes,
+            } = std::mem::take(took);
+            let each = |all: u64| all / saves;
+            tracing::info!(%id, saves, held_still_us = each(held_still), until_sent_us = each(until_sent), until_said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
+        }
         Ok(held)
     }
 
@@ -516,15 +592,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     ) -> anyhow::Result<(Place, watch::Receiver<Option<Place>>)> {
         let agreed = self.parts.cluster.agreed();
         let needed = saves.needed(|point| agreed.points.get(point).is_some_and(|one| one.ready));
+        let pages = saves.differ(changed.pages);
         let is_whole = std::mem::take(&mut saves.sends_whole);
         let was: &[u8] = if is_whole { &[] } else { &saves.state };
         let save = Save {
             state: differs(was, &changed.state),
             length: changed.state.len() as u64,
             is_whole,
-            pages: (changed.pages.into_iter())
-                .map(|(at, data)| virtax_storage::Written { at, data, zeros: 0 })
-                .collect(),
+            pages,
             disks: changed.disks,
         };
         (saves.state, saves.ends) = (changed.state, changed.ends);
@@ -532,6 +607,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let place = saves.at;
         let there = saves.there.as_ref().context("nobody follows it")?;
         let bytes = save.encode_to_vec();
+        saves.took.bytes += bytes.len() as u64;
         let pieces = bytes.chunks(CHUNK).count();
         for (number, part) in bytes.chunks(CHUNK).enumerate() {
             let chunk = crate::proto::FollowChunk {

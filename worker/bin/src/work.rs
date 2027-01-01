@@ -11493,8 +11493,37 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         since: crate::followed::Since,
     ) -> anyhow::Result<()> {
         let (memory, name) = (Arc::clone(&self.parts.memory), memory_name(id));
+        let placed: Vec<_> = lock(&self.held)
+            .0
+            .get(id)
+            .iter()
+            .flat_map(|held| &held.regions)
+            .map(|region| (region.name.clone(), region.at, region.size))
+            .collect();
         blocking(move || {
-            for (at, page) in &since.pages {
+            const PAGE: u64 = 4096;
+            // A save has what changed of a page, and memory is laid by whole ones.
+            let reader = memory.reading_here(&name, &placed)?;
+            let mut pages = BTreeMap::<u64, Vec<u8>>::new();
+            for piece in since.pages {
+                let (mut at, mut data) = (piece.at, piece.data.as_slice());
+                while !data.is_empty() {
+                    let (from, within) = (at - at % PAGE, usize::try_from(at % PAGE)?);
+                    let page = match pages.entry(from) {
+                        std::collections::btree_map::Entry::Occupied(page) => page.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(none) => {
+                            let mut page = vec![0; PAGE as usize];
+                            reader.read(from, &mut page)?;
+                            none.insert(page)
+                        }
+                    };
+                    let (now, rest) = data.split_at(data.len().min(page.len() - within));
+                    page[within..within + now.len()].copy_from_slice(now);
+                    (at, data) = (at + now.len() as u64, rest);
+                }
+            }
+            drop(reader);
+            for (at, page) in &pages {
                 memory.write(&name, *at, page)?;
             }
             memory.unmap(&name);
