@@ -1,4 +1,4 @@
-# first committed at 1798843733 (2027-01-01 22:48:53 UTC): git ls-tree -r d2b6e48ffb2061d5ba169467df3a4cd78619c649
+# first committed at 1798846521 (2027-01-01 23:35:21 UTC): git ls-tree -r 6cb3244d741106605724b2a90b4dc600d28dfc24
 100644 blob 5b8d39d896c5b14d347cf787792faa58ce5db535	Cargo.toml
 100644 blob 1a0717046c537891bfd6b148dee4e23e6e9b1031	build.rs
 100644 blob cfc366d4cd4c3feceb8c739958018fc78f1c7027	proto/virtax/vmm/saved.proto
@@ -88,7 +88,7 @@
 100644 blob 9381e38cacfeb3f4ea8ef4d926eee5cbf69f63aa	src/vm/halves/talk.rs
 100644 blob 878d457fd43388a49b7d1e60e4d696690f6d7fb4	src/vm/halves/twins.rs
 100644 blob 405389f06bfe1615d3746ea75bcbe29f07955c8c	src/vm/halves/two.rs
-100644 blob c8c477765750d8e46244f9938fcbcf5bdcf909e0	src/vm/halves/usage.rs
+100644 blob 6db0b06d9f6cdcb502fcda5abd1f8bc5ed19a256	src/vm/halves/usage.rs
 100644 blob dbcd0159eb805fd68c3bd29f6dd3a26407d56982	src/vm/halves/wire.rs
 100644 blob 02a47ceac7c22885c0c110fd582742b28c1c9de5	src/vm/hotplug.rs
 100644 blob 27eaa11afe0db33c894346df4f644248f7f3ca83	src/vm/interrupts.rs
