@@ -291,15 +291,22 @@ If the home dies in between, nobody has heard it. The machine goes on from the p
 says it again. TCP on the other side has only waited.
 
 Nor has it to wait until the cluster is sure that the home is dead, which takes half a minute. A home that is alive and only cut off does
-no harm: nothing that the machine says there is heard. So it goes on elsewhere once its home has said nothing for 3 seconds. The cluster lets
+no harm: nothing that the machine says there is heard. So it goes on elsewhere once its home has said nothing for 0.6 seconds, or at once if its worker says
+that the machine's run ended there. The cluster lets
 go of a machine that is held back without a word of its worker, by the eighteenth of its rules (`cluster/src/rules.rs`).
 
-The machine stays on several servers all the while. A point brings it together for a moment, and it is lent its processors again right after.
+The machine is on several servers all the while, and a point of it brings nothing home. Home could go on without all of the others at any
+moment: of each page that is elsewhere it has what the page held at the last lot, and of each processor what it was at
+([when a server is lost](#when-a-server-is-lost)). So what home has at one instant is the whole machine, as if all of the others had just been lost, and
+that is what the point is taken of (`halves/point.rs`). Home's own processors are held still, a gate lets no lot through, and then memory, processors,
+devices and disks are of the same instant. The others compute on meanwhile. What they did since their last lot is not in the point, and nobody has seen it.
+A processor that is at a device just then, or on its way, makes the instant a bad one, and the next is tried 0.7 ms later. If none is good for a
+quarter of a second the machine is brought together for the point, as `vx machine capture` does for anybody else's points.
 
 What it costs, and where it ends:
 
-- An answer to another server waits for the next point to be ready. Points one after another bring the machine home each time, so it
-  computes less on what it borrows the more often they are taken: `--every` says how often.
+- An answer to another server waits for the next point to be ready: with `--every 0`, which takes one after another, as long as a point takes to be
+  in the pool and agreed on. Home writes what changed into the pool each time, so `--every` says what that may cost.
 - Whoever is on the same server as the machine hears it at once, and is lost with it. What the home sends out by its own address, to
   somebody outside the cluster, does not wait either.
 - A home that is cut off is not a dead one, and may run its machine on. Nothing that it says is heard: the points do not get ready, so its queue
