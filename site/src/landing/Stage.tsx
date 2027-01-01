@@ -37,7 +37,7 @@ const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = 
     title: ['And if it is', 'the home?'],
     words: (
       <>
-        <code>vx machine keep</code> saves the whole machine as it is at one moment, every few seconds, where other servers can reach it: a point. When the home dies, the machine goes on from the last one on another server, in the middle of what it did.
+        With <code>vx machine keep --hold</code> another server writes down what the machine is at, before anybody hears what it says. When the home dies, the machine goes on there in the middle of what it did, and whoever was connected to it still is.
       </>
     ),
     happened: held?.[0] ? (
