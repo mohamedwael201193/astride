@@ -154,10 +154,24 @@ def programs_in_short():
     best, worst = max(ran_, key=lambda row: row["times"]), min(ran_, key=lambda row: row["times"])
     called = lambda row: f"{row['name']}{', a queue of jobs,' if row['queue'] else ''} with {row['times']:.2f} times what one server did"
     failed = f" and {every['failed']} failed" if every["failed"] != "0" else ""
-    how = ", each with as many threads or jobs as the machine has processors and the machine told nothing of it," if "(no VIRTAX_SPREAD)" in text(name) else ","
-    return (f"Of {every['programs']} programs, [named before they were run](worker/try/halves/programs){how} {every['gain']} gained on {every['servers']} servers"
+    if "(no VIRTAX_SPREAD)" in text(name):
+        return untold_in_short(name, every, ran_, failed)
+    return (f"Of {every['programs']} programs, [named before they were run](worker/try/halves/programs), {every['gain']} gained on {every['servers']} servers"
             f"{'' if here else ' (build ' + ALL_PROGRAMS.split('/')[1] + ')'}, {every['the same']} stayed within 5%, {every['lose']} were slower{failed}. "
             f"The best was {called(best)}, the worst {called(worst)} ([all of them](worker/try/halves/results/{name}.txt))")
+
+
+def untold_in_short(name, every, ran_, failed):
+    """The same where nobody told the machine to spread, and each program was begun with the same words on one server
+    and on all: that is what whoever runs it compares. What one server does best, with fewer threads perhaps, is said too."""
+    against = lambda row: row["crowd"] / row["all"]
+    most = max(sum(int(one) for one in re.findall(r"one machine of (\d+) on all", text(name))), 1)
+    faster, longer = [row for row in ran_ if against(row) > 1.05], [row for row in ran_ if against(row) < 0.95]
+    best, worst = max(ran_, key=lambda row: row["times"]), min(ran_, key=against)
+    called = lambda row: f"{row['name']}{', a queue of jobs,' if row['queue'] else ''}"
+    return (f"{every['programs']} programs, [named before they were run](worker/try/halves/programs), were each begun with {most} threads or jobs, once on one server and once on a machine on {every['servers']} that was told nothing of it. "
+            f"On {every['servers']}, {len(faster)} were faster, {len(ran_) - len(faster) - len(longer)} took as long, within 5%, and {len(longer)} took longer{failed}. {every['gain']} were faster than one server is with any number of threads, {called(best)} the most, {best['times']:.2f} times. "
+            f"The one that did worst against the same on one server was {called(worst)}, with {against(worst):.2f} times what it did there ([all of them](worker/try/halves/results/{name}.txt))")
 
 
 def programs_untold():
