@@ -60,10 +60,17 @@ fn found(last: Option<Instant>, since: Instant, allowed: Duration, now: Instant)
 }
 
 pub async fn check(api: Api, stop: CancellationToken) {
-    // A worker is heard about every ten seconds, so a shorter `dead_after` would find living ones
-    // dead between two of their words: never less than three of them, as for a raise.
-    let allowed =
-        crate::build::heard_within(Duration::from_secs(api.cluster.common().dead_after.0));
+    let given = api.cluster.common().dead_after;
+    let taken = virtax_cluster::configuration::dead_after_taken(given);
+    if taken != given {
+        tracing::warn!(
+            dead_after = given.0,
+            taken = taken.0,
+            "dead_after is less than three of a node's reports, ten seconds apart: a living node would be found dead between two of them; it is taken as {} seconds",
+            taken.0
+        );
+    }
+    let allowed = Duration::from_secs(taken.0);
     let mut judging = Judging::default();
     loop {
         tokio::select! {
@@ -109,21 +116,35 @@ pub async fn check(api: Api, stop: CancellationToken) {
 mod tests {
     use super::*;
 
-    /// A worker says how it is every ten seconds. With `dead_after = 5` it was dead for half of
-    /// the time, a drain of it was over while it held disks, and `vx machine keep` had its
-    /// machines go on elsewhere while they ran.
+    /// Issue 3180: with dead_after under a worker's ten seconds between two
+    /// of its words, the worker last heard nine seconds ago, as between two
+    /// words, is alive: what a dead_after is taken as is never under three
+    /// words; one not heard for longer than that is dead.
     #[test]
-    fn a_worker_that_is_heard_every_ten_seconds_is_never_dead_whatever_dead_after_says() {
-        let begun = Instant::now();
-        for said in [1, 5, 9, 10, 30] {
-            let allowed = crate::build::heard_within(Duration::from_secs(said));
-            for since_its_word in 0..=12 {
-                let now = begun + Duration::from_secs(since_its_word);
-                assert_eq!(found(Some(begun), begun, allowed, now), Found::Alive);
-            }
-            let gone = begun + allowed + EVERY;
-            assert_eq!(found(Some(begun), begun, allowed, gone), Found::Dead);
+    fn a_node_between_two_of_its_words_is_alive_whatever_dead_after_says() {
+        use virtax_cluster::configuration::{Seconds, dead_after_taken};
+        let since = Instant::now();
+        let now = since + Duration::from_secs(120);
+        for given in [1, 5, 9, 29] {
+            let allowed = Duration::from_secs(dead_after_taken(Seconds(given)).0);
+            let heard = now - Duration::from_secs(9);
+            assert_eq!(
+                found(Some(heard), since, allowed, now),
+                Found::Alive,
+                "dead_after {given}"
+            );
+            let silent = now - Duration::from_secs(31);
+            assert_eq!(
+                found(Some(silent), since, allowed, now),
+                Found::Dead,
+                "dead_after {given}"
+            );
         }
+        assert_eq!(
+            dead_after_taken(Seconds(90)),
+            Seconds(90),
+            "more is taken as it is"
+        );
     }
 
     /// Issue 2416: the leader's host stands still for 60 s between two of

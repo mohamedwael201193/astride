@@ -246,6 +246,8 @@ impl engine::Cluster for RecordCluster {
             | engine::Told::Resumed(_)
             | engine::Told::Followed { .. }
             | engine::Told::Behind { .. }
+            | engine::Told::Holds { .. }
+            | engine::Told::Put(_)
             | engine::Told::Pinned { .. } => {
                 return;
             }

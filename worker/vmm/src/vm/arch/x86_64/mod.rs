@@ -31,9 +31,10 @@ pub use state::{
     time_here, time_offset, waits_for, was_in_kernel, was_in_program, watch_processor,
 };
 pub use state::{
-    Host, Still, chips_early, clock_again, clock_set_again, follow, follow_clock, msrs_carried,
-    msrs_here, processor_as, restore_chips, restore_processor, run_on, save_chips, save_processor,
-    shown_here, shown_saved, still,
+    Host, Still, chips_early, clock_again, clock_set_again, follow, follow_clock,
+    holds_a_hypervisor_now, msrs_carried, msrs_here, processor_as, ran_a_hypervisor, restore_chips,
+    restore_processor, run_on, save_chips, save_processor, save_processor_as, shown_here,
+    shown_saved, still, vmx_capabilities, vmx_taken,
 };
 
 pub const ARCHITECTURE: crate::proto::saved::Architecture =

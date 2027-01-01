@@ -245,7 +245,10 @@ impl super::Running {
         if self.lenders == Lenders::Nobody {
             return false;
         }
-        let asked = self.orders.pause(vmm::PauseRequest { apart: true });
+        let asked = self.orders.pause(vmm::PauseRequest {
+            still: true,
+            apart: true,
+        });
         match asked.await {
             Ok(_) => true,
             Err(status) => {

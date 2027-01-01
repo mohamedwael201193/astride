@@ -1021,8 +1021,7 @@ mod tests {
     #[tokio::test]
     async fn a_call_reaches_the_machine_and_its_answer_comes_back() {
         let vsock = started();
-        let channel =
-            call::channel(vsock.connector(), call::running(), call::patience(|| false)).channel();
+        let channel = call::channel(vsock.connector(), call::running()).channel();
         for _ in 0..3 {
             let answers: Vec<_> = call::call(
                 channel.clone(),
@@ -1048,8 +1047,7 @@ mod tests {
     #[tokio::test]
     async fn the_machines_failure_comes_back_untouched() {
         let vsock = started();
-        let channel =
-            call::channel(vsock.connector(), call::running(), call::patience(|| false)).channel();
+        let channel = call::channel(vsock.connector(), call::running()).channel();
         let failed = match call::call(
             channel,
             calling(
@@ -1085,8 +1083,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_call_to_a_machine_without_a_driver_is_unavailable() {
         let vsock = Vsock::new().expect("an eventfd");
-        let channel =
-            call::channel(vsock.connector(), call::running(), call::patience(|| false)).channel();
+        let channel = call::channel(vsock.connector(), call::running()).channel();
         let failed = call::call(
             channel,
             calling("/virtax.init.Root/Which", &WhichRequest {}),

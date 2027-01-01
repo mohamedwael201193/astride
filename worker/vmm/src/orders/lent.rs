@@ -166,9 +166,9 @@ async fn tell(
         if is_split && vm.half().is_none() {
             return None;
         }
-        let (connector, paused, patience) = (vm.connector(), vm.paused(), vm.patience());
-        let open = || crate::call::channel(connector, paused, patience);
-        Some(held.connections.of(false, run, open))
+        let (connector, paused) = (vm.connector(), vm.paused());
+        let open = || crate::call::channel(connector, paused);
+        Some(held.connections.of(crate::call::Kind::Own, run, open))
     });
     // The machine is being changed this moment, or is gone.
     let Ok(Some(channel)) = channel.await else {

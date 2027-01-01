@@ -1413,6 +1413,7 @@ impl Built {
             psci: arch::Psci::new(&vm, room.cpus, presence.clone())?,
             readonly,
             halves: vcpu::Halves::default(),
+            hypervisor: vcpu::Hypervisor::new(host.watches_hypervisors(), false),
         });
 
         steps.mark("devices");
@@ -1469,6 +1470,13 @@ impl Built {
         {
             self.nodes = state.nodes.as_ref().map(|nodes| nodes.from.clone());
         }
+        // What the machine was seen to run goes with it.
+        self.buses
+            .hypervisor
+            .saw(crate::saved::hypervisor_seen(state));
+        self.buses
+            .hypervisor
+            .taken_without(state.taken_without_hypervisor);
         let legacy = state
             .legacy
             .as_ref()
@@ -1775,6 +1783,23 @@ pub struct Prepared(Built);
 #[derive(Debug, thiserror::Error)]
 #[error("this host does not take the machine's {0}")]
 pub struct NotTaken(pub String);
+
+/// What a save does with a processor caught in system management mode while
+/// it holds a hypervisor its machine runs itself, which KVM cannot be given
+/// back whole (`save_processor_as`): refuse the save, or take the processor
+/// without that hypervisor's state, as a vmm before kept every processor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InSmm {
+    Refused,
+    LetGo,
+}
+
+/// A save refused as [`InSmm::Refused`] says: the words are the operator's.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "its processors are in system management mode while it runs a hypervisor of its own, which KVM cannot be given back whole: it cannot be saved with that hypervisor; stop it, which boots it from its disks"
+)]
+pub struct HeldInSmm;
 
 /// Why a prepared machine was not restored.
 pub enum NotRestored {
@@ -2269,13 +2294,13 @@ impl Vm {
     }
 
     pub fn save(&self) -> anyhow::Result<saved::State> {
-        self.save_timed().map(|(state, _)| state)
+        self.save_timed(InSmm::Refused).map(|(state, _)| state)
     }
 
     /// Takes the machine's state as [`Vm::save`] does, and says what each
     /// step took: the pause before it, each device, each processor, the
     /// interrupt controllers.
-    pub fn save_timed(&self) -> anyhow::Result<(saved::State, Taken)> {
+    pub fn save_timed(&self, in_smm: InSmm) -> anyhow::Result<(saved::State, Taken)> {
         let mut steps: Taken = vec![(
             String::from("pause"),
             u128::from(self.paused_us.load(std::sync::atomic::Ordering::Relaxed)),
@@ -2334,6 +2359,7 @@ impl Vm {
         let present = self.processors.present();
         let started = std::time::Instant::now();
         let mut processors = Vec::new();
+        let mut taken_without_hypervisor = false;
         for (id, vcpu) in self
             .processors
             .vcpus()
@@ -2342,10 +2368,11 @@ impl Vm {
             .filter(|(id, _)| present.get(*id).copied().unwrap_or(false))
         {
             let reading = std::time::Instant::now();
-            let state = arch::save_processor(&lock(vcpu), &self.host)
-                .and_then(|state| self.as_home_has_it(id, state))
+            let (processor, without) = arch::save_processor_as(&lock(vcpu), &self.host, in_smm)
+                .and_then(|(state, without)| Ok((self.as_home_has_it(id, state)?, without)))
                 .with_context(|| format!("cannot save processor {id}"))?;
-            processors.push(state);
+            processors.push(processor);
+            taken_without_hypervisor |= without;
             steps.push((format!("cpu{id}"), reading.elapsed().as_micros()));
         }
         steps.push((String::from("processors"), started.elapsed().as_micros()));
@@ -2358,6 +2385,12 @@ impl Vm {
             let clock = lock(&self.clock);
             (u32::from(clock.index()), clock.setting())
         };
+        // A processor saved running a hypervisor of the machine's own is
+        // seen to, as a look of its thread would have seen it.
+        self.buses
+            .hypervisor
+            .saw(processors.iter().any(arch::ran_a_hypervisor));
+        let hypervisor_seen = self.buses.hypervisor.seen();
         let state = saved::State {
             architecture: arch::ARCHITECTURE.into(),
             cpus: u32::try_from(processors.len())?,
@@ -2390,7 +2423,14 @@ impl Vm {
             #[cfg(not(target_arch = "x86_64"))]
             nodes: None,
             apart: self.is_standing(),
+            hypervisor_seen,
+            taken_without_hypervisor,
         };
+        // A whole save takes back what a restore of a state taken without
+        // the hypervisor said; one without it says it on the state.
+        if !taken_without_hypervisor {
+            self.buses.hypervisor.taken_without(false);
+        }
         drop(serial);
         Ok((state, steps))
     }
@@ -2653,6 +2693,18 @@ impl Vm {
         Ok(brought)
     }
 
+    /// Whether the machine's processors were seen to hold a hypervisor it
+    /// runs itself, here or wherever it ran before.
+    pub fn hypervisor_seen(&self) -> bool {
+        self.buses.hypervisor.seen()
+    }
+
+    /// Whether the machine runs on from a state taken without the hypervisor
+    /// it runs itself, with no whole save of it since.
+    pub fn restored_without_hypervisor(&self) -> bool {
+        self.buses.hypervisor.without()
+    }
+
     pub fn connector(&self) -> virtio::vsock::Connector {
         self.connector.clone()
     }
@@ -2661,12 +2713,6 @@ impl Vm {
     /// changes.
     pub fn paused(&self) -> tokio::sync::watch::Receiver<bool> {
         self.paused.subscribe()
-    }
-
-    /// How long init's answers may take.
-    pub fn patience(&self) -> crate::call::Patience {
-        let buses = Arc::downgrade(&self.buses);
-        crate::call::patience(move || buses.upgrade().is_some_and(|buses| buses.is_on_several()))
     }
 
     pub fn type_in(&self, bytes: &[u8]) -> usize {

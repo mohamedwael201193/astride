@@ -542,6 +542,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         takes: impl Future<Output = anyhow::Result<T>>,
     ) -> anyhow::Result<(T, Duration, Duration)> {
         let request = virtax_vmm::PauseRequest {
+            still: true,
             apart: has.is_apart,
         };
         has.orders
@@ -579,7 +580,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 saves.took.until_still += us(began.elapsed());
                 let asked = Instant::now();
                 let state = async {
-                    let saved = orders.save(virtax_vmm::SaveRequest {}).await;
+                    let saved = orders.save(virtax_vmm::SaveRequest::default()).await;
                     let saved = saved.map_err(|status| {
                         anyhow::anyhow!("its state is not taken: {}", status.message())
                     })?;
