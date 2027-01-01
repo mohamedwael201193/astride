@@ -348,6 +348,7 @@ is in its commits; those of the first two days were split afterwards.
 | vmm | Let one processor leave while the others run, and go on with it at home if it never comes back |
 | Cluster | Lend: who, how many processors, how much memory, and again after every change |
 | `vx`, API, SDKs | `vx machine lend`, and the same in TypeScript, Python and Rust |
+| Worker, storage | Follow a machine from another server, save by save, and have it go on there |
 | Guest | Choose which threads go away, and keep time there |
 
 ## Prior work
@@ -357,6 +358,10 @@ is in its commits; those of the first two days were split afterwards.
 it. [FragVisor](https://dl.acm.org/doi/10.1145/3552326.3587452) moved single processors between servers in 2023, and starts again from a checkpoint when
 one fails. As far as we know, none of these goes on
 with nothing lost when a server in the middle of it is gone. That is what this fork does, on stock KVM and plain TCP.
+
+To keep back what a machine says until another server has what it was at is [Remus](https://www.usenix.org/conference/nsdi-08/remus-high-availability-asynchronous-virtual-machine-replication)'s, of
+2008, and the kernel's queue that we use was [made for it](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/net/sched/sch_plug.c). What is new here is the machine that is saved: it is on several servers at
+that moment, and is taken whole from what its home has.
 
 ## Licence
 
