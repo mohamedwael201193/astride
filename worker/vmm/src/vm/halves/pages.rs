@@ -415,9 +415,20 @@ impl Pages {
     /// The pages that one of the others may have alone: of which this half has
     /// nothing by what it keeps with that one.
     pub fn not_here(&self, way: usize) -> Vec<u64> {
+        self.held_so(way, Has::Nothing)
+    }
+
+    /// The pages that one of the others has to read beside this half.
+    pub fn read_there(&self, way: usize) -> Vec<u64> {
+        self.held_so(way, Has::Read)
+    }
+
+    /// The pages that this half has so by what it keeps with that one.
+    fn held_so(&self, way: usize, has: Has) -> Vec<u64> {
+        let code = packed(Page::with(has));
         let each = self.each.iter().skip(way).step_by(self.ways);
         each.enumerate()
-            .filter(|(_, byte)| **byte & 3 == 0)
+            .filter(|(_, byte)| **byte & 3 == code)
             .map(|(page, _)| page as u64)
             .collect()
     }
@@ -851,6 +862,14 @@ mod tests {
         }
         assert_eq!(pages.not_here(1), [2, 9]);
         assert!(pages.not_here(0).is_empty() && pages.not_here(2).is_empty());
+        pages
+            .change(4, 1, |page| page.has = Has::Read)
+            .expect("a page");
+        assert_eq!(
+            (pages.read_there(1), pages.not_here(1)),
+            (vec![4], vec![2, 9])
+        );
+        assert!(pages.read_there(0).is_empty());
     }
 
     #[test]

@@ -464,9 +464,7 @@ impl Half {
             "a half is gone and had nothing of the machine: it goes on without"
         );
         // What it had to read as well is no longer its to hear of.
-        let mut from = 0;
-        while let Some(page) = self.memory.next_not_sole(from)? {
-            from = page + 1;
+        let is_home_s = |page: u64| {
             self.step(|talk| {
                 let had = talk.pages.has(page)?;
                 talk.pages
@@ -475,7 +473,18 @@ impl Half {
                     self.memory.come(page, Holds::Sole, &Came::AsItIs)?;
                 }
                 Ok(())
-            })?;
+            })
+        };
+        if self.is_housed() {
+            // Most of such a memory is with the others, and is not gone through for this one.
+            let read = self.line.lock().pages.read_there(way);
+            read.into_iter().try_for_each(is_home_s)?;
+        } else {
+            let mut from = 0;
+            while let Some(page) = self.memory.next_not_sole(from)? {
+                from = page + 1;
+                is_home_s(page)?;
+            }
         }
         if last {
             self.joined()?;

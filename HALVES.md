@@ -382,8 +382,8 @@ put_away = { file = "/var/lib/virtax/put-away", size = "16GiB" }
 - **A disk takes less than a line brings.** Home takes in what a lender says only while its module is not behind with what it has to put away. So a
   program that fills such a machine's memory from other servers is soon as slow as home's disk writes, and what one lender reads of another's passes through home and its
   disk too.
-- **After a loss it is slow for a while.** The memory that was there is on home's disk, and is read from it page by page, or eight together where eight were put away
-  together. The processors that were there run at home, beside home's own.
+- **After a loss it is slow for a while.** The memory that was there is on home's disk, and is read from it as it is touched, up to 64 pages at a time where they were
+  put away together. The processors that were there run at home, beside home's own.
 - **It takes no other server in the place of a lost one** for as long as it runs, and goes on with those that are left: without any of them at last, from home's memory and
   disk alone.
 - The file is for the loss of the others. If home itself loses its power the machine starts again from its disks, as ever.

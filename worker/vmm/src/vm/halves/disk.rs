@@ -12,7 +12,8 @@
 //!   else asks: what is kept is laid, and is home's after a loss, as where there is room.
 //! - A disk takes less than a line brings. So home takes in what a lender says only once
 //!   the module is not behind with what it has to put away ([`Half::waits_for_disk`]), with no
-//!   lock held: what runs at that lender is slowed by that, as by a slow line, and nothing else is.
+//!   lock held: that is as if the line to that lender were slow, for what runs there and for
+//!   whoever waits for one of its pages.
 //! - A page that somebody waits for comes with its bytes, though home was told them before: it may
 //!   have them on the disk alone.
 //! - After a loss the pages that were there are home's, most of them in the file. They
