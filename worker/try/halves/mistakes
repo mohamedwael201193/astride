@@ -365,6 +365,8 @@ MISTAKES = [
      "worker/bin/src/services/library.rs", "const WHOLE_WITHIN: Duration = Duration::from_secs(5);", "const WHOLE_WITHIN: Duration = Duration::ZERO;", "worker services::library"),
     ("disk-not-trusted", "a machine whose home has its disk for what it has no room for ends with a lender all the same",
      HALVES + "lost.rs", "        if !self.is_kept() {", "        if self.is_housed() {", TWO),
+    ("sleeping-module", "home waits for the host module as long as it may, though that sleeps until home takes in a page",
+     HALVES + "disk.rs", "            && puts_away.goes_on(more, Instant::now())\n", "            && (puts_away.goes_on(more, Instant::now()) || true)\n", TWO),
     ("file-too-small", "a worker keeps what is elsewhere though its file has no room for it",
      "worker/bin/src/work/lent.rs", "    match beyond <= file && all", "    match all", "worker lent"),
     ("real-disk-has-nothing", "home lets go of what it gives away of a machine that it has no room for",

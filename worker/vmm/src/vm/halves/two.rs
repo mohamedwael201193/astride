@@ -454,6 +454,51 @@ fn what_a_lost_lender_had_is_on_homes_disk() {
     }
 }
 
+/// The host module has more in memory than home was told that it is to, and its thread sleeps: it
+/// puts nothing away before another page comes. Home takes in what a lender says all the same.
+/// It waited five seconds for each step once, and the machine all but stood still.
+#[test]
+#[ignore = "needs /dev/kvm and the host module"]
+fn home_does_not_wait_for_a_module_that_sleeps() {
+    const PART: usize = 256;
+    const TIMES: u64 = 10;
+    let _in_time = InTime::new();
+    // No bound is ordered here, so the module never has anything to put away.
+    let held = virtax_host_module::Control::open()
+        .and_then(|control| control.held())
+        .expect("the host module");
+    // Something is there beside this at any time, if it is no more than the memories made now.
+    let keep = held.in_memory.0.saturating_sub(1 << 20).max(1);
+    disk::putting::KEEP.store(keep, Ordering::Release);
+    let sides = housed_so(2 * PART, 1, Some(PART / 4), true);
+    disk::putting::KEEP.store(0, Ordering::Release);
+    let (home, far) = (&sides[0], &sides[1]);
+    for page in DATA..PART {
+        home.words(page)[0].store(1, Ordering::SeqCst);
+    }
+    let since = Instant::now();
+    for time in 1..=TIMES {
+        let page = PART + DATA + time as usize;
+        far.words(page)[0].store(time, Ordering::SeqCst);
+        assert_eq!(home.words(page)[0].load(Ordering::SeqCst), time);
+    }
+    let took = since.elapsed();
+    let waited = home.half.counts.disk_us.load(Ordering::Relaxed);
+    println!("{TIMES} pages in {took:?}, home waited {waited} us for its disk");
+    assert!(waited > 0, "the module was not behind: nothing is shown");
+    assert!(
+        took < Duration::from_secs(12),
+        "{TIMES} pages took {took:?}"
+    );
+    assert_eq!(home.half.fallen(), None);
+    home.half.stops("the test is over");
+    let since = Instant::now();
+    while sides.iter().any(|side| Arc::strong_count(&side.half) > 1) && since.elapsed() < PATIENCE {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    afresh();
+}
+
 /// A word says which page it is of, and the how manyth its writer wrote.
 fn said_of(page: usize, number: u64) -> u64 {
     (page as u64) << 40 | number

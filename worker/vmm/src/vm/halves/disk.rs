@@ -16,6 +16,8 @@
 //!   whoever waits for one of its pages.
 //! - A page that somebody waits for comes with its bytes, though home was told them before: it may
 //!   have them on the disk alone.
+//! - Nobody waits for the module for as long as it likes: it may sleep until a page comes, or its
+//!   file may be full. Home then goes on a page at a time, and the slower the more there is too much.
 //! - After a loss the pages that were there are home's, most of them in the file. They
 //!   come back as they are touched, and others go there for them. That is slow, and it is right.
 //! - It is for the loss of the others alone. Nothing waits until the file is on the disk
@@ -32,8 +34,11 @@ const LOOKS_AGAIN: Duration = Duration::from_millis(1);
 /// And how long while the module puts nothing away. Its thread sleeps once it has gone
 /// through all pages and found none to put away, as all were used a moment ago, and only
 /// a page that comes wakes it: who waits here for it then waits for himself. It writes some
-/// megabytes at a time, and a slow disk takes them in less than this.
+/// megabytes at a time, and a slow disk takes them in less than this. It is as long again for
+/// each [`MUCH`] that there is too much by: one whose file is full, or whose disk is slower
+/// still, is not to be filled as fast as the line brings it.
 const STILL: Duration = Duration::from_millis(200);
+const MUCH: u64 = 64 << 20;
 
 /// Whether what the module has too much of gets less.
 struct Falls {
@@ -51,7 +56,8 @@ impl Falls {
         if more < self.least {
             (self.least, self.at) = (more, now);
         }
-        now.saturating_duration_since(self.at) < STILL
+        let times = u32::try_from(1 + more / MUCH).unwrap_or(u32::MAX);
+        now.saturating_duration_since(self.at) < STILL.saturating_mul(times)
     }
 }
 
@@ -210,6 +216,10 @@ mod tests {
         assert!(falls.goes_on(70, began + ms(199)), "it got less");
         assert!(falls.goes_on(75, began + ms(398)), "what came meanwhile");
         assert!(!falls.goes_on(70, began + ms(399)), "no less for long");
+        let mut falls = Falls::since(began);
+        assert!(falls.goes_on(MUCH * 3, began));
+        assert!(falls.goes_on(MUCH * 3, began + ms(799)), "much too much");
+        assert!(!falls.goes_on(MUCH * 3, began + ms(800)));
     }
 
     /// What may happen to a page at home, as far as its memory has to do with it.
