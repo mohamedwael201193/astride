@@ -71,8 +71,9 @@ another server, **with the same kernel, the same address and the connections tha
 
 <!--held-->It is being measured on this build<!--/-->.
 
-It has a price, and the command says how much of it you pay: an answer to another server waits for the next point. [How it
-works, and where it ends](HALVES.md#with-its-connections-open).
+It has a price, and `--every` says how you pay it: an answer to another server waits for the next point, and each point brings the machine
+together for a moment. Taken more often, <!--held-each-second-->this is being measured on this build<!--/-->. [How it works, and where it
+ends](HALVES.md#with-its-connections-open).
 
 ## What a client saw confirmed is there
 
@@ -154,6 +155,8 @@ write the same memory, as a database's do, and it can be far slower than one ser
 [Its limits](HALVES.md#its-limits) are measured too.
 
 <!--programs-in-short-->Of 23 programs, [named before they were run](worker/try/halves/programs), 4 gained on 4 servers (build 429626d3), 4 stayed within 5%, 13 were slower and 2 failed. The best was openssl with 3.56 times what one server did, the worst openblas with 0.10 times what one server did ([all of them](worker/try/halves/results/earlier-builds/429626d3/programs.txt))<!--/-->.
+
+<!--programs-untold-->This is being measured on this build<!--/-->.
 
 Nobody tells the machine what to send away. It decides by itself for each thread, ten times a second:
 

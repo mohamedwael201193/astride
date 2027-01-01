@@ -154,9 +154,18 @@ def programs_in_short():
     best, worst = max(ran_, key=lambda row: row["times"]), min(ran_, key=lambda row: row["times"])
     called = lambda row: f"{row['name']}{', a queue of jobs,' if row['queue'] else ''} with {row['times']:.2f} times what one server did"
     failed = f" and {every['failed']} failed" if every["failed"] != "0" else ""
-    return (f"Of {every['programs']} programs, [named before they were run](worker/try/halves/programs), {every['gain']} gained on {every['servers']} servers"
+    how = ", each with as many threads or jobs as the machine has processors and the machine told nothing of it," if "(no VIRTAX_SPREAD)" in text(name) else ","
+    return (f"Of {every['programs']} programs, [named before they were run](worker/try/halves/programs){how} {every['gain']} gained on {every['servers']} servers"
             f"{'' if here else ' (build ' + ALL_PROGRAMS.split('/')[1] + ')'}, {every['the same']} stayed within 5%, {every['lose']} were slower{failed}. "
             f"The best was {called(best)}, the worst {called(worst)} ([all of them](worker/try/halves/results/{name}.txt))")
+
+
+def programs_untold():
+    """Programs that begin as many threads as they see processors, on a machine that nobody has told to spread."""
+    every = numbers("programs-untold")
+    slowest = min((row for row in rows_of(text("programs-untold")) if row["times"] is not None), key=lambda row: row["times"])
+    return (f"Left to themselves, {every['programs']} of them see the processors of their home and begin a thread for each: {int(every['gain']) + int(every['the same'])} took as long as on one server or less, within 5%"
+            f"{', ' + every['lose'] + ' took longer' if every['lose'] != '0' else ''}{', ' + every['failed'] + ' failed' if every['failed'] != '0' else ''}. The slowest was {slowest['name']}, with {slowest['times']:.2f} times what one server did")
 
 
 def goes_back():
@@ -388,6 +397,13 @@ def history_in_short():
     return f"{losses} losses, {orders} orders confirmed, {wrong} wrong, {broken} connections broken"
 
 
+def held_each_second():
+    """The same with a point taken as often as it can be: answers are quick, and the machine is at home more."""
+    every = numbers("held-each-second")
+    return (f"with a point every {every['a point every s']} s an answer took {every['an answer after s middle']} s, the machine was on several servers {every['spread percent middle']}% of the time, "
+            f"and after {every['homes lost']} homes {every['connections went on']} of {every['connections open']} connections went on, with {many(every['answers wrong'])} answers wrong and {many(every['confirmed missing'])} confirmed writes missing")
+
+
 def held_in_short():
     """A home that is gone for good, for a place that has no room."""
     every = numbers("held")
@@ -447,9 +463,9 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "held": both("held", held), "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "held": both("held", held), "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "held-each-second": held_each_second, "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
-    "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short,
+    "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short, "programs-untold": programs_untold,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
     "files": lambda: f"{many(number('lost', 'files confirmed'))} files it had confirmed, {number('lost', 'files lost')} lost",
     "moves": both("moves", lambda: "{} machines, {} processors moved, {:.1f} billion additions counted twice, {} machines not as they should be".format(
