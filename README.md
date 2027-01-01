@@ -68,7 +68,7 @@ vx machine keep "$M" --hold
 ```
 
 One other server follows the machine. What the machine sends waits at its home, for some milliseconds, until that server has written down what the whole
-machine was at when it sent it. So nobody has ever heard anything that is known at one server only. When the home is silent for 0.1 seconds, the machine goes on
+machine was at when it sent it. So no other server, and nobody who comes in through one, has ever heard anything that is known at the home only. (What the machine sends out into the world by its home's own address [does not wait](HALVES.md#with-its-connections-open).) When the home is silent for 0.1 seconds, the machine goes on
 from there on the other one, **with the same kernel, the same address and the connections that were open.** `vx machine keep --hold --label keep=yes` is a
 [service for all that have a label](site/src/docs/text/keep.md#keep-them-all-for-good).
 

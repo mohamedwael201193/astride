@@ -43,7 +43,7 @@ function Dies({ of }: { of: Held }) {
       title={good ? ['The home itself dies.', 'The connections go on.'] : ['The home itself dies.', `${of.went} of ${of.open} connections go on.`]}
       words={
         <>
-          With <code>vx machine keep --hold</code> nothing leaves the machine before another server has written down what it was at. So nobody has heard anything that would have to be taken back. With every processor at work an answer takes {of.each} ms for that, and {of.alone} ms without.
+          With <code>vx machine keep --hold</code> no other server hears the machine before another one has written down what it was at. So none has heard anything that would have to be taken back. With every processor at work an answer takes {of.each} ms for that, and {of.alone} ms without.
           {together && together.went === together.times && !together.missing && !together.wrong && (
             <>
               {' '}
