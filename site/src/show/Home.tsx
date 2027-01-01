@@ -43,11 +43,11 @@ function Dies({ of }: { of: Held }) {
       title={good ? ['The home itself dies.', 'The connections go on.'] : ['The home itself dies.', `${of.went} of ${of.open} connections go on.`]}
       words={
         <>
-          With <code>vx machine keep --hold</code> an answer leaves the machine only once another server has written down what the machine was at. So nobody has heard anything that would have to be taken back. It costs time: with every processor at work an answer took {of.each} ms at the middle, and {of.alone} ms without that.
+          With <code>vx machine keep --hold</code> nothing leaves the machine before another server has written down what it was at. So nobody has heard anything that would have to be taken back. With every processor at work an answer takes {of.each} ms for that, and {of.alone} ms without.
           {together && together.went === together.times && !together.missing && !together.wrong && (
             <>
               {' '}
-              And when {many(together.build.servers)} of {many(together.build.servers)} servers lost everything in their memory at the same moment, {many(together.times)} times, it went on once they were back: every client was answered after {together.after} s at the middle, and nothing confirmed was missing. <Raw file={together.file} />
+              All {many(together.build.servers)} servers lost their memory at the same moment as well, {many(together.times)} times: {together.after} s later every client was answered, and nothing confirmed was missing. <Raw file={together.file} />
             </>
           )}
         </>
@@ -60,7 +60,7 @@ function Dies({ of }: { of: Held }) {
         box={box}
         foot={
           <>
-            Recorded {day(of.build.day)}, on {many(of.build.servers)} {of.build.physical ? 'physical' : 'virtual'} servers; the silence goes by four times as slow. <Raw file={of.file} />
+            Recorded {day(of.build.day)}, on {many(of.build.servers)} {of.build.physical ? 'physical' : 'virtual'} servers; the silence goes by four times slower. <Raw file={of.file} />
           </>
         }
       >
