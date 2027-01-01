@@ -98,7 +98,7 @@ class Kept:
 
     def ready(self):
         """Whether there is a point that it could go on from."""
-        return any(one.get("name") == "kept" and one.get("of") == self.machine.id and one.get("ready") for one in asked("point", "list")["points"])
+        return any("kept-point" in (one.get("labels") or {}) and one.get("of") == self.machine.id and one.get("ready") for one in asked("point", "list")["points"])
 
     def went_on(self, seconds):
         """What it says of the machine that went on, and when the point was taken."""

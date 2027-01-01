@@ -192,6 +192,7 @@ impl Alone {
             stalls: 0,
             fresh: 0,
             why_ended: None,
+            saves: None,
             faulted: false,
             ended: None,
             forget_again: None,

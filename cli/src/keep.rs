@@ -75,6 +75,7 @@ const LOOKS: Duration = Duration::from_millis(500);
 /// How soon what the cluster could not do is asked for again: there may be no leader yet, if a
 /// control node was on that server too, or no worker with room.
 const AGAIN: Duration = Duration::from_secs(1);
+const AGAIN_FIRST: Duration = Duration::from_millis(25);
 const IN_THE_WAY: Duration = Duration::from_secs(60);
 /// How long a home may say nothing before a machine that is held back goes on elsewhere, and how
 /// often it is knocked at. It does no harm to take one that is slow for gone: what the machine
@@ -164,7 +165,7 @@ async fn until_done<T, F>(out: Out, what: &str, mut ask: impl FnMut() -> F) -> R
 where
     F: Future<Output = Result<T, virtax::Error>>,
 {
-    let (mut said, began) = (String::new(), Instant::now());
+    let (mut said, began, mut again) = (String::new(), Instant::now(), AGAIN_FIRST);
     loop {
         match ask().await {
             Ok(done) => return Ok(done),
@@ -179,7 +180,9 @@ where
                     out.status(Status::Doing, &format!("{what}, still: {why}"));
                     said = why;
                 }
-                tokio::time::sleep(AGAIN).await;
+                // Most of what is in the way is gone in a moment, and somebody waits for an answer.
+                tokio::time::sleep(again).await;
+                again = AGAIN.min(again * 2);
             }
             Err(failure) => return Err(failure.into()),
         }
@@ -224,6 +227,14 @@ async fn ready(client: &Client, machine: &MachineId) -> Result<Vec<Taken>, virta
         .collect())
 }
 
+/// Whether the machine has a point that has beside it what its points all need ([`FIRST`]).
+async fn has_first(client: &Client, machine: &MachineId) -> Result<bool, virtax::Error> {
+    let points = client.points().list().of(machine.clone()).await?;
+    Ok(points
+        .iter()
+        .any(|point| point.labels.contains_key(FIRST) && matches!(point.state, PointState::Ready)))
+}
+
 /// Removes those that no machine will go on from. Their layers go once nothing needs them. One
 /// that cannot go now does the next time.
 async fn tidies_up(client: Client, machine: MachineId) {
@@ -238,8 +249,8 @@ impl Keeper {
     async fn takes(&self, machine: &MachineId) -> Failure {
         let (mut said, mut tidies) = (String::new(), None::<tokio::task::JoinHandle<()>>);
         // Whoever kept it before may have left one.
-        let known = ready(&self.client, machine).await.unwrap_or_default();
-        let mut has_first = !self.hold || known.iter().any(|point| point.stays);
+        let mut has_first =
+            !self.hold || has_first(&self.client, machine).await.unwrap_or_default();
         loop {
             let began = Instant::now();
             match self.take(machine, !has_first).await {
@@ -276,6 +287,22 @@ impl Keeper {
             })
             .await;
         }
+    }
+
+    /// The first point of a machine has all of its memory and takes as long as that. So it is taken
+    /// before anything that the machine sends waits, and it is none to go on from: what was sent
+    /// after it is not in it. Those after it have only what changed.
+    async fn takes_first(&self, machine: &MachineId) -> Result<(), virtax::Error> {
+        let handle = self.client.machine(machine.clone());
+        let now = handle.get().await?;
+        if now.phase != Phase::Running
+            || now.labels.contains_key(HELD)
+            || has_first(&self.client, machine).await?
+        {
+            return Ok(());
+        }
+        let first = handle.capture().name(NAME).label(FIRST, "yes").await?;
+        self.client.point(first.id).ready().await.map(drop)
     }
 
     /// Takes one, and waits until it is ready.
@@ -730,6 +757,12 @@ impl Keeper {
 
     async fn keeps(&self, machine: MachineId, once: bool) -> Result<u8, Failure> {
         let mut machine = machine;
+        if self.hold
+            && let Err(failure) = self.takes_first(&machine).await
+        {
+            self.out
+                .status(Status::Doing, &format!("No point was taken: {failure}"));
+        }
         until_done(
             self.out,
             "Its worker is told whether to hold it back",

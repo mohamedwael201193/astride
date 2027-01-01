@@ -231,6 +231,7 @@ fn hand(shared: &Arc<Shared<Local, FakeProcesses>>) -> Hand<Local, FakeProcesses
         stalls: 0,
         fresh: 0,
         why_ended: None,
+        saves: None,
         faulted: false,
         ended: None,
         forget_again: None,

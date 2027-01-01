@@ -7669,6 +7669,7 @@ async fn a_layer_of_memory_held_already_from_an_earlier_try_is_brought_again_who
         stalls: 0,
         fresh: 0,
         why_ended: None,
+        saves: None,
         faulted: false,
         ended: None,
         forget_again: None,

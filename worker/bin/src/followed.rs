@@ -382,7 +382,12 @@ impl Followed {
         let journal = lock(&self.journals).get(machine).cloned();
         let journal = journal.context("the machine is not followed here")?;
         let mut journal = lock(&journal);
-        journal.takes(place, needed, payload)
+        let taken = journal.takes(place, needed, payload);
+        if taken.is_err() {
+            // What is at hand may have part of it: whoever goes on reads what the disk has.
+            journal.recent.clear();
+        }
+        taken
     }
 
     /// Every save of the machine after `point`, laid over each other: none if it was not followed here.

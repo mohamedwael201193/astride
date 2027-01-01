@@ -79,6 +79,7 @@ async fn a_layer_the_cluster_lists_here_but_the_host_module_let_go_is_brought_ag
         stalls: 0,
         fresh: 0,
         why_ended: None,
+        saves: None,
         faulted: false,
         ended: None,
         forget_again: None,
