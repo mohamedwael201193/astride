@@ -1106,7 +1106,7 @@ async fn serve<C: cluster::Cluster>(
     };
     let showing = peers.showing();
     let followed = followed::Followed::at(FOLLOWED.into());
-    let peers = peers.following(followed.clone());
+    let peers = peers.following(followed.clone(), stop.clone());
     let workers = {
         let peers_layer = virtax_program::telemetry::grpc::GrpcServerLayer::new(
             virtax_program::telemetry::grpc::GrpcTrust::Internal,

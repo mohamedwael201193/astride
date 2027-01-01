@@ -162,8 +162,12 @@ pub struct Peers {
     /// coming machine's state carries are not compared, and its restore
     /// decides.
     msrs: Option<Arc<std::collections::BTreeSet<u32>>>,
-    /// The machines of other workers that this one follows; none where it has no place for that.
-    followed: Option<crate::followed::Followed>,
+    /// The machines of other workers that this one follows, until it stops; none where it has no
+    /// place for that.
+    followed: Option<(
+        crate::followed::Followed,
+        tokio_util::sync::CancellationToken,
+    )>,
 }
 
 pub fn peers() -> (Peers, mpsc::Receiver<Asking>) {
@@ -335,9 +339,13 @@ impl Peers {
 
     /// These peers, who follow machines of other workers.
     #[must_use]
-    pub fn following(self, followed: crate::followed::Followed) -> Self {
+    pub fn following(
+        self,
+        followed: crate::followed::Followed,
+        stop: tokio_util::sync::CancellationToken,
+    ) -> Self {
         Self {
-            followed: Some(followed),
+            followed: Some((followed, stop)),
             ..self
         }
     }
@@ -523,14 +531,21 @@ impl Workers for Peers {
         &self,
         request: Request<tonic::Streaming<wire::FollowChunk>>,
     ) -> Result<Response<tonic::codegen::BoxStream<wire::Followed>>, Status> {
-        let followed = (self.followed.clone())
+        let (followed, stop) = (self.followed.clone())
             .ok_or_else(|| Status::unavailable("this worker follows no machine"))?;
         let mut chunks = request.into_inner();
         let first = chunks.message().await?;
         let first = first.ok_or_else(|| Status::invalid_argument("no machine is said"))?;
         let (say, said) = mpsc::channel(16);
         tokio::spawn(async move {
-            if let Err(error) = follows(&followed, first, &mut chunks, &say).await {
+            // It lasts as long as the machine, and a worker that stops does not wait for that.
+            let follows = async {
+                tokio::select! {
+                    done = follows(&followed, first, &mut chunks, &say) => done,
+                    () = stop.cancelled() => anyhow::bail!("this worker stops"),
+                }
+            };
+            if let Err(error) = follows.await {
                 tracing::warn!("a machine is not followed any more: {error:#}");
                 let _ = say
                     .send(Err(Status::failed_precondition(format!("{error:#}"))))
