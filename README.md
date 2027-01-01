@@ -29,8 +29,8 @@ really reset in nine of them. Which plug, and when, is up to you.
 | Asked of it | What came of it | See for yourself |
 |---|---|---|
 | A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
-| A long count, faster than any one server | <!--known:without a loss s middle-->34.7<!--/--> s on four servers, <!--known:alone s-->117.7<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
-| A server reset in the middle of it | done in <!--known:with a loss s middle-->43.8<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
+| A long count, faster than any one server | <!--known:without a loss s middle-->34.4<!--/--> s on four servers, <!--known:alone s-->114.6<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
+| A server reset in the middle of it | done in <!--known:with a loss s middle-->43.6<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
 | The home itself lost for good, with connections open | <!--held-in-short-->40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; it answered again after 5.8 s at the middle. On 2 physical servers: 24 of 24 connections went on, 0 answers wrong, 0 confirmed writes missing; it answered again after 3.6 s at the middle<!--/--> | [How](#the-home-dies-too) |
 | Every loss between separate servers, all builds | <!--history-in-short-->3,059 losses, 796,953,392 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
 
@@ -51,7 +51,7 @@ server under the machine is lost. The program is told of nothing and is not star
 | | One server alone | All of them | All, and one lost on the way | Right |
 |---|---|---|---|---|
 | Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before) | <!--metal/known:alone s-->49.1<!--/--> s | <!--metal/known:without a loss s middle-->38.5<!--/--> s | <!--metal/known:with a loss s middle-->47.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
-| Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.7<!--/--> s | <!--known:without a loss s middle-->34.7<!--/--> s | <!--known:with a loss s middle-->43.8<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
+| Four virtual servers of 2 processors, one reset | <!--known:alone s-->114.6<!--/--> s | <!--known:without a loss s middle-->34.4<!--/--> s | <!--known:with a loss s middle-->43.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
 **Three files to read:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), what a lender may
 show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
