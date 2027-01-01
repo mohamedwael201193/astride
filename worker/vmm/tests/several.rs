@@ -859,7 +859,13 @@ async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
     // What looks stays at home: a processor that it left would look for something to do.
     let many = 100 * slow() as usize;
     let looks = machine
-        .ran(&["taskset", "3", "sh", "-c", &format!("LOOKS={many}{TWO_SHARE}")])
+        .ran(&[
+            "taskset",
+            "3",
+            "sh",
+            "-c",
+            &format!("LOOKS={many}{TWO_SHARE}"),
+        ])
         .await
         .output;
     let share = |look: &str| look.split(' ').next() == look.split(' ').nth(1);
@@ -879,7 +885,10 @@ async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
     // One that is a slow virtual machine itself gives a turn so rarely that it had 82, and once
     // all 100: it is looked at for longer, and they have to part at all.
     let most = if slow() > 1 { many - many / 10 } else { 50 };
-    assert!(shared <= most, "they shared it for {shared} looks of {many}");
+    assert!(
+        shared <= most,
+        "they shared it for {shared} looks of {many}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
