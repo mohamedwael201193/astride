@@ -385,6 +385,7 @@ put_away = { file = "/var/lib/virtax/put-away", size = "16GiB" }
   disk too.
 - **After a loss it is slow for a while.** The memory that was there is on home's disk, and is read from it as it is touched, up to 64 pages at a time where they were
   put away together. The processors that were there run at home, beside home's own.
+- **A server that says nothing is taken for gone after 3 seconds,** not after 0.4, as it is not had back: until then whoever needs one of its pages waits. One whose vmm ends is gone at once.
 - **It takes no other server in the place of a lost one** for as long as it runs, and goes on with those that are left: without any of them at last, from home's memory and
   disk alone.
 - The file is for the loss of the others. If home itself loses its power the machine starts again from its disks, as ever.

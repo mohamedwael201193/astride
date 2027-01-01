@@ -1529,6 +1529,36 @@ impl PutsAway {
     }
 }
 
+/// Kills that half, and what it had goes with it, as with a server of its own: all halves
+/// share one host module here.
+fn kill_with_its_memory(machine: &mut Machine, other: usize) {
+    let of = format!("half-{}-", machine.others[other].child.id());
+    kill(machine, &[other]);
+    let control = Control::open().expect("the host module is loaded");
+    let since = Instant::now();
+    loop {
+        let listed = control.regions().expect("it answers").unwrap_or_default();
+        let mut left = listed
+            .iter()
+            .filter(|one| one.own.to_string().starts_with(&of))
+            .peekable();
+        if left.peek().is_none() {
+            return;
+        }
+        left.for_each(|one| drop(control.remove(&one.region)));
+        assert!(since.elapsed() < patience(), "its memory stays");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// What came of it, and how much room the file had: with none left everything waits, and that
+/// says nothing of the halves.
+async fn goes_on_with_room(machine: &mut Machine, puts: &PutsAway) {
+    let came = machine.comes_of_it(KNOWN_WITHIN).await;
+    let held = puts.control.held().expect("it says what it has");
+    assert_eq!(came, Came::GoesOn, "{held:?}, to keep {}", puts.keep);
+}
+
 impl Drop for PutsAway {
     fn drop(&mut self) {
         let file = virtax_machine::HostFile::from(self.file.clone());
@@ -1571,12 +1601,12 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         }
         tokio::time::sleep(Duration::from_millis(370 * u64::from(time))).await;
         let before = puts.away(&machine);
-        kill(&mut machine, &[1 - time as usize % 2]);
-        assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+        kill_with_its_memory(&mut machine, 1 - time as usize % 2);
+        goes_on_with_room(&mut machine, &puts).await;
         let first = told(&machine);
         let between = puts.away(&machine);
-        kill(&mut machine, &[0]);
-        assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+        kill_with_its_memory(&mut machine, 0);
+        goes_on_with_room(&mut machine, &puts).await;
         let is_over = fills.runs.is_finished();
         let ran = fills.ends_within(8 * patience()).await;
         assert!(

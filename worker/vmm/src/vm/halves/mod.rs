@@ -159,6 +159,10 @@ const GONE_AFTER: Duration = Duration::from_secs(30);
 /// take it for gone costs the way home and back, and no more. One packet that is
 /// lost comes again within half of it.
 const SILENT_AFTER: Duration = Duration::from_millis(400);
+/// And for one of a machine that home has no room for all of: it gets no other in its place
+/// for as long as it runs, so to take one for gone that was only held up costs much more than
+/// the wait.
+const SILENT_AFTER_WITH_DISK: Duration = Duration::from_secs(3);
 /// How often it is looked for that.
 const LOOKS_FOR_IT: Duration = Duration::from_millis(50);
 

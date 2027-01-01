@@ -23,6 +23,7 @@ impl Half {
         // A half that goes silent in the middle of a message is as gone as
         // one that does between two.
         let silent = match self.side == Side::Home && self.is_kept() {
+            true if self.is_housed() => SILENT_AFTER_WITH_DISK,
             true => SILENT_AFTER,
             false => GONE_AFTER,
         };
