@@ -11337,7 +11337,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let busy = match order {
             Steer::Pause => running
                 .orders
-                .pause(vmm::PauseRequest {})
+                .pause(vmm::PauseRequest::default())
                 .await
                 .map_err(refused("pause"))?,
             Steer::Resume => running
@@ -12986,11 +12986,15 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             )
             .await;
         }
-        if was == Phase::Running {
+        let apart = was == Phase::Running
+            && held_for == HeldFor::Point
+            && *kept == Kept::ForCallers
+            && running.stands_apart(id).await;
+        if was == Phase::Running && !apart {
             running.together(id).await?;
             running
                 .orders
-                .pause(vmm::PauseRequest {})
+                .pause(vmm::PauseRequest::default())
                 .await
                 .map_err(refused("pause"))?;
         }

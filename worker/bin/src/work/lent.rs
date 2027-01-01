@@ -233,6 +233,23 @@ pub async fn gather(orders: &mut Orders) -> anyhow::Result<()> {
 }
 
 impl super::Running {
+    /// Has the machine held still for a point where it is, on several workers, if it is on
+    /// several: what is saved of it then is what its home has, which is all of it. False if
+    /// it is to be brought together for that first.
+    pub(super) async fn stands_apart(&mut self, id: &MachineId) -> bool {
+        if self.lenders == Lenders::Nobody {
+            return false;
+        }
+        let asked = self.orders.pause(vmm::PauseRequest { apart: true });
+        match asked.await {
+            Ok(_) => true,
+            Err(status) => {
+                tracing::info!(%id, why = status.message(), "the machine is brought together for its point");
+                false
+            }
+        }
+    }
+
     /// Brings the machine together for what its vmm is asked next.
     pub(super) async fn together(&mut self, id: &MachineId) -> anyhow::Result<()> {
         if self.lenders == Lenders::Nobody {

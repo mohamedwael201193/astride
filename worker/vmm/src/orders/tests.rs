@@ -577,7 +577,7 @@ async fn a_stop_or_start_in_the_instant_a_machine_ends_itself_waits_until_its_di
             .await
     });
     let paused = orders
-        .pause(Request::new(crate::proto::PauseRequest {}))
+        .pause(Request::new(crate::proto::PauseRequest::default()))
         .await
         .expect_err("a machine that is ending is not paused");
     assert!(

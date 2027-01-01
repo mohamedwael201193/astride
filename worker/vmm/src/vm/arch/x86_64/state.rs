@@ -666,6 +666,98 @@ pub fn go_on_processor(vcpu: &VcpuFd, saved: &saved::Processor, reads: bool) -> 
     blocks_interrupts(vcpu, reads)
 }
 
+/// The whole state of a processor that is away: `here`, what its stand-in is at, with all
+/// of the other in its place that [`go_on_processor`] would set, or [`arrive_processor`]
+/// if it `was_sent`. And each of these interrupts waits for it.
+pub fn goes_on_as(
+    here: saved::Processor,
+    away: &saved::Processor,
+    was_sent: bool,
+    interrupts: &[u8],
+) -> anyhow::Result<saved::Processor> {
+    let (mut sregs, own): (kvm_bindings::kvm_sregs, kvm_bindings::kvm_sregs) = (
+        read(&away.sregs, "special registers")?,
+        read(&here.sregs, "special registers")?,
+    );
+    sregs.apic_base = own.apic_base;
+    let there: kvm_bindings::kvm_lapic_state = read(&away.lapic, "local APIC")?;
+    let mut lapic: kvm_bindings::kvm_lapic_state = read(&here.lapic, "local APIC")?;
+    // What its stand-in has in hand and has not said yet waits for the processor.
+    let in_hand = vectors(&lapic.regs[APIC_SERVICE]);
+    for offset in APIC_KEPT {
+        lapic.regs[offset..offset + 4].copy_from_slice(&there.regs[offset..offset + 4]);
+    }
+    match was_sent {
+        true => lapic.regs[APIC_SERVICE].fill(0),
+        false => lapic.regs[APIC_SERVICE].copy_from_slice(&there.regs[APIC_SERVICE]),
+    }
+    for (here, there) in lapic.regs[APIC_PENDING]
+        .iter_mut()
+        .zip(&there.regs[APIC_PENDING])
+    {
+        *here |= there;
+    }
+    let mut msrs = here.msrs;
+    for msr in away.msrs.iter().filter(|msr| !is_elsewheres(msr.index)) {
+        match msrs.iter_mut().find(|own| own.index == msr.index) {
+            Some(own) => own.data = msr.data,
+            None => msrs.push(*msr),
+        }
+    }
+    let state = saved::Processor {
+        mp_state: away.mp_state.clone(),
+        regs: away.regs.clone(),
+        sregs: bytes(&sregs),
+        xsave: away.xsave.clone(),
+        xcrs: away.xcrs.clone(),
+        debug_regs: away.debug_regs.clone(),
+        lapic: bytes(&lapic),
+        msrs,
+        events: away.events.clone(),
+        cpuid: here.cpuid,
+        tsc_khz: here.tsc_khz,
+        registers: here.registers,
+    };
+    let mut all = in_hand;
+    all.extend(interrupts);
+    waits_for(state, &all)
+}
+
+/// The processor in this state with these interrupts waiting for it. One that is there
+/// already is there once. A kick ends the processor's halt.
+pub fn waits_for(
+    mut state: saved::Processor,
+    interrupts: &[u8],
+) -> anyhow::Result<saved::Processor> {
+    let mut lapic: kvm_bindings::kvm_lapic_state = read(&state.lapic, "local APIC")?;
+    for vector in interrupts {
+        match *vector {
+            crate::vm::halves::KICK => {
+                let mut at: kvm_bindings::kvm_mp_state = read(&state.mp_state, "processor state")?;
+                if at.mp_state == kvm_bindings::KVM_MP_STATE_HALTED {
+                    at.mp_state = kvm_bindings::KVM_MP_STATE_RUNNABLE;
+                    state.mp_state = bytes(&at);
+                }
+            }
+            crate::vm::halves::NMI => {
+                let mut events: kvm_vcpu_events = read(&state.events, "pending events")?;
+                events.nmi.pending = 1;
+                events.flags |= kvm_bindings::KVM_VCPUEVENT_VALID_NMI_PENDING;
+                state.events = bytes(&events);
+            }
+            vector => {
+                let at = APIC_PENDING.start
+                    + usize::from(vector / 32) * 16
+                    + usize::from(vector % 32 / 8);
+                let bits = lapic.regs[at] as u8 | 1 << (vector % 8);
+                lapic.regs[at] = bits as std::os::raw::c_char;
+            }
+        }
+    }
+    state.lapic = bytes(&lapic);
+    Ok(state)
+}
+
 /// Whether the processor takes no interrupt at all for now, whatever the
 /// machine has it do.
 pub fn blocks_interrupts(vcpu: &VcpuFd, blocks: bool) -> anyhow::Result<()> {

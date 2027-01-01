@@ -26,7 +26,7 @@ const HERE_WITHIN: Duration = Duration::from_secs(20);
 /// The vectors by which Linux has another processor look for something new: a
 /// function to call, for one or for many, and a program to run. It finds
 /// nothing if there is nothing.
-const LOOK: [u8; 4] = [0xfb, 0xfc, 0xfd, standin::KICK];
+pub const LOOK: [u8; 4] = [0xfb, 0xfc, 0xfd, standin::KICK];
 
 impl Half {
     /// The pages that the program may write whose tables begin at `top`, by those of

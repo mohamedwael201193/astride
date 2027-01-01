@@ -390,6 +390,8 @@ impl Half {
                 return Ok(false);
             }
         };
+        // A point that is being taken is of the machine with that half.
+        self.gate.waits();
         let turn = SeesTo::takes(&self.sees_to_a_loss);
         // One that is leaving for it at this moment has left, or stays, after this. It
         // may need a page of that half's for it, which would only come later.

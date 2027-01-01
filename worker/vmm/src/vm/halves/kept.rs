@@ -1145,6 +1145,42 @@ impl Known {
         })
     }
 
+    /// Whether the processor could go on from what is known of it with nothing else done
+    /// before: no access of a device of it is under way.
+    pub fn is_between(&self, cpu: u32) -> Result<(), String> {
+        if self.unknown {
+            return Err("it is not known what its processors there are at".into());
+        }
+        if self.sent.contains_key(&cpu) {
+            return Ok(());
+        }
+        match self.left.get(&cpu) {
+            None => Err(format!("nothing is known of processor {cpu}")),
+            Some(left) if left.leaves => Err(format!("processor {cpu} is on its way")),
+            Some(left) if left.reads != 0 || !left.writes.is_empty() => {
+                Err(format!("processor {cpu} is at a device"))
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// The same that [`Known::goes_on`] has the processor go on from, and nothing is
+    /// taken out.
+    pub fn shows(&self, cpu: u32) -> Option<super::point::Away> {
+        let sent = self.sent.get(&cpu);
+        let left = || self.left.get(&cpu).and_then(|left| left.state.as_ref());
+        Some(super::point::Away {
+            state: sent.or_else(left)?.clone(),
+            was_sent: sent.is_some(),
+            missed: self
+                .interrupts
+                .iter()
+                .filter(|(_, of, _)| *of == cpu)
+                .map(|(.., vector)| *vector)
+                .collect(),
+        })
+    }
+
     /// The interrupts that are in nothing home has.
     pub fn interrupts(&mut self) -> Vec<(u32, u8)> {
         std::mem::take(&mut self.interrupts)

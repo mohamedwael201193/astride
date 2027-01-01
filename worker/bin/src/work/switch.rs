@@ -488,7 +488,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             running.together(id).await?;
             running
                 .orders
-                .pause(vmm::PauseRequest {})
+                .pause(vmm::PauseRequest::default())
                 .await
                 .map_err(refused("pause"))?;
         }

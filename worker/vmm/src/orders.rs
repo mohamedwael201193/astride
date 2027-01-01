@@ -873,6 +873,7 @@ impl Shared {
             endings,
         };
         let start = if paused { Vm::start_paused } else { Vm::start };
+        let mut apart = false;
         let vm = match state {
             None => start(setup, Beginning::Boot)?,
             Some(saved) => {
@@ -889,11 +890,27 @@ impl Shared {
                     crate::vm::Differing::of(&held.machine, &state).carried(&held.machine);
                 let vm = start(setup, Beginning::Carry(&state))?;
                 held.machine = carried;
+                apart = state.apart;
                 vm
             }
         };
         self.install(held, vm, ended);
+        self.is_on_one_again(held.run, apart);
         Ok(())
+    }
+
+    /// The machine goes on from a point that was taken while it was on several workers, if
+    /// `apart`: its kernel keeps work off processors that others ran, until it is told that
+    /// they are here.
+    fn is_on_one_again(self: &Arc<Self>, run: u64, apart: bool) {
+        #[cfg(target_arch = "x86_64")]
+        if apart {
+            let shared = Arc::clone(self);
+            tokio::runtime::Handle::current()
+                .spawn(async move { lent::is_whole(&shared, run).await });
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = (run, apart);
     }
 
     /// Builds the machine `held` names as `shape`, with all but its state,
@@ -961,6 +978,7 @@ impl Shared {
         match prepared.restore(&state, paused) {
             Ok(vm) => {
                 self.install(held, vm, ended);
+                self.is_on_one_again(held.run, state.apart);
                 Ok(())
             }
             Err(NotRestored::NotAsBuilt(shape)) => Err(not_as_built(&shape)),
@@ -1779,9 +1797,10 @@ impl vmm_server::Vmm for Orders {
 
     async fn pause(
         &self,
-        _request: Request<proto::PauseRequest>,
+        request: Request<proto::PauseRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
-        self.blocking(|shared| {
+        let apart = request.into_inner().apart;
+        self.blocking(move |shared| {
             let mut holding = lock(&shared.holding);
             let Holding::Busy(held) = &mut *holding else {
                 return Err(unoccupied());
@@ -1796,7 +1815,14 @@ impl vmm_server::Vmm for Orders {
             // state is never taken, and it runs on as before until its end
             // stops or restarts it.
             whole(vm)?;
-            if vm.pause() == crate::vm::vcpu::Paused::Ended {
+            let paused = match apart {
+                #[cfg(target_arch = "x86_64")]
+                true => vm
+                    .pause_apart()
+                    .map_err(|error| Status::failed_precondition(format!("{error:#}")))?,
+                _ => vm.pause(),
+            };
+            if paused == crate::vm::vcpu::Paused::Ended {
                 tracing::info!(machine = %held.machine.id, "the machine is not paused: one of its processors ended, and the machine with it");
                 let _ = vm.resume();
                 return Err(ending());

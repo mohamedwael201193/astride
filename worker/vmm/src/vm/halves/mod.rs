@@ -30,6 +30,7 @@
 //!   without it; [`marks`]: which pages are looked at for that and which are
 //!   protected; [`parts`]: only what changed in them is said; [`lost`]: how it
 //!   goes on once a worker is lost.
+//! - [`point`]: how a point is taken of the machine while it is on several workers.
 //! - [`home`], [`far`]: how each half begins and ends.
 //!
 //! Of the locks, whoever takes more than one takes them in this order:
@@ -57,6 +58,7 @@ mod memory;
 pub mod need;
 pub mod pages;
 mod parts;
+pub mod point;
 mod processors;
 mod rooms;
 mod rounds;
@@ -93,7 +95,8 @@ pub use devices::Access;
 pub use follows::GOES;
 pub use home::{Home, Lender, kernel_of};
 pub(super) use processors::message;
-pub(super) use standin::NMI;
+pub use lost::LOOK;
+pub(super) use standin::{KICK, NMI};
 use talk::{Line, Talk, Way};
 use wire::{Head, Kind};
 
@@ -431,6 +434,8 @@ pub struct Half {
     moving: Mutex<()>,
     /// Whoever holds that sees to a loss: another loss waits for as long as it takes.
     sees_to_a_loss: AtomicBool,
+    /// Shut while a point is taken of what home has.
+    gate: point::Gate,
     /// Some processor is asked for something: for the thread that calls them.
     asks: Mutex<bool>,
     asked: Condvar,
@@ -535,6 +540,7 @@ impl Half {
             own: AtomicU64::new(0),
             moving: Mutex::default(),
             sees_to_a_loss: AtomicBool::new(false),
+            gate: point::Gate::default(),
             asks: Mutex::default(),
             asked: Condvar::new(),
             by_itself: AtomicBool::new(true),

@@ -2108,6 +2108,45 @@ impl Vm {
         paused
     }
 
+    /// As [`Vm::pause`], of a machine that is on several workers, and stays there: what
+    /// [`Vm::save`] says then is what its home has of it, at one instant ([`halves::point`]).
+    /// The others run on, so the machine's clocks do as well. An error where no such
+    /// instant came: the machine runs then as before.
+    #[cfg(target_arch = "x86_64")]
+    pub fn pause_apart(&self) -> anyhow::Result<vcpu::Paused> {
+        let half = self.half().context("the machine is on one worker")?;
+        let started = std::time::Instant::now();
+        loop {
+            self.paused.send_replace(true);
+            self.running.set(false);
+            self.maker.joins.hold();
+            let paused = self.processors.pause();
+            let stands = match paused {
+                vcpu::Paused::Whole => half.stands(),
+                vcpu::Paused::Ended => Ok(()),
+            };
+            match stands {
+                Ok(()) => {
+                    let took = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                    self.paused_us
+                        .store(took, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(paused);
+                }
+                Err(why) => {
+                    self.maker.joins.let_go();
+                    self.paused.send_replace(false);
+                    self.processors.resume();
+                    self.running.set(true);
+                    anyhow::ensure!(
+                        started.elapsed() < halves::point::TRIES_FOR && self.half().is_some(),
+                        "no point can be taken of it there: {why}"
+                    );
+                    std::thread::sleep(halves::point::TRIES_AGAIN);
+                }
+            }
+        }
+    }
+
     /// Lets the machine's processors run only `share` of the time; 1 lets
     /// them run freely again.
     pub fn throttle(&self, share: f64) {
@@ -2128,6 +2167,16 @@ impl Vm {
         if !lost.is_empty() {
             self.maker.joins.hold();
             return Err(lost);
+        }
+        // What was held still for a point while the machine is on several workers goes on
+        // with no word to it: the others ran all along.
+        #[cfg(target_arch = "x86_64")]
+        if let Some(half) = self.half().filter(|half| half.is_standing()) {
+            half.goes_on();
+            self.paused.send_replace(false);
+            self.processors.resume();
+            self.running.set(true);
+            return Ok(());
         }
         if self.kernel
             && let Err(error) = self.tell_resumed()
@@ -2263,10 +2312,10 @@ impl Vm {
             .filter(|(id, _)| present.get(*id).copied().unwrap_or(false))
         {
             let reading = std::time::Instant::now();
-            processors.push(
-                arch::save_processor(&lock(vcpu), &self.host)
-                    .with_context(|| format!("cannot save processor {id}"))?,
-            );
+            let state = arch::save_processor(&lock(vcpu), &self.host)
+                .and_then(|state| self.as_home_has_it(id, state))
+                .with_context(|| format!("cannot save processor {id}"))?;
+            processors.push(state);
             steps.push((format!("cpu{id}"), reading.elapsed().as_micros()));
         }
         steps.push((String::from("processors"), started.elapsed().as_micros()));
@@ -2310,9 +2359,50 @@ impl Vm {
             }),
             #[cfg(not(target_arch = "x86_64"))]
             nodes: None,
+            apart: self.is_standing(),
         };
         drop(serial);
         Ok((state, steps))
+    }
+
+    /// Whether a point is taken of the machine while it is on several workers.
+    fn is_standing(&self) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        return self.half().is_some_and(|half| half.is_standing());
+        #[cfg(not(target_arch = "x86_64"))]
+        false
+    }
+
+    /// The state of processor `id`, whose thread here is at `here`: that, but while a point
+    /// is taken of a machine on several workers. Then one that is away is as its home would
+    /// have it go on were the other worker lost now, and each is told to look whether
+    /// another wants something of it, as after a loss.
+    #[cfg(target_arch = "x86_64")]
+    fn as_home_has_it(
+        &self,
+        id: usize,
+        here: saved::Processor,
+    ) -> anyhow::Result<saved::Processor> {
+        let Some(half) = self.half().filter(|half| half.is_standing()) else {
+            return Ok(here);
+        };
+        match half.away_for_point(id) {
+            None => arch::waits_for(here, &halves::LOOK),
+            Some(away) => {
+                let mut waits = away.missed;
+                waits.extend(halves::LOOK);
+                arch::goes_on_as(here, &away.state, away.was_sent, &waits)
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    fn as_home_has_it(
+        &self,
+        _id: usize,
+        here: saved::Processor,
+    ) -> anyhow::Result<saved::Processor> {
+        Ok(here)
     }
 
     /// Whether the machine's kernel has started all of its processors.

@@ -60,6 +60,7 @@ impl Half {
                 held = None;
                 // Nothing of it is acted on before all of it is here.
                 let lot = kept::lot(&mut from, &head)?;
+                let _inside = self.gate.enters();
                 match self.hear_lot(way, &lot, &mut left, &mut room) {
                     Ok(true) => continue,
                     Ok(false) => {}

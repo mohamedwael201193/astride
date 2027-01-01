@@ -487,6 +487,7 @@ impl Half {
         moves: &[need::Move],
     ) -> Vec<(need::Move, anyhow::Result<Duration>)> {
         let _moving = lock(&self.moving);
+        self.gate.waits();
         self.moved(moves)
     }
 

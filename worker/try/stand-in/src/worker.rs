@@ -518,7 +518,7 @@ impl Worker {
         let since = Instant::now();
         held.vmm
             .orders
-            .pause(vmm::PauseRequest {})
+            .pause(vmm::PauseRequest::default())
             .await
             .map_err(status("pause"))?;
         let paused = since.elapsed();

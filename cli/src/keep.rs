@@ -59,8 +59,11 @@ const LOOKS: Duration = Duration::from_millis(500);
 /// control node was on that server too, or no worker with room.
 const AGAIN: Duration = Duration::from_secs(1);
 const IN_THE_WAY: Duration = Duration::from_secs(60);
-/// How long a home may say nothing before a machine that is held back goes on elsewhere.
-const SILENT: Duration = Duration::from_secs(3);
+/// How long a home may say nothing before a machine that is held back goes on elsewhere, and how
+/// often it is knocked at. It does no harm to take one that is slow for gone: what the machine
+/// does there is heard by nobody.
+const SILENT: Duration = Duration::from_millis(600);
+const KNOCKS: Duration = Duration::from_millis(100);
 /// Where a worker listens for the others (`virtax_cluster::ports::WORKERS`).
 const WORKERS: u16 = 7403;
 /// So many points are left: the last one, and the one before it until the next is ready.
@@ -73,11 +76,11 @@ pub struct Keep {
     #[arg(
         long,
         value_name = "SECONDS",
-        default_value_t = 15,
-        value_parser = clap::value_parser!(u32).range(1..),
-        help = "how often a point of it is taken: so much is done again at the most, and what a point takes to be ready"
+        default_value_t = 15.0,
+        value_parser = seconds,
+        help = "how often a point of it is taken, 0 for one after another: so much is done again at the most, and what a point takes to be ready"
     )]
-    pub every: u32,
+    pub every: f64,
     #[arg(
         long,
         help = "end once it went on, rather than keep the machine that it is then"
@@ -88,6 +91,13 @@ pub struct Keep {
         help = "hold back what it sends to other servers until a point has it: connections live through the loss of its home, and each answer waits for the next point"
     )]
     pub hold: bool,
+}
+
+fn seconds(said: &str) -> Result<f64, String> {
+    match said.parse::<f64>() {
+        Ok(seconds) if (0.0..=86_400.0).contains(&seconds) => Ok(seconds),
+        _ => Err("a number of seconds, from 0 to 86400".into()),
+    }
 }
 
 /// A point that was taken for this, as far as the choice of one goes.
@@ -152,6 +162,9 @@ where
     }
 }
 
+/// Which home answered last, and when.
+type Heard = (NodeName, Instant);
+
 struct Keeper {
     client: Client,
     out: Out,
@@ -169,32 +182,50 @@ struct Ways {
     hosts: Vec<Host>,
 }
 
-impl Keeper {
-    /// The points of the machine that it could go on from now.
-    async fn ready(&self, machine: &MachineId) -> Result<Vec<Taken>, virtax::Error> {
-        let points = self.client.points().list().of(machine.clone()).await?;
-        Ok(points
-            .into_iter()
-            .filter(|point| {
-                point.labels.contains_key(MARK)
-                    && point.doubtful.is_none()
-                    && matches!(point.state, PointState::Ready)
-            })
-            .map(|point| Taken {
-                id: point.id,
-                made: point.made,
-            })
-            .collect())
+/// The points of the machine that it could go on from now.
+async fn ready(client: &Client, machine: &MachineId) -> Result<Vec<Taken>, virtax::Error> {
+    let points = client.points().list().of(machine.clone()).await?;
+    Ok(points
+        .into_iter()
+        .filter(|point| {
+            point.labels.contains_key(MARK)
+                && point.doubtful.is_none()
+                && matches!(point.state, PointState::Ready)
+        })
+        .map(|point| Taken {
+            id: point.id,
+            made: point.made,
+        })
+        .collect())
+}
+
+/// Removes those that no machine will go on from. Their layers go once nothing needs them. One
+/// that cannot go now does the next time.
+async fn tidies_up(client: Client, machine: MachineId) {
+    for old in spare(ready(&client, &machine).await.unwrap_or_default()) {
+        let _ = client.point(old).remove().await;
     }
+}
+
+impl Keeper {
 
     /// Takes one point after another, for ever. One that cannot be taken now, as while the
     /// machine moves, is left out.
     async fn takes(&self, machine: &MachineId) -> Failure {
-        let mut said = String::new();
+        let (mut said, mut tidies) = (String::new(), None::<tokio::task::JoinHandle<()>>);
         loop {
             let began = Instant::now();
             match self.take(machine).await {
-                Ok(()) => said.clear(),
+                Ok(()) => {
+                    said.clear();
+                    // Nobody waits for the old ones to go.
+                    if tidies.as_ref().is_none_or(tokio::task::JoinHandle::is_finished) {
+                        tidies = Some(tokio::spawn(tidies_up(
+                            self.client.clone(),
+                            machine.clone(),
+                        )));
+                    }
+                }
                 Err(failure) if passes(&failure) => {
                     let why = failure.to_string();
                     if why != said {
@@ -222,18 +253,13 @@ impl Keeper {
             return Ok(());
         }
         let point = handle.capture().name(NAME).label(MARK, "yes").await?;
-        self.client.point(point.id).ready().await?;
-        for old in spare(self.ready(machine).await?) {
-            // Its layers go once nothing needs them. If it cannot go now, it does the next time.
-            let _ = self.client.point(old).remove().await;
-        }
-        Ok(())
+        self.client.point(point.id).ready().await.map(drop)
     }
 
     /// Waits until the machine is to go on elsewhere: the cluster says that its home is dead, or,
     /// if nobody hears what it does there, that home says nothing any more.
     async fn dies(&self, machine: &MachineId) -> Result<Gone, Failure> {
-        let mut heard: Option<(NodeName, Instant)> = None;
+        let mut heard: Option<Heard> = None;
         loop {
             match self.home_of(machine).await {
                 Ok(Some((gone, worker))) => {
@@ -246,39 +272,46 @@ impl Keeper {
                     }
                 }
                 Ok(None) => heard = None,
-                // It may be this one that nobody reaches.
-                Err(failure) if passes(&failure) => heard = None,
+                // The cluster may have no leader for a moment, if that was there too. Or it is this
+                // one that nobody reaches, and the knocks say so.
+                Err(failure) if passes(&failure) => {}
                 Err(failure) => return Err(failure.into()),
             }
-            tokio::time::sleep(LOOKS).await;
+            tokio::time::sleep(if self.hold { KNOCKS } else { LOOKS }).await;
         }
     }
 
     /// Whether `home`, which was heard before, has not been for [`SILENT`]. It may be alive all the same:
     /// what the machine does there is heard by nobody, so it does no harm if it goes on elsewhere
-    /// too soon. Without that only the cluster can say so.
-    async fn is_silent(
-        &self,
-        home: &NodeName,
-        at: &str,
-        heard: &mut Option<(NodeName, Instant)>,
-    ) -> bool {
+    /// too soon. Without that only the cluster can say so. While it says nothing it is knocked at
+    /// again and again, and the cluster is asked nothing meanwhile.
+    async fn is_silent(&self, home: &NodeName, at: &str, heard: &mut Option<Heard>) -> bool {
         let at = at
             .parse::<SocketAddr>()
             .map(|at| at.ip())
             .or_else(|_| at.parse::<IpAddr>());
         let Ok(at) = at else { return false };
-        let knock = tokio::net::TcpStream::connect((at, WORKERS));
-        let answers = match tokio::time::timeout(LOOKS, knock).await {
-            Ok(Ok(_)) => true,
-            // Its kernel says that nobody listens: a worker that is being replaced.
-            Ok(Err(error)) => error.kind() == std::io::ErrorKind::ConnectionRefused,
-            Err(_) => false,
-        };
-        if answers {
-            *heard = Some((home.clone(), Instant::now()));
+        loop {
+            let began = Instant::now();
+            let knock = tokio::net::TcpStream::connect((at, WORKERS));
+            let answers = match tokio::time::timeout(KNOCKS, knock).await {
+                Ok(Ok(_)) => true,
+                // Its kernel says that nobody listens: a worker that is being replaced.
+                Ok(Err(error)) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+                Err(_) => false,
+            };
+            if answers {
+                *heard = Some((home.clone(), Instant::now()));
+                return false;
+            }
+            match heard {
+                Some((known, last)) if known == home && last.elapsed() > SILENT => return true,
+                Some((known, _)) if known == home => {
+                    tokio::time::sleep(KNOCKS.saturating_sub(began.elapsed())).await;
+                }
+                _ => return false,
+            }
         }
-        matches!(heard, Some((known, last)) if known == home && last.elapsed() > SILENT)
     }
 
     /// Whether the machine's home is dead, as the cluster says.
@@ -331,7 +364,10 @@ impl Keeper {
     /// point: it is its home's then, as ever.
     async fn goes_on(&self, gone: &Gone) -> Result<Option<(Machine, Taken)>, Failure> {
         let (was, out) = (&gone.machine, self.out);
-        let points = until_done(out, "Its points are looked for", || self.ready(&was.id)).await?;
+        let points = until_done(out, "Its points are looked for", || {
+            ready(&self.client, &was.id)
+        })
+        .await?;
         let Some(point) = newest(&points).cloned() else {
             return Ok(None);
         };
@@ -644,7 +680,7 @@ impl Keep {
         let keeper = Keeper {
             client,
             out: cx.out,
-            every: Duration::from_secs(self.every.into()),
+            every: Duration::from_secs_f64(self.every),
             hold: self.hold,
             once: self.once,
             now: Mutex::new(machine.id.clone()),

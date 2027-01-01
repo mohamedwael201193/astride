@@ -25,6 +25,9 @@ message State {
   // The nodes that the machine booted with, which its kernel goes by for good:
   // unknown for a build before.
   optional Nodes nodes = 14;
+  // It was taken while the machine was on several workers, and its kernel goes by that:
+  // it is told that it is on one as it goes on. None from a build before.
+  bool apart = 15;
 }
 
 // Where the memory of each node begins: none for a machine without any.

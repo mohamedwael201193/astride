@@ -396,7 +396,12 @@ message StopRequest {
   optional double grace = 1;
 }
 
-message PauseRequest {}
+message PauseRequest {
+  // For a point of a machine that is on several workers: it stays there, and what is
+  // saved is what its home has of it. Refused where that cannot be: it is to be
+  // brought together then, and paused as any other.
+  bool apart = 1;
+}
 
 message ResumeRequest {}
 
