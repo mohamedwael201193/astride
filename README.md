@@ -59,7 +59,8 @@ show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lende
 
 ## The home dies too
 
-A borrowed server costs nothing when it goes. One server is different: the machine's home, where its disks and its network are. So the machine can be
+A borrowed server costs nothing when it goes. One server is different: the machine's home, where its disks and its network are. A machine waits there until
+its server is back: "[Its machines can't be started on another worker](https://docs.virtax.dev/setup/worker-failure)", as virtax's own runbook says. This fork does not wait. The machine is
 kept with one command, from any other computer:
 
 ```sh
