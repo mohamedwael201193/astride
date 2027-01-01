@@ -11,7 +11,8 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `flight` | What its processors did, looked at from outside every tenth of a second while one server is lost and another takes its place |
 | `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
 | `home`, `replaced`, `goes-back` | The home is lost; the home is left; the home is gone for good, and the machine goes on from its last point |
-| `held` | The same with connections open to the machine: they go on, and nothing that was confirmed is missing |
+| `held`, `held-on` | The home is taken away for good with clients connected and numbers that they saw confirmed on the disk; `held-on`: the machine that went on is kept as well, so its first answers wait too |
+| `together` | The same, and every server loses its memory at the same moment |
 | `games.jsonl.gz` | Ten games of chess against a machine on four servers, ten looks a second, a server reset in nine of them (`worker/try/plug/record`) |
 | `known` | A number that everybody can look up, counted by Debian's own program while a server is lost: reset, or, in `metal`, without power |
 | `known-home` | The same count, and the server that is lost is the home: `vx machine keep` has it go on |
