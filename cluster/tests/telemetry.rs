@@ -311,6 +311,16 @@ async fn raft_metrics_follow_the_log_and_only_the_leader_says_how_far_behind_oth
         "the leader reports each joined member's health and role"
     );
     assert!(
+        points.iter().any(|(name, attrs, value)| {
+            name == "virtax.cluster.member.cpus.lent"
+                && *value == 0
+                && attrs
+                    .iter()
+                    .any(|(k, v)| k == "virtax.member.name" && v == "worker-0")
+        }),
+        "the leader reports how many processors each worker lends"
+    );
+    assert!(
         points
             .iter()
             .any(|(name, _, _)| name == "virtax.cluster.machines"),

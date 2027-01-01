@@ -12,7 +12,7 @@ import { useKept } from "../current";
 import { about } from "../about";
 import { PhaseMark } from "../marks";
 import { go } from "../places";
-import { called } from "../words";
+import { called, lentTo } from "../words";
 import { doing } from "./actions";
 
 export function Overview({ machine }: { machine: Placed }) {
@@ -49,6 +49,7 @@ export function Overview({ machine }: { machine: Placed }) {
                 </span>
               ),
             Worker: (it) => (it.on ? <CopyText value={it.on} /> : "None"),
+            ...((machine.lent ?? []).length > 0 ? { Lent: (it: Placed) => lentTo(it) } : {}),
             "Last ended": (it) => it.ended && ("code" in it.ended ? `Its command exited with code ${it.ended.code}` : `Its command was ended by signal ${it.ended.signal}`),
           }}
         />

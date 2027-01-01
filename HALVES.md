@@ -165,8 +165,7 @@ program does next.
 A program that writes all over a large memory loses in another way. It meets a protected page at almost every write. The host counts that as time
 in which the machine ran. So each lender measures once what such a fault costs there, which differs many times over between a
 server and one that is a virtual machine itself, and counts the faults of each processor (`halves/faults.rs`). What goes into
-them is no work done. Where home has a processor for it, such a program comes home. Before that eight of them had not done one
-round on the other servers in ten minutes; now all eight are through with sixty rounds in 52 seconds.
+them is no work done. Where home has a processor for it, such a program comes home. Before that, eight of them on other servers hardly came on at all.
 
 How long the machine stands still depends on how the server goes. If its vmm is killed or its kernel ends the connection, home
 knows at once. A server that is without power, or is reset, says nothing: after 0.4 seconds of silence, four words that did not come, it is
@@ -232,8 +231,7 @@ once a kind is known to compute for long and to do well, the next one that is st
 processor, before it has any memory: then none has to follow it.
 
 While they are at home, threads that keep a processor busy take longer turns, a second and up to three for one with much
-memory. Eight compressors of 100 MB on two processors took 90 seconds with the kernel's own turns and 72 with these, where two
-after two take 67.
+memory. That is most of the way from the kernel's own short turns to having two at a time.
 
 What the kernel does by itself had to be kept from looking. A processor at home that balances its load reads the queue of each
 other processor, and those of lent ones are three pages each that change all the time. Now only one that has nothing to do
@@ -368,8 +366,8 @@ while it runs all of these are refused, with that reason.
 - A program whose threads write the same memory all the time, or that starts processes all the time, gains nothing. It ends up
   at home and has what home has.
 - A program of many threads gains by so much less as they tell one another something more often, and as they write more between two such
-  words: each has all that its server changed go home first. Primesieve's sixteen take a number from one counter some forty times in a second and
-  rewrite 6 MB meanwhile: on two servers of 8 processors they are done in four fifths of the time, not in half of it.
+  words: each has all that its server changed go home first. Primesieve's sixteen take their numbers from one counter
+  and rewrite megabytes meanwhile: on two servers of 8 processors they are done in [four fifths of the time](worker/try/halves/results/metal/known.txt), not in half of it.
 - A program that forks all the time with much memory of its own is slow away, and is brought home.
 - While all processors at home are busy, a program that writes all over a large memory stays away and gets next to nothing done
   there, until there is room for it.
@@ -404,9 +402,8 @@ while it runs all of these are refused, with that reason.
   the seventeenth rules, so do not put this on a cluster that has to follow virtax.
 - Not tried with a machine on several servers: `put_away`, a pool over NVMe/TCP (all was
   measured with virtax's test store that speaks S3), hosts that wake a machine, EVPN. Two such machines on the same servers [did 0.95 times the work of one](worker/try/halves/results/beside.txt). A server lends all the processors it has, however busy its own machines keep them.
-- `vx machine get` and `vx machine list` name the servers that lend. `vx node get`, the console and the metrics do not.
 
-Numbers on this page that have no link are from the work itself and have no receipt; those of the README have.
+What was measured has its raw file beside it here. The other numbers on this page are sizes and times that the code has, and its files are named where they are.
 
 ## How it is tested
 

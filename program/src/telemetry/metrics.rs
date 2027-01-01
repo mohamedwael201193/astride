@@ -92,6 +92,7 @@ pub mod raft {
 pub mod cluster {
     pub const MEMBER_STATUS: &str = "virtax.cluster.member.status";
     pub const MEMBER_MEMORY_GIVEN: &str = "virtax.cluster.member.memory.given";
+    pub const MEMBER_CPUS_LENT: &str = "virtax.cluster.member.cpus.lent";
     pub const MEMBER_POOL_TOTAL: &str = "virtax.cluster.member.pool.total";
     pub const MEMBER_POOL_FREE: &str = "virtax.cluster.member.pool.free";
     pub const MACHINES: &str = "virtax.cluster.machines";

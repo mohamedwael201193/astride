@@ -20,6 +20,7 @@ import { Behind, useKept } from "../current";
 import { about } from "../about";
 import { HealthMark, MembershipMark, PlacementMark } from "../marks";
 import { close, go } from "../places";
+import { lentBy } from "../words";
 import { EventWords, stress } from "./event";
 import { useEvents } from "./events";
 import { nodeActions } from "./node-actions";
@@ -63,6 +64,13 @@ function HeldAddresses({ name }: { name: NodeName }) {
       />
     </Section>
   );
+}
+
+/** The processors that a worker runs for machines of other workers. Nothing where it runs none. */
+function Lends({ name }: { name: NodeName }) {
+  const machines = useKept(() => api.machine.list({}), about.machine, [name]);
+  const lends = machines.state === "ready" ? lentBy(name, machines.value.machines) : [];
+  return lends.length > 0 && <p className="mb-m text-body text-text">{`It lends ${lends.join(", ")}. They run on if this worker is lost.`}</p>;
 }
 
 function NodeEvents({ name }: { name: NodeName }) {
@@ -184,6 +192,7 @@ export function NodeSheet({ name }: { name: NodeName }) {
           )}
           {member?.kind === "worker" && (
             <Section title="Machines">
+              <Lends name={name} />
               <div>
                 <Button does={() => go({ at: "machines", on: name })}>Show the machines on this worker</Button>
               </div>

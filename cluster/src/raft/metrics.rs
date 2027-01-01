@@ -85,6 +85,7 @@ pub struct MetricsGuard {
     _replication_lag: ObservableGauge<u64>,
     _member_status: ObservableGauge<u64>,
     _member_memory_given: ObservableGauge<u64>,
+    _member_cpus_lent: ObservableGauge<u64>,
     _member_pool_total: ObservableGauge<u64>,
     _member_pool_free: ObservableGauge<u64>,
     _machines: ObservableGauge<u64>,
@@ -309,6 +310,42 @@ pub fn observe(raft: &Raft, controls: &[Control], repository: Arc<Repository>) -
                     observer.observe(
                         given,
                         &[KeyValue::new("virtax.member.name", worker.name.clone())],
+                    );
+                }
+            })
+            .build()
+    };
+
+    // What a worker runs for machines of others: these machines go on without it.
+    let member_cpus_lent = {
+        let rx = raft.metrics();
+        let repository = Arc::clone(&repository);
+        meter
+            .u64_observable_gauge(cluster_names::MEMBER_CPUS_LENT)
+            .with_unit("{cpu}")
+            .with_callback(move |observer| {
+                if rx.borrow_watched().state != ServerState::Leader {
+                    return;
+                }
+                let (_, state) = repository.agreed();
+                let mut lent = std::collections::BTreeMap::<&str, u64>::new();
+                for member in state.table::<crate::state::Members>().in_order() {
+                    let of = member.node.as_ref().and_then(|l| l.kind.as_ref());
+                    if let Some(learner::Kind::Worker(worker)) = of {
+                        lent.insert(&worker.name, 0);
+                    }
+                }
+                for one in state
+                    .table::<crate::state::Machines>()
+                    .in_order()
+                    .flat_map(|machine| &machine.lent)
+                {
+                    *lent.entry(&one.by).or_default() += u64::from(one.cpus);
+                }
+                for (name, cpus) in lent {
+                    observer.observe(
+                        cpus,
+                        &[KeyValue::new("virtax.member.name", name.to_owned())],
                     );
                 }
             })
@@ -608,6 +645,7 @@ pub fn observe(raft: &Raft, controls: &[Control], repository: Arc<Repository>) -
         _replication_lag: replication_lag,
         _member_status: member_status,
         _member_memory_given: member_memory_given,
+        _member_cpus_lent: member_cpus_lent,
         _member_pool_total: member_pool_total,
         _member_pool_free: member_pool_free,
         _machines: machines,

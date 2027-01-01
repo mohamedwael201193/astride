@@ -58,7 +58,7 @@ const GOES: &str = "kept-lost-home";
 /// On a machine that is held back: the worker that follows it, save by save. What was answered
 /// since its last point is there and nowhere else, so that is where it goes on
 /// (`virtax_cluster::rules::FOLLOWED_BY`).
-const AT: &str = "kept-at";
+pub(crate) const AT: &str = "kept-at";
 /// How often a point of it is taken then, unless it is said: saves come in between, and a point
 /// is where the ones after it begin.
 const BETWEEN: Duration = Duration::from_secs(2);

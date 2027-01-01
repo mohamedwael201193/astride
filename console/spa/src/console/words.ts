@@ -1,3 +1,4 @@
+import type { Placed } from "@/api/types/cluster";
 import type { Pinned } from "@/api/types/model";
 
 export type Described = { name?: string; labels?: Record<string, string>; tags?: string[] };
@@ -44,4 +45,18 @@ export function pinnedOn(pinned: Pinned | undefined): string {
   if (pinned.workers === 0) return "No worker of its architecture yet";
   const where = pinned.on.length === pinned.workers && !pinned.to ? "On every worker" : `On ${pinned.on.length} of ${pinned.workers} workers`;
   return pinned.waiting ? `${where}: ${pinned.waiting}` : where;
+}
+
+type Lent = Pick<Placed, "id" | "lent"> & Described;
+
+/** Who runs processors of this machine beside its own worker. */
+export function lentTo(machine: Lent): string {
+  return (machine.lent ?? []).map((one) => `${counted(one.cpus, "processor", "processors")} on ${one.by}`).join(", ");
+}
+
+/** What this worker runs of machines that are at home elsewhere, a line for each. */
+export function lentBy(worker: string, machines: readonly Lent[]): string[] {
+  return machines.flatMap((machine) =>
+    (machine.lent ?? []).filter((one) => one.by === worker && one.cpus > 0).map((one) => `${counted(one.cpus, "processor", "processors")} to ${called(machine, machine.id)}`),
+  );
 }

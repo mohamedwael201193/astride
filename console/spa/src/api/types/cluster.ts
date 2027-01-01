@@ -68,6 +68,8 @@ export type Placed = {
   calledOff?: { doing: "move" | "hibernation" | "start" | "run"; why: string; at: string };
   waiting?: string;
   needs?: Needs;
+  /** Who runs processors of it beside its own worker, and how many. */
+  lent?: { by: NodeName; cpus: number; memory?: Bytes }[];
 } & Described & Made;
 
 export type Wanted = { machine: MachineId; wanted: Phase };

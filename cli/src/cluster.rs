@@ -4,6 +4,8 @@ use virtax_control_api::cluster::{self as api, event::What};
 use virtax_control_api::followed_again::FollowedAgain;
 use virtax_machine::proto::Phase;
 
+use virtax::Machine as Placed;
+
 use crate::Ran;
 use crate::completion::{self, Thing};
 use crate::cx::Cx;
@@ -295,7 +297,36 @@ fn node_table(nodes: &[Row]) -> View {
     })
 }
 
-fn node_item(node: &Row) -> View {
+/// A machine as somebody knows it: by its name, if it has one.
+fn called(machine: &Placed) -> String {
+    match machine.name.as_str() {
+        "" => machine.id.to_string(),
+        name => name.to_owned(),
+    }
+}
+
+/// The processors that this worker runs for machines of other workers.
+fn lends(node: &Row, machines: &[Placed]) -> Option<String> {
+    let lent = machines.iter().flat_map(|machine| {
+        let by = machine
+            .lent
+            .iter()
+            .filter(|lent| lent.by.as_str() == node.name);
+        by.map(move |lent| format!("{} to {}", lent.cpus, called(machine)))
+    });
+    Some(lent.collect::<Vec<_>>().join(", ")).filter(|said| !said.is_empty())
+}
+
+/// The machines that this worker follows save by save, and has go on if their home dies.
+fn follows(node: &Row, machines: &[Placed]) -> Option<String> {
+    let all = machines
+        .iter()
+        .filter(|machine| machine.labels.get(crate::keep::AT) == Some(&node.name))
+        .map(called);
+    Some(all.collect::<Vec<_>>().join(", ")).filter(|said| !said.is_empty())
+}
+
+fn node_item(node: &Row, machines: &[Placed]) -> View {
     View::Item(Item {
         fields: vec![
             ("Name", node.name.as_str().into()),
@@ -309,6 +340,8 @@ fn node_item(node: &Row) -> View {
             ("Held up by", node.held.clone().into()),
             ("Processors", node.cpus.map(|cpus| cpus.to_string()).into()),
             ("Memory", node.memory.map(shown::bytes).into()),
+            ("Lends processors", lends(node, machines).into()),
+            ("Follows", follows(node, machines).into()),
             ("Memory in use", node.memory_in_use.map(shown::bytes).into()),
             (
                 "Memory reclaimable",
@@ -429,6 +462,17 @@ impl Node {
                 .detail("at", command.at.clone()));
         }
         let out = cx.out;
+        // What it does for machines of others is said by those machines.
+        let machines = match &self {
+            Self::Get(_) => cx
+                .client()
+                .await?
+                .machines()
+                .list()
+                .await
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let control = &mut cx.control().await?.cluster;
         let (member, says): (model::Member, fn(&Row) -> String) = match self {
             Self::List(_) => {
@@ -453,7 +497,7 @@ impl Node {
                 };
                 out.answer(
                     json::of(&answer, "virtax.control.cluster.NodeAnswer"),
-                    node_item(&row),
+                    node_item(&row, &machines),
                 );
                 return Ok(0);
             }

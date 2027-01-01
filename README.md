@@ -6,7 +6,7 @@
 
 ## Kill this computer.
 
-It is one Linux machine, running on four real servers at once, and it is about to beat you at chess. Pull the plug of any server that it borrows
+It is one Linux machine, running on four separate servers at once, and it is about to beat you at chess. Pull the plug of any server that it borrows
 while it thinks. It slows down, and makes its move.
 
 **[Kill it, on your phone](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
@@ -151,7 +151,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 
 <!--builds-->These are of an earlier vmm until they are measured again: `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120. All others were made with the one that is here<!--/-->.
 
-What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md).
+What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 
 ## Real programs
 

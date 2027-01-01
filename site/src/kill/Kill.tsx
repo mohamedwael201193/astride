@@ -42,7 +42,7 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
             </p>
           ) : (
             <p>
-              It plays chess, on {many(head.names.length)} real servers at once. <span>Press a red button, and one of them goes dark. It slows down, and makes its move.</span>
+              It plays chess, on {many(head.names.length)} separate servers at once. <span>Press a red button, and one of them goes dark. It slows down, and makes its move.</span>
             </p>
           )}
         </div>
