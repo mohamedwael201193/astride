@@ -439,8 +439,11 @@
     margin-top: 18px;
   }
   /* Whoever plays has no large button, and a larger board. */
+  .kill__words p .kill__more {
+    display: none;
+  }
   .kill[data-now] .kill__in {
-    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 196px);
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 244px);
   }
   .kill__live {
     order: 1;

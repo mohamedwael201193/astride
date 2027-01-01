@@ -99,6 +99,20 @@ describe('a live game', () => {
     await rests();
     expect(live.said().no).toMatch(/worker-3 is out already/);
   });
+  it('puts the silence down to a loss only just after it', async () => {
+    const { live, wire, goes } = await both();
+    await live.begins();
+    live.pull(2);
+    await rests();
+    expect(live.said().stunned).toBe(true);
+    await goes(6);
+    expect(live.said().stunned).toBe(false);
+    wire.cut = true;
+    await goes(4);
+    expect(live.told().silent).toBe(true);
+    expect(live.said()).toMatchObject({ stunned: false, out: { name: 'worker-2' } });
+    expect(live.said().unheard).toBeGreaterThan(3);
+  });
   it('says that it hears nothing, and fills in nothing', async () => {
     const { live, wire, goes } = await both();
     await live.begins();

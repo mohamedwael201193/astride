@@ -38,7 +38,7 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
           <Lit as="h1" id="kill-title" lines={['Kill this', 'computer.']} warm now />
           {told.live ? (
             <p>
-              You play white. The red buttons are real: each resets that server at once. <span>Tap a piece, and then where it goes. A server takes about a minute to come back.</span>
+              You play white. The red buttons are real: each resets that server at once. <span className="kill__more">Tap a piece, and then where it goes. </span><span>A server takes about a minute to come back.</span>
             </p>
           ) : (
             <p>
@@ -138,7 +138,7 @@ function Now({ live, told, picks, back }: { live: Live; told: Told; picks: Picks
   if (said.gone)
     return (
       <>
-        <Plate now>Live: nothing is heard</Plate>
+        <Plate off>Live: nothing is heard</Plate>
         <p className="kill__says" role="status">
           The live machine has not answered for {Math.floor(said.unheard)} s. We do not know why. The recorded game is still here.
         </p>
@@ -209,11 +209,11 @@ function ByName({ said, live, picks }: { said: Said; live: Live; picks: Picks })
 
 function saysNow(said: Said, told: Told): string {
   if (said.no) return `That was not done: ${said.no}.`;
-  if (said.out && told.silent) return `${said.out.name} has no power. For a moment the computer says nothing.`;
+  if (said.out && said.stunned) return `${said.out.name} has no power. For a moment the computer says nothing.`;
   if (said.unheard > 2) return `Nothing heard for ${Math.floor(said.unheard)} s.`;
   if (said.over) return said.over.how === 'checkmate' ? (said.over.won === 'you' ? 'Checkmate. You beat it.' : 'Checkmate. It beat you.') : `Nobody won: ${said.over.how}.`;
   if (said.before) return `It plays others as well. ${said.before} ${said.before === 1 ? 'game is' : 'games are'} before yours.`;
-  if (said.thinks) return said.out ? `It thinks, without ${said.out.name}.` : 'It thinks, on all four. Kill one.';
+  if (said.thinks) return said.out ? `It thinks, without ${said.out.name}.` : `It thinks, on all ${many(said.names.length)}. Kill one.`;
   if (!told.there) return said.waits ? 'It lays the board.' : 'It is not your game yet. Begin a new one.';
   return said.check ? 'Check. Your move.' : said.out ? `Your move. ${said.out.name} is dark, and it plays on.` : 'Your move.';
 }

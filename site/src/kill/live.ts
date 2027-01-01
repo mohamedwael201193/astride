@@ -16,6 +16,8 @@ const BASE = '/live';
 const EACH = 0.45;
 const SILENT = 1.3;
 export const GONE = 10;
+/** For how long after a loss silence is put down to the loss. The longest that was ever measured is below it. */
+const STUNNED = 3;
 
 const overHttp: Ask = async (path, said) => {
   const calls = new AbortController();
@@ -63,6 +65,8 @@ export type Said = {
   /** How many have been killed so far, and the longest that the machine was ever silent, in seconds. */
   pulled: number;
   longest: number;
+  /** It has not been heard since a server went dark, and that was only just now: later the silence may have any reason. */
+  stunned: boolean;
   /** For how long the machine has been running, in seconds. */
   running: number;
   /** What a button or a move was answered, if that was no. */
@@ -262,6 +266,7 @@ export class Live implements Source {
       back: plugs.last.at(-1)?.back ?? null,
       pulled: plugs.pulled,
       longest: plugs.longest,
+      stunned: !!this.dark && this.heardAt < this.dark.at && this.clock - this.dark.at < STUNNED,
       running: this.machine?.running ?? 0,
       no: this.no,
       unheard: this.unheard,
