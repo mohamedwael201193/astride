@@ -419,6 +419,13 @@ def together():
             f"and answered {every['served again after s middle']} s after the loss at the middle. Of {many(every['answers'])} writes that a client saw confirmed {many(every['confirmed missing'])} were missing")
 
 
+def together_in_short():
+    """Every server lost at the same moment, for a place that has no room."""
+    every = numbers("together")
+    return (f"{every['went on']} of {every['all servers lost']} times it went on, {many(every['answers wrong'])} answers wrong, {many(every['confirmed missing'])} confirmed writes missing; "
+            f"every client was answered again after {every['served again after s middle']} s at the middle, with the servers' own start in it")
+
+
 def held_in_short():
     """A home that is gone for good, for a place that has no room."""
     every = numbers("held")
@@ -478,7 +485,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "held": both("held", held), "together": together, "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "held": both("held", held), "together": together, "together-in-short": together_in_short, "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short, "programs-untold": programs_untold,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),
