@@ -19,7 +19,7 @@ chmod +x virtax-install
 ./virtax-install up cluster.toml
 ```
 
-A cluster of virtax 0.1.29 is upgraded in place by the same `up`, once the two lines under `[release]` in its `cluster.toml` are those that this fork's `init` writes: `url = "https://github.com/mohamedwael201193/astride/releases/download"` and `version = "0.1.29-astride.1"`. Lending begins once the cluster has raised its rules, [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back). After that the cluster cannot go back to virtax's own releases, so do not put this on a cluster that has to follow them.
+A cluster of virtax 0.1.29 is upgraded in place by the same `up`, once the two lines under `[release]` in its `cluster.toml` are those that this fork's `init` writes: `url = "https://github.com/mohamedwael201193/astride/releases/download"` and `version = "0.1.30-astride.1"`. Lending begins once the cluster has raised its rules, [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back). After that the cluster cannot go back to virtax's own releases, so do not put this on a cluster that has to follow them.
 
 ## Make a machine larger than a server
 

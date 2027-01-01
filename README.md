@@ -21,7 +21,7 @@ really reset in nine of them. Which plug, and when, is up to you.
   <img src="docs/readme/badge-kvm.svg" height="28" alt="Stock KVM">
   <img src="docs/readme/badge-tcp.svg" height="28" alt="Plain TCP">
   <img src="docs/readme/badge-linux.svg" height="28" alt="x86-64, Linux 6.17 or later">
-  <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.29"></a>
+  <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.30"></a>
 </p>
 
 ## In one look
@@ -341,7 +341,7 @@ servers. The same runs [on every push](.github/workflows/halves.yml). And [by ha
 
 ## Built in the hackathon
 
-All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.29](https://github.com/mohamedwael201193/astride/compare/v0.1.29...main)
+All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.30](https://github.com/mohamedwael201193/astride/compare/v0.1.30...main)
 is in its commits; those of the first two days were split afterwards.
 
 | Part of virtax | What it can do now |
@@ -367,6 +367,6 @@ that moment, and is taken whole from what its home has.
 
 ## Licence
 
-It is based on virtax 0.1.29, by [Boxd](https://boxd.sh), under [its licences](LICENSE), which this fork keeps. Two repairs of 0.1.30, for a disk whose
-machine moves, are taken from it with their authors ([#3234](https://github.com/boxd-sh/virtax/pull/3234), [#3239](https://github.com/boxd-sh/virtax/pull/3239)). The rest of 0.1.30 is not in it: every result here was made with one and the same vmm.
+It is based on virtax 0.1.30, by [Boxd](https://boxd.sh), under [its licences](LICENSE), which this fork keeps. With which build each result was made
+stands [above](#four-days-build-by-build), and in the head of each file.
 [REUSE.toml](REUSE.toml) says which one is for which file.

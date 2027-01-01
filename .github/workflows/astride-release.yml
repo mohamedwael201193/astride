@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version, as 0.1.29-astride.2
+        description: The version, as 0.1.30-astride.1
         required: true
 permissions:
   contents: read

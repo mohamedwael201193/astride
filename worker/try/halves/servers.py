@@ -321,7 +321,15 @@ class Machine:
     def made(self, name, processors, memory, on, more):
         words = ["machine", "create", self.disk, "--name", name or f"measured-{processors}", "--cpus", processors, "--memory", memory,
                  "--net", f"eth0={named('network', os.environ['NETWORK'])}", *on, *more, "--json", "--", *self.runs]
-        return json.loads(vx(*words))["id"]
+        # What the machine before had is free a moment after that is gone, and the cluster hears of it later still.
+        end = time.time() + 60
+        while True:
+            try:
+                return json.loads(vx(*words))["id"]
+            except Stops as error:
+                if '"exhausted"' not in str(error) or time.time() > end:
+                    raise
+            time.sleep(2)
 
     def up(self, seconds=60):
         vx("machine", "wait", self.id, "running", seconds=seconds)

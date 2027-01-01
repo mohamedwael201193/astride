@@ -380,7 +380,7 @@ def losses():
     return p.svg()
 
 
-BADGES = {"kvm": "stock KVM", "tcp": "plain TCP", "linux": "x86-64, Linux 6.17 or later", "virtax": "a fork of virtax 0.1.29"}
+BADGES = {"kvm": "stock KVM", "tcp": "plain TCP", "linux": "x86-64, Linux 6.17 or later", "virtax": "a fork of virtax 0.1.30"}
 
 
 def badge(words):
