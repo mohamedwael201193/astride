@@ -479,7 +479,7 @@ class Counted(unittest.TestCase):
         self.assertTrue(good)
         self.assertEqual(self.wrong("held", path), [])
         self.assertIn("2 homes were taken away for good with 8 connections open to the machine: all of them went on. Of 320 answers 0 were wrong, and 0 writes that a client saw confirmed were missing.", self.told.held())
-        self.assertIn("an answer took 500.0 ms at the middle and 19 of 20 came within 500.0 ms, and the machine was on several servers 100% of the time", self.told.held())
+        self.assertIn("an answer took 500.0 ms at the middle, 0.0 without that, and 19 of 20 came within 500.0 ms, and the machine was on several servers 100% of the time", self.told.held())
         self.assertIn("8 of 8 connections went on, 0 answers wrong", self.told.held_in_short())
         for change in (("4 connections went on: ", "3 connections went on (ENDED: it was closed): "), ("number missing: 0", "number missing: 1"), ("homes lost: 2", "homes lost: 3"), ("the same address", "ANOTHER ADDRESS")):
             with self.subTest(change):
