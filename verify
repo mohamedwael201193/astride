@@ -479,7 +479,8 @@ class Checks:
                 self.holds(f"build {tree[:8]}" in (self.root / "README.md").read_text(encoding="utf-8"), f"{', '.join(names)}: made with another vmm ({tree[:12]}), and the README does not say so")
                 continue
             # Or the README says so, of each of them by its name.
-            told = (self.root / "README.md").read_text(encoding="utf-8")
+            readme = self.root / "README.md"
+            told = readme.read_text(encoding="utf-8") if readme.exists() else ""
             is_said = f"with build {tree[:8]}" in told and all(f"`{name.removesuffix('.txt')}`" in told for name in names)
             self.holds(tree == here or changed == [] or is_said, f"{', '.join(names)}: made with another vmm ({tree[:12]})" + (f", which differs in {', '.join(changed[:3])}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}" if changed else ""))
         if dated:

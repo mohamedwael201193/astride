@@ -106,6 +106,28 @@ def middle(all_):
     return sorted(all_)[len(all_) // 2]
 
 
+def reads(say, machine, path):
+    """The words of a file in the machine. A command that is refused has read nothing, which is not an empty file: it is given again, and
+    said."""
+    for _ in range(50):
+        out, end = machine.do("cat", path)
+        if not end:
+            return out.split()
+        say(f"    a command into the machine was refused ({end}), and is given again")
+        time.sleep(0.2)
+    raise Stops(f"{path} is not read out of the machine")
+
+
+def is_short(say, client, words):
+    """Whether the file has not every number that this client saw confirmed, each once and in its place: if so, what it has there is said."""
+    confirmed = [f"{n:08d}" for n in range(1, client["answers"] + 1)]
+    if words[: len(confirmed)] == confirmed:
+        return False
+    at = next((n for n, (one, other) in enumerate(zip(words, confirmed)) if one != other), min(len(words), len(confirmed)))
+    say(f"    NOT AS IT SHOULD BE: client {client['name']} saw {len(confirmed)} confirmed, the file has {len(words)}; the first that differs is number {at + 1}: {' '.join(words[max(0, at - 2): at + 3]) or 'nothing'}")
+    return True
+
+
 def once(say, every, number, given, reference):
     here, home, *_ = every
     disk = named("disk", os.environ.get("PROGRAMS_DISK", "programs"))
@@ -146,8 +168,8 @@ def once(say, every, number, given, reference):
         client.do("touch", "/over")
         said, _ = asks.communicate(timeout=330)
         all_ = json.loads(said.strip().splitlines()[-1])
-        files = {one["name"]: other.do("cat", f"/var/tmp/said.{one['name']:08d}")[0].split() for one in all_}
-        missing = sum(files[one["name"]][: one["answers"]] != [f"{n:08d}" for n in range(1, one["answers"] + 1)] for one in all_)
+        files = {one["name"]: reads(say, other, f"/var/tmp/said.{one['name']:08d}") for one in all_}
+        missing = sum(is_short(say, one, files[one["name"]]) for one in all_)
         until(900, lambda: min(far(other) or [0]) == LINES, "the programs do not come to their end", 2)
         lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}")[0].splitlines() for seed in reference}
         wrong = sum(one != two for seed, found in lines.items() for one, two in zip(found, reference[seed])) + sum(abs(len(found) - LINES) for found in lines.values())
