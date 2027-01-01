@@ -70,7 +70,7 @@ const IN_THE_WAY: Duration = Duration::from_secs(60);
 /// How long a home may say nothing before a machine that is held back goes on elsewhere, and how
 /// often it is knocked at. It does no harm to take one that is slow for gone: what the machine
 /// does there is heard by nobody.
-const SILENT: Duration = Duration::from_millis(600);
+const SILENT: Duration = Duration::from_millis(300);
 const KNOCKS: Duration = Duration::from_millis(100);
 /// Where a worker listens for the others (`virtax_cluster::ports::WORKERS`).
 const WORKERS: u16 = 7403;
