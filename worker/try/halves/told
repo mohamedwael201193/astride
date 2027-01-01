@@ -189,7 +189,7 @@ def builds():
     # The newest of those that are kept, which ./verify holds against the files that are here: a copy without git has no other word for it.
     here = max((path.read_text(encoding="utf-8").split("\n", 1)[0] for path in (HERE / "builds").glob("*.txt")), key=lambda said: int(said.split()[4])).split()[-1]
     others = {}
-    for where, says in ((HERE / "results", ""), (HERE / "results/metal", "metal/")):
+    for where, says in ((HERE / "results", ""), (HERE / "results/over-nvme", "over-nvme/"), (HERE / "results/metal", "metal/")):
         for path in sorted(where.glob("*.txt")):
             of = re.search(r"worker/vmm is the git tree ([\w.-]+)", path.read_text(encoding="utf-8"))
             if of and not of[1].startswith("virtax-") and not (here or of[1]).startswith(of[1]):
@@ -218,6 +218,41 @@ def held():
             f"Of {many(every['answers'])} answers {many(every['answers wrong'])} were wrong, and {many(every['confirmed missing'])} writes that a client saw confirmed were missing. "
             f"After the loss the first client was answered again within {every['first heard again after s middle']} s at the middle, and the last one within {every['all heard again after s middle']} s, {every['all heard again after s most']} s at the most. "
             f"While it was kept so an answer took {every['an answer after ms middle']} ms at the middle, {every['not kept an answer after ms']} without that, and 19 of 20 came within {every['an answer after ms 19 of 20']} ms, and the machine was on several servers {every['spread percent middle']}% of the time")
+
+
+def jail():
+    every = numbers("jail")
+    return (f"Of {every['attacks']} things that somebody in a vmm could try, {every['work as root']} work as root, as every vmm ran before, and {every['work in the jail']} in the jail that each vmm enters here; "
+            f"the machine beside it {every['neighbour']}")
+
+
+def larger():
+    """A machine larger than any server that loses servers."""
+    every = numbers("larger")
+    gib = lambda which: f"{int(every[which]) / 1024:.1f}"
+    return (f"a machine of {gib('machine mib')} GiB on servers of {gib('largest server mib')} lost one of them {every['losses']} times while {gib('filled mib')} GiB of it were filled and read: it went on {every['went on']} times, "
+            f"{every['wrong']} words wrong, and was silent for {every['longest silence s']} s at the longest")
+
+
+def postgres_home():
+    """A database whose home is gone, with a transaction open."""
+    every = numbers("postgres-home")
+    return (f"{every['homes lost']} times its home was taken away for good while 16 clients worked: {every['right after a loss']} times all of it was there, {many(every['confirmed transactions'])} confirmed transactions in all, "
+            f"{every['connections broken']} connections broke, and a transaction that was open at that moment was ended after it {every['open transactions ended']} times, on the same connection")
+
+
+def answers():
+    """What an answer takes of a kept machine that does little."""
+    every = numbers("answers")
+    return (f"An answer of a machine that does nothing else took {every['quiet kept 1 ms']} ms at the middle while it was kept and {every['quiet not kept 1 ms']} without that, and {every['quiet kept 20 ms']} ms with twenty clients at once; "
+            f"with all of its processors computing {every['busy kept 1 ms']} ms, and {every['busy not kept 1 ms']} without")
+
+
+def silent():
+    """A home that is only cut off, and comes back."""
+    every = numbers("held-silent")
+    return (f"{every['homes lost']} homes lost nothing and were only heard of by nobody for a while: {every['went on']} times the machine went on elsewhere, {every['answers wrong']} of {many(every['answers'])} answers were wrong, "
+            f"{every['confirmed missing']} confirmed writes missing, and when that home was heard again it ran the machine no more")
 
 
 def keep():
@@ -503,7 +538,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "held": both("held", held), "together": together, "together-in-short": together_in_short, "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "held": both("held", held), "jail": jail, "larger": larger, "postgres-home": postgres_home, "answers": answers, "silent": silent, "together": together, "together-in-short": together_in_short, "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short, "programs-untold": programs_untold, "builds": builds,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),

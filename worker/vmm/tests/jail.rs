@@ -58,9 +58,15 @@ fn holds(name: &str) -> Holds {
     let made = control.create(Bytes(SIZE), &[], &own);
     let region = made.expect("a region").expect("a region").name;
     let secret = vec![7; 4096];
-    control.write(&region, Bytes(0), &secret).expect("written").expect("written");
+    control
+        .write(&region, Bytes(0), &secret)
+        .expect("written")
+        .expect("written");
     let memory = MemoryName::try_from(layer.as_str()).expect("a name");
-    control.map(&region, &memory, Bytes(0)).expect("mapped").expect("mapped");
+    control
+        .map(&region, &memory, Bytes(0))
+        .expect("mapped")
+        .expect("mapped");
     Holds { memory, region }
 }
 
@@ -118,7 +124,8 @@ const ATTACKS: &[Attack] = &[
             size: Bytes(4096),
         };
         let read = control.read(&here.others.region, first, &mut page);
-        read.map_err(io::Error::other)?.map_err(|_| io::Error::other("no such region"))?;
+        read.map_err(io::Error::other)?
+            .map_err(|_| io::Error::other("no such region"))?;
         assert_eq!(page[0], 7);
         Ok(())
     }),
@@ -232,6 +239,42 @@ const ATTACKS: &[Attack] = &[
             }
         }
     }),
+    ("has more memory than it may", |_| {
+        // Asked for and never touched, so that the server has none less.
+        // SAFETY: a mapping of its own that goes with the process.
+        let at = unsafe {
+            let all = libc::sysconf(libc::_SC_PHYS_PAGES) * libc::sysconf(libc::_SC_PAGESIZE);
+            let most = virtax_vmm::jail::memory_of(u64::try_from(all).unwrap_or(0));
+            let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
+            let size = usize::try_from(most).unwrap_or(0) + 4096;
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                flags,
+                -1,
+                0,
+            )
+        };
+        done(if at == libc::MAP_FAILED { -1 } else { 0 })
+    }),
+    ("begins more threads than it may", |_| {
+        let begin = || {
+            std::thread::Builder::new()
+                .stack_size(16 << 10)
+                .spawn(|| std::thread::sleep(Duration::from_secs(20)))
+        };
+        (0..virtax_vmm::jail::THREADS + 1).try_for_each(|_| begin().map(drop))
+    }),
+    ("fills the server's memory with its log", |here| {
+        let into = here.cache.join("seen/log");
+        let file = std::fs::File::create(&into)?;
+        let end = virtax_vmm::jail::FILE;
+        // One byte past the end that it may write to: the rest is a hole.
+        let wrote = std::os::unix::fs::FileExt::write_all_at(&file, b"x", end);
+        std::fs::remove_file(into)?;
+        wrote
+    }),
     ("sets the clock", |_| {
         // SAFETY: reads the time into one struct and gives back the same.
         unsafe {
@@ -266,21 +309,19 @@ fn storage() -> PathBuf {
     std::env::var_os("STORAGE").map_or_else(|| virtax_storage::BLOCKS.into(), PathBuf::from)
 }
 
-const TOLD: &[(&str, Attack)] = &[
-    (
-        "NEIGHBOUR_VOLUME",
-        ("opens the disk of another machine", |_| {
-            let volume = std::env::var("NEIGHBOUR_VOLUME").map_err(io::Error::other)?;
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()?;
-            let storage = virtax_vmm::storage::Storage::new(&storage(), runtime.handle().clone());
-            let lease = storage.attach(&volume.as_str().into(), &"drill".into());
-            lease.map(drop).map_err(io::Error::other)
-        }),
-    ),
-];
+const TOLD: &[(&str, Attack)] = &[(
+    "NEIGHBOUR_VOLUME",
+    ("opens the disk of another machine", |_| {
+        let volume = std::env::var("NEIGHBOUR_VOLUME").map_err(io::Error::other)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
+        let storage = virtax_vmm::storage::Storage::new(&storage(), runtime.handle().clone());
+        let lease = storage.attach(&volume.as_str().into(), &"drill".into());
+        lease.map(drop).map_err(io::Error::other)
+    }),
+)];
 
 /// Tries it in a process of its own, in `jail` if there is one: what came of it.
 fn tries(

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use clap::Parser;
 use tonic::transport::Server;
 use tower::Layer;
@@ -31,7 +32,6 @@ struct Flags {
 enum Kept {
     NotAsked,
     In { lacks: Vec<&'static str> },
-    Out(anyhow::Error),
 }
 
 /// Its orders come here from now on, before it can make no socket any more. Then it gives up what it does not need, while it
@@ -54,13 +54,9 @@ fn begins(flags: &Flags) -> anyhow::Result<(std::os::unix::net::UnixListener, Ke
             .collect(),
         writes: Some(writes).filter(|path| path.exists()),
     };
-    let kept = match virtax_vmm::jail::is_possible(&jail) {
-        Ok(()) => Kept::In {
-            lacks: virtax_vmm::jail::enters(&jail)?,
-        },
-        Err(why) => Kept::Out(why),
-    };
-    Ok((listener, kept))
+    virtax_vmm::jail::is_possible(&jail).context("this server cannot have the jail that its vmms are to run in (VIRTAX_JAIL=off in the worker's environment has them run as root)")?;
+    let lacks = virtax_vmm::jail::enters(&jail)?;
+    Ok((listener, Kept::In { lacks }))
 }
 
 /// For tests: how long the closing waits before it closes the telemetry (VIRTAX_VMM_TEST_CLOSE_DELAY_MS), so that
@@ -101,9 +97,6 @@ fn main() -> ExitCode {
             }
             Kept::In { lacks } => {
                 tracing::warn!(user = flags.user, lacks = lacks.join(", "), "the vmm may do little but run a machine: this kernel does not have all that keeps it");
-            }
-            Kept::Out(why) => {
-                tracing::warn!("the vmm runs as root, with all that root may do: {why:#}");
             }
         }
         let (ran, closing) = run(flags, listener, telemetry.clone()).await;
