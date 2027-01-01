@@ -54,6 +54,9 @@ pub struct Home<'a> {
     pub kernel: Option<[u64; twins::ENTRIES / 2]>,
     /// The most of the memory that is to be at home, in bytes: 0 for all of it.
     pub room: u64,
+    /// What this worker's host module keeps in memory before it puts away what is used least,
+    /// in bytes, where its file has room for all that is beyond `room`: 0 where it has not.
+    pub keep: u64,
     /// Where the memory of each of the machine's nodes begins, home's first:
     /// empty for a machine that is one.
     pub nodes: Vec<u64>,
@@ -69,6 +72,7 @@ fn houses(
     let all = home.memory.size().0;
     let is_whole = |room: u64| room == 0 || room >= all;
     let whole = is_whole(home.room) && lenders.iter().all(|lender| is_whole(lender.room));
+    let kept = whole || home.keep > 0;
     let has_nodes = home.nodes.len() == lenders.len() + 1;
     if whole && !has_nodes {
         return Ok(None);
@@ -95,6 +99,7 @@ fn houses(
             bytes,
             others,
             whole,
+            kept,
         });
     }
     let part = |house: &proto::HalvesHouse| house.from / PAGE..(house.from + house.bytes) / PAGE;
@@ -104,6 +109,7 @@ fn houses(
         theirs: houses.iter().map(part).collect(),
         others: usize::try_from(own.others / PAGE).unwrap_or(usize::MAX),
         whole,
+        kept,
     };
     Ok(Some((rooms, houses)))
 }
@@ -132,10 +138,11 @@ fn reaches(lender: &Lender, what: &str) -> anyhow::Result<Sealed> {
 }
 
 /// Has the half that waits at a lender make its part of the machine, of what
-/// `setup` says and with these assets.
+/// `setup` says and with these assets. With `is_kept` it is to tell home all that is
+/// written there.
 fn meets(
     lender: &Lender,
-    setup: &[u8],
+    (setup, is_kept): (&[u8], bool),
     assets: &[u8],
     time_offset: u64,
 ) -> anyhow::Result<(Sealed, Sealed)> {
@@ -149,6 +156,10 @@ fn meets(
     match head.kind {
         Kind::Welcome => {
             head.is_understood()?;
+            anyhow::ensure!(
+                !is_kept || head.more == wire::KEEPS,
+                "it runs another build, which does not tell home what home has no room for"
+            );
             Ok((line, asks))
         }
         Kind::End => {
@@ -206,6 +217,10 @@ impl Half {
         let (_, levels) = arch::page_tables(first)?;
         let (tops, tables) = twins::kernel_tables(&map, home.kernel, levels);
         let (rooms, houses) = houses(&home, lenders)?.unzip();
+        let disk = match &rooms {
+            Some(rooms) if rooms.kept && !rooms.whole => Some(disk::Disk::new(home.keep)?),
+            _ => None,
+        };
         let setup = proto::HalvesSetup {
             house: None,
             levels: u32::from(levels),
@@ -260,8 +275,10 @@ impl Half {
                         house: houses.as_ref().and_then(|houses| houses.get(at)).copied(),
                         ..setup.clone()
                     };
+                    let is_kept = setup.house.is_some_and(|house| house.kept);
                     let setup = setup.encode_to_vec();
-                    threads.spawn(move || meets(lender, &setup, assets, home.time_offset))
+                    threads
+                        .spawn(move || meets(lender, (&setup, is_kept), assets, home.time_offset))
                 })
                 .collect();
             met.into_iter()
@@ -292,15 +309,16 @@ impl Half {
             mapped: Box::new(home.guest.clone()),
             time_offset: home.time_offset,
             rooms,
+            disk,
             is_larger: home.nodes.len() > 1,
         };
         let half = Arc::new(Self::new(begun, fallen)?);
         half.serve(run)?;
         // What it gives up stays, for the day the half that has it is lost,
-        // unless there is no room for all of it here.
-        match half.is_housed() {
-            true => home.memory.part(true),
-            false => home.memory.part_and_keep(),
+        // unless there is no room for all of it here, nor on the disk.
+        match half.is_kept() {
+            true => home.memory.part_and_keep(),
+            false => home.memory.part(true),
         }
         .context("this worker's host module cannot keep a memory in halves")?;
         if let Err(error) = half.start(heard, asked) {
@@ -495,7 +513,7 @@ impl Half {
     /// then every page that is not here alone.
     pub fn gather(self: &Arc<Self>) -> anyhow::Result<u64> {
         anyhow::ensure!(
-            !self.is_housed(),
+            self.is_kept(),
             "the machine has more memory than this worker has room for"
         );
         while self.is_alone() && !self.is_done() {

@@ -595,6 +595,7 @@ fn make(
             theirs: Vec::new(),
             others: usize::try_from(house.others / PAGE).unwrap_or(usize::MAX),
             whole: house.whole,
+            kept: house.whole || house.kept,
         }),
     })
 }
@@ -648,6 +649,7 @@ impl Made {
             mapped: Box::new(kept),
             time_offset: offset,
             rooms,
+            disk: None,
             is_larger: false,
         };
         let fallen = Box::new(move |why: &str| {
@@ -665,9 +667,13 @@ impl Made {
                 *again = Some(once_more(&vm, vcpu)?);
             }
         }
-        half.say(memory::HOME, Head::first(Kind::Welcome), &[]);
+        let welcome = Head {
+            more: if half.is_kept() { wire::KEEPS } else { 0 },
+            ..Head::first(Kind::Welcome)
+        };
+        half.say(memory::HOME, welcome, &[]);
         keeps_its_buffers();
-        if !half.is_housed() {
+        if half.is_kept() {
             let _ = half.keeper.set(held.keeper(again)?);
             half.line.lock().is_kept = true;
             match Kvm::new()

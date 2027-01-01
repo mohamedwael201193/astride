@@ -31,6 +31,9 @@ pub(super) struct Halves {
     most: Vec<u32>,
     /// The most of the machine's memory this vmm is to hold: 0 for all.
     room: u64,
+    /// What the host module keeps in memory, where the vmm is to keep all the same what is
+    /// elsewhere: 0 where not.
+    keep: u64,
     /// How many times its init had been told what it runs as it was parted.
     begun: usize,
     /// The orders that changed something, in words.
@@ -66,6 +69,7 @@ impl Halves {
                 self.parted = part.lenders;
                 self.lost.clear();
                 self.room = part.room;
+                self.keep = part.keep;
                 self.begun = begun;
             }
             Order::Most(most) => {
@@ -466,11 +470,12 @@ async fn a_machine_that_is_here_only_in_part_runs_once_all_of_it_is_somewhere() 
 
     *two.refuses.lock().unwrap() = None;
     want(&bench.local, phase_of(IN_PART, Phase::Running)).await;
-    let (room, rooms, begun) = halves_of(&bench, IN_PART, |halves| {
+    let (room, keep, rooms, begun) = halves_of(&bench, IN_PART, |halves| {
         let rooms: Vec<u64> = halves.parted.iter().map(|one| one.room).collect();
-        (halves.room, rooms, halves.begun)
+        (halves.room, halves.keep, rooms, halves.begun)
     })
     .unwrap();
+    assert_eq!(keep, 0, "this worker puts nothing away");
     assert_eq!((room, rooms), (40 * MIB, vec![40 * MIB, 40 * MIB]));
     assert_eq!(begun, 0, "its command begins only then");
     let asked = one.asked.lock().unwrap().last().cloned().unwrap();
@@ -553,6 +558,57 @@ fn a_machine_larger_than_this_worker_has_a_node_for_each_that_lends() {
     machine.shape.cpus = here + 7;
     machine.lent.clear();
     assert_eq!(nodes(&machine), []);
+}
+
+/// Whoever holds a part of a machine only keeps what is elsewhere too where its disk has
+/// room for that, and for all else that may come to it.
+#[test]
+fn the_rest_of_a_machine_is_kept_where_the_file_has_room_for_it() {
+    const GIB: u64 = 1 << 30;
+    let mut state = State::new(64 * MIB, Vec::new());
+    machines::lone_machine(&mut state, M, None);
+    let mut large = state.machines[&MachineId::from(M)].clone();
+    large.on = Some("w0".into());
+    large.shape.memory = 12 * GIB;
+    large.kept = Some(4 * GIB);
+    large.lent = vec![Lent {
+        by: "w1".into(),
+        cpus: 1,
+        memory: 9 * GIB,
+        room: 11 * GIB,
+    }];
+    let held = |room: u64| crate::memory::PutAwayHeld {
+        keep: 6 * GIB,
+        in_memory: GIB,
+        put_away: GIB,
+        room,
+    };
+    let keeps = |machines: &[&Machine], on: &str, room: Option<u64>| {
+        let machines = machines.iter().copied();
+        crate::work::lent::keeps_the_rest(machines, &on.into(), room.map(held))
+    };
+    // Eight are beyond what it is to hold, one of the file's is taken, by this one perhaps,
+    // and a little of the file is left free.
+    assert_eq!(keeps(&[&large], "w0", Some(8 * GIB)), 6 * GIB);
+    assert_eq!(keeps(&[&large], "w0", Some(7 * GIB)), 0);
+    assert_eq!(keeps(&[&large], "w0", None), 0, "nothing is put away");
+    // Another of two: fourteen of them, and six and nine take them.
+    let mut other = large.clone();
+    (other.kept, other.shape.memory) = (None, 2 * GIB);
+    other.lent.clear();
+    assert_eq!(keeps(&[&large, &other], "w0", Some(8 * GIB)), 6 * GIB);
+    other.shape.memory = 3 * GIB;
+    assert_eq!(keeps(&[&large, &other], "w0", Some(8 * GIB)), 0);
+    // What it holds of a machine that is on another counts as well, and no other's.
+    other.on = Some("w2".into());
+    assert_eq!(keeps(&[&large, &other], "w0", Some(8 * GIB)), 6 * GIB);
+    other.lent = vec![Lent {
+        by: "w0".into(),
+        cpus: 1,
+        memory: 0,
+        room: 3 * GIB,
+    }];
+    assert_eq!(keeps(&[&large, &other], "w0", Some(8 * GIB)), 0);
 }
 
 /// A disk that cannot be given to the running machine (an arm64 vmm, a volume

@@ -63,6 +63,11 @@ enum What {
         /// for a machine with more than it has room for.
         #[arg(long, default_value_t = 0)]
         room: u64,
+        /// What this worker's host module keeps in memory, in MiB, before it puts away
+        /// what is used least, where its file has room for the rest of the machine's
+        /// memory: then the machine goes on without any of the others.
+        #[arg(long, default_value_t = 0)]
+        keep: u64,
     },
     /// Send these of its processors over, while the others run. From now on
     /// none is moved but by such an order.
@@ -196,6 +201,7 @@ fn run(flags: Flags) -> anyhow::Result<()> {
             machine,
             with,
             room,
+            keep,
         } => {
             let key = key()?;
             let lenders = with
@@ -207,8 +213,12 @@ fn run(flags: Flags) -> anyhow::Result<()> {
                     room: other.room << 20,
                 })
                 .collect();
-            let room = room << 20;
-            (machine, Order::Part(proto::HalvesPart { lenders, room }))
+            let part = proto::HalvesPart {
+                lenders,
+                room: room << 20,
+                keep: keep << 20,
+            };
+            (machine, Order::Part(part))
         }
         What::Send { machine, cpus } => (
             machine,

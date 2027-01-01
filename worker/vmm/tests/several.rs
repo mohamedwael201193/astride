@@ -261,6 +261,9 @@ struct Shape {
     others: &'static [u32],
     /// How much of the memory a half may hold, when no half may hold all.
     room: Option<u64>,
+    /// How much the host module keeps in memory before it puts away what is used least:
+    /// with that home goes on without the others though it has no room for all.
+    keep: Option<u64>,
     /// Tell the machine's kernel of a node for each half, with this much
     /// memory in each.
     nodes: Option<u64>,
@@ -270,6 +273,7 @@ const SMALL: Shape = Shape {
     memory: 512 * MIB,
     others: &[1, 1],
     room: None,
+    keep: None,
     nodes: None,
 };
 
@@ -359,7 +363,13 @@ impl Machine {
         }
         let many = lenders.len();
         let room = shape.room.unwrap_or(0);
-        let parted = self.asks(Order::Part(HalvesPart { lenders, room })).await;
+        let parted = self
+            .asks(Order::Part(HalvesPart {
+                lenders,
+                room,
+                keep: shape.keep.unwrap_or(0),
+            }))
+            .await;
         assert!(parted.parted && parted.lenders as usize == many);
         // From here on processors move when a test says so.
         self.sends(&[]).await;
@@ -950,6 +960,7 @@ const HOUSES: Shape = Shape {
     memory: 768 * MIB,
     others: &[1, 1],
     room: None,
+    keep: None,
     nodes: Some(256 * MIB),
 };
 
@@ -1388,6 +1399,7 @@ const LARGE: Shape = Shape {
     memory: 1536 * MIB,
     others: &[1, 1],
     room: Some(ROOM),
+    keep: None,
     nodes: Some(512 * MIB),
 };
 

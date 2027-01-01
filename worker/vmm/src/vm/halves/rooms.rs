@@ -10,7 +10,7 @@
 //!   nothing has written with no more than a bit for each. A program that
 //!   begins there finds its memory there, and waits for none of it.
 //!
-//! That is all where home has room for everything ([`Rooms::whole`]). Else a
+//! That is all where each half has room for everything ([`Rooms::whole`]). Else a
 //! half has room for all of its own part and for so many pages of the others'.
 //! What it borrows beyond that, it gives back:
 //!
@@ -22,6 +22,10 @@
 //! - A far half gives it to home, and home sends it on to its house. That is
 //!   the only place a page is ever sent to unasked for good, and there is
 //!   always room for it there. So no two halves wait for each other's room.
+//!
+//! Home gives nothing back where it keeps the bytes of all that is elsewhere
+//! ([`Rooms::kept`]), though it has not room for it: they are on its disk then, and so
+//! is whatever else there it has no room for ([`super::disk`]).
 //!
 //! None of it is needed for the memory to be right: what goes, goes by the
 //! rules by which any page does ([`super::pages`], [`super::star`]).
@@ -59,9 +63,11 @@ pub struct Rooms {
     pub theirs: Vec<Range<u64>>,
     /// How many pages of the others may be here.
     pub others: usize,
-    /// Home has room for all of the memory: nothing has to go, and home keeps
-    /// the bytes of what is elsewhere.
+    /// Each half has room for all of the memory: nothing has to go.
     pub whole: bool,
+    /// Home keeps the bytes of what is elsewhere: in its memory where it has room for all,
+    /// else with its disk for the rest.
+    pub kept: bool,
 }
 
 impl Rooms {
@@ -134,14 +140,22 @@ impl Half {
         }
     }
 
-    /// The houses, if there is not room for all of the memory in one half.
+    /// The houses, if this half is to give back what it borrowed of the others' parts.
     fn little_room(&self) -> Option<&Rooms> {
-        self.rooms.as_ref().filter(|rooms| !rooms.whole)
+        let has_disk = |rooms: &Rooms| self.side == Side::Home && rooms.kept;
+        let rooms = self.rooms.as_ref();
+        rooms.filter(|rooms| !rooms.whole && !has_disk(rooms))
     }
 
-    /// Whether the memory has its houses, and is on no worker whole.
+    /// Whether the memory has its houses, as there is no worker that has room for all of it.
     pub fn is_housed(&self) -> bool {
-        self.little_room().is_some()
+        self.rooms.as_ref().is_some_and(|rooms| !rooms.whole)
+    }
+
+    /// Whether home keeps the bytes of all that is elsewhere, and can go on without any of
+    /// the others.
+    pub fn is_kept(&self) -> bool {
+        self.rooms.as_ref().is_none_or(|rooms| rooms.kept)
     }
 
     /// Waits for a moment while there are more pages of the others here than
@@ -169,9 +183,9 @@ impl Half {
         if self.side == Side::Home {
             self.moves_in(rooms)?;
         }
-        if rooms.whole {
+        let Some(rooms) = self.little_room() else {
             return Ok(());
-        }
+        };
         let mut room = Room::new();
         while !self.is_done() {
             let talk = self.line.lock();
@@ -308,7 +322,7 @@ impl Half {
                 })?;
                 from += many;
             }
-            if rooms.whole {
+            if rooms.kept {
                 self.follows_in(way, &written[before..])?;
             }
         }
@@ -456,6 +470,7 @@ mod tests {
             theirs: vec![100..180, 180..200],
             others: 40,
             whole: false,
+            kept: false,
         };
         assert_eq!(rooms.full(), 35);
         let houses: Vec<_> = [0, 99, 100, 179, 180, 199, 200]

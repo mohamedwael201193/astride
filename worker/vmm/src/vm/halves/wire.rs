@@ -137,6 +137,10 @@ impl Kind {
 /// in what the machine is made of and in the welcome, and halves of two languages never
 /// begin: the machine stays where it is, and is lent processors once both are the same.
 pub const SPEAKS: u32 = 2;
+/// Said in the welcome by a far half that tells home all that is written there ([`super::kept`]).
+/// One of a build that does so only where home has room for all of the memory says nothing, and
+/// home would take for kept what it was never told.
+pub const KEEPS: u64 = 1;
 
 /// The head of a message; `bytes` of body follow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

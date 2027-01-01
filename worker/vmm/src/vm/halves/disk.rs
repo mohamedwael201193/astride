@@ -1,0 +1,335 @@
+//! What home has no room for, of a machine with more memory than any of its workers.
+//!
+//! Home can go on without a half that is lost as it has what each page held that was there
+//! ([`super::kept`]). For that it had to have room for all of the memory. It need not,
+//! where its host module puts memory away (`put_away` in the configuration,
+//! worker/kernel/zig/Away.zig): beyond what the module is to keep in memory, whatever
+//! nothing has used for longest goes to a file on this worker's disk, and is brought back
+//! in the fault that touches it. Nothing can touch what is kept of a page that is
+//! elsewhere. So that goes first, and home's memory is for what the machine uses here.
+//!
+//! - Which page is in memory and which in the file the module alone knows, and nothing
+//!   else asks: what is kept is laid, and is home's after a loss, as where there is room.
+//! - A disk takes less than a line brings. So home acts on a lot only once the module
+//!   is not behind with what it has to put away ([`Half::waits_for_disk`]), with no lock
+//!   held: whoever wrote it at the lender is slowed by that, as by a slow line, and no one else is.
+//! - After a loss the pages that were there are home's, most of them in the file. They
+//!   come back as they are touched, and others go there for them. That is slow, and it is right.
+//! - It is for the loss of the others alone. Nothing waits until the file is on the disk
+//!   for good, and a worker that starts again makes nothing of it.
+
+use virtax_host_module::Control;
+
+use super::*;
+
+/// How long one lot waits at the most: a lender that can say nothing for [`GONE_AFTER`]
+/// takes home for gone, and a disk may be as slow as it likes.
+const WAITS: Duration = Duration::from_secs(5);
+const LOOKS_AGAIN: Duration = Duration::from_millis(1);
+
+pub(super) struct Disk {
+    control: Control,
+    /// What the host module has of machines' memory at the most before it puts some away.
+    keep: u64,
+}
+
+impl Disk {
+    pub fn new(keep: u64) -> anyhow::Result<Self> {
+        let control = Control::open().context("this worker has no host module")?;
+        Ok(Self { control, keep })
+    }
+
+    /// Whether the module has more in memory than it is to.
+    fn is_behind(&self) -> bool {
+        let held = self.control.held();
+        held.is_ok_and(|held| held.in_memory.0 > self.keep)
+    }
+}
+
+impl Half {
+    /// At home, before anything of a lot is acted on and with no lock held: waits until the
+    /// host module has put away what it has too much of.
+    pub(super) fn waits_for_disk(&self) {
+        let Some(disk) = &self.disk else {
+            return;
+        };
+        let since = Instant::now();
+        while disk.is_behind() && since.elapsed() < WAITS && !self.is_done() {
+            std::thread::sleep(LOOKS_AGAIN);
+        }
+        let waited = u64::try_from(since.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.counts.disk_us.fetch_add(waited, Ordering::Relaxed);
+    }
+}
+
+/// The host module puts memory away for a test, into a file of its own.
+#[cfg(test)]
+pub(super) mod putting {
+    use virtax_machine::{Bytes, HostFile};
+
+    use super::*;
+
+    /// The same path each time: the module keeps the file for as long as anything of any
+    /// machine on this server is in it, and takes one of the same name for the same.
+    const FILE: &str = "/var/tmp/virtax-halves-away";
+    const SIZE: usize = 384 << 20;
+    const PAGE: u64 = wire::PAGE as u64;
+    /// The module begins to put away a little before it has to, by this at the least.
+    const BEFORE: u64 = 2048;
+
+    /// What a home of a test that is made now has its module keep.
+    pub static KEEP: AtomicU64 = AtomicU64::new(0);
+
+    pub struct PutsAway(Control);
+
+    impl PutsAway {
+        pub fn new() -> Self {
+            let is_there = std::fs::metadata(FILE).is_ok_and(|file| file.len() == SIZE as u64);
+            if !is_there {
+                std::fs::write(FILE, vec![0; SIZE]).expect("room on the disk");
+                // The module lets go of what the kernel has of it, which is to be on the disk by then.
+                let file = std::fs::File::open(FILE).expect("it is there");
+                file.sync_all().expect("it is written");
+            }
+            let puts = Self(Control::open().expect("the host module"));
+            puts.keeps(None);
+            puts
+        }
+
+        /// From now on so many pages stay in memory beside what other machines have there.
+        fn keeps(&self, keep: Option<u64>) {
+            let file = HostFile::from(std::path::PathBuf::from(FILE));
+            let done = self.0.put_away(Some(&file), keep.map(Bytes));
+            done.expect("the module answers").expect("it puts away");
+        }
+
+        pub fn keeps_beside(&self, pages: u64) {
+            let keep = self.0.held().expect("counted").in_memory.0 + pages * PAGE;
+            KEEP.store(keep, Ordering::Release);
+            self.keeps(Some(keep));
+        }
+
+        /// How many pages are in the file.
+        pub fn away(&self) -> u64 {
+            self.0.held().expect("counted").put_away.0 / PAGE
+        }
+
+        /// Has all that `held` says this memory has in memory go to the file, and nothing
+        /// after that. What was made last goes first.
+        pub fn all_goes(&self, held: impl Fn() -> u64) {
+            let since = Instant::now();
+            loop {
+                let mine = held();
+                if mine == 0 {
+                    break;
+                }
+                let others = self.0.held().expect("counted").in_memory.0 / PAGE;
+                let others = others.saturating_sub(mine);
+                let keep = others + BEFORE.max(others / 64);
+                self.keeps(Some(keep * PAGE));
+                assert!(since.elapsed() < PATIENCE, "{mine} pages stay");
+                std::thread::sleep(LOOKS_AGAIN);
+            }
+            self.keeps(None);
+        }
+    }
+
+    impl Drop for PutsAway {
+        fn drop(&mut self) {
+            KEEP.store(0, Ordering::Release);
+            self.keeps(None);
+            // Not while another machine of this server has something there.
+            if matches!(self.0.put_away(None, None), Ok(Ok(_))) {
+                let _ = std::fs::remove_file(FILE);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use virtax_host_module::Untouched;
+    use vm_memory::mmap::MmapRegion;
+
+    use super::far::Held;
+    use super::putting::PutsAway;
+    use super::*;
+
+    /// What may happen to a page at home, as far as its memory has to do with it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Does {
+        /// The half that has it says what it holds by now.
+        Kept,
+        /// The same, and that is nothing but zeros.
+        KeptZeros,
+        /// It goes there as it is here, or comes back as home has kept it.
+        Crosses,
+        /// It comes back with other bytes, or a program here writes it.
+        Written,
+        /// The half that has it is lost, or a program here reads it.
+        Lost,
+    }
+
+    const ALL: [Does; 5] = [
+        Does::Kept,
+        Does::KeptZeros,
+        Does::Crosses,
+        Does::Written,
+        Does::Lost,
+    ];
+
+    /// Each word says which page it is of and when it was written.
+    fn filled(page: usize, step: u32) -> PageBuffer {
+        let word = (page as u64) << 32 | u64::from(step);
+        let mut holds = PageBuffer([0; wire::PAGE]);
+        for bytes in holds.0.as_chunks_mut::<8>().0 {
+            *bytes = word.to_le_bytes();
+        }
+        holds
+    }
+
+    /// Whether the page is here alone, and when what it holds was written: 0 for zeros.
+    #[derive(Clone, Copy)]
+    struct Is {
+        here: bool,
+        since: u32,
+    }
+
+    struct Seen {
+        memory: Arc<Memory>,
+        region: MmapRegion,
+    }
+
+    impl Seen {
+        fn is_right(&self, page: usize, since: u32, what: &str) {
+            let wants = match since {
+                0 => 0,
+                since => (page as u64) << 32 | u64::from(since),
+            };
+            // SAFETY: the page is inside the mapping, which lives as long as this.
+            let words = unsafe {
+                &*self
+                    .region
+                    .as_ptr()
+                    .add(page * wire::PAGE)
+                    .cast::<[AtomicU64; 512]>()
+            };
+            for at in [0, 255, 511] {
+                let found = words[at].load(Ordering::SeqCst);
+                assert_eq!(found, wants, "word {at} of page {page:#x}, {what}");
+            }
+        }
+
+        fn does(&self, page: usize, is: &mut Is, does: Does, step: u32, room: &mut PageBuffer) {
+            let (memory, at) = (&self.memory, page as u64);
+            let new = filled(page, step);
+            match (does, is.here) {
+                (Does::Kept, false) => {
+                    memory.keep(at, &Came::Bytes(&new)).expect("kept");
+                    is.since = step;
+                }
+                (Does::KeptZeros, false) => {
+                    memory.keep(at, &Came::Zeros).expect("kept");
+                    is.since = 0;
+                }
+                // Nothing is said of a page that is here.
+                (Does::Kept | Does::KeptZeros, true) => {}
+                (Does::Crosses, true) => {
+                    room.0.fill(0);
+                    let lent = memory.lend(at, Holds::Sole, false, room).expect("lent");
+                    let holds = match is.since {
+                        0 => PageBuffer([0; wire::PAGE]),
+                        since => filled(page, since),
+                    };
+                    assert!(lent == Lent::Bytes || is.since == 0, "{lent:?}");
+                    assert!(room.0 == holds.0, "page {page:#x} goes as it is not");
+                    is.here = false;
+                }
+                (Does::Crosses, false) => {
+                    memory
+                        .come(at, Holds::Sole, &Came::AsItIs)
+                        .expect("it comes");
+                    is.here = true;
+                }
+                (Does::Written, false) => {
+                    memory
+                        .come(at, Holds::Sole, &Came::Bytes(&new))
+                        .expect("it comes");
+                    (is.here, is.since) = (true, step);
+                }
+                (Does::Written, true) => {
+                    // SAFETY: the page is inside the mapping, and nobody else writes it.
+                    unsafe {
+                        let to = self.region.as_ptr().add(page * wire::PAGE);
+                        to.copy_from_nonoverlapping(new.0.as_ptr(), wire::PAGE);
+                    }
+                    is.since = step;
+                }
+                (Does::Lost, false) => {
+                    let mut one = Untouched::none();
+                    one.put(at % Untouched::MANY);
+                    let from = at - at % Untouched::MANY;
+                    memory
+                        .pass_untouched(from, &mut one, false)
+                        .expect("it is home's");
+                    is.here = true;
+                }
+                (Does::Lost, true) => self.is_right(page, is.since, "read"),
+            }
+        }
+    }
+
+    /// Every order of five things that can happen to a page, each on a page of its own, and
+    /// each with the disk in between or not after every one of them: what home reads of a page is
+    /// what it was last told of it, or wrote itself, wherever that was meanwhile. Four of them
+    /// after one another, or as many as HALVES_STEPS says.
+    #[test]
+    #[ignore = "needs /dev/kvm and the host module"]
+    fn what_is_kept_is_read_back_in_every_order() {
+        let steps = std::env::var("HALVES_STEPS");
+        let steps: u32 = steps.map_or(4, |steps| steps.parse().expect("a number"));
+        let puts = PutsAway::new();
+        let pages = ALL.len().pow(steps);
+        let (mut went, since) = (0, Instant::now());
+        for disk in 0..1u32 << steps {
+            let held = Held::make((pages * wire::PAGE) as u64).expect("a memory");
+            let memory = held.memory.clone().expect("a memory");
+            let file = Arc::new(memory.file().try_clone().expect("its file"));
+            let file = vm_memory::FileOffset::from_arc(file, 0);
+            let region = MmapRegion::from_file(file, pages * wire::PAGE).expect("mapped");
+            memory.part_and_keep().expect("parted");
+            let seen = Seen { memory, region };
+            let mut all = vec![
+                Is {
+                    here: true,
+                    since: 0
+                };
+                pages
+            ];
+            let mut room = PageBuffer([0; wire::PAGE]);
+            for step in 0..steps {
+                for (page, is) in all.iter_mut().enumerate() {
+                    let does = ALL[page / ALL.len().pow(step) % ALL.len()];
+                    seen.does(page, is, does, step + 1, &mut room);
+                }
+                if disk >> step & 1 == 1 {
+                    let before = puts.away();
+                    puts.all_goes(|| held.pages().expect("counted"));
+                    went += puts.away().saturating_sub(before);
+                }
+            }
+            for (page, is) in all.iter_mut().enumerate() {
+                if !is.here {
+                    seen.does(page, is, Does::Lost, steps + 1, &mut room);
+                }
+                seen.is_right(page, is.since, "at the end");
+            }
+        }
+        println!(
+            "{pages} orders, each with {} ways to the disk and back: {went} pages went there, in {:?}",
+            1 << steps,
+            since.elapsed()
+        );
+        assert!(went > pages as u64, "nothing was on the disk");
+    }
+}

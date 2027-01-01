@@ -14,7 +14,7 @@
 //!
 //! The machine ends, and says why, if one of those processors could not be read
 //! as the half last said something, or if the half was the house of a part of the
-//! machine's memory.
+//! machine's memory and home did not keep what that held ([`super::rooms::Rooms::kept`]).
 
 use super::along::{Seen, program};
 use super::pages::{Has, Page};
@@ -39,7 +39,7 @@ impl Half {
     /// The machine's processors that are with the half at the other end of `way`; or
     /// why it could not go on, were that half gone now.
     fn there(&self, talk: &Talk, way: usize) -> Result<Vec<usize>, String> {
-        if self.is_housed() {
+        if !self.is_kept() {
             return Err("a part of the machine's memory has its place there".into());
         }
         let there: Vec<usize> = (0..self.seats.len())
@@ -172,9 +172,11 @@ impl Half {
     }
 
     /// These pages, which were with that half alone, are home's as they lie here: many
-    /// at once, as a whole part of the memory may have been there.
+    /// at once, as a whole part of the memory may have been there. What home has no room
+    /// for stays on its disk until it is touched: none of it is mapped before.
     fn are_home(&self, way: usize, pages: &[u64]) -> anyhow::Result<()> {
         use virtax_host_module::Untouched;
+        let has_room = !self.is_housed();
         for some in pages.chunk_by(|one, next| one / Untouched::MANY == next / Untouched::MANY) {
             let from = some[0] - some[0] % Untouched::MANY;
             self.step(|talk| {
@@ -182,7 +184,9 @@ impl Half {
                 for page in some {
                     talk.pages.change(*page, way, |page| *page = Page::home())?;
                     if talk.pages.has(*page)? == Has::Write {
-                        self.sight.came(*page);
+                        if has_room {
+                            self.sight.came(*page);
+                        }
                         all.put(page - from);
                     }
                 }

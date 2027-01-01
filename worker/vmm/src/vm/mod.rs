@@ -2493,12 +2493,12 @@ impl Vm {
     /// at most `room` bytes of its memory when that is not 0, and those that
     /// lend.
     #[cfg(target_arch = "x86_64")]
-    pub fn part(&self, lenders: &[halves::Lender], room: u64) -> anyhow::Result<()> {
+    pub fn part(&self, lenders: &[halves::Lender], room: u64, keep: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.buses.halves().is_none(),
             "the machine is on several workers already"
         );
-        let parted = self.is_parted_with(lenders, room);
+        let parted = self.is_parted_with(lenders, room, keep);
         if parted.is_err() {
             // A lender that is not reached or refuses changes nothing of the machine.
             self.refills_on();
@@ -2507,7 +2507,12 @@ impl Vm {
     }
 
     #[cfg(target_arch = "x86_64")]
-    fn is_parted_with(&self, lenders: &[halves::Lender], room: u64) -> anyhow::Result<()> {
+    fn is_parted_with(
+        &self,
+        lenders: &[halves::Lender],
+        room: u64,
+        keep: u64,
+    ) -> anyhow::Result<()> {
         let memory::Giver::Release(memory) = &*self.giver else {
             anyhow::bail!("the machine's memory is not the host module's");
         };
@@ -2563,6 +2568,7 @@ impl Vm {
                 time_offset,
                 kernel,
                 room,
+                keep,
                 nodes: self.nodes.clone(),
             },
             lenders,
