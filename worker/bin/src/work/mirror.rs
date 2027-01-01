@@ -55,7 +55,7 @@ const CHUNK: usize = 1 << 20;
 const KEPT_QUIET: Duration = Duration::from_secs(600);
 const PAGE: usize = 4096;
 /// So many pages that were not written since are read and compared at the most.
-const IN_VAIN: usize = 200;
+const IN_VAIN: usize = 1000;
 /// How often it is looked for this long after a save: who talks with it may say more at once.
 const LOOKS_CLOSELY: Duration = Duration::from_micros(100);
 const CLOSELY_FOR: Duration = Duration::from_millis(20);

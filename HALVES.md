@@ -189,6 +189,28 @@ it once it has heard all of that. And an ask that comes after its half has made 
 table of both, or let go of it, is nobody's any more: home drops it as it hears it, and the half asks again if it still wants the page. The models of two pages and of a page table go through every order in which the two
 connections can deliver, and find both faults when home does not wait or does not forget.
 
+## What a vmm may do beside that
+
+Whoever breaks out of a machine is in its vmm first. That ran as root, with every capability, in the sight of the whole server; and one that
+lends holds the memory of a machine whose home is elsewhere. Now it gives all of that up before it has a second thread
+(`worker/vmm/src/jail.rs`), at home and where it lends:
+
+- **A user of its own**, whom nothing else on the server is, that can gain no right. Of root's capabilities it keeps one, to read, as what machines
+  start from is root's alone.
+- **A file system of its own**: seven devices, the storage server's socket, kernels and assets to read, and of `/proc` itself alone. The server's disks, its
+  secrets and the sockets of other vmms are not refused to it, they are not there.
+- **No file made, no program run, no process begun**, no socket but to files and the network, and there only the ports of the lines between halves (Landlock, seccomp).
+  The list of calls is one of what is refused: a call that no test met must not end a machine.
+- **Its own disks**: the storage server knows each vmm by its user, and serves it what its worker gave it.
+- **Its own memory**: the host module binds a vmm to the first memory that it takes, which is before anything of the machine runs, for as long as it lives
+  (`worker/kernel/c/bound.c`).
+
+`worker/vmm/tests/jail.rs` tries each attack twice, as root, where it has to work, and in the jail. An attack that fails in both proves nothing, and the
+test fails then. If a server's kernel cannot do all of this, its vmms run as before and their logs say why; `VIRTAX_JAIL=off` in the worker's environment leaves it out.
+
+What it does not do: a vmm that was taken over still has its own machine, its network and its disks. The kernel itself, KVM and the host module are
+open to it as far as it calls them. And the other servers of a machine still hold its memory, as the section before this one says.
+
 ## What a thread takes with it
 
 A thread that is sent to another server would find nothing of its program there and ask for page after page. So its memory
