@@ -160,9 +160,11 @@ def once(say, every, number, given, reference):
 
 
 def held(given, say, every):
-    if len(every) < 4:
-        raise Stops("it takes four servers: this one, which looks on, a home, one that lends, and room for the machine once the home is gone")
+    if len(every) < 2:
+        raise Stops("it takes two servers: a home, and another with the client and with room for the machine once the home is gone")
     say(__doc__.split("\n\n", 1)[1].strip())
+    if len(every) == 2:
+        say("\nWith two servers in all, the other one lends, has the client, and is where the machine goes on.")
     say(f"\nA point every {given.each_s:g} s.")
     reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]
