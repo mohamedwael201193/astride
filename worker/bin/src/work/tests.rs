@@ -3009,6 +3009,7 @@ impl FakeStorage {
                     volume: freeze.volume,
                     live,
                     top,
+                    holds: Vec::new(),
                 }))]
             }
             O::Freeze(freeze) => {
