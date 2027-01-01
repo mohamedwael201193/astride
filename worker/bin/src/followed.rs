@@ -21,7 +21,7 @@ use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Context as _, bail, ensure};
+use anyhow::{Context as _, ensure};
 use prost::Message as _;
 
 /// How many files a journal has, and how large each is.
@@ -420,10 +420,10 @@ impl Followed {
             return Ok(Some(Since::default()));
         };
         let last = *last;
+        // It was not followed as this point was taken: what was let out before it was so by a
+        // save that is older than the point, and what was let out after it by a point.
         let Some(point) = point else {
-            bail!(
-                "the machine was followed, and its point does not say at which save it was taken"
-            );
+            return Ok(Some(Since::default()));
         };
         // A row that began after the point began with another point.
         ensure!(
@@ -618,7 +618,11 @@ mod tests {
             followed.since("mch_1", Some(at(2, 5))).is_err(),
             "6 is missing"
         );
-        assert!(followed.since("mch_1", None).is_err());
+        let none = followed
+            .since("mch_1", None)
+            .expect("read")
+            .expect("followed");
+        assert_eq!(none.saves, 0, "taken when nobody followed it any more");
         let all = followed
             .since("mch_1", Some(at(2, 7)))
             .expect("read")

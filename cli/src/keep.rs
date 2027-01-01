@@ -465,7 +465,7 @@ impl Keeper {
             self.ways(was),
         );
         let (begun, ways) = (begun?, ways?);
-        let Some(point) = newest(&points?).cloned() else {
+        let Some(mut point) = newest(&points?).cloned() else {
             return Ok(None);
         };
         let is_told = until_done(out, "It is written down that it goes on", || {
@@ -493,7 +493,7 @@ impl Keeper {
         let (is_told, stops, copies) = tokio::join!(is_told, stops, copies);
         is_told?;
         stops?;
-        let copies = copies?;
+        let mut copies = copies?;
         let machine = match begun {
             Some(machine) => machine,
             None => {
@@ -504,6 +504,16 @@ impl Keeper {
                         async move { was.remove().await }
                     })
                     .await?;
+                    // That home may live, and only be slow to answer: another point may have got ready
+                    // since these were looked for, and let something out. None does after this.
+                    let points = until_done(out, "Its points are looked for", || {
+                        ready(&self.client, &was.id)
+                    })
+                    .await?;
+                    if let Some(newer) = newest(&points).filter(|newer| newer.id != point.id) {
+                        point = newer.clone();
+                        copies = self.copies(&point).await?;
+                    }
                 }
                 self.begins(gone, &point, copies).await?
             }

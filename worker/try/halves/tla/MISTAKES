@@ -17,3 +17,11 @@ CrossedInterrupt interrupt
 ReturnNotNoted small
 NotKept small
 NotAskedAgain live
+SavesPassedOver kept
+ThePointFoundFirst kept
+PointWithoutANumberRefused kept
+AnswersBeforeTheDisk kept
+NeverClosed kept
+MarkAfterTheState kept
+ByItsOwnWord kept
+ReadyThoughRemoved kept

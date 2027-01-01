@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks Halves.tla with TLC: the protocol, which has to pass, and each planted
+# Checks Halves.tla and Kept.tla with TLC: the protocols, which have to pass, and each planted
 # mistake, which has to be found. Exits 1 if either is not so.
 #
 #   TLA_JAR=/path/to/tla2tools.jar ./check          everything (hours)
@@ -23,8 +23,8 @@ WORK=${WORK:-$(mktemp -d)}
 mkdir -p "$WORK"
 
 case ${1:-all} in
-  all)      configs="small live cutoff device two interrupt three pages" ;;
-  quick)    configs="small" ;;
+  all)      configs="small kept live cutoff device two interrupt three pages" ;;
+  quick)    configs="small kept" ;;
   mistakes) configs="" ;;
   *)        echo "usage: check [all|quick|mistakes]" >&2; exit 1 ;;
 esac
@@ -32,8 +32,10 @@ configs=${CONFIGS-$configs}
 bad=0
 
 tlc() {  # NAME CONFIG-FILE
+  local module=Halves
+  if grep -q MaxBreaks "$2"; then module=Kept; fi
   "$JAVA" "-Xmx$MEMORY" -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -nowarning \
-    -workers "$WORKERS" -metadir "$WORK/$1.states" -config "$2" Halves.tla \
+    -workers "$WORKERS" -metadir "$WORK/$1.states" -config "$2" "$module.tla" \
     > "$WORK/$1.out" 2>&1
   rm -rf "$WORK/$1.states"
 }
@@ -69,8 +71,9 @@ while read -r mistake base; do
 done < MISTAKES
 
 # What the check has to be able to reach.
-for w in NeverTwoAtOnce NeverUndone; do
-  sed '/^INVARIANTS/,$d' small.cfg > "$WORK/$w.cfg"
+for w in NeverTwoAtOnce:small NeverUndone:small NeverByASave:kept NeverAfterAFalseAlarm:kept; do
+  base=${w#*:}; w=${w%:*}
+  sed '/^INVARIANTS/,$d' "$base.cfg" > "$WORK/$w.cfg"
   printf 'INVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$w" >> "$WORK/$w.cfg"
   found "$w" "$WORK/$w.cfg"
 done
