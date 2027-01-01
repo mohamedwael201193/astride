@@ -37,7 +37,7 @@ const LOOKS: Duration = Duration::from_millis(1);
 /// How often it is looked who follows it, and which points are ready.
 const LOOKS_ROUND: Duration = Duration::from_millis(100);
 /// After a save the machine runs for so many times as long as it was held still, at the least.
-const RUNS_FOR: u32 = 2;
+const RUNS_FOR: u32 = 1;
 /// How long the worker that follows it may take to say that it has a save.
 const SAYS_WITHIN: Duration = Duration::from_millis(400);
 /// For how long a good instant for a save is looked for.
@@ -92,6 +92,19 @@ struct There {
     says: watch::Receiver<Option<Place>>,
 }
 
+/// What the worker that follows it has of its memory, as far as that is known here.
+#[derive(Default)]
+struct Known {
+    /// The pages that it writes again and again, as whoever follows it has them: of such a one only
+    /// what changed is sent.
+    pages: HashMap<u64, Box<[u8]>>,
+    /// The next save reads all that were written since they were protected last. Else they are
+    /// protected with it, and only those are read after it that were written since.
+    looks: bool,
+    /// Where the pages are read to, again and again: fresh memory would cost more than they do.
+    room: Vec<u8>,
+}
+
 pub(super) struct Saves {
     has: Has,
     there: Option<There>,
@@ -107,14 +120,7 @@ pub(super) struct Saves {
     /// The points of this row, and at which save each was taken.
     points: VecDeque<(PointId, u64)>,
     reader: Option<Arc<dyn PagesOut>>,
-    /// The pages that it writes again and again, as whoever follows it has them: of such a one only
-    /// what changed is sent.
-    known: HashMap<u64, Box<[u8]>>,
-    /// The pages are protected with the next save, and only those are read after it that were written
-    /// since. Else all that were written since they were protected last are read again.
-    protects: bool,
-    /// Where the pages are read to, again and again: fresh memory would cost more than they do.
-    room: Vec<u8>,
+    known: Known,
     /// What the saves took, for the log.
     took: Took,
 }
@@ -129,18 +135,12 @@ struct Took {
     state: u64,
     listed: u64,
     read: u64,
+    compared: u64,
     disks: u64,
     until_sent: u64,
     until_said: u64,
     pages: u64,
     bytes: u64,
-}
-
-/// Where each run of pages lies in the machine's memory, how long it is, and all of them one after
-/// another in what they were read to.
-struct Pages {
-    runs: Vec<(u64, usize)>,
-    room: Vec<u8>,
 }
 
 /// Reads these runs one after another into `room`, by more than one thread if it is much: the
@@ -182,15 +182,6 @@ fn reads(reader: &dyn PagesOut, runs: &[(u64, usize)], room: &mut [u8]) -> anyho
     })
 }
 
-// TRY: to be taken out
-fn knob(number: usize, or: u32) -> u32 {
-    let said = std::fs::read_to_string("/run/virtax/try-mirror").unwrap_or_default();
-    said.split_whitespace()
-        .nth(number)
-        .and_then(|one| one.parse().ok())
-        .unwrap_or(or)
-}
-
 fn us(took: Duration) -> u64 {
     u64::try_from(took.as_micros()).unwrap_or(u64::MAX)
 }
@@ -198,7 +189,7 @@ fn us(took: Duration) -> u64 {
 /// What changed, taken while the machine was held still.
 struct Changed {
     state: Vec<u8>,
-    pages: Pages,
+    pages: Vec<virtax_storage::Written>,
     disks: Vec<Got>,
     ends: BTreeMap<VolumeName, (LayerName, u64)>,
 }
@@ -215,30 +206,20 @@ impl Mirrors {
     }
 }
 
-impl Saves {
-    /// The row ends: what is saved next is laid over a new point.
-    fn breaks(&mut self) {
-        self.there = None;
-        self.has_base = false;
-        self.points.clear();
-        self.known.clear();
-        self.protects = true;
-    }
-
+impl Known {
     /// What is sent of these pages: what changed of those that are known there, and the others
     /// whole.
-    fn differ(&mut self, pages: Pages) -> Vec<virtax_storage::Written> {
+    fn differ(&mut self, runs: &[(u64, usize)]) -> Vec<virtax_storage::Written> {
         let mut all = Vec::new();
         let (mut changed, mut vain) = (0usize, 0usize);
-        let Pages { runs, room } = pages;
+        let Self { pages, room, looks } = self;
         let mut rest = room.as_slice();
-        for (from, len) in runs {
+        for (from, len) in runs.iter().copied() {
             let run;
             (run, rest) = rest.split_at(len);
             for (number, page) in run.chunks(PAGE).enumerate() {
                 let at = from + (number * PAGE) as u64;
-                self.took.pages += 1;
-                if let Some(known) = self.known.get_mut(&at) {
+                if let Some(known) = pages.get_mut(&at) {
                     if known[..] == *page {
                         vain += 1;
                         continue;
@@ -258,18 +239,27 @@ impl Saves {
                     zeros: 0,
                 });
                 // Which are written again shows by itself: it begins anew when there are many.
-                if self.known.len() >= KNOWN_MOST {
-                    self.known.clear();
+                if pages.len() >= KNOWN_MOST {
+                    pages.clear();
                 }
-                self.known.insert(at, page.into());
+                pages.insert(at, page.into());
             }
         }
         // To protect pages takes longer than to read them, and the next write to each is a fault. They
         // are read while the vmm says what it is at: as long as that is through first, nobody waits
         // for them. So they are protected again only once there are many that nobody writes.
-        self.protects = vain > IN_VAIN.max(changed);
-        self.room = room;
+        *looks = vain <= IN_VAIN.max(changed);
         all
+    }
+}
+
+impl Saves {
+    /// The row ends: what is saved next is laid over a new point.
+    fn breaks(&mut self) {
+        self.there = None;
+        self.has_base = false;
+        self.points.clear();
+        self.known = Known::default();
     }
 
     /// The first save that somebody may need still, by the points that are ready.
@@ -359,9 +349,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 ends: BTreeMap::new(),
                 points: VecDeque::new(),
                 reader: None,
-                known: HashMap::new(),
-                protects: true,
-                room: Vec::new(),
+                known: Known::default(),
                 took: Took::default(),
             })),
             is_live: AtomicBool::new(false),
@@ -642,6 +630,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 state,
                 listed,
                 read,
+                compared,
                 disks,
                 until_sent,
                 until_said,
@@ -649,9 +638,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 bytes,
             } = std::mem::take(took);
             let each = |all: u64| all / saves;
-            tracing::info!(%id, saves, still_us = each(until_still), held_us = each(held_still), resumes_us = each(resumes), state_us = each(state), listed_us = each(listed), read_us = each(read), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
+            tracing::info!(%id, saves, still_us = each(until_still), held_us = each(held_still), resumes_us = each(resumes), state_us = each(state), listed_us = each(listed), read_us = each(read), compared_us = each(compared), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
         }
-        Ok(runs_since + held * knob(0, RUNS_FOR) + Duration::from_millis(knob(1, 0).into()))
+        Ok(runs_since + held * RUNS_FOR)
     }
 
     /// While the machine is held still: the pages written and what its disks got since this was
@@ -661,7 +650,11 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         &self,
         id: &MachineId,
         saves: &mut Saves,
-    ) -> anyhow::Result<(Pages, Vec<Got>, BTreeMap<VolumeName, (LayerName, u64)>)> {
+    ) -> anyhow::Result<(
+        Vec<virtax_storage::Written>,
+        Vec<Got>,
+        BTreeMap<VolumeName, (LayerName, u64)>,
+    )> {
         let placed: Vec<(RegionName, u64, u64)> = (saves.has.regions.iter())
             .map(|region| (region.name.clone(), region.at, region.size))
             .collect();
@@ -677,8 +670,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         };
         let memory = Arc::clone(&self.parts.memory);
         let has_base = saves.has_base;
-        let protects = saves.protects;
-        let mut room = std::mem::take(&mut saves.room);
+        // If this fails the row ends, and nothing is known any more.
+        let mut known = std::mem::take(&mut saves.known);
         let asked = Instant::now();
         let pages = blocking(move || {
             let (mut runs, mut bytes) = (Vec::new(), 0);
@@ -690,9 +683,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     continue;
                 }
                 let began = Instant::now();
-                let found = match protects {
-                    true => memory.written(region, *size)?,
-                    false => memory.looked(region, *size)?,
+                let found = match known.looks {
+                    true => memory.looked(region, *size)?,
+                    false => memory.written(region, *size)?,
                 };
                 listed += began.elapsed();
                 let began = Instant::now();
@@ -707,13 +700,20 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     runs.push((at + from, usize::try_from(len)?));
                 }
                 let until = usize::try_from(bytes)?;
-                if room.len() < until {
-                    room.resize(until.next_multiple_of(CHUNK), 0);
+                if known.room.len() < until {
+                    known.room.resize(until.next_multiple_of(CHUNK), 0);
                 }
-                reads(reader.as_ref(), &runs[first..], &mut room[start..until])?;
+                reads(
+                    reader.as_ref(),
+                    &runs[first..],
+                    &mut known.room[start..until],
+                )?;
                 read += began.elapsed();
             }
-            Ok((Pages { runs, room }, listed, read))
+            // The vmm says meanwhile what it is at, and that takes longer.
+            let began = Instant::now();
+            let pages = known.differ(&runs);
+            Ok((pages, known, bytes, listed, read, began.elapsed()))
         });
         let volumes: Vec<_> = saves
             .has
@@ -741,7 +741,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         );
         let disks = async { disks.await.map(|()| asked.elapsed()) };
         let (pages, disks) = tokio::join!(pages, disks);
-        let (pages, listed, read) = pages?;
+        let (pages, known, bytes, listed, read, compared) = pages?;
+        saves.known = known;
+        saves.took.pages += bytes / PAGE as u64;
+        saves.took.compared += us(compared);
         saves.took.disks += us(disks?);
         saves.took.listed += us(listed);
         saves.took.read += us(read);
@@ -770,14 +773,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     ) -> anyhow::Result<(Place, watch::Receiver<Option<Place>>)> {
         let agreed = self.parts.cluster.agreed();
         let needed = saves.needed(|point| agreed.points.get(point).is_some_and(|one| one.ready));
-        let pages = saves.differ(changed.pages);
         let is_whole = std::mem::take(&mut saves.sends_whole);
         let was: &[u8] = if is_whole { &[] } else { &saves.state };
         let save = Save {
             state: differs(was, &changed.state),
             length: changed.state.len() as u64,
             is_whole,
-            pages,
+            pages: changed.pages,
             disks: changed.disks,
         };
         (saves.state, saves.ends) = (changed.state, changed.ends);
