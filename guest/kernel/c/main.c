@@ -111,7 +111,6 @@ static void restore(struct work_struct *work)
 	last_why = taken.why;
 	last_resumes = taken.resumes;
 	mutex_unlock(&lock);
-	virtax_peers_hear();
 
 	init = find_get_pid(1);
 	if (init) {
@@ -136,8 +135,10 @@ static atomic_t carried_heard = ATOMIC_INIT(0);
 
 static void queue(struct irq_work *work)
 {
-	if (atomic_xchg(&carried_heard, 0))
+	if (atomic_xchg(&carried_heard, 0)) {
 		take_randomness();
+		virtax_peers_tell();
+	}
 	schedule_work(&restoring);
 }
 
@@ -305,6 +306,9 @@ static int __init virtax_guest_init(void)
 	error = virtax_split_init(directory, page);
 	if (error)
 		pr_warn("the machine takes no note of processors that other workers run: %d\n", error);
+	/* Without a queue of their own they hear of it by the kernel's. */
+	if (virtax_peers_init())
+		pr_warn("no queue for those that the machine has connections with\n");
 	error = register_nmi_handler(NMI_LOCAL, nmi, 0, "virtax");
 	if (error)
 		goto unsplit;
@@ -315,6 +319,7 @@ static int __init virtax_guest_init(void)
 		reseeder ? ", taking carries' randomness first" : "");
 	return 0;
 unsplit:
+	virtax_peers_exit();
 	virtax_split_exit();
 remove:
 	kobject_put(directory);
@@ -331,6 +336,7 @@ static void __exit virtax_guest_exit(void)
 	if (hotplug)
 		iounmap(hotplug);
 	cancel_work_sync(&restoring);
+	virtax_peers_exit();
 	kobject_put(directory);
 	virtax_split_exit();
 	memunmap(page);
@@ -578,6 +584,8 @@ static irqreturn_t notice(int irq, void *unused)
 	}
 	if (carried)
 		take_randomness();
+	if (carried)
+		virtax_peers_tell();
 	if (carried || resumed)
 		schedule_work(&restoring);
 	/*
@@ -697,6 +705,7 @@ static void virtax_guest_remove(struct platform_device *device)
 	slots = NULL;
 	cancel_delayed_work_sync(&following);
 	cancel_work_sync(&restoring);
+	virtax_peers_exit();
 	kobject_put(directory);
 	memunmap(page);
 }

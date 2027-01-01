@@ -3,11 +3,13 @@
 #include <linux/icmp.h>
 #include <linux/ip.h>
 #include <linux/kernel.h>
+#include <linux/ktime.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <linux/tcp.h>
 #include <linux/version.h>
+#include <linux/workqueue.h>
 #include <net/inet_hashtables.h>
 #include <net/ip.h>
 #include <net/net_namespace.h>
@@ -167,7 +169,9 @@ static void sends_again(struct sock *sk)
 	bh_unlock_sock(sk);
 }
 
-void virtax_peers_hear(void)
+static ktime_t told_at;
+
+static void hear(struct work_struct *work)
 {
 	struct sock **all = kvmalloc_array(MOST, sizeof(*all), GFP_KERNEL);
 	unsigned int many, one, time;
@@ -186,5 +190,33 @@ void virtax_peers_hear(void)
 		sock_gen_put(all[one]);
 	kvfree(all);
 	if (many)
-		pr_info("%u that it has connections with hear that it is back\n", many);
+		pr_info("%u that it has connections with hear that it is back, %lld us after it was told\n",
+			many, ktime_us_delta(ktime_get(), told_at));
+}
+
+/*
+ * Whatever the machine ran when it was saved runs on now, and wants its processors: a
+ * work in the kernel's common queue waited a quarter of a second behind that, and the clients with it.
+ */
+static DECLARE_WORK(hearing, hear);
+static struct workqueue_struct *first;
+
+void virtax_peers_tell(void)
+{
+	told_at = ktime_get();
+	queue_work(first ?: system_highpri_wq, &hearing);
+}
+
+int virtax_peers_init(void)
+{
+	first = alloc_workqueue("virtax-peers", WQ_HIGHPRI | WQ_UNBOUND | WQ_MEM_RECLAIM, 1);
+	return first ? 0 : -ENOMEM;
+}
+
+void virtax_peers_exit(void)
+{
+	cancel_work_sync(&hearing);
+	if (first)
+		destroy_workqueue(first);
+	first = NULL;
 }

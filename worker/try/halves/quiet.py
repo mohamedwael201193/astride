@@ -8,12 +8,13 @@ its disk for an answer: `held` is the one where it does.
 """
 
 import json
+import os
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from servers import Machine, Stops, until
+from servers import Machine, Stops, named, until
 
 PORT, SECONDS, ROUNDS = 7071, 8, 3
 SAYS = f"""
@@ -65,7 +66,9 @@ def answers(given, say, every):
         raise Stops("it takes three servers: a home, one that follows it, and one with the client")
     here, home = every[0], every[1]
     found, kept = {}, None
-    with Machine(home.cpus, "1G", on=home, name="answers", spreads=False) as machine, Machine(1, "512M", on=here, name="asks", spreads=False) as client:
+    # An image with Python in it.
+    disk = named("disk", os.environ.get("PROGRAMS_DISK", "programs"))
+    with Machine(home.cpus, "1G", on=home, name="answers", disk=disk, spreads=False) as machine, Machine(1, "512M", on=here, name="asks", disk=disk, spreads=False) as client:
         for one, text, path in ((machine, SAYS, "/says.py"), (client, ASKS, "/asks.py")):
             file = Path(tempfile.mkdtemp()) / path[1:]
             file.write_text(text, encoding="utf-8")
