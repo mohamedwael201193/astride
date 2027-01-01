@@ -394,7 +394,7 @@ class Checks:
             self.holds(gone != on, f"{self.called(path)}: {number}: the machine went on at {on}, which is gone")
         total = lambda at: sum(int(one[at]) for one in ones)
         middle = lambda at: sorted(float(one[at]) for one in ones)[len(ones) // 2]
-        self.sums(path, {"homes lost": len(ones), "went on": sum(one[7].startswith("with the same") for one in ones), "connections open": total(4), "connections went on": total(9), "answers": total(10), "answers wrong": total(11),
+        self.sums(path, {"homes lost": len(ones), "went on": sum(one[7].startswith("with the same") and one[8] == "the same address" for one in ones), "connections open": total(4), "connections went on": total(9), "answers": total(10), "answers wrong": total(11),
                          "confirmed missing": total(14), "lines wrong": total(16), "a point every s": every_s[1], "an answer after s middle": f"{middle(13):.2f}", "ran again after s middle": f"{middle(5):.1f}",
                          "waited s middle": f"{middle(12):.1f}", "waited s most": f"{max(float(one[12]) for one in ones):.1f}", "processors away": total(2), "spread percent middle": f"{middle(3):.0f}"})
         self.say(f"  {self.called(path)}: {len(ones)} homes gone for good with {total(4)} connections open, of which {total(9)} went on, {total(10):,} answers, each home with its line")

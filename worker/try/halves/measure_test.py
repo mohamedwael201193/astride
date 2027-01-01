@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 
 import beside  # noqa: E402
 import goes_back  # noqa: E402
+import held  # noqa: E402
 import known  # noqa: E402
 import killed  # noqa: E402
 import night  # noqa: E402
@@ -424,6 +425,69 @@ class Counted(unittest.TestCase):
         self.assertIn("3 homes gone for good, a point of the machine taken every 60 s: 2 went on", self.told.goes_back())
         self.assertIn("2 times the machine went on by itself", self.told.keep())
         self.assertRegex(self.told.goes_back(), r"[1-9]\d* of 540 lines that their programs wrote were wrong")
+
+    def held(self, answers=40, ended=None, lost=0, spoilt=0):
+        """Two homes that are lost; of the second one client hears `answers`, and `lost` of them are in no file."""
+        every = [types.SimpleNamespace(name=f"worker-{at}", at=f"at-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]
+        now, number = [1000.0], [0]
+
+        def passes(seconds=0.0):
+            now[0] += seconds
+            return now[0]
+
+        def heard(name):
+            last = number[0] == 2 and name == 1
+            many = answers if last else 40
+            return {"name": name, "answers": many, "wrong": 0, "longest": 9.5 if many else 0.0, "ended": ended if last else None, "took": [0.5, 9.5, *[0.01] * (many - 2)] if many else []}
+
+        def file(name):
+            if name.startswith("/var/tmp/chain."):
+                return "\n".join(goes_back.chain(int(name.rsplit(".")[-1]) + (spoilt and name.endswith(".2")), 20))
+            one = heard(int(name.rsplit(".")[-1]))
+            return "\n".join(f"{n:08d}" for n in range(1, one["answers"] + 1 - (lost if one["name"] == 1 and number[0] == 2 else 0)))
+
+        class Made:
+            id, processors = "mch_1", 4
+
+            def __init__(self, processors=4, *_, **__):
+                self.processors = processors
+
+            def do(self, *words, **_):
+                return (file(words[1]), 0) if words[0] == "cat" else ("", 0)
+
+            def start(self, *_):
+                return types.SimpleNamespace(communicate=lambda **_: (json.dumps([heard(name) for name in range(held.CONNECTIONS)]), ""))
+
+            boot, address, up = lambda _: "a", lambda _: "10.64.0.14", lambda *_: None
+            state, __exit__ = lambda _: {"on": "worker-3"}, lambda *_: None
+
+        def kept(*_):
+            number[0] += 1
+            return types.SimpleNamespace(ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, passes(6.0) - 8), ends=lambda: None)
+
+        clock = types.SimpleNamespace(time=lambda: passes(0.01), sleep=passes)
+        with mock.patch.multiple(goes_back, STEPS=10), mock.patch.multiple(held, STEPS=10, LINES=20, Machine=Made, Holds=kept, asked=lambda *_: {"points": []}, time=clock, looks=lambda *_: {"lenders": 1, "away": [2, 3]}, far=lambda _: [20] * 4,
+                                                                           is_back=lambda *_: None, until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: Made(), run=lambda *_, **__: ("", 0), cut=lambda *_: None, named=lambda *_: "dsk_1"):
+            return self.said("held", held.held, types.SimpleNamespace(memory="1G", each_s=5, times=2, after=None, cut=None), every)
+
+    def test_homes_lost_with_connections_open_are_counted_from_their_lines(self):
+        good, path = self.held()
+        self.assertTrue(good)
+        self.assertEqual(self.wrong("held", path), [])
+        self.assertIn("2 homes were taken away for good with 8 connections open to the machine: all of them went on. Of 320 answers 0 were wrong, and 0 writes that a client saw confirmed were missing.", self.told.held())
+        self.assertIn("With a point every 5 s an answer took 0.50 s, and the machine was on several servers 100% of the time", self.told.held())
+        self.assertIn("8 of 8 connections went on, 0 answers wrong", self.told.held_in_short())
+        for change in (("4 connections went on: ", "3 connections went on (ENDED: it was closed): "), ("number missing: 0", "number missing: 1"), ("homes lost: 2", "homes lost: 3"), ("the same address", "ANOTHER ADDRESS")):
+            with self.subTest(change):
+                self.assertTrue(self.wrong("held", path, *change))
+
+    def test_a_connection_that_ended_or_was_never_answered_does_not_pass(self):
+        for what in ({"answers": 0, "ended": "timed out"}, {"ended": "it was closed"}, {"lost": 1}, {"spoilt": 1}):
+            with self.subTest(what):
+                good, path = self.held(**what)
+                self.assertFalse(good)
+                if "spoilt" not in what and "lost" not in what:
+                    self.assertIn("7 of them went on", self.told.held())
 
     def known(self, says=known.RIGHT, boots=("a",)):
         every = [types.SimpleNamespace(name=f"worker-{at}", at=f"at-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]

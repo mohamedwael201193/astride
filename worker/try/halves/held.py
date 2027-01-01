@@ -168,7 +168,7 @@ def held(given, say, every):
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]
     total = lambda what: sum(one[what] for one in all_)
     good = all(one["open"] == CONNECTIONS and one["same"] and one["address"] and not (one["bad"] or one["missing"] or one["lines"]) for one in all_)
-    say.ends(homes_lost=len(all_), went_on=sum(one["same"] for one in all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("open"), answers=total("answers"), answers_wrong=total("bad"), confirmed_missing=total("missing"),
+    say.ends(homes_lost=len(all_), went_on=sum(one["same"] and one["address"] for one in all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("open"), answers=total("answers"), answers_wrong=total("bad"), confirmed_missing=total("missing"),
              lines_wrong=total("lines"), a_point_every_s=f"{given.each_s:g}", an_answer_after_s_middle=f"{middle([one['each'] for one in all_]):.2f}", ran_again_after_s_middle=f"{middle([one['runs'] for one in all_]):.1f}",
              waited_s_middle=f"{middle([one['waited'] for one in all_]):.1f}", waited_s_most=f"{max(one['waited'] for one in all_):.1f}", processors_away=total("away"), spread_percent_middle=f"{middle([one['spread'] for one in all_]):.0f}")
     return good
