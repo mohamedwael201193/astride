@@ -71,6 +71,9 @@ impl Half {
                 return Ok(());
             }
             if head.kind.is_of_a_page() {
+                if step.is_none() {
+                    self.waits_for_disk();
+                }
                 let talk = step.get_or_insert_with(|| {
                     let talk = self.line.lock();
                     // What came with it is taken in the same step.

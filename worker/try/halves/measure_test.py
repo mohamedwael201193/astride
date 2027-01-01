@@ -22,6 +22,7 @@ import goes_back  # noqa: E402
 import held  # noqa: E402
 import known  # noqa: E402
 import killed  # noqa: E402
+import larger  # noqa: E402
 import night  # noqa: E402
 import postgres  # noqa: E402
 import servers  # noqa: E402
@@ -38,6 +39,33 @@ def packet(ports, what, kept=None):
     tcp = struct.pack("!HH", *ports) + bytes(16) + what
     frame = bytes(12) + b"\x08\x00" + b"\x45" + bytes(8) + b"\x06" + bytes(10) + tcp
     return struct.pack("<IIII", 0, 0, kept or len(frame), len(frame)) + frame[:kept]
+
+
+class Larger(unittest.TestCase):
+    """What is made of a large machine that is filled and read while a server is lost."""
+
+    SAID = ["round 1, each writes its own: 0.10 GiB/s, wrong 0, the longest MiB took 0.90 s", "round 1, each reads its own: 9.00 GiB/s, wrong 0, the longest MiB took 0.01 s",
+            "round 1, each reads the next one's: 0.20 GiB/s, wrong 3, the longest MiB took 2.50 s", "round 2, each writes its own: 0.40 GiB/s, wrong 3", "round 2, each reads its own: 9.00 GiB/s, wrong 3",
+            "round 2, each reads the next one's: 0.50 GiB/s, wrong 3, the longest MiB took 0.10 s", "9000 MiB by 8 threads, WRONG 3"]
+
+    def setUp(self):
+        self.found = larger.phases(list(zip([190, 191, 240, 260, 261, 281, 282], self.SAID)), 100)
+
+    def test_each_part_begins_as_the_one_before_it_ended(self):
+        self.assertEqual([one.took for one in self.found], [90, 1, 49, 20, 1, 20])
+        self.assertEqual([one.longest for one in self.found], [0.9, 0.01, 2.5, 0, 0, 0.1])
+        self.assertEqual((self.found[2].wrong, self.found[3].round, self.found[3].speed), (3, 2, 0.4))
+
+    def test_it_is_lost_while_it_is_filled_and_while_it_is_read_by_turns(self):
+        draw = larger.random.Random(1)
+        odd = [larger.moment(draw, number, self.found, 100) for number in range(1, 200, 2)]
+        even = [larger.moment(draw, number, self.found, 100) for number in range(2, 200, 2)]
+        self.assertTrue(all(9 <= at <= 81 for at in odd) and all(92 <= at <= 136 for at in even))
+
+    def test_only_what_was_begun_after_the_loss_is_all_of_it_read_again(self):
+        self.assertIs(larger.reads_all(self.found, 150), self.found[2])
+        self.assertIs(larger.reads_all(self.found, 200), self.found[5])
+        self.assertIsNone(larger.reads_all(self.found, 270))
 
 
 class Packets(unittest.TestCase):

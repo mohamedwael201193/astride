@@ -378,7 +378,7 @@ pub struct Counts {
     pub waits: AtomicU64,
     pub again: AtomicU64,
     pub in_vain: AtomicU64,
-    /// How long lots waited at home for its disk, in microseconds.
+    /// How long home took nothing in for its disk, in microseconds.
     pub disk_us: AtomicU64,
 }
 

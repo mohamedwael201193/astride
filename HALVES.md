@@ -86,8 +86,8 @@ once, whatever becomes of its half (`halves/devices.rs`).
 
 As far as we know none of the systems named [below](#work-this-stands-on) does this for a whole machine; what it is made of is older. A server that lends can be gone at any moment, with processors of
 the machine in the middle of anything, and the machine goes on with all of it: the programs that ran there too. What these did
-in the last moments, and nobody had seen, they do once more. (A machine with more memory than home has room for is the exception:
-[below](#more-memory-than-any-server-has).)
+in the last moments, and nobody had seen, they do once more. (A machine with more memory than home has room for needs home's disk
+for that: [below](#more-memory-than-any-server-has).)
 
 The rule is the one by which a pair of fault tolerant machines answers its network: **nobody sees anything of a far half
 that home could not go on from without it.** Whatever a far half says that shows what its processors did, a page they
@@ -357,8 +357,36 @@ What it costs, and where it ends:
 A machine that is shown nodes to its kernel gives a program memory of the node it runs on. Each node's part has its house on
 the server that runs its processors, and before the machine uses it the untouched pages go there with no more than a bit
 for each (`halves/rooms.rs`). Where home has no room for all of the memory, a half gives back what it borrowed of another's
-part once it has too much of it. Such a machine cannot go on without one of its servers, as part of its memory is nowhere
-else, and `halves look` says so.
+part once it has too much of it. A part of such a machine's memory is nowhere else then, and it ends with any of its servers, unless home
+has a disk for the rest.
+
+### Going on without one of its servers
+
+virtax can put memory away on a worker's disk (`put_away` in the cluster's configuration): its host module has so much of machines' memory in
+memory, and what nothing has used for longest in one file, and brings it back in the fault that touches it. Where the home of such a
+machine does that, and its file has room, home keeps what every page elsewhere held at the last lot, as it does of any other machine, and the rest of
+[what is done for a loss](#when-a-server-is-lost) is the same, to the letter. Only where home's copy lies is new. Nothing can touch the
+copy of a page that is elsewhere, so the module puts these away first, and home's memory is left to what the machine uses there. When a server is
+lost its pages are home's as they lie, most of them on the disk, and come back as they are touched (`halves/disk.rs`).
+
+```toml
+overcommit = 1.0
+put_away = { file = "/var/lib/virtax/put-away", size = "16GiB" }
+```
+
+- **The worker decides it as the machine starts** (`keeps_the_rest` in `worker/bin/src/work/lent.rs`): with the file, all that this server may ever have to
+  hold has to have room, of every machine on it. If not, or if it puts nothing away, all is as it was. `halves look` says for each
+  lender what its loss would cost, and the worker's log says which of the two it is.
+- **With `overcommit` above 1** the cluster may take the machine for one that fits a single server, and put it there whole, on its disk for the rest.
+  That is virtax's own way to have a large machine, and not this one.
+- **A disk takes less than a line brings.** Home takes in what a lender says only while its module is not behind with what it has to put away. So a
+  program that fills such a machine's memory from other servers is soon as slow as home's disk writes, and what one lender reads of another's passes through home and its
+  disk too.
+- **After a loss it is slow for a while.** The memory that was there is on home's disk, and is read from it page by page, or eight together where eight were put away
+  together. The processors that were there run at home, beside home's own.
+- **It takes no other server in the place of a lost one** for as long as it runs, and goes on with those that are left: without any of them at last, from home's memory and
+  disk alone.
+- The file is for the loss of the others. If home itself loses its power the machine starts again from its disks, as ever.
 
 ## What such a machine does when asked for something else
 
@@ -392,8 +420,8 @@ while it runs all of these are refused, with that reason.
   changed here.
 - After a move, a connection that the machine opened itself still [leaves through its old home](https://docs.virtax.dev/build/move) for up
   to an hour, and can end with it.
-- Home needs room for all of the memory for a loss to cost nothing. Beside that it keeps up to 160 MiB for each server that
-  lends, of what it was told last, and so does each of them. No placement counts these.
+- Home needs room for all of the memory for a loss to cost nothing, in its memory or [with its disk](#going-on-without-one-of-its-servers). Beside that it
+  keeps up to 160 MiB for each server that lends, of what it was told last, and so does each of them. No placement counts these.
 - The Linux of every machine is built for this, lent or not: `NO_HZ_FULL` with time counted at each entry of the kernel, huge pages for
   those who ask, and `MEMORY_FAILURE` (`guest/linux/configs`), beside a probe in the scheduler.
 - A page that two servers write takes hundreds of microseconds to go there and back. That is the network, twice.
@@ -406,7 +434,8 @@ while it runs all of these are refused, with that reason.
   A cluster that is upgraded raises its rules [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), unless `raise_after` says otherwise. Lending
   begins then, and from then on the cluster cannot go back to virtax's own releases. A later release of virtax may mean something else by
   the seventeenth rules, so do not put this on a cluster that has to follow virtax.
-- Not tried with a machine on several servers: `put_away`, hosts that wake a machine, EVPN. Most was measured with the pool in virtax's test store that speaks S3; the loss of a home, of a
+- Not tried with a machine on several servers: hosts that wake a machine, EVPN; and `put_away` only at the home of one with [more memory than any
+  server](#going-on-without-one-of-its-servers). Most was measured with the pool in virtax's test store that speaks S3; the loss of a home, of a
   lender and in the middle of a long count [over NVMe/TCP as well](worker/try/halves/results/over-nvme). Two such machines on the same servers [did 0.95 times the work of one](worker/try/halves/results/beside.txt). A server lends all the processors it has, however busy its own machines keep them.
 
 What was measured has its raw file beside it here. The other numbers on this page are sizes and times that the code has, and its files are named where they are.

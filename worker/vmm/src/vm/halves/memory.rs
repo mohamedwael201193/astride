@@ -475,8 +475,11 @@ impl Half {
         };
         self.counts.lent.fetch_add(1, Ordering::Relaxed);
         tracing::trace!(page, way, ?need, is_known, "gives");
+        // Somebody waits for it. Home may have these bytes on its disk alone, and the line is
+        // quicker than that.
+        let is_at_hand = is_known && !self.is_housed();
         let body: &[u8] = match lent {
-            Lent::Bytes if bytes && !is_known => &room.0,
+            Lent::Bytes if bytes && !is_at_hand => &room.0,
             _ => &[],
         };
         if need == Need::Write && lent == Lent::Bytes {
@@ -485,7 +488,7 @@ impl Half {
         let head = Head {
             how: Holds::from(need).code(),
             at: page,
-            more: match (bytes, is_known) {
+            more: match (bytes, is_at_hand) {
                 (true, true) => AS_KEPT,
                 (true, false) => 0,
                 (false, _) => AS_IT_IS,

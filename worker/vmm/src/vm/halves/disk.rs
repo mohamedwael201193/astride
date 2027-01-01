@@ -10,9 +10,11 @@
 //!
 //! - Which page is in memory and which in the file the module alone knows, and nothing
 //!   else asks: what is kept is laid, and is home's after a loss, as where there is room.
-//! - A disk takes less than a line brings. So home acts on a lot only once the module
-//!   is not behind with what it has to put away ([`Half::waits_for_disk`]), with no lock
-//!   held: whoever wrote it at the lender is slowed by that, as by a slow line, and no one else is.
+//! - A disk takes less than a line brings. So home takes in what a lender says only once
+//!   the module is not behind with what it has to put away ([`Half::waits_for_disk`]), with no
+//!   lock held: what runs at that lender is slowed by that, as by a slow line, and nothing else is.
+//! - A page that somebody waits for comes with its bytes, though home was told them before: it may
+//!   have them on the disk alone.
 //! - After a loss the pages that were there are home's, most of them in the file. They
 //!   come back as they are touched, and others go there for them. That is slow, and it is right.
 //! - It is for the loss of the others alone. Nothing waits until the file is on the disk
@@ -22,7 +24,7 @@ use virtax_host_module::Control;
 
 use super::*;
 
-/// How long one lot waits at the most: a lender that can say nothing for [`GONE_AFTER`]
+/// How long a lender waits for it at the most, at a time: a lender that can say nothing for [`GONE_AFTER`]
 /// takes home for gone, and a disk may be as slow as it likes.
 const WAITS: Duration = Duration::from_secs(5);
 const LOOKS_AGAIN: Duration = Duration::from_millis(1);
@@ -47,8 +49,8 @@ impl Disk {
 }
 
 impl Half {
-    /// At home, before anything of a lot is acted on and with no lock held: waits until the
-    /// host module has put away what it has too much of.
+    /// At home, before anything that a lender said is acted on and with no lock held: waits
+    /// until the host module has put away what it has too much of.
     pub(super) fn waits_for_disk(&self) {
         let Some(disk) = &self.disk else {
             return;

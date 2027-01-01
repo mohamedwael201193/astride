@@ -2,7 +2,8 @@
  * large MIB THREADS [ROUNDS [wrong]]: threads, one on each processor, fill so many MiB
  * of memory, each its own part, and read it back; then each reads the part of
  * the next one. Every word is known by its place and the round, so one that is
- * lost, old or of another page is counted. Ends with 1 if there was any. With
+ * lost, old or of another page is counted. Ends with 1 if there was any. Of each
+ * part it says how long the slowest MiB of any thread took. With
  * `wrong` each thread leaves one word out in each round, which has to be found.
  */
 #define _GNU_SOURCE
@@ -21,7 +22,7 @@
 static uint64_t *memory, words, rounds;
 static int threads, wrongly;
 static pthread_barrier_t together;
-static _Atomic uint64_t wrong;
+static _Atomic uint64_t wrong, longest;
 
 static double now(void)
 {
@@ -36,12 +37,41 @@ static uint64_t word(uint64_t at, uint64_t round)
 	return (at ^ round << 48) * 0x9e3779b97f4a7c15ULL;
 }
 
+#define ONE_MIB ((1 << 20) / sizeof(uint64_t))
+
+/* A MiB is done that was begun at `since`. */
+static double done(double since)
+{
+	double at = now();
+	uint64_t took = (at - since) * 1e6, most = atomic_load(&longest);
+
+	while (took > most && !atomic_compare_exchange_weak(&longest, &most, took))
+		;
+	return at;
+}
+
+static uint64_t ends(uint64_t at, uint64_t to)
+{
+	return to - at < ONE_MIB ? to : at + ONE_MIB;
+}
+
+static void writes(uint64_t from, uint64_t to, uint64_t round)
+{
+	double since = now();
+
+	for (uint64_t at = from, end; at < to; since = done(since))
+		for (end = ends(at, to); at < end; at++)
+			memory[at] = word(at, round);
+}
+
 static void reads(uint64_t from, uint64_t to, uint64_t round)
 {
 	uint64_t bad = 0;
+	double since = now();
 
-	for (uint64_t at = from; at < to; at++)
-		bad += memory[at] != word(at, round);
+	for (uint64_t at = from, end; at < to; since = done(since))
+		for (end = ends(at, to); at < end; at++)
+			bad += memory[at] != word(at, round);
 	atomic_fetch_add(&wrong, bad);
 }
 
@@ -51,8 +81,9 @@ static void said(int id, const char *what, uint64_t round, double since)
 
 	if (pthread_barrier_wait(&together) == PTHREAD_BARRIER_SERIAL_THREAD) {
 		at = now();
-		printf("round %lu, %s: %.2f GiB/s, wrong %lu\n", (unsigned long)round, what,
-		       words * 8 / (at - since) / (1 << 30), (unsigned long)atomic_load(&wrong));
+		printf("round %lu, %s: %.2f GiB/s, wrong %lu, the longest MiB took %.2f s\n", (unsigned long)round, what,
+		       words * 8 / (at - since) / (1 << 30), (unsigned long)atomic_load(&wrong),
+		       atomic_exchange(&longest, 0) / 1e6);
 		fflush(stdout);
 	}
 	(void)id;
@@ -71,8 +102,7 @@ static void *run(void *which)
 	for (uint64_t round = 1; round <= rounds; round++) {
 		double since = now();
 
-		for (uint64_t at = id * part; at < (id + 1) * part; at++)
-			memory[at] = word(at, round);
+		writes(id * part, (id + 1) * part, round);
 		if (wrongly)
 			memory[id * part + part / 2] = 0;
 		said(id, "each writes its own", round, since);

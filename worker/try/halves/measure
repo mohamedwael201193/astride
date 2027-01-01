@@ -27,7 +27,8 @@ of itself is from there (`told` puts them into the README).
     replaced   every server under a running machine is replaced by another
     waits      which pages the programs wait for that lose, and what these are
     safe       in how much of the time such a loss would cost programs alone
-    memory     a machine with more memory than any server is filled and read
+    memory     a machine with more memory than any server is filled and read;
+               with --lose a server is reset in the middle of that
     secret     a word in the machine's memory is looked for in every packet
     programs   real programs, on each server alone and on all of them
     asked      a machine on several servers is captured, hibernated, moved, ...
@@ -72,6 +73,7 @@ import held
 import home
 import killed
 import known
+import larger
 import night
 import postgres
 import replaced
@@ -530,6 +532,8 @@ def memory(given, say, every):
     size = given.mib or largest * 3 // 2 // MIB
     # More than any one server has at all, and what its own Linux needs is left to it.
     fill = size * 4 // 5
+    if given.lose:
+        return larger.loses(given, say, every, size, fill)
     look = os.environ.get("LOOK", "virtax-module-look")
     say(f"A machine with {size} MiB, and no server has more than {largest // MIB}. A thread on each processor fills its part of {fill} MiB, reads it back, and reads that of")
     say("the next. How much of the machine each server holds is asked of the host module there, four times a second. The control is the same program that")
@@ -538,7 +542,9 @@ def memory(given, say, every):
     with Machine(most, f"{size}M", files=built("large")) as machine:
         machine.spread(len(every) - 1)
         record = machine.state()
-        rooms = {every[0].name: record.get("kept") or 0, **{one["by"]: one.get("room", 0) for one in record["lent"]}}
+        # Home has what it keeps of the others' beside that, where it has a disk for what it has no room for.
+        own = 0 if larger.has_disk() else record.get("kept") or 0
+        rooms = {every[0].name: own, **{one["by"]: one.get("room", 0) for one in record["lent"]}}
         say(f"as the cluster has it: {json.dumps(record['lent'])}, kept at home at the most {json.dumps(record.get('kept'))}\n")
         watches = []
 
@@ -1107,10 +1113,11 @@ def main():
     words.add_argument("--kinds", nargs="+", choices=list(killed.KINDS), default=["counts", "compute", "holds"], help="lost, reset: what the programs do")
     words.add_argument("--beside", choices=["everywhere", "home"], default="everywhere", help="lost, reset: where the connections, the files and the serial port are used")
     words.add_argument("--at-once", type=int, default=1, help="lost, reset: how many servers are lost at the same moment")
-    words.add_argument("--seed", type=int, help="lost, reset: the lots of an earlier run")
-    words.add_argument("--after", help="reset: a command for the server that was reset, once it runs again")
-    words.add_argument("--cut", help="known, postgres, goes-back: a command, run here with the server's address behind it, that takes its power from outside")
+    words.add_argument("--seed", type=int, help="lost, reset, memory --lose: the lots of an earlier run")
+    words.add_argument("--after", help="reset, memory --lose: a command for the server that was reset, once it runs again")
+    words.add_argument("--cut", help="known, postgres, goes-back, memory --lose: a command, run here with the server's address behind it, that takes its power from outside")
     words.add_argument("--mib", type=int, help="memory: of the machine (half as much again as the largest server); secret: where the word is written (32)")
+    words.add_argument("--lose", type=int, default=0, help="memory: in so many runs another server is reset; home needs put_away in its configuration, with a file of the machine's size")
     words.add_argument("--hours", type=float, help="programs: no further round is begun that would not end within so many; all: how long all of it may take (12)")
     words.add_argument("--into", type=Path, help="all: the directory for the results (results/)")
     words.add_argument("--sources", action="store_true", help="all: only what needs this repository and no server")
