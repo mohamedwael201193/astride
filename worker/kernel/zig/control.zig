@@ -405,6 +405,24 @@ fn writePages(argument: *abi.Write) c_int {
 /// with abi.h's before it loads.
 export const virtax_abi_version: u32 = abi.version;
 
+/// Whether the order is about a region of this memory alone, or tells only what there is: all that a program
+/// that is bound to one may order (bound.c).
+export fn virtax_control_is_within(command: u32, argument: [*]const u8, memory: *const abi.Name) callconv(.c) bool {
+    const region: *const abi.Name = switch (command) {
+        // What there is, and how much of it in all.
+        abi.control.regions, abi.control.held => return true,
+        // The region's name is the first thing in each.
+        abi.control.read, abi.control.write, abi.control.written, abi.control.remove => @ptrCast(argument),
+        else => return false,
+    };
+    kernel.lock.hold();
+    defer kernel.lock.release();
+    // One that is not there is for the order itself to say.
+    const found = Region.find(region) orelse return true;
+    const of = found.memory orelse return false;
+    return names.same(&of.name, memory);
+}
+
 export fn virtax_control_ioctl(command: u32, argument: [*]u8) callconv(.c) c_int {
     if (command == abi.control.read) return readPages(@ptrCast(@alignCast(argument)));
     if (command == abi.control.@"export") return exportLayer(@ptrCast(@alignCast(argument)));

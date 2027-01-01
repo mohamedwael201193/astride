@@ -83,6 +83,7 @@ static void __exit virtax_host_exit(void)
 	misc_deregister(&virtax_storage_device);
 	misc_deregister(&virtax_memory_device);
 	misc_deregister(&virtax_control_device);
+	virtax_binds_nobody();
 	virtax_host_forget();
 	virtax_inodes_exit();
 	virtax_pages_exit();

@@ -14,6 +14,10 @@
 
 int virtax_host_ready(void);
 int virtax_control_ioctl(unsigned int command, void *argument);
+bool virtax_control_is_within(unsigned int command, const void *argument, const char *memory);
+int virtax_binds(const char *memory);
+bool virtax_may_order(unsigned int command, const void *argument);
+void virtax_binds_nobody(void);
 void *virtax_memory_take(const char *name, u64 *size, void **inode, bool open);
 void virtax_memory_give(void *memory, bool open);
 void virtax_memory_sealed(void *memory);

@@ -184,6 +184,10 @@ static long virtax_control_unlocked_ioctl(struct file *file, unsigned int comman
 		result = -EFAULT;
 		goto out;
 	}
+	if (!virtax_may_order(command, buffer)) {
+		result = -EPERM;
+		goto out;
+	}
 	result = virtax_control_ioctl(command, buffer);
 	if ((result == 0 || result == -ENOSPC) && copy_to_user((void __user *)argument, buffer, size))
 		result = -EFAULT;

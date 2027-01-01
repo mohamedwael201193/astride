@@ -245,6 +245,7 @@ static long virtax_memory_unlocked_ioctl(struct file *file, unsigned int command
 	struct virtax_take take;
 	void *inode;
 	void *memory;
+	int bound;
 
 	if (command == VIRTAX_MEMORY_RELEASE)
 		return virtax_memory_release_pages(file, argument);
@@ -258,6 +259,9 @@ static long virtax_memory_unlocked_ioctl(struct file *file, unsigned int command
 		return -EINVAL;
 	if (READ_ONCE(file->private_data))
 		return -EBUSY;
+	bound = virtax_binds(take.memory);
+	if (bound)
+		return bound;
 	taken = kmalloc(sizeof(*taken), GFP_KERNEL);
 	if (!taken)
 		return -ENOMEM;
