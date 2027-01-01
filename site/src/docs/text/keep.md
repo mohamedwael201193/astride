@@ -49,7 +49,7 @@ vx machine keep --hold --label keep=yes
 
 A machine that went on has the label still, so it is kept where it is then. Run it as a service on a computer that is none of the workers, such as a control node:
 
-```ini
+```
 [Service]
 ExecStart=/usr/local/bin/vx machine keep --hold --label keep=yes
 Environment=VIRTAX_API=http://192.0.2.10:7400
