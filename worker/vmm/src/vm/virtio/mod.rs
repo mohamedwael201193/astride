@@ -1296,6 +1296,10 @@ impl Function for Transport {
         Self::quiesce(self)
     }
 
+    fn is_quiet(&self) -> bool {
+        self.held.is_some() || !self.running()
+    }
+
     fn thaw(&mut self) {
         Self::thaw(self);
     }

@@ -2122,7 +2122,7 @@ impl Vm {
             self.maker.joins.hold();
             let paused = self.processors.pause();
             let stands = match paused {
-                vcpu::Paused::Whole => half.stands(),
+                vcpu::Paused::Whole => self.stands_with_devices(&half),
                 vcpu::Paused::Ended => Ok(()),
             };
             match stands {
@@ -2134,6 +2134,11 @@ impl Vm {
                 }
                 Err(why) => {
                     self.maker.joins.let_go();
+                    {
+                        let mut root = lock(&self.root);
+                        root.thaw();
+                        root.repair_lost();
+                    }
                     self.paused.send_replace(false);
                     self.processors.resume();
                     self.running.set(true);
@@ -2147,6 +2152,22 @@ impl Vm {
         }
     }
 
+    /// With home's processors held: its devices are quiet, and then what home has of the
+    /// machine stands still. In this order, as a device that is at work may wait for a page of
+    /// another worker, and none comes once all stands still.
+    #[cfg(target_arch = "x86_64")]
+    fn stands_with_devices(&self, half: &halves::Half) -> Result<(), String> {
+        let quiet = lock(&self.root).quiesce();
+        quiet.map_err(|error| format!("{error:#}"))?;
+        half.stands()?;
+        // A processor that is away may have had one begin anew just before.
+        if !lock(&self.root).is_quiet() {
+            half.goes_on();
+            return Err("a device begins just now".into());
+        }
+        Ok(())
+    }
+
     /// Lets the machine's processors run only `share` of the time; 1 lets
     /// them run freely again.
     pub fn throttle(&self, share: f64) {
@@ -2157,6 +2178,14 @@ impl Vm {
     /// link went down meanwhile is joined again; the names of those that
     /// cannot be had back, and the machine stays paused.
     pub fn resume(&self) -> Result<(), Vec<String>> {
+        // What was held still for a point while the machine is on several workers: its devices
+        // may need a page of another worker as they go on, and that comes again from here on.
+        #[cfg(target_arch = "x86_64")]
+        let stood = self.half().filter(|half| half.is_standing());
+        #[cfg(target_arch = "x86_64")]
+        if let Some(half) = &stood {
+            half.goes_on();
+        }
         self.maker.joins.let_go();
         let lost = {
             let mut root = lock(&self.root);
@@ -2168,11 +2197,9 @@ impl Vm {
             self.maker.joins.hold();
             return Err(lost);
         }
-        // What was held still for a point while the machine is on several workers goes on
-        // with no word to it: the others ran all along.
+        // It goes on with no word to it: the others ran all along.
         #[cfg(target_arch = "x86_64")]
-        if let Some(half) = self.half().filter(|half| half.is_standing()) {
-            half.goes_on();
+        if stood.is_some() {
             self.paused.send_replace(false);
             self.processors.resume();
             self.running.set(true);

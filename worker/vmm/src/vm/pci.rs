@@ -32,6 +32,10 @@ pub trait Function: Send {
         Ending::default()
     }
     fn quiesce(&mut self) -> anyhow::Result<()>;
+    /// Whether nothing of it runs, as it was quieted and not reset since.
+    fn is_quiet(&self) -> bool {
+        true
+    }
     fn thaw(&mut self);
     fn save(&mut self) -> anyhow::Result<saved::Device>;
     fn restore(&mut self, device: &saved::Device) -> anyhow::Result<()>;
@@ -535,7 +539,12 @@ impl Root {
     }
 
     pub fn quiesce(&mut self) -> anyhow::Result<()> {
-        self.functions().try_for_each(|function| function.quiesce())
+        self.quiesce_timed(&mut Vec::new())
+    }
+
+    /// Whether every device is quiet.
+    pub fn is_quiet(&mut self) -> bool {
+        self.functions().all(|function| function.is_quiet())
     }
 
     pub fn thaw(&mut self) {
@@ -546,13 +555,9 @@ impl Root {
         self.save_timed(&mut Vec::new())
     }
 
-    /// Saves every device, quieting it first, and adds what each took to
-    /// `steps`, under the device's name.
-    pub fn save_timed(
-        &mut self,
-        steps: &mut Vec<(String, u128)>,
-    ) -> anyhow::Result<Vec<saved::Device>> {
-        let started = std::time::Instant::now();
+    /// Quiets every device, all at once, and adds what each took to `steps`. One that is
+    /// quiet stays so.
+    fn quiesce_timed(&mut self, steps: &mut Vec<(String, u128)>) -> anyhow::Result<()> {
         let quiesced: Vec<(String, anyhow::Result<()>, u128)> = std::thread::scope(|scope| {
             let quiescing: Vec<_> = self
                 .functions()
@@ -585,6 +590,17 @@ impl Root {
             quiet.map_err(|error| error.context(format!("device {name} cannot be quieted")))?;
             steps.push((name, us));
         }
+        Ok(())
+    }
+
+    /// Saves every device, quieting it first, and adds what each took to
+    /// `steps`, under the device's name.
+    pub fn save_timed(
+        &mut self,
+        steps: &mut Vec<(String, u128)>,
+    ) -> anyhow::Result<Vec<saved::Device>> {
+        let started = std::time::Instant::now();
+        self.quiesce_timed(steps)?;
         steps.push((String::from("quiesce"), started.elapsed().as_micros()));
         let started = std::time::Instant::now();
         let saved = self
