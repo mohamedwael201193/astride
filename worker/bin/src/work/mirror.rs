@@ -863,3 +863,79 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         Some(saves.at)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the worker that follows the machine has of its memory after these saves.
+    fn lays(memory: &mut [u8], pieces: Vec<virtax_storage::Written>) {
+        for piece in pieces {
+            let at = usize::try_from(piece.at).expect("it lies in the memory");
+            memory[at..at + piece.data.len()].copy_from_slice(&piece.data);
+        }
+    }
+
+    #[test]
+    fn whoever_follows_a_machine_has_its_memory_after_each_save() {
+        let (mut here, mut there) = (vec![0u8; 64 * PAGE], vec![0u8; 64 * PAGE]);
+        let mut known = Known::default();
+        for save in 0..40usize {
+            // One page is written again and again, one each time anew, and two are read in vain.
+            here[3 * PAGE + save * 7] = 1;
+            here[(8 + save) * PAGE..(9 + save) * PAGE].fill(save as u8 + 1);
+            let runs = [(3, 1), (5, 2), (8 + save as u64, 1)]
+                .map(|(page, pages): (u64, usize)| (page * PAGE as u64, pages * PAGE));
+            known.room.clear();
+            for (at, len) in runs {
+                let at = usize::try_from(at).expect("it lies in the memory");
+                known.room.extend_from_slice(&here[at..at + len]);
+            }
+            let sent = known.differ(&runs);
+            let bytes: usize = sent.iter().map(|piece| piece.data.len()).sum();
+            if save > 0 {
+                assert_eq!(bytes, 64 + PAGE, "only what changed goes");
+            }
+            lays(&mut there, sent);
+            assert!(here == there, "after save {save}");
+        }
+    }
+
+    #[test]
+    fn pages_that_nobody_writes_are_read_for_a_while_only() {
+        let mut known = Known::default();
+        let all = [(0, (IN_VAIN + 2) * PAGE)];
+        known.room = vec![1; all[0].1];
+        known.differ(&all);
+        assert!(known.looks, "all of them changed");
+        assert!(known.differ(&all).is_empty());
+        assert!(!known.looks, "none of them did, and they are many");
+    }
+
+    struct Numbered;
+
+    impl PagesOut for Numbered {
+        fn read(&self, at: u64, into: &mut [u8]) -> anyhow::Result<()> {
+            for (number, page) in into.chunks_mut(PAGE).enumerate() {
+                page.fill((at / PAGE as u64) as u8 + number as u8);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn much_is_read_by_more_than_one_thread_and_lies_in_its_order() {
+        let runs: Vec<(u64, usize)> = (0..90)
+            .map(|run| (run * 2 * PAGE as u64, 2 * PAGE))
+            .collect();
+        let mut room = vec![0; 180 * PAGE];
+        assert!(room.len() > READ_BY_MORE);
+        reads(&Numbered, &runs, &mut room).expect("they are read");
+        for (number, page) in room.chunks(PAGE).enumerate() {
+            assert!(
+                page.iter().all(|byte| *byte == number as u8),
+                "page {number}"
+            );
+        }
+    }
+}
