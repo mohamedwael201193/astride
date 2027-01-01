@@ -105,6 +105,11 @@ pub trait Memory: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
+    /// The same, and nothing is said of it in the log: for whoever asks many times a second.
+    fn written_again(&self, region: &RegionName, size: u64) -> anyhow::Result<Vec<(u64, u64)>> {
+        self.written(region, size)
+    }
+
     /// The same pages, and they are told again the next time: nothing is protected for it, and the
     /// machine pays nothing. [`Memory::written`] ends that.
     fn looked(&self, region: &RegionName, size: u64) -> anyhow::Result<Vec<(u64, u64)>> {
@@ -1057,6 +1062,13 @@ impl Memory for Module {
             written_us = asked.elapsed().as_micros(),
             "the host module told the pages written since last asked"
         );
+        Ok(runs.iter().map(|run| (run.from.0, run.size.0)).collect())
+    }
+
+    fn written_again(&self, region: &RegionName, size: u64) -> anyhow::Result<Vec<(u64, u64)>> {
+        let runs = control()?
+            .written(&region_name(region)?, Bytes(size))?
+            .map_err(|_| anyhow::anyhow!("no such region {region}"))?;
         Ok(runs.iter().map(|run| (run.from.0, run.size.0)).collect())
     }
 
