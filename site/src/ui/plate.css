@@ -12,6 +12,10 @@
   background: var(--red);
   box-shadow: 0 0 9px 1px rgb(255 40 20 / 0.7);
 }
+.plate[data-now] i {
+  background: var(--lit);
+  box-shadow: 0 0 9px 1px rgb(255 150 40 / 0.8);
+}
 .plate b {
   color: var(--fg);
   font-weight: 400;

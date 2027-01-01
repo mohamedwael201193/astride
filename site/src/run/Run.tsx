@@ -39,7 +39,7 @@ export function Run() {
   );
 }
 
-function Replay({ record }: { record: Record }) {
+export function Replay({ record }: { record: Record }) {
   const loss = record.events.find((one) => one.what === 'die' || one.what === 'reset');
   // It begins shortly before what matters, and can be taken back to the start.
   const [t, setT] = useState(loss ? Math.max(0, loss.at - 6) : 0);

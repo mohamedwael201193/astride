@@ -136,7 +136,7 @@ function Now({ live, told, picks, back }: { live: Live; told: Told; picks: Picks
   if (said.gone)
     return (
       <>
-        <Plate>Live: nothing is heard</Plate>
+        <Plate now>Live: nothing is heard</Plate>
         <p className="kill__says" role="status">
           The live machine has not answered for {Math.floor(said.unheard)} s. We do not know why. The recorded game is still here.
         </p>
@@ -147,7 +147,7 @@ function Now({ live, told, picks, back }: { live: Live; told: Told; picks: Picks
     );
   return (
     <>
-      <Plate>Live: the real servers, now</Plate>
+      <Plate now>Live: the real servers, now</Plate>
       <p className="kill__says" role="status">
         {saysNow(said, told)}
       </p>

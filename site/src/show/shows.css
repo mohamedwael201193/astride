@@ -1,0 +1,162 @@
+.shows__head {
+  padding: clamp(70px, 10vw, 150px) 0 clamp(30px, 4vw, 60px);
+}
+.shows__head > .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 28px clamp(32px, 5vw, 88px);
+  align-items: end;
+}
+.shows__head h2 {
+  font-size: clamp(42px, 6.4vw, 104px);
+}
+.shows__head p {
+  max-width: 30em;
+  color: var(--fg-2);
+  font-size: 18.5px;
+}
+.shows__head ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 26px;
+  margin-top: 14px;
+}
+.shows__head a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--fg-2);
+  font: 400 21px/1 var(--display);
+  text-decoration: none;
+}
+.shows__head a::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  margin-right: 10px;
+  background: #5b5347;
+}
+.shows__head a:hover {
+  color: var(--lit-hot);
+}
+.shows__head a:hover::before {
+  background: var(--lit);
+  box-shadow: 0 0 11px 2px rgb(255 150 40 / 0.75);
+}
+@media (max-width: 1000px) {
+  .shows__head > .wrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 2. Three counts beside one another. */
+.lanes li {
+  display: grid;
+  grid-template-columns: minmax(150px, 2.6fr) minmax(0, 8fr);
+  grid-template-areas: 'name time' 'rack track';
+  gap: 10px 26px;
+  align-items: end;
+  padding: 16px 0 20px;
+  border-bottom: 2px solid #2b261e;
+}
+.lanes li:first-child {
+  padding-top: 0;
+}
+.lanes h3 {
+  grid-area: name;
+  font-size: 23px;
+}
+.lanes .rack {
+  grid-area: rack;
+  min-width: 0;
+}
+.lanes .rack > div {
+  padding: 0 2px;
+}
+.lanes .rack .valve-dots {
+  flex: 0 1 13px;
+  width: auto;
+  height: auto;
+  aspect-ratio: 13 / 19;
+}
+.lanes__time {
+  grid-area: time;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+}
+.lanes__time b {
+  font: 540 44px/0.95 var(--lamps);
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+.lanes__time small {
+  font: 400 22px var(--display);
+  letter-spacing: 0;
+}
+.lanes__time span {
+  color: var(--fg-3);
+  font: 400 20px/1.2 var(--display);
+  text-align: right;
+}
+.lanes [data-done] .lanes__time span {
+  color: var(--lit-hot);
+}
+.lanes__track {
+  grid-area: track;
+  position: relative;
+}
+.lanes [data-what='with'] .lanes__track {
+  padding-bottom: 26px;
+}
+.lanes [data-what='with'] .rack {
+  padding-bottom: 26px;
+}
+.lanes .race__lamps {
+  height: 34px;
+}
+.lanes__loss {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  height: 66px;
+  padding-left: 9px;
+  border-left: 3px solid var(--red-hot);
+  color: var(--bad-night);
+  font: 400 19px/1 var(--display);
+  white-space: nowrap;
+  opacity: 0;
+}
+.lanes__loss[data-on] {
+  opacity: 1;
+}
+.lanes__note {
+  margin-top: 16px;
+  color: var(--fg-3);
+  font-size: 15px;
+}
+@container (max-width: 640px) {
+  .lanes li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name time' 'rack rack' 'track track';
+  }
+  .lanes__time {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+  .lanes__time b {
+    font-size: 36px;
+  }
+  .lanes__time span {
+    font-size: 17px;
+  }
+  .lanes [data-what='with'] .rack {
+    padding-bottom: 0;
+  }
+  .lanes .rack > div {
+    max-width: 260px;
+  }
+}

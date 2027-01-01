@@ -11,7 +11,7 @@ import './race.css';
 
 const LOST: { [how in How]: string } = { power: 'lost its power', reset: 'was reset' };
 const LOSES: { [how in How]: string } = { power: 'loses its power', reset: 'is reset' };
-const title = (lane: Lane) => (lane.what === 'alone' ? 'On one server' : lane.what === 'without' ? `On ${many(lane.servers)}` : `On ${many(lane.servers)}, and one ${LOSES[lane.count.lost!.how]}`);
+export const title = (lane: Lane) => (lane.what === 'alone' ? 'On one server' : lane.what === 'without' ? `On ${many(lane.servers)}` : `On ${many(lane.servers)}, and one ${LOSES[lane.count.lost!.how]}`);
 
 /** A number that everybody can look up, counted three times beside one another, as it was. */
 export function Race() {
@@ -126,7 +126,7 @@ function Count({ of }: { of: Known }) {
   );
 }
 
-const Lamps = memo(function Lamps({ many: all, lit, last }: { many: number; lit: number; last: number }) {
+export const Lamps = memo(function Lamps({ many: all, lit, last }: { many: number; lit: number; last: number }) {
   return (
     <div className="race__lamps" style={{ gridTemplateColumns: `repeat(${all}, minmax(0, 1fr))` }} aria-hidden>
       {Array.from({ length: all }, (_, i) => (
@@ -137,7 +137,7 @@ const Lamps = memo(function Lamps({ many: all, lit, last }: { many: number; lit:
 });
 
 /** The servers of one count, home below, with all of the machine's processors on each: those glow that run there. */
-const Rack = memo(function Rack({ lane, each, lost, idle }: { lane: Lane; each: number; lost: boolean; idle: boolean }) {
+export const Rack = memo(function Rack({ lane, each, lost, idle }: { lane: Lane; each: number; lost: boolean; idle: boolean }) {
   // Before and after the loss, whatever the second is.
   const t = idle ? Infinity : lost ? (lane.count.lost?.at ?? 0) : 0;
   const gone = lost ? row(lane.count.lost!.server) : -1;

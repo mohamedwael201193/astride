@@ -6,13 +6,13 @@ import type { Marathon } from '../data/measured';
 import { day } from '../lib/build';
 import { thousands, useNear } from '../lib/use';
 import { Field } from './Field';
+import { HOW } from './how';
 import { type Lamps, longest, seconds } from './lamps';
 import { Lit } from '../ui/Lit';
 import { Printer } from './Printer';
 import './losses.css';
 
 const marathons = ((json as { marathons: unknown }).marathons ?? []) as Marathon[];
-export const HOW = { reset: ['reset', 'servers reset'], killed: ['its vmm killed', 'vmms killed'], power: ['its power taken', 'losses of power'] } as const;
 
 /** Every loss of one long run, to touch, and to print. */
 export function Losses() {

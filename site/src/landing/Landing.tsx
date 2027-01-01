@@ -1,16 +1,13 @@
-import { Gains } from '../gains/Gains';
-import { Losses } from '../losses/Losses';
-import { Rules } from '../rules/Rules';
-import { Run } from '../run/Run';
-import { Database } from '../proof/Database';
+import { Limits } from '../show/Limits';
+import { Shows } from '../show/Shows';
 import { Backdrop } from '../ui/Backdrop';
 import { End } from '../ui/End';
-import { Frieze } from '../ui/Frieze';
 import { Nav } from '../ui/Nav';
-import { Stage } from './Stage';
 import { Rule } from './Rule';
+import { Stage } from './Stage';
 import { Try } from './Try';
 
+/** What it is, in one scroll: a game against it, what it is made of, what it did, what it is not for, and how to have it. */
 export default function Landing() {
   return (
     <div data-ground="night">
@@ -20,14 +17,9 @@ export default function Landing() {
         <Stage />
         <div className="seam" aria-hidden />
         <Rule />
-        <Database />
+        <Shows />
+        <Limits />
         <Try />
-        <Frieze />
-        <Run />
-        <Losses />
-        <Frieze />
-        <Rules />
-        <Gains />
       </main>
       <div className="before-it">
         <End />
