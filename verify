@@ -386,7 +386,7 @@ class Checks:
         """Homes gone for good with connections open: each has a line, and the sums are of these."""
         text = path.read_text(encoding="utf-8")
         ones = re.findall(r"^  (\d+): (\S+) is gone for good, with (\d+) of the machine's \d+ processors at other servers, as (\d+)% of the time before, and (\d+) connections open\. ([\d.]+) s after, the machine answered on (\S+), "
-                          r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. (\d+) connections went on(?: \(ENDED: [^)]*\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, and before the loss one at the middle after ([\d.]+) ms, 19 of 20 within ([\d.]+) ms, where it took ([\d.]+) ms with nobody to keep the machine; "
+                          r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. The first client had its next answer after (?P<first>[\d.]+) s, and every one after (?P<every>[\d.]+) s\. (\d+) connections went on(?: \(ENDED: [^)]*\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, and before the loss one at the middle after ([\d.]+) ms, 19 of 20 within ([\d.]+) ms, where it took ([\d.]+) ms with nobody to keep the machine; "
                           r"files with a confirmed number missing: (\d+)\. Of (\d+) lines computed (\d+) wrong\.$", text, re.M)
         every_s = re.search(r"^A point every (\S+) s\.$", text, re.M)
         if not self.holds(bool(ones and every_s), f"{self.called(path)}: does not say what came of each home, or how often a point was taken"):
@@ -396,10 +396,11 @@ class Checks:
             self.holds(gone != on, f"{self.called(path)}: {number}: the machine went on at {on}, which is gone")
         total = lambda at: sum(int(one[at]) for one in ones)
         middle = lambda at: sorted(float(one[at]) for one in ones)[len(ones) // 2]
-        self.sums(path, {"homes lost": len(ones), "went on": sum(one[7].startswith("with the same") and one[8] == "the same address" for one in ones), "connections open": total(4), "connections went on": total(9), "answers": total(10), "answers wrong": total(11),
-                         "not kept an answer after ms": f"{middle(15):.1f}", "confirmed missing": total(16), "lines wrong": total(18), "a point every s": every_s[1], "an answer after ms middle": f"{middle(13):.1f}", "an answer after ms 19 of 20": f"{middle(14):.1f}", "ran again after s middle": f"{middle(5):.1f}",
-                         "waited s middle": f"{middle(12):.1f}", "waited s most": f"{max(float(one[12]) for one in ones):.1f}", "processors away": total(2), "spread percent middle": f"{middle(3):.0f}"})
-        self.say(f"  {self.called(path)}: {len(ones)} homes gone for good with {total(4)} connections open, of which {total(9)} went on, {total(10):,} answers, each home with its line")
+        self.sums(path, {"homes lost": len(ones), "went on": sum(one[7].startswith("with the same") and one[8] == "the same address" for one in ones), "connections open": total(4), "connections went on": total(11), "answers": total(12), "answers wrong": total(13),
+                         "not kept an answer after ms": f"{middle(17):.1f}", "confirmed missing": total(18), "lines wrong": total(20), "a point every s": every_s[1], "an answer after ms middle": f"{middle(15):.1f}", "an answer after ms 19 of 20": f"{middle(16):.1f}", "ran again after s middle": f"{middle(5):.1f}",
+                         "first heard again after s middle": f"{sorted(float(one[9]) for one in ones)[len(ones) // 2]:.2f}", "all heard again after s middle": f"{sorted(float(one[10]) for one in ones)[len(ones) // 2]:.2f}",
+                         "all heard again after s most": f"{max(float(one[10]) for one in ones):.2f}", "waited s middle": f"{middle(14):.1f}", "waited s most": f"{max(float(one[14]) for one in ones):.1f}", "processors away": total(2), "spread percent middle": f"{middle(3):.0f}"})
+        self.say(f"  {self.called(path)}: {len(ones)} homes gone for good with {total(4)} connections open, of which {total(11)} went on, {total(12):,} answers, each home with its line")
 
     def together(self, path):
         """All servers lost at once: each time has a line, and the sums are of these."""
