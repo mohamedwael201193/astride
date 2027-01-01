@@ -246,6 +246,17 @@ async fn tidies_up(client: Client, machine: MachineId) {
     }
 }
 
+/// Whether a worker answers at its address within [`SILENT`].
+async fn answers(at: &str) -> bool {
+    let at = at
+        .parse::<SocketAddr>()
+        .map(|at| at.ip())
+        .or_else(|_| at.parse::<IpAddr>());
+    let Ok(at) = at else { return true };
+    let knock = tokio::net::TcpStream::connect((at, WORKERS));
+    matches!(tokio::time::timeout(SILENT, knock).await, Ok(Ok(_)))
+}
+
 impl Keeper {
     /// Takes one point after another, for ever. One that cannot be taken now, as while the
     /// machine moves, is left out.
@@ -346,10 +357,22 @@ impl Keeper {
         };
         let others = self.others(machine, &home).await?;
         let by = machine.labels.get(AT);
-        if by.is_some_and(|by| others.iter().any(|other| other.as_str() == by)) {
-            return Ok(false);
+        if let Some((_, at)) = others
+            .iter()
+            .find(|(name, _)| by == Some(&name.to_string()))
+        {
+            return Ok(!answers(at).await);
         }
-        let Some(to) = others.first() else {
+        // The cluster takes one that died a moment ago for alive still, and it may be the very home
+        // that this machine had before.
+        let mut to = None;
+        for (name, at) in &others {
+            if answers(at).await {
+                to = Some(name);
+                break;
+            }
+        }
+        let Some(to) = to else {
             return Ok(true);
         };
         let mut update = self.client.machine(machine.id.clone()).update();
@@ -593,7 +616,7 @@ impl Keeper {
             }
             // The cluster may take the one that is gone for alive still.
             let mut refused = None;
-            for on in self.others(was, &gone.home).await? {
+            for (on, _) in self.others(was, &gone.home).await? {
                 match self.like(was, point, &boot, &disks).on(on).await {
                     Err(failure) if failure.class() == Some(Class::Exhausted) => {
                         refused = Some(failure);
@@ -612,7 +635,11 @@ impl Keeper {
     /// The workers that may take the machine that `was`, in the place of `home`. Those that lend
     /// to it are asked first: the first of them has its memory already
     /// (`worker/bin/src/work/ahead.rs`). Then those with the most memory left.
-    async fn others(&self, was: &Machine, home: &NodeName) -> Result<Vec<NodeName>, virtax::Error> {
+    async fn others(
+        &self,
+        was: &Machine,
+        home: &NodeName,
+    ) -> Result<Vec<(NodeName, String)>, virtax::Error> {
         let nodes = self.client.nodes().await?;
         let mut others: Vec<_> = nodes
             .members
@@ -629,7 +656,10 @@ impl Keeper {
             let lends = was.lent.iter().position(|lent| lent.by == worker.name);
             (lends.unwrap_or(usize::MAX), std::cmp::Reverse(left))
         });
-        Ok(others.into_iter().map(|worker| worker.name).collect())
+        Ok(others
+            .into_iter()
+            .map(|worker| (worker.name, worker.at))
+            .collect())
     }
 
     /// What to ask for: a machine from the point, like the one that was.
