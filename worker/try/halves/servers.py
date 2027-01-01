@@ -109,13 +109,28 @@ class Result:
 
 def cut(server, given, order):
     """The server is lost: by an order on it that has nothing written out first, or from outside, by a command of whoever can
-    take its power. That one is given the server's address, and the server is silent when it comes back."""
+    take its power. That one is given the server's address, and the server is silent when it comes back. When it was lost, by the
+    clock here: as the order was given, or at the last answer that came before the silence, which is a little too early."""
     by = getattr(given, "cut", None)
     if not by:
+        at = time.time()
         server.do(order, 5)
-        return
-    run([*by.split(), server.at], 60, check=True)
-    until(60, lambda: run(["ping", "-c", "1", "-W", "1", server.at], 3)[1] != 0, f"{server.name} still answers after its power was taken", 0.1)
+        return at
+    heard = [time.time()]
+    # One question each 20 ms, and no answer is waited for before the next one.
+    asks = subprocess.Popen(["ping", "-n", "-i", "0.02", server.at], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    def hears():
+        for line in asks.stdout:
+            if " time=" in line:
+                heard[0] = time.time()
+    threading.Thread(target=hears, daemon=True).start()
+    try:
+        run([*by.split(), server.at], 60, check=True)
+        until(60, lambda: time.time() - heard[0] > 0.5, f"{server.name} still answers after its power was taken", 0.02)
+    finally:
+        asks.kill()
+        asks.wait()
+    return heard[0]
 
 
 class Server:

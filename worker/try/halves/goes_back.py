@@ -153,10 +153,8 @@ def once(say, every, number, given, programs):
         was, at = programs.so_far(machine).format("had written" if not given.primes else "was"), time.time()
         if given.cut:
             home.do(AWAY, 20)
-        cut(home, given, GONE)
-        if given.cut:
-            # Whoever takes the power needs some seconds for it: the server is lost once it is silent.
-            at = time.time()
+        # Whoever takes the power needs some seconds for it.
+        at = cut(home, given, GONE)
         since = lambda: time.time() - at
         until(180, lambda: next((one["health"] for one in asked("node", "list")["members"] if one["name"] == home.name), "") == "dead", "the cluster does not say that the home is dead", 0.5)
         dead = since()

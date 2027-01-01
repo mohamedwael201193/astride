@@ -123,10 +123,7 @@ def once(say, every, number, given, reference):
             away = looks(home, machine).get("away", [])
         if given.cut:
             home.do(AWAY, 20)
-        at = time.time()
-        cut(home, given, GONE)
-        if given.cut:
-            at = time.time()
+        at = cut(home, given, GONE)
         went, taken_at = kept.went_on(240)
         other = as_it_is(machine, went)
         other.up(120)
