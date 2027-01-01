@@ -2731,6 +2731,9 @@ impl FakeStorage {
                     ..Default::default()
                 }))]
             }
+            O::Put(put) => vec![told(wire::told::Told::Put(wire::TellPut {
+                volume: put.volume,
+            }))],
             O::Unchain(unchain) => {
                 self.here
                     .lock()
