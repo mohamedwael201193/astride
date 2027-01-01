@@ -11139,7 +11139,9 @@ fn what_a_live_layer_holds_is_told_while_it_is_little_and_makes_another_volume_t
     let mut model = Model::new(size);
     scribble(&mut model, &disk, 90, 60);
     disk.flush().expect("a flush");
-    engine.freeze(&volume, LayerName::from("v-1")).expect("freeze");
+    engine
+        .freeze(&volume, LayerName::from("v-1"))
+        .expect("freeze");
     place.record.put("v", size, &["v-0"], Some("v-1"), None);
     settle(&engine);
     scribble(&mut model, &disk, 91, 30);

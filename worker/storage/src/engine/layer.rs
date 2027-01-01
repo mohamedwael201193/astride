@@ -1282,8 +1282,7 @@ impl Layer {
     #[cfg(not(feature = "testing"))]
     pub(super) fn trace(&self, _what: impl FnOnce() -> String) {}
 
-    /// The layer's map's extents: for a test.
-    #[cfg(feature = "testing")]
+    /// The layer's map's extents.
     pub(super) fn map_extents(&self) -> Vec<Extent> {
         self.map
             .read()

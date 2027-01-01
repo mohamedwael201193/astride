@@ -3882,7 +3882,7 @@ impl Engine {
         let disk = self
             .disk(volume)
             .ok_or_else(|| EngineError::NotWarm(volume.clone()))?;
-        let refused = |error: super::disk::DiskError| {
+        let refused = |error: super::DiskError| {
             EngineError::Invalid(format!("volume {volume} does not take it: {error}"))
         };
         for write in writes {
