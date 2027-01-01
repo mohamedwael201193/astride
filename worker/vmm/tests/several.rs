@@ -1614,9 +1614,12 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
             "{ran:?}"
         );
         let after = puts.away(&machine);
-        // Once they are back it is on all of them again, with much of it on the disk.
+        // Once they are back it is on all of them again. What they have takes the room of this one
+        // server too, beside all that is at home by now.
+        let keep = puts.keep + 800 * MIB;
+        puts.keeps(Some(keep));
         let shape = Shape {
-            keep: Some(puts.keep),
+            keep: Some(keep),
             ..LARGE
         };
         machine.is_on_others_again(shape).await;

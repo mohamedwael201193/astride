@@ -388,6 +388,7 @@ put_away = { file = "/var/lib/virtax/put-away", size = "16GiB" }
 - **A server that says nothing is taken for gone after 3 seconds,** not after 0.4, as it is not had back: until then whoever needs one of its pages waits. One whose vmm ends is gone at once.
 - **It takes no other server in the place of a lost one** for as long as it runs, and goes on with those that are left: without any of them at last, from home's memory and
   disk alone.
+- **If the file is ever full,** whoever needs a page that has no room waits until there is some, for as long as that takes: that is why the room is reckoned before.
 - The file is for the loss of the others. If home itself loses its power the machine starts again from its disks, as ever.
 
 ## What such a machine does when asked for something else

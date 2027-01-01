@@ -67,12 +67,13 @@ pub struct Home<'a> {
 fn houses(
     home: &Home<'_>,
     lenders: &[Lender],
+    has_disk: bool,
 ) -> anyhow::Result<Option<(Rooms, Vec<proto::HalvesHouse>)>> {
     const PAGE: u64 = wire::PAGE as u64;
     let all = home.memory.size().0;
     let is_whole = |room: u64| room == 0 || room >= all;
     let whole = is_whole(home.room) && lenders.iter().all(|lender| is_whole(lender.room));
-    let kept = whole || home.keep > 0;
+    let kept = whole || has_disk;
     let has_nodes = home.nodes.len() == lenders.len() + 1;
     if whole && !has_nodes {
         return Ok(None);
@@ -216,11 +217,16 @@ impl Half {
             .context("a machine without processors")?;
         let (_, levels) = arch::page_tables(first)?;
         let (tops, tables) = twins::kernel_tables(&map, home.kernel, levels);
-        let (rooms, houses) = houses(&home, lenders)?.unzip();
-        let disk = match &rooms {
-            Some(rooms) if rooms.kept && !rooms.whole => Some(disk::Disk::new(home.keep)?),
-            _ => None,
+        let disk = match home.keep {
+            0 => None,
+            keep => disk::Disk::new(keep)
+                .inspect_err(|error| {
+                    tracing::warn!("home keeps nothing on its disk: {error:#}");
+                })
+                .ok(),
         };
+        let (rooms, houses) = houses(&home, lenders, disk.is_some())?.unzip();
+        let disk = disk.filter(|_| rooms.as_ref().is_some_and(|rooms| !rooms.whole));
         let setup = proto::HalvesSetup {
             house: None,
             levels: u32::from(levels),

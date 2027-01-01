@@ -39,13 +39,16 @@ pub(super) struct Disk {
 impl Disk {
     pub fn new(keep: u64) -> anyhow::Result<Self> {
         let control = Control::open().context("this worker has no host module")?;
+        // Without it nobody would be slowed to what the disk takes.
+        (control.held()).context("the host module does not say what it holds")?;
         Ok(Self { control, keep })
     }
 
     /// Whether the module has more in memory than it is to.
     fn is_behind(&self) -> bool {
         let held = self.control.held();
-        held.is_ok_and(|held| held.in_memory.0 > self.keep)
+        // It said so before: one that does not now is given the time all the same.
+        held.map_or(true, |held| held.in_memory.0 > self.keep)
     }
 }
 
