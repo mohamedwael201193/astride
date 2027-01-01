@@ -50,7 +50,13 @@ def one(name):
     did = dict(name=name, answers=0, wrong=0, longest=0.0, ended=None, took=[])
     all_.append(did)
     try:
-        c = socket.create_connection((sys.argv[1], {PORT}), 30)
+        # What listens there may have begun only a moment ago.
+        for tries in range(300):
+            try:
+                c = socket.create_connection((sys.argv[1], {PORT}), 30)
+                break
+            except ConnectionRefusedError:
+                time.sleep(0.1)
         c.setsockopt(6, 1, 1)
         c.settimeout(300)
         c.sendall(b"%08d" % name)
