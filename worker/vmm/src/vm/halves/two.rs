@@ -801,8 +801,13 @@ fn lenders_that_are_let_go_leave_all_that_they_told() {
         let (at, other) = (page % 2, 1 - page % 2);
         fars[at].words(DATA + page)[0].store(page as u64 + 1, Ordering::SeqCst);
         let hears = if page % 4 < 2 { home } else { &fars[other] };
-        let heard = hears.words(DATA + page)[0].load(Ordering::SeqCst);
-        assert_eq!(heard, page as u64 + 1);
+        // One that had the page to read has it until it hears of the writing, which nothing in
+        // a machine hears of before it does ([`star`]). This thread is in no machine.
+        let since = Instant::now();
+        while hears.words(DATA + page)[0].load(Ordering::SeqCst) != page as u64 + 1 {
+            assert!(since.elapsed() < PATIENCE, "page {page} is not heard of");
+            std::thread::sleep(Duration::from_micros(100));
+        }
         fars[at].words(DATA + page)[1].store(7, Ordering::SeqCst);
     }
     let asked = home.half.counts.asked.load(Ordering::Relaxed);

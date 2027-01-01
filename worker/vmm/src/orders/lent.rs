@@ -113,11 +113,11 @@ pub(super) async fn keeps(shared: Arc<Shared>, run: u64, half: Arc<Half>) {
         let whole = tokio::task::spawn_blocking(move || {
             let holding = lock(&asked.holding);
             match &*holding {
-                // Whoever let the others go has it whole by now.
+                // Whoever let the others go has it whole by now, and it may be on new ones.
                 Holding::Busy(held) if held.run == run => held
                     .vm
                     .as_ref()
-                    .filter(|vm| vm.half().is_some())
+                    .filter(|vm| vm.half().is_some_and(|now| Arc::ptr_eq(&now, &half)))
                     .map(Vm::gather),
                 _ => None,
             }

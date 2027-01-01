@@ -54,11 +54,12 @@ moment, which processors are away and what the loss of each server would cost.
 ## A page
 
 One half may write a page, or any number may read it: of the halves, that is, that home still counts with. Home alone puts
-all asks in an order, one page at a time, and before it lets one half write it has heard from each that could read that it no longer
-does. The rules for two are in `halves/pages.rs`, and what binds several
+all asks in an order, one page at a time. Before it lets one half write, it has told each other that could read the page to let go of
+it, and does not wait for their answers: whatever else a half hears comes from home too, on the same line and after that word. So a processor
+there may read the old page for a moment still, but nothing that it has heard by then is younger than that page, and no program can tell. The rules for two are in `halves/pages.rs`, and what binds several
 together is in `halves/star.rs`: no socket, no clock and no memory in either, and the vmm runs those same functions. The
-tests go through every order in which things can happen to a page, and check in each state that no half reads an old copy,
-that nobody writes what another still has, and that whoever waits can still be served. A second test runs every short
+tests go through every order in which things can happen to a page, and check in each state that no half reads a copy that is old by anything it has heard,
+that nobody writes what another was not told to let go of, and that whoever waits can still be served. A second test runs every short
 program against the rules and against one plain memory and wants the same outcomes: that is what makes it x86's memory and
 not something weaker. What a half sends unasked is bounded in the model; the number of writings is not.
 
