@@ -165,6 +165,17 @@ fn made_by(name: &str) -> Option<u32> {
     name.strip_prefix(NAMED)?.split('-').next()?.parse().ok()
 }
 
+/// Whether a process of this number is there, of whomever it is: a vmm in its jail sees no other in `/proc`, and may
+/// signal none, but is told which of the two is why.
+pub(super) fn is_there(process: u32) -> bool {
+    let Ok(process) = i32::try_from(process) else {
+        return false;
+    };
+    // SAFETY: signal 0 is none: it only says whether another would come there.
+    let none = unsafe { libc::kill(process, 0) } != 0;
+    !(none && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+}
+
 /// Takes out the halves of vmms that ended with no time to do it themselves,
 /// killed, before this one makes its own.
 fn clear_left(control: &Control) {
@@ -180,7 +191,7 @@ fn clear_left(control: &Control) {
         let Some(vmm) = made_by(&listed.own.to_string()) else {
             continue;
         };
-        if std::path::Path::new(&format!("/proc/{vmm}")).exists() {
+        if is_there(vmm) {
             continue;
         }
         let taken = control.remove(&listed.region);

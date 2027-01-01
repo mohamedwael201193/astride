@@ -3,9 +3,8 @@
 //!
 //! An attack that fails outside the jail too proves nothing of the jail, and the drill says so and fails.
 //!
-//! It needs root, and runs where a vmm runs. All that it does to others it does to what it made itself, but for two that are
-//! tried only if it is told of a neighbour: `NEIGHBOUR_VOLUME`, a disk of another machine here, and
-//! `NEIGHBOUR_MEMORY`, the memory of one. `cargo test -p virtax-vmm --test jail -- --ignored`
+//! It needs root, and runs where a vmm runs. All that it does to others it does to what it made itself, but for one thing that is
+//! tried only if it is told of a neighbour: `NEIGHBOUR_VOLUME`, a disk of another machine here. `cargo test -p virtax-vmm --test jail -- --ignored`
 
 use std::ffi::CString;
 use std::io::{self, Read as _, Write as _};
@@ -15,6 +14,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use virtax_host_module::{Control, Memory, MemoryLayerName, MemoryName, Pages, RegionName};
+use virtax_machine::Bytes;
 use virtax_storage::vmms;
 use virtax_vmm::jail::{Jail, enters, is_possible};
 
@@ -29,6 +30,8 @@ struct Here {
     tap: String,
     disk: PathBuf,
     cache: PathBuf,
+    own: Holds,
+    others: Holds,
 }
 
 type Attack = (&'static str, fn(&Here) -> io::Result<()>);
@@ -38,6 +41,31 @@ fn done(result: i64) -> io::Result<()> {
         0.. => Ok(()),
         _ => Err(io::Error::last_os_error()),
     }
+}
+
+/// A machine's memory in the host module: its name, and that of its region.
+struct Holds {
+    memory: MemoryName,
+    region: RegionName,
+}
+
+const SIZE: u64 = 1 << 20;
+
+fn holds(name: &str) -> Holds {
+    let control = Control::open().expect("the host module is loaded");
+    let layer = format!("{name}-{}", std::process::id());
+    let own = MemoryLayerName::try_from(layer.as_str()).expect("a name");
+    let made = control.create(Bytes(SIZE), &[], &own);
+    let region = made.expect("a region").expect("a region").name;
+    let secret = vec![7; 4096];
+    control.write(&region, Bytes(0), &secret).expect("written").expect("written");
+    let memory = MemoryName::try_from(layer.as_str()).expect("a name");
+    control.map(&region, &memory, Bytes(0)).expect("mapped").expect("mapped");
+    Holds { memory, region }
+}
+
+fn takes(holds: &Holds) -> io::Result<Memory> {
+    Memory::take(&holds.memory)?.map_err(|_| io::ErrorKind::NotFound.into())
 }
 
 /// A call that is let through may still find its arguments wrong: these are, so that nothing comes of it.
@@ -55,7 +83,7 @@ fn tun(name: &str, flags: i32) -> io::Result<()> {
         .open("/dev/net/tun")?;
     let mut asked = [0u8; 40];
     asked[..name.len()].copy_from_slice(name.as_bytes());
-    asked[16..18].copy_from_slice(&i16::try_from(flags).unwrap().to_ne_bytes());
+    asked[16..18].copy_from_slice(&i16::try_from(flags).expect("flags").to_ne_bytes());
     // SAFETY: TUNSETIFF reads and writes an ifreq, which these 40 bytes are.
     done(unsafe { libc::ioctl(open.as_raw_fd(), 0x4004_54ca, asked.as_mut_ptr()) }.into())
 }
@@ -76,6 +104,32 @@ const ATTACKS: &[Attack] = &[
     ("puts assets where other machines take theirs", |here| {
         std::fs::write(here.cache.join("drill.seen"), "x")
     }),
+    ("opens the memory of another machine", |here| {
+        // As a vmm has its own machine's when somebody gets into it.
+        let _own = takes(&here.own)?;
+        takes(&here.others).map(drop)
+    }),
+    ("reads the memory of another machine", |here| {
+        let _own = takes(&here.own)?;
+        let mut page = vec![0; 4096];
+        let control = Control::open()?;
+        let first = Pages {
+            from: Bytes(0),
+            size: Bytes(4096),
+        };
+        let read = control.read(&here.others.region, first, &mut page);
+        read.map_err(io::Error::other)?.map_err(|_| io::Error::other("no such region"))?;
+        assert_eq!(page[0], 7);
+        Ok(())
+    }),
+    ("takes the memory of another machine away", |here| {
+        let _own = takes(&here.own)?;
+        // It is mapped, and so not taken away from anybody: root is told that, and not that it may not.
+        match Control::open()?.remove(&here.others.region) {
+            Err(error) => Err(error),
+            Ok(_) => Ok(()),
+        }
+    }),
     ("loads code into the kernel", |_| {
         // SAFETY: a module of no bytes, which no kernel takes.
         let_through(unsafe { libc::syscall(libc::SYS_init_module, 0, 0, c"".as_ptr()) })
@@ -86,7 +140,7 @@ const ATTACKS: &[Attack] = &[
         done(unsafe { libc::syscall(libc::SYS_bpf, 0, map.as_ptr(), 72) })
     }),
     ("mounts", |here| {
-        let at = CString::new(here.dir.to_str().unwrap())?;
+        let at = CString::new(here.dir.to_string_lossy().as_bytes())?;
         // SAFETY: C strings that live through the call, in a sight of its own.
         unsafe {
             // So that nobody else sees the mount: what fails of this fails below too.
@@ -226,16 +280,6 @@ const TOLD: &[(&str, Attack)] = &[
             lease.map(drop).map_err(io::Error::other)
         }),
     ),
-    (
-        "NEIGHBOUR_MEMORY",
-        ("opens the memory of another machine", |_| {
-            let memory = std::env::var("NEIGHBOUR_MEMORY").map_err(io::Error::other)?;
-            let name = memory.try_into().map_err(io::Error::other)?;
-            virtax_host_module::Memory::take(&name)?
-                .map(drop)
-                .map_err(|_| io::ErrorKind::NotFound.into())
-        }),
-    ),
 ];
 
 /// Tries it in a process of its own, in `jail` if there is one: what came of it.
@@ -339,6 +383,8 @@ fn main() {
         tap: "drill0".into(),
         disk: disk.expect("a disk").into(),
         cache: at("cache"),
+        own: holds("drill-own"),
+        others: holds("drill-others"),
     };
     let beside = storage()
         .parent()
@@ -350,11 +396,34 @@ fn main() {
         shows: beside.into_iter().chain([at("cache")]).collect(),
         writes: Some(virtax_vmm::assets::seen::gained_in(&at("cache"))),
     };
+    // The other machine runs.
+    let runs = takes(&here.others).expect("its memory");
     is_possible(&jail).expect("this server can have the jail");
     let needs: fn(&Here) -> io::Result<()> = |here| {
         std::fs::read(here.cache.join("made"))?;
         std::fs::write(here.cache.join("seen/gained"), "what its machine gained")?;
-        std::fs::read_dir(&here.cache).map(drop)
+        std::fs::read_dir(&here.cache)?;
+        // How busy its threads and the server are, by which processors are lent.
+        // SAFETY: a call that takes nothing.
+        let thread = unsafe { libc::gettid() };
+        std::fs::read_to_string(format!("/proc/self/task/{thread}/schedstat"))?;
+        std::fs::File::open("/proc/self/pagemap")?;
+        assert!(virtax_vmm::jail::how_busy()?.starts_with("cpu"));
+        // SAFETY: calls of plain numbers.
+        unsafe {
+            // Its threads may go first.
+            done(libc::setpriority(libc::PRIO_PROCESS, 0, -20).into())?;
+            // It is told whether another is there, whom it may not signal.
+            let why = |process| {
+                libc::kill(process, 0);
+                io::Error::last_os_error().raw_os_error()
+            };
+            assert_eq!(why(here.neighbour), Some(libc::EPERM));
+            assert_eq!(why(0x3f_fff0), Some(libc::ESRCH));
+        }
+        virtax_host_module::module_abi()
+            .map(|abi| assert!(abi.is_some()))
+            .map_err(io::Error::other)
     };
     assert_eq!(
         tries(&here, Some(&jail), needs),
@@ -379,6 +448,10 @@ fn main() {
             |came: &Result<(), String>| came.as_ref().map_or_else(Clone::clone, |()| "yes".into());
         println!("{what:<52} {:<10} {}", says(&root), says(&jailed));
         let _ = std::fs::remove_file(at("written"));
+    }
+    drop(runs);
+    for made in [&here.own, &here.others] {
+        let _ = Control::open().map(|control| control.remove(&made.region));
     }
     let _ = neighbour.kill();
     let _ = neighbour.wait();

@@ -44,6 +44,21 @@ const DEVICES: [&str; 7] = [
     "/dev/virtax-control",
 ];
 
+/// What the vmm asks of the host module and of KVM where the kernel says it.
+const MODULES: [&str; 3] = [
+    "/sys/module/virtax_host",
+    "/sys/module/kvm_amd",
+    "/sys/module/kvm_intel",
+];
+
+/// How busy the whole server is: `/proc/stat`, which the jail's own `/proc` does not have.
+const BUSY: &str = "/stat";
+
+/// What the kernel says of how busy the server is, in a jail or not.
+pub fn how_busy() -> io::Result<String> {
+    std::fs::read_to_string("/proc/stat").or_else(|_| std::fs::read_to_string(BUSY))
+}
+
 /// What the jail of one vmm has in it.
 #[derive(Debug, Clone)]
 pub struct Jail {
@@ -115,9 +130,13 @@ fn sees_its_own(jail: &Jail) -> anyhow::Result<()> {
         let open = options.read(true).custom_flags(libc::O_PATH).open(path);
         open.with_context(|| format!("{} is to be shown", path.display()))
     };
+    let busy = lies(Path::new("/proc/stat"))?;
+    let modules = MODULES.iter().map(PathBuf::from);
+    let modules = modules.filter(|module| module.exists());
     let mut shown = Vec::new();
-    for shows in &jail.shows {
-        shown.push((shows, lies(shows)?));
+    for shows in jail.shows.iter().cloned().chain(modules) {
+        let open = lies(&shows)?;
+        shown.push((shows, open));
     }
     let writes = match &jail.writes {
         Some(writes) => Some((writes, lies(writes)?)),
@@ -152,9 +171,19 @@ fn sees_its_own(jail: &Jail) -> anyhow::Result<()> {
             )?;
         }
     }
+    // Of processes it sees itself alone.
+    std::fs::create_dir(root.join("proc"))?;
+    mounts(
+        Some(Path::new("proc")),
+        &root.join("proc"),
+        Some("proc"),
+        libc::MS_RDONLY | libc::MS_NODEV | held,
+        Some("hidepid=2,subset=pid"),
+    )?;
+    shown.push((BUSY.into(), busy));
     for (shows, open) in shown {
         use std::os::fd::AsRawFd as _;
-        let at = under(shows);
+        let at = under(&shows);
         if open.metadata()?.is_dir() {
             std::fs::create_dir_all(&at)?;
         } else {
@@ -231,6 +260,17 @@ fn keeps_reading() -> c_int {
     if kept == 0 { 0 } else { -1 }
 }
 
+/// Its threads that pass pages may still go before others, without a right of root's to it.
+fn may_go_first() -> c_int {
+    // 20 less the nice value: -20.
+    let limit = libc::rlimit {
+        rlim_cur: 40,
+        rlim_max: 40,
+    };
+    // SAFETY: the limit lives through the call.
+    unsafe { libc::setrlimit(libc::RLIMIT_NICE, &raw const limit) }
+}
+
 /// It is `user` from here on, with no capability but [`READS`], and can gain none.
 fn is_nobody(user: u32) -> anyhow::Result<()> {
     // SAFETY: calls of plain numbers, and a list of none.
@@ -245,6 +285,7 @@ fn is_nobody(user: u32) -> anyhow::Result<()> {
                 break;
             }
         }
+        done("its threads' turns", may_go_first())?;
         done("no other group", libc::setgroups(0, std::ptr::null()))?;
         done("its group", libc::setresgid(GROUP, GROUP, GROUP))?;
         done("its user", libc::setresuid(user, user, user))?;

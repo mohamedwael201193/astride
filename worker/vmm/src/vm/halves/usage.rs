@@ -348,7 +348,7 @@ impl Half {
         }
         let places = usage.says.places && !self.is_housed();
         usage.counts = counts;
-        let now = std::fs::read_to_string("/proc/stat")
+        let now = crate::jail::how_busy()
             .ok()
             .as_deref()
             .and_then(idle);
