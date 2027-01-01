@@ -390,10 +390,6 @@ impl Half {
                 return Ok(false);
             }
         };
-        // Two may say it of one half: who hears from it, and who lets it go ([`Half::lets_go`]).
-        if self.line.lock().ways[way].is_seen_to {
-            return Ok(true);
-        }
         let turn = SeesTo::takes(&self.sees_to_a_loss);
         // One that is leaving for it at this moment has left, or stays, after this. It
         // may need a page of that half's for it, which would only come later.
@@ -554,22 +550,30 @@ impl Half {
     /// each time that a server came back to it. False, and nothing is done, while one of
     /// them has something that home has not, or home could not make to its end what they
     /// asked of its devices.
+    ///
+    /// Here the line to each of them is cut, and no more. That they are lost is seen where
+    /// it always is, by the thread that hears from that half: it has acted on all that it
+    /// had taken in by then, and takes in nothing after. One that were given up by
+    /// somebody else, while that thread gives its last page a place, would end the machine.
     fn lets_go(self: &Arc<Self>) -> bool {
         // What moves now ends first: a loss would not wait for it as long.
         drop(lock(&self.moving));
-        let there: Vec<usize> = {
-            let talk = self.line.lock();
-            (0..self.ways)
-                .filter(|way| talk.ways[*way].is_there())
-                .collect()
-        };
-        let costs = || self.if_lost().iter().any(Option::is_some);
-        if there.is_empty() || !self.reaches_devices() || costs() {
+        let costs = self.if_lost().iter().any(Option::is_some);
+        if costs || !self.reaches_devices() {
             return false;
         }
         let since = Instant::now();
-        for way in there {
-            self.loses(way, &anyhow::anyhow!("it is let go"));
+        {
+            let mut talk = self.line.lock();
+            if !talk.ways.iter().any(talk::Way::is_there) {
+                return false;
+            }
+            for way in talk.ways.iter_mut().filter(|way| way.is_there()) {
+                way.is_lost("it is let go");
+            }
+        }
+        while !self.is_done() && since.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_micros(100));
         }
         let is_whole = self.is_alone() && self.is_over();
         tracing::info!(is_whole, took = ?since.elapsed(), "the other halves are let go");

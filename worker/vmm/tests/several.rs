@@ -845,7 +845,7 @@ const TWO_SHARE: &str = r#"
 for mask in 1 2 4 4; do taskset $mask sh -c 'while :; do :; done' & all="$all $!"; [ $mask = 4 ] && two="$two $!"; done
 sleep 1
 for p in $two; do taskset -p c $p > /dev/null; done
-for look in $(seq 100); do
+for look in $(seq $LOOKS); do
     on=; for p in $two; do read stat < /proc/$p/stat; set -- $stat; on="$on ${39}"; done
     echo $on; sleep 0.1
 done
@@ -857,26 +857,29 @@ async fn two_programs_on_one_lent_processor_part_while_home_is_busy() {
     let mut machine = Machine::new(SMALL).await;
     machine.sends(&[2, 3]).await;
     // What looks stays at home: a processor that it left would look for something to do.
+    let many = 100 * slow() as usize;
     let looks = machine
-        .ran(&["taskset", "3", "sh", "-c", TWO_SHARE])
+        .ran(&["taskset", "3", "sh", "-c", &format!("LOOKS={many}{TWO_SHARE}")])
         .await
         .output;
     let share = |look: &str| look.split(' ').next() == look.split(' ').nth(1);
     let looks: Vec<_> = looks.lines().map(share).collect();
-    assert_eq!(looks.len(), 100, "it looked as often");
+    assert_eq!(looks.len(), many, "it looked as often");
     let shared = looks.iter().filter(|share| **share).count();
     did(
         "two programs share a lent processor while another has nothing to do and home is busy",
         &format!(
-            "they part: of ten seconds they shared it for {} ms",
+            "they part: of {} seconds they shared it for {} ms",
+            many / 10,
             shared * 100
         ),
     );
-    // Those that nobody parts share it at all 100 looks. Seven runs on a server that was
-    // busy with other work had 4 to 32: how soon it is depends on when a turn ends there.
-    // One that is a slow virtual machine itself gives a turn so rarely that it had 82.
-    let most = if slow() > 1 { 92 } else { 50 };
-    assert!(shared <= most, "they shared it for {shared} looks of 100");
+    // Those that nobody parts share it at all looks. Seven runs on a server that was
+    // busy with other work had 4 to 32 of 100: how soon it is depends on when a turn ends there.
+    // One that is a slow virtual machine itself gives a turn so rarely that it had 82, and once
+    // all 100: it is looked at for longer, and they have to part at all.
+    let most = if slow() > 1 { many - many / 10 } else { 50 };
+    assert!(shared <= most, "they shared it for {shared} looks of {many}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

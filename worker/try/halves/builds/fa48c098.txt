@@ -1,4 +1,4 @@
-# first committed at 1798762217 (2027-01-01 00:10:17 UTC): git ls-tree -r 21dab061093a66b04d38092071f1ba45c2e3d17b
+# first committed at 1798764097 (2027-01-01 00:41:37 UTC): git ls-tree -r fa48c0982ffcbaef85f440bacd211ffb55958fcd
 100644 blob 79885a7cb49d5923f9f6beca12590f3623963e7b	Cargo.toml
 100644 blob 1a0717046c537891bfd6b148dee4e23e6e9b1031	build.rs
 100644 blob 004e7899f6efdaafc455785a8758765413eb25cc	proto/virtax/vmm/saved.proto
@@ -18,7 +18,7 @@
 100644 blob 37202770503441d53b9cd4f4af3b8aa4800445e8	src/lib.rs
 100644 blob 02d5178e14be0f1366df36815c8932e551ddaa52	src/main.rs
 100644 blob aba39d652edfb03a1309e2f14d5f7bf83db9549d	src/orders.rs
-100644 blob 14b478ee454a1b9844c765cdce1a9002d60d7421	src/orders/lent.rs
+100644 blob 270cbc0810b2b6f5087610668ac5582a95643862	src/orders/lent.rs
 100644 blob 520f95ec0b79db9ec31b3bf340ae83c0a7abfe8d	src/orders/lost.rs
 100644 blob f36f5dab02f3f2c9113929a624b342346405cb86	src/orders/tests.rs
 100644 blob 4c7b8af4c6342c0c012125f4759718474672de80	src/saved.rs
@@ -83,7 +83,7 @@
 100644 blob e2d869ae984207bde292131e1a396231c5a21c27	src/vm/halves/still.rs
 100644 blob 9381e38cacfeb3f4ea8ef4d926eee5cbf69f63aa	src/vm/halves/talk.rs
 100644 blob 878d457fd43388a49b7d1e60e4d696690f6d7fb4	src/vm/halves/twins.rs
-100644 blob 1efcf5b097ee046e4dc50d072f8c14dc6515f079	src/vm/halves/two.rs
+100644 blob 22fa503008ea22a4c9c62f6d3e6b27a0295e854c	src/vm/halves/two.rs
 100644 blob 4f70381755ede879b02783db5d20d3b791966940	src/vm/halves/usage.rs
 100644 blob 9333e1e3e31474b1cf63aad0f7a191b52880deb3	src/vm/halves/wire.rs
 100644 blob 02a47ceac7c22885c0c110fd582742b28c1c9de5	src/vm/hotplug.rs

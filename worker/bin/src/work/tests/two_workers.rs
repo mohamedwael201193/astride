@@ -2072,6 +2072,14 @@ mod slowed {
             self.0.agreed_reports()
         }
 
+        fn is_held_back(&self, id: &MachineId) -> bool {
+            self.0.is_held_back(id)
+        }
+
+        async fn is_sure(&self) -> bool {
+            self.0.is_sure().await
+        }
+
         async fn reports_settled(&self, by: std::time::Instant) -> bool {
             self.0.reports_settled(by).await
         }
