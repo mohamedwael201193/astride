@@ -33,6 +33,9 @@ export class Acts extends Show {
   /** Nobody is answered: the whole hall holds its breath. */
   private hush = 0;
   private hero = { left: 0, top: 0, width: 1 };
+  /** How much of the window is above the words of the story on a phone, and how much was a moment ago. */
+  words = 0.61;
+  private above = 0.61;
   /** Said where each red button is now, in pixels of the canvas, and how much of it is there. */
   button: (row: number, x: number, y: number, there: number) => void = () => {};
   protected override back = 1.6;
@@ -151,6 +154,7 @@ export class Acts extends Show {
   }
   protected poses(dt: number) {
     this.scrolled += (this.wants - this.scrolled) * (1 - Math.exp(-dt * 9));
+    this.above += (this.words - this.above) * (1 - Math.exp(-dt * 5));
     if (this.wants < 0.9) this.follows(dt);
     this.over = Math.min(1, Math.max(0, this.over + (this.told.live ? dt : -dt) * 1.1));
     const pose = this.posesAt(this.scrolled);
@@ -170,6 +174,7 @@ export class Acts extends Show {
   }
   protected rests() {
     this.scrolled = Math.round(this.wants);
+    this.above = this.words;
     this.over = this.told.live ? 1 : 0;
     if (this.scrolled < 1) this.follows(0);
     return this.posesAt(this.scrolled);
@@ -189,11 +194,13 @@ export class Acts extends Show {
     const t = ramp(this.scrolled, 0.06, 0.9);
     let then: Place;
     if (w < 1000) {
-      // On a phone it is above the words, as wide as the window.
-      const wide = this.scrolled < 1.5 ? 4.6 : 12.6;
-      const fits = mix(w / 4.6, w / 12.6, ramp(this.scrolled, 1, 1.9));
-      then = { x: 0.5 - 0.02 * +(wide > 5), y: 0.325, zoom: Math.min(fits / (h / (2 * 27 * Math.tan(Math.PI / 15))), 2) * 1 };
-      if (this.scrolled < 2) then.zoom = mix(1.05, then.zoom, ramp(this.scrolled, 1, 1.9));
+      // On a phone it is above the words, as wide as the window, and no higher than what they leave.
+      const near = h / (2 * 27 * Math.tan(Math.PI / 15));
+      const head = 62;
+      const room = Math.max(120, this.above * h - head);
+      const all = Math.min(w / 12.6 / near, room / (10.4 * (h / (2 * pose.view.far * Math.tan(Math.PI / 15)))));
+      const whole = ramp(this.scrolled, 1, 1.9);
+      then = { x: 0.5 - 0.02 * whole, y: mix(0.325, (head + room / 2) / h, whole), zoom: mix(1.05, all, whole) };
     } else {
       // Beside the words, which end at a third of the window or so.
       const words = Math.max(Math.min(w * 0.044, 64), (w - 1480) / 2) + (w < 1240 ? 350 : 450) + 36;

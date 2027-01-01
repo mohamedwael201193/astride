@@ -34,6 +34,11 @@
   color: var(--fg-3);
   font: 400 19px/1.2 var(--display);
 }
+.text .text__note {
+  padding: 12px 16px 13px;
+  border: 2px solid var(--rule-2);
+  background: var(--well);
+}
 .tree .tree__all {
   margin-bottom: 20px;
   padding-left: 0;

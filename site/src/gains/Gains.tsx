@@ -93,7 +93,7 @@ function Curves({ of }: { of: Speed }) {
         </svg>
         {of.curves.map((one) => (
           <span key={one.servers} className="curves__name num" style={{ top: `${(y(one.times.at(-1)!) / H) * 100}%` }}>
-            <b>{one.times[read]!.toFixed(2)}×</b> {many(one.servers)} {one.servers > 1 ? 'servers' : 'server'}
+            <b>{(at === undefined ? (of.on.find((all) => all.servers === one.servers)?.after ?? 1) : one.times[read]!).toFixed(2)}×</b> {many(one.servers)} {one.servers > 1 ? 'servers' : 'server'}
           </span>
         ))}
         <input type="range" min={0} max={of.seconds - 1} value={read} aria-label="Second of the run" aria-valuetext={`Second ${read + 1}`} onChange={(event) => setAt(+event.target.value)} onPointerMove={(event) => {

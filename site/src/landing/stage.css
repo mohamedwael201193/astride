@@ -62,27 +62,23 @@
 .story a {
   pointer-events: auto;
 }
+/* Its words stand still while it is their turn, and then make room for the next. */
 .chapter {
-  display: flex;
-  align-items: center;
-  min-height: 116vh;
+  min-height: 112vh;
 }
 .chapter:first-child {
-  padding-top: 20vh;
-  min-height: 130vh;
+  margin-top: 26vh;
 }
 .chapter > div {
-  max-width: 450px;
-}
-/* The last one goes on for longer than it takes to read it, so its words wait. */
-.chapter:last-child {
-  align-items: flex-start;
-  min-height: 236vh;
-  padding-top: 34vh;
-}
-.chapter:last-child > div {
   position: sticky;
-  top: 30vh;
+  top: 31vh;
+  max-width: 450px;
+  /* Between the end of one and the head of the next. */
+  padding-bottom: 15vh;
+}
+/* The last one goes on for longer than it takes to read it. */
+.chapter:last-child {
+  min-height: 210vh;
 }
 .chapter h2 {
   font-size: clamp(36px, 4vw, 60px);
@@ -149,21 +145,19 @@
     top: 76px;
     font-size: 15px;
   }
-  .chapter,
+  .chapter {
+    min-height: 100vh;
+  }
   .chapter:first-child {
-    align-items: flex-start;
-    min-height: 112vh;
-    padding-top: 64vh;
+    margin-top: 0;
   }
   .chapter > div {
+    top: var(--stands, 61vh);
     max-width: 620px;
+    padding-bottom: 7vh;
   }
   .chapter:last-child {
-    min-height: 210vh;
-    padding-top: 62vh;
-  }
-  .chapter:last-child > div {
-    top: 56vh;
+    min-height: 190vh;
   }
   .chapter h2 {
     font-size: clamp(32px, 8.6vw, 54px);

@@ -39,7 +39,7 @@ for (const path of PATHS) {
     .replace(/(<meta property="og:title" content=")[^"]*/, (_, before) => before + quoted(title))
     .replace(/(<meta property="og:description" content=")[^"]*/, (_, before) => before + quoted(about))
     .replace('</head>', () => `  ${needs(source(path))}\n  </head>`)
-    .replace('<div id="root"></div>', () => `<div id="root">${html}</div>`);
+    .replace('<div id="root"></div>', () => `<div id="root" data-of="${path}">${html}</div>`);
   const file = join('dist', path === '/' ? 'index.html' : path === '/404' ? '404.html' : `${path}.html`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, page);

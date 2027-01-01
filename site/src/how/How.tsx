@@ -39,7 +39,7 @@ export default function How() {
       <main id="main" tabIndex={-1} className="before-it how">
         <section className="how__head" data-ground="night" aria-labelledby="how-title">
           <div className="wrap">
-            <Lit as="h1" id="how-title" lines={['A live move', 'that stops halfway.']} warm now />
+            <Lit as="h1" id="how-title" lines={['A running machine,', 'moved halfway.']} warm now />
             <p>
               A live move sends a running machine’s memory and processors to another server. For a moment both have a part of it. Astride stops the move there, towards as many servers as you like, and for as long as you like.
             </p>

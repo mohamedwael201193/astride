@@ -101,8 +101,18 @@
   text-align: center;
   white-space: nowrap;
   text-shadow: 0 0 0.35em rgb(255 130 20 / 0.55);
-  animation: mates 0.9s 0.9s steps(6) backwards;
+  /* It is read for a moment, and then gives way: the mate itself is to be seen. */
+  transform-origin: 50% 0;
+  animation:
+    mates 0.9s 0.9s steps(6) backwards,
+    gives-way 0.5s 3.6s var(--ease-io) forwards;
   pointer-events: none;
+}
+@keyframes gives-way {
+  to {
+    top: 50.5%;
+    transform: translate(-50%, 0) scale(0.5);
+  }
 }
 .computer__mate small {
   display: block;
@@ -347,7 +357,7 @@
   }
   .kill__in {
     /* What the words and the button leave. */
-    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 288px);
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 318px);
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -365,12 +375,9 @@
     font-size: 16px;
     line-height: 1.35;
   }
-  .kill__words p span {
-    display: none;
-  }
   .computer {
     align-self: center;
-    width: clamp(212px, calc(var(--room) * 0.8471), min(100vw - 16px, 720px));
+    width: clamp(186px, calc(var(--room) * 0.8471), min(100vw - 16px, 720px));
     margin: 6px -12px 0;
   }
   /* Without a scene the board gives way, so that the servers and their buttons are seen with it. */
@@ -433,7 +440,7 @@
   }
   /* Whoever plays has no large button, and a larger board. */
   .kill[data-now] .kill__in {
-    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 176px);
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 196px);
   }
   .kill__live {
     order: 1;
@@ -452,16 +459,20 @@
     background: linear-gradient(180deg, rgb(11 10 9 / 0.86) 0, rgb(11 10 9 / 0.72) 110px, transparent 176px);
   }
   .kill__in {
-    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 226px);
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 250px);
   }
   .kill__words p {
+    margin-top: 6px;
+    font-size: min(16px, 4.1vw);
+  }
+  .kill__words p span {
     display: none;
   }
 }
 /* A small phone with the bars of its browser: the headline is one line. */
 @media (max-width: 999px) and (max-height: 620px) {
   .kill__in {
-    --room: calc(100svh - 64px - 34px - 222px);
+    --room: calc(100svh - 64px - 34px - 246px);
   }
   .kill__words h1 {
     font-size: min(8.9vw, 40px);

@@ -55,6 +55,15 @@
   font-size: 14.5px;
   scrollbar-width: none;
 }
+@media (max-width: 1240px) {
+  .way__code pre {
+    height: auto;
+    min-height: 84px;
+    padding-bottom: 18px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
 @media (max-width: 900px) {
   .try__head,
   .try__ways {

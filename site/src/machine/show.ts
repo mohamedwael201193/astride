@@ -194,7 +194,7 @@ export abstract class Show {
     const shown = facing * this.shownWords();
     if (shown < 0.01) return;
     const scale = machine.scale(this.pose.view.far);
-    const size = Math.max(9, Math.min(34, scale * 0.42));
+    const size = Math.max(9, Math.min(36, scale * 0.45));
     const narrow = scale < 26;
     pen.textBaseline = 'middle';
     machine.words((row, cpu, x, y) => {
@@ -213,7 +213,7 @@ export abstract class Show {
         pen.fillText(word.text, x, y);
         return;
       }
-      pen.font = `${size}px "Jersey 25"`;
+      pen.font = `${size * 0.94}px "Jersey 25"`;
       pen.textAlign = 'center';
       pen.fillStyle = isHome ? '#140d04' : '#f1ece0';
       pen.fillText(this.named(row, isHome, narrow), x, y);

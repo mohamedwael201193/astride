@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { Page } from '../../build/text';
 import { usePath } from '../lib/router';
+import { codeIsPublic } from '../ui/Code';
 import { End } from '../ui/End';
 import { Nav } from '../ui/Nav';
 import { FIGURES } from './figures';
@@ -9,6 +10,8 @@ import { Find } from './Find';
 import { PAGES } from './pages';
 import './docs.css';
 
+/** The pages whose commands take something from the repository. */
+const RUNS = ['start', 'agents', 'measures'];
 const texts = import.meta.glob<{ default: Page }>('./text/*.md');
 const loaded = new Map<string, Page>();
 /** Before a page is shown, or built, its text is here. */
@@ -98,6 +101,7 @@ export default function Docs() {
             <p className="text__about">
               {PAGES[at]!.part}, {minutes(page.words)}
             </p>
+            {!codeIsPublic && RUNS.includes(slug) && <p className="text__note">The code opens when the work is handed in. Until then the commands here have nothing to fetch.</p>}
             {page.blocks.map((block, i) => {
               if ('html' in block) return <div key={i} dangerouslySetInnerHTML={{ __html: block.html }} />;
               const Drawn = FIGURES[block.figure];

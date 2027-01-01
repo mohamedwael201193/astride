@@ -21,7 +21,7 @@ export function Losses() {
         <div className="lamps__head">
           <Lit id="losses-title" lines={[`${thousands(sum('losses'))} losses,`, sum('wrong') || sum('broken') ? 'under customers.' : 'and no order lost.']} />
           <p>
-            Customers outside placed {thousands(sum('orders'))} orders while the servers under the machine were lost, one after another. {thousands(sum('wrong'))} answers were wrong, and {thousands(sum('broken'))} connections broke. <a href="/play#losses">Print the receipt of any loss</a>.
+            {real.map((one) => `${thousands(one.losses)} ${HOW[one.how][1]}`).join(' and ')}, one after another, while customers outside placed {thousands(sum('orders'))} orders. A vmm is the program that runs a machine on a server. {thousands(sum('wrong'))} answers were wrong, and {thousands(sum('broken'))} connections broke. <a href="/play#losses">Print the receipt of any loss</a>.
           </p>
         </div>
         <div className="lamps__two">

@@ -7,7 +7,7 @@ import { click } from '../sound/pings';
 import { Lit } from '../ui/Lit';
 import { Plate } from '../ui/Plate';
 import { boardAt, lampsOf, place } from './board';
-import { type Look, rateAt, slower, thoughtLine } from './games';
+import { type Look, slower, thoughtLine } from './games';
 import type { Live, Said } from './live';
 import { FASTER, type Head, type Play, type Recorded } from './play';
 import type { Source, Told } from './source';
@@ -38,11 +38,11 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
           <Lit as="h1" id="kill-title" lines={['Kill this', 'computer.']} warm now />
           {told.live ? (
             <p>
-              You play white<span>. Tap a piece, and then where it goes</span>. The red buttons are real: each resets that server at once<span>, and it takes about a minute to come back</span>.
+              You play white. The red buttons are real: each resets that server at once. <span>Tap a piece, and then where it goes. A server takes about a minute to come back.</span>
             </p>
           ) : (
             <p>
-              <span>It plays chess, on {many(head.names.length)} real servers at once. </span>Press a red button, and one of its servers goes dark. It slows down, and makes its move.
+              It plays chess, on {many(head.names.length)} real servers at once. <span>Press a red button, and one of them goes dark. It slows down, and makes its move.</span>
             </p>
           )}
         </div>
@@ -90,7 +90,7 @@ function Recording({ play, may, pull, live }: { play: Play; may: boolean; pull: 
   return (
     <>
       <Plate>
-        A real game, recorded {day(head.day)}
+        Recording of a real game, {day(head.day)}
         {told.faster && !told.over && <b> · now {FASTER} times as fast</b>}
       </Plate>
       {/* It is read out once the visitor has done something: until then it would talk without end. */}
@@ -122,7 +122,7 @@ function Recording({ play, may, pull, live }: { play: Play; may: boolean; pull: 
       </div>
       {live && <p className="kill__same">Live are the same servers, as they are now: your moves, and red buttons that really reset them.</p>}
       <p className="kill__note">
-        {many(head.many)[0]!.toUpperCase() + many(head.many).slice(1)} games were recorded, and a server was really reset in {many(head.resets)} of them. Your press picks the game in which that one was. <a href="/results#losses">All the others that we killed</a>
+        We played {many(head.many)} games, and really reset a server in {many(head.resets)} of them. Your button picks the recording in which that server died. It thinks with {many(head.first.engines.length)} small engines of our own. <a href="/results#losses">See every other loss</a>
       </p>
     </>
   );
@@ -157,7 +157,7 @@ function Now({ live, told, picks, back }: { live: Live; told: Told; picks: Picks
         <p className="num">
           <b>{told.look.thinks ? millions(told.seen) : '–'}</b> million positions {said.thinks && !said.before ? 'looked at for this move' : 'looked at meanwhile'}
         </p>
-        <p className="speed__rate num">{told.rate ? `${millions(told.rate)} million in a second` : told.silent ? 'Nobody is answered' : ' '}</p>
+        <p className="speed__rate num">{told.rate ? `${millions(told.rate)} million in a second` : told.silent ? 'It says nothing' : ' '}</p>
       </div>
       {said.can.length > 0 && <ByName said={said} picks={picks} live={live} />}
       <div className="kill__live">
@@ -209,7 +209,7 @@ function ByName({ said, live, picks }: { said: Said; live: Live; picks: Picks })
 
 function saysNow(said: Said, told: Told): string {
   if (said.no) return `That was not done: ${said.no}.`;
-  if (said.out && told.silent) return `${said.out.name} has no power. Nobody is answered.`;
+  if (said.out && told.silent) return `${said.out.name} has no power. For a moment the computer says nothing.`;
   if (said.unheard > 2) return `Nothing heard for ${Math.floor(said.unheard)} s.`;
   if (said.over) return said.over.how === 'checkmate' ? (said.over.won === 'you' ? 'Checkmate. You beat it.' : 'Checkmate. It beat you.') : `Nobody won: ${said.over.how}.`;
   if (said.before) return `It plays others as well. ${said.before} ${said.before === 1 ? 'game is' : 'games are'} before yours.`;
@@ -228,9 +228,9 @@ function says(told: Recorded, head: Head): ReactNode {
     return look.thinks ? `It thinks, with ${many(look.engines.length)} engines on ${many(head.names.length)} servers. Kill one.` : (WAYS[look.moves + 1] ?? 'Your move.');
   }
   const name = head.names[pulled]!;
-  if (over && game?.up) return `${name} is back, up for ${clock(game.up[1])} now and ${clock(game.up[0])} before. The computer never restarted.`;
+  if (over && game?.up) return `${name} started again: uptime ${clock(game.up[0])} before, ${clock(game.up[1])} now. The computer never did.`;
   if (mate) return `It won, with ${name} dark.`;
-  if (told.silent) return `${name} has no power. Nobody is answered.`;
+  if (told.silent) return `${name} has no power. For a moment the computer says nothing.`;
   const rates = game && look.moves === head.begun + game.thought * 2 - 1 ? slower(game) : null;
   if (look.thinks && rates && since > rates.at) return `It thinks on, slower: ${millions(rates.after)} million positions in a second, and ${millions(rates.before)} before.`;
   if (look.thinks && since < 9) return `${name} is dark. What it was doing goes on at home.`;
@@ -252,8 +252,6 @@ function Speed({ told, head }: { told: Recorded; head: Head }) {
   const some = line.filter(({ at }) => at <= now);
   const path = some.map(({ at, rate }, i) => `${i ? 'L' : 'M'}${x(at).toFixed(1)} ${y(rate).toFixed(1)}`).join('');
   const cut = game?.pulled != null && game.thought === thought && pulled !== null ? game.pulled - began : null;
-  const before = game && cut !== null ? rateAt(game, game.pulled! - 0.1, 2) : 0;
-  const after = game && cut !== null && told.since > 2 && look.thinks ? told.rate : 0;
   return (
     <div className="speed" data-cut={cut !== null || undefined}>
       <p className="num">
@@ -265,7 +263,7 @@ function Speed({ told, head }: { told: Recorded; head: Head }) {
         <path className="speed__line" d={path} vectorEffect="non-scaling-stroke" />
         {cut !== null && <path className="speed__cut" d={`M${x(cut)} 0V${H}`} vectorEffect="non-scaling-stroke" />}
       </svg>
-      <p className="speed__rate num">{after ? `${millions(after)} million in a second, and ${millions(before)} before` : told.rate ? `${millions(told.rate)} million in a second` : ' '}</p>
+      <p className="speed__rate num">{told.rate ? `${millions(told.rate)} million in the last second` : ' '}</p>
     </div>
   );
 }

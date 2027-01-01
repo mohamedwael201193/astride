@@ -13,15 +13,18 @@ const results: Route = { title: `Results, ${NAME}`, about: 'Every number of this
 const docs: Route = { title: `Docs, ${NAME}`, about: 'How to start, how to keep a machine, how it works, and how it was measured.', load: () => import('./docs/Index') };
 const lost: Route = { title: `Not here, ${NAME}`, about: 'There is no such page.', load: () => import('./landing/NotFound') };
 
+const pages = new Map(
+  PAGES.map((page): [string, Route] => [`/docs/${page.slug}`, { title: `${page.name}, ${NAME}`, about: page.about, load: () => import('./docs/Docs').then(async (all) => (await all.ready(page.slug), all)) }]),
+);
+
+/** The same page for the same address, always the same one. */
 export function find(path: string): Route {
   if (path === '/') return landing;
   if (path === '/play') return play;
   if (path === '/how') return how;
   if (path === '/results') return results;
   if (path === '/docs') return docs;
-  const page = PAGES.find((one) => `/docs/${one.slug}` === path);
-  if (page) return { title: `${page.name}, ${NAME}`, about: page.about, load: () => import('./docs/Docs').then(async (docs) => (await docs.ready(page.slug), docs)) };
-  return lost;
+  return pages.get(path) ?? lost;
 }
 /** What is made into files when the site is built. */
 export const PATHS = ['/', '/play', '/how', '/results', '/docs', ...PAGES.map((one) => `/docs/${one.slug}`), '/404'];

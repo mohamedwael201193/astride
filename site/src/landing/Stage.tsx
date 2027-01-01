@@ -21,9 +21,9 @@ const cap = (word: string) => word[0]!.toUpperCase() + word.slice(1);
 
 const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = [
   { title: ['One lamp is', 'one processor.'], words: 'Where it glows, the processor runs. In every other server a stand-in sleeps in its place, and is woken if it is called.' },
-  { title: ['Four servers.', 'One computer.'], words: 'Each of them has all of it: one memory and eight processors. One Linux runs over the four, and its programs are told of nothing.' },
+  { title: ['Four servers.', 'One computer.'], words: 'Each of them has all of it: one memory and eight processors. One Linux runs over the four, and its programs are told of nothing. The lowest server is its home: its disks and its network are there.' },
   { title: ['One memory,', 'page by page.'], words: 'One server may write a page, or any number may read it. Home puts all that ask in a line, and tells the others to let go of a page before it lets one write it.' },
-  { title: ['Home is told first.', 'Then the world.'], words: 'Before anybody sees what a borrowed server did, it sends home a lot: where each of its processors was, and every page they wrote. The needle waits until home has all of it.' },
+  { title: ['Home is told first.', 'Then the world.'], words: 'Before anybody sees what a borrowed server did, it sends one message home: where each of its processors was, and every page they wrote. We call it a lot. Until home has all of it nobody outside is answered, and the needle falls.' },
   {
     title: ['So that server', 'may go.'],
     words: 'Its processors go on at home, from the last lot. What they did since then is done once more, and nobody had seen it.',
@@ -37,7 +37,7 @@ const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = 
     title: ['And if it is', 'the home?'],
     words: (
       <>
-        <code>vx machine keep</code> puts a point of the whole machine into the pool every few seconds. When the home dies, the machine goes on from there on another server, in the middle of what it did.
+        <code>vx machine keep</code> saves the whole machine as it is at one moment, every few seconds, where other servers can reach it: a point. When the home dies, the machine goes on from the last one on another server, in the middle of what it did.
       </>
     ),
     happened: held?.[0] ? (
@@ -54,7 +54,10 @@ const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = 
   },
 ];
 
-/** How far the story is: chapter n is read when its middle is in the middle of the window. `by`: how far each is past that, in pixels; the first is the table. */
+/** How far down the window the head of a chapter is as its words have stood still for half of their time: as in stage.css. */
+const READ = { wide: -0.02, narrow: 0.24 };
+
+/** How far the story is: chapter n is read when its head is at a certain height. `by`: how far each is past that, in pixels; the first is the table. */
 export function chapterAt(by: number[], high: number) {
   let n = 0;
   while (n + 1 < by.length && by[n + 1]! >= 0) n++;
@@ -94,8 +97,8 @@ export function Stage() {
     let [raf, before] = [0, 0];
     const goes = (now: number) => {
       raf = requestAnimationFrame(goes);
-      // A tab that was away does not leap on.
-      const dt = Math.min(0.1, (now - before) / 1000);
+      // A tab that was away does not leap on; a slow screen leaves pictures out, and no time.
+      const dt = Math.min(0.5, (now - before) / 1000);
       before = now;
       if (scrollY < innerHeight * 0.55 && !document.hidden) sources.current.source.goes(dt);
     };
@@ -121,23 +124,35 @@ export function Stage() {
     const chapters = [...all.querySelectorAll<HTMLElement>('.chapter')];
     const leaves = [...all.querySelectorAll<HTMLElement>('.chapter > div')];
     const does = all.querySelector<HTMLElement>('.kill__do')!;
+    // Where the words stand still: as low as they may and still be whole, whatever their length is.
+    let stands: number[] = [];
+    const sets = () => {
+      stands = leaves.map((one) => {
+        const at = Math.min(0.61, 1 - (one.firstElementChild!.clientHeight + 16) / innerHeight);
+        one.style.setProperty('--stands', `${(at * 100).toFixed(1)}vh`);
+        return at;
+      });
+      look();
+    };
     const look = () => {
       // On a phone the words stand under the picture, and are gone before they would go over it.
       const narrow = innerWidth < 1000;
-      for (const one of leaves) one.style.opacity = narrow ? ramp(one.getBoundingClientRect().top / innerHeight, 0.33, 0.47).toFixed(2) : '';
+      leaves.forEach((one, i) => (one.style.opacity = narrow ? ramp(one.getBoundingClientRect().top / innerHeight, stands[i]! - 0.16, stands[i]! - 0.03).toFixed(2) : ''));
       does.style.opacity = narrow ? (1 - ramp(scrollY / innerHeight, 0.3, 0.52)).toFixed(2) : '';
       where.current = chapterAt(
-        [-all.getBoundingClientRect().top, ...chapters.map((one) => innerHeight / 2 - (one.getBoundingClientRect().top + Math.min(one.offsetHeight, innerHeight * 1.16) / 2))],
+        [-all.getBoundingClientRect().top, ...chapters.map((one) => innerHeight * (narrow ? READ.narrow : READ.wide) - one.getBoundingClientRect().top)],
         innerHeight,
       );
+      if (show.current) show.current.words = stands[Math.min(stands.length, Math.max(1, Math.round(where.current))) - 1] ?? 0.61;
       if (sources.current.flat) setAt(Math.round(where.current * 50) / 50);
     };
-    look();
+    sets();
+    void document.fonts.ready.then(sets);
     addEventListener('scroll', look, { passive: true });
-    addEventListener('resize', look);
+    addEventListener('resize', sets);
     return () => {
       removeEventListener('scroll', look);
-      removeEventListener('resize', look);
+      removeEventListener('resize', sets);
     };
   }, []);
 
@@ -301,14 +316,16 @@ export function Stage() {
             {CHAPTERS.map(({ title, words: what, happened }) => (
               <li className="chapter" key={title[0]}>
                 <div>
-                  <Lit lines={title} />
-                  <p>{what}</p>
-                  {happened && (
-                    <div className="chapter__happened">
-                      <Plate>This happened</Plate>
-                      <p>{happened}</p>
-                    </div>
-                  )}
+                  <div>
+                    <Lit lines={title} />
+                    <p>{what}</p>
+                    {happened && (
+                      <div className="chapter__happened">
+                        <Plate>This happened</Plate>
+                        <p>{happened}</p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </li>
             ))}

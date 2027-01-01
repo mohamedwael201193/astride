@@ -57,7 +57,7 @@ export function Rules() {
         <div className="rules__head">
           <Lit id="rules-title" lines={['Try to have', 'a program notice.']} />
           <p>
-            Four servers use one page of memory, and you are the network. Hold a word back, let another through, switch a server off. Nobody may see that there are four. Who may have the page is decided by{' '}
+            Four servers use one page of memory, and you are the network. Each tag on a line is a message: tap it to let it through, or hold it back, or switch a server off. Nobody may notice that there are four. Who may have the page is decided by{' '}
             <Code at="/blob/main/worker/vmm/src/vm/halves/star.rs">the same code that runs in the vmm</Code>, compiled for your browser. What follows a loss is told after it here, not compiled.
           </p>
         </div>

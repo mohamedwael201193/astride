@@ -24,8 +24,15 @@ export function Nav({ ground = 'page', children }: { ground?: 'night' | 'page'; 
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   }, [open]);
+  const [under, setUnder] = useState(false);
+  useEffect(() => {
+    const look = () => setUnder(scrollY > 12);
+    look();
+    addEventListener('scroll', look, { passive: true });
+    return () => removeEventListener('scroll', look);
+  }, [path]);
   return (
-    <header className="nav" data-ground={ground}>
+    <header className="nav" data-ground={ground} data-under={under || open || undefined}>
       <a className="skip" href="#main">
         Skip to the content
       </a>

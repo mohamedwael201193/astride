@@ -22,7 +22,7 @@ export default function Play() {
           </a>
           <a href="#rules">
             <b>Be the network</b>
-            <span>Hold words back, and try to have a program notice</span>
+            <span>Hold messages back between the servers, and try to make a program notice</span>
           </a>
           <a href="#printer">
             <b>Print a loss</b>
