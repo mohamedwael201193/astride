@@ -143,8 +143,8 @@ def speed(given, say, every):
     odd += [(f"{len(every)} servers, kept", None, most, most, len(every) - 1), ("control: none sent", None, most, most, -1)]
     say(f"Programs that compute, each on 16 KiB of its own, for {seconds} s from a standing start: a machine of {each} processors on each server alone, one machine on 2 to {len(every)}")
     say(f"servers with the processors of all of them and as many programs, and that machine with {each}, {2 * most} and {4 * most} programs. The control is the machine of all servers' size")
-    say("with every processor kept at home: it has to be no faster than one server. `Kept` is the machine on all servers while `vx machine keep --hold --every 0` takes one point of it after")
-    say("another, so that it goes on with its connections open should its home die. Thousand passes a second.")
+    say("with every processor kept at home: it has to be no faster than one server. `Kept` is the machine on all servers while `vx machine keep --hold` has another server follow")
+    say("it, so that it goes on with its connections open should its home die. Thousand passes a second.")
     say("The whole run is timed by the clock of this server, outside the machine, from the order to begin to the end of the last program: so a machine whose own clock")
     say("ran slow would gain nothing by it. The seconds and tenths of seconds within a run are the machine's.")
     say(f"Programs begin at home and go to the other servers one after another once they have computed for a while. That is the ramp, and it is said: the whole run has it in it,")
@@ -158,7 +158,7 @@ def speed(given, say, every):
                     lenders[place] = [every[0].name, *machine.lent()]
                 if others < 0:
                     machine.fetched()
-                keeps = held.Holds(machine, 0) if place.endswith(", kept") else None
+                keeps = held.Holds(machine, 2) if place.endswith(", kept") else None
                 if keeps:
                     until(60, keeps.ready, "no point of it is ready", 0.2)
                 time.sleep(3)

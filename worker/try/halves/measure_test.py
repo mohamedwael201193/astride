@@ -398,7 +398,7 @@ class Counted(unittest.TestCase):
             return types.SimpleNamespace(id="mch_1", processors=6, boot=lambda: boot, do=does, up=lambda _: None, lent=lambda: {"worker-2": [2, 3]}, state=lambda: {"on": "worker-3"}, __exit__=lambda *_: None)
 
         asked = lambda *words: {"members": [{"name": "worker-1", "health": "dead"}]} if words[0] == "node" else {"points": []}
-        kept = lambda *_: types.SimpleNamespace(ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, time.time() - 20), ends=lambda: None)
+        kept = lambda *_: types.SimpleNamespace(began=0.0, ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, time.time() - 20), ends=lambda: None)
         clock = types.SimpleNamespace(time=time.time, sleep=lambda _: None)
         with mock.patch.multiple(goes_back, STEPS=10, LINES=30, Machine=lambda *_, **__: machine("a"), Kept=kept, asked=asked, time=clock, looks=lambda *_: {"lenders": 1}, far=lambda _: [30] * 6, is_back=lambda *_: None,
                                  until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: machine(boots[next(number)]),
@@ -429,16 +429,20 @@ class Counted(unittest.TestCase):
     def held(self, answers=40, ended=None, lost=0, spoilt=0):
         """Two homes that are lost; of the second one client hears `answers`, and `lost` of them are in no file."""
         every = [types.SimpleNamespace(name=f"worker-{at}", at=f"at-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]
-        now, number = [1000.0], [0]
+        now, number, lost = [1000.0], [0], [0.0]
 
         def passes(seconds=0.0):
             now[0] += seconds
             return now[0]
 
+        def cut(*_):
+            lost[0] = passes(1)
+            return lost[0]
+
         def heard(name):
             last = number[0] == 2 and name == 1
             many = answers if last else 40
-            return {"name": name, "answers": many, "wrong": 0, "longest": 9.5 if many else 0.0, "ended": ended if last else None, "took": [0.5, 9.5, *[0.01] * (many - 2)] if many else [], "at": [-1.0, *[9.0] * (many - 1)] if many else []}
+            return {"name": name, "answers": many, "wrong": 0, "longest": 9.5 if many else 0.0, "ended": ended if last else None, "took": [0.5, 9.5, *[0.01] * (many - 2)] if many else [], "at": [lost[0] - 0.005, *[lost[0] + 9] * (many - 1)] if many else []}
 
         def file(name):
             if name.startswith("/var/tmp/chain."):
@@ -463,11 +467,11 @@ class Counted(unittest.TestCase):
 
         def kept(*_):
             number[0] += 1
-            return types.SimpleNamespace(ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, passes(6.0) - 8), ends=lambda: None)
+            return types.SimpleNamespace(began=0.0, ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, passes(6.0) - 8), ends=lambda: None)
 
         clock = types.SimpleNamespace(time=lambda: passes(0.01), sleep=passes)
         with mock.patch.multiple(goes_back, STEPS=10), mock.patch.multiple(held, STEPS=10, LINES=20, Machine=Made, Holds=kept, asked=lambda *_: {"points": []}, time=clock, looks=lambda *_: {"lenders": 1, "away": [2, 3]}, far=lambda _: [20] * 4,
-                                                                           is_back=lambda *_: None, until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: Made(), run=lambda *_, **__: ("", 0), cut=lambda *_: 0.0, named=lambda *_: "dsk_1"):
+                                                                           is_back=lambda *_: None, until=lambda _, what, *__, **___: what(), as_it_is=lambda *_: Made(), run=lambda *_, **__: ("", 0), cut=cut, named=lambda *_: "dsk_1"):
             return self.said("held", held.held, types.SimpleNamespace(memory="1G", each_s=5, times=2, after=None, cut=None), every)
 
     def test_homes_lost_with_connections_open_are_counted_from_their_lines(self):
@@ -475,7 +479,7 @@ class Counted(unittest.TestCase):
         self.assertTrue(good)
         self.assertEqual(self.wrong("held", path), [])
         self.assertIn("2 homes were taken away for good with 8 connections open to the machine: all of them went on. Of 320 answers 0 were wrong, and 0 writes that a client saw confirmed were missing.", self.told.held())
-        self.assertIn("With a point every 5 s an answer took 0.50 s, and the machine was on several servers 100% of the time", self.told.held())
+        self.assertIn("an answer took 500.0 ms at the middle and 19 of 20 came within 500.0 ms, and the machine was on several servers 100% of the time", self.told.held())
         self.assertIn("8 of 8 connections went on, 0 answers wrong", self.told.held_in_short())
         for change in (("4 connections went on: ", "3 connections went on (ENDED: it was closed): "), ("number missing: 0", "number missing: 1"), ("homes lost: 2", "homes lost: 3"), ("the same address", "ANOTHER ADDRESS")):
             with self.subTest(change):

@@ -196,11 +196,10 @@ def held():
     """A home that is gone for good with connections open to the machine."""
     every = numbers("held")
     all_ = "all" if every["connections went on"] == every["connections open"] else every["connections went on"]
-    often = "With a point after another" if every["a point every s"] == "0" else f"With a point every {every['a point every s']} s"
     return (f"{every['homes lost']} homes were taken away for good{', their power cut,' if ' --cut ' in text('held') else ''} with {every['connections open']} connections open to the machine: {all_} of them went on. "
             f"Of {many(every['answers'])} answers {many(every['answers wrong'])} were wrong, and {many(every['confirmed missing'])} writes that a client saw confirmed were missing. "
             f"The machine ran again on another server {every['ran again after s middle']} s after the loss at the middle, and the longest that a client waited for one answer was {every['waited s most']} s. "
-            f"{often} an answer took {every['an answer after s middle']} s, and the machine was on several servers {every['spread percent middle']}% of the time")
+            f"While it was kept so an answer took {every['an answer after ms middle']} ms at the middle, {every['not kept an answer after ms']} without that, and 19 of 20 came within {every['an answer after ms 19 of 20']} ms, and the machine was on several servers {every['spread percent middle']}% of the time")
 
 
 def keep():
