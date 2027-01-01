@@ -384,7 +384,7 @@ class Checks:
         """Homes gone for good with connections open: each has a line, and the sums are of these."""
         text = path.read_text(encoding="utf-8")
         ones = re.findall(r"^  (\d+): (\S+) is gone for good, with (\d+) of the machine's \d+ processors at other servers, as (\d+)% of the time before, and (\d+) connections open\. ([\d.]+) s after, the machine answered on (\S+), "
-                          r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. (\d+) connections went on(?: \(ENDED: [^)]*\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, and before the loss one at the middle after ([\d.]+) s(?:, 19 of 20 within ([\d.]+) s)?; "
+                          r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. (\d+) connections went on(?: \(ENDED: [^)]*\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, and before the loss one at the middle after ([\d.]+) s(?:, 19 of 20 within ([\d.]+) s)?(?:, \d+ of \d+ within 0\.01 s)?; "
                           r"files with a confirmed number missing: (\d+)\. Of (\d+) lines computed (\d+) wrong\.$", text, re.M)
         every_s = re.search(r"^A point every (\S+) s\.$", text, re.M)
         if not self.holds(bool(ones and every_s), f"{self.called(path)}: does not say what came of each home, or how often a point was taken"):

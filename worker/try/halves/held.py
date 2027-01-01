@@ -48,7 +48,7 @@ ASKS = f"""
 import json, os, socket, sys, threading, time
 all_ = []
 def one(name):
-    did = dict(name=name, answers=0, wrong=0, longest=0.0, ended=None, took=[])
+    did = dict(name=name, answers=0, wrong=0, longest=0.0, ended=None, took=[], at=[])
     all_.append(did)
     try:
         # What listens there may have begun only a moment ago.
@@ -74,6 +74,7 @@ def one(name):
             did["answers"] = n
             did["longest"] = max(did["longest"], took)
             did["took"].append(round(took, 4))
+            did["at"].append(round(time.time(), 4))
     except OSError as why:
         did["ended"] = str(why)
 threads = [threading.Thread(target=one, args=(i,)) for i in range({CONNECTIONS})]
@@ -138,14 +139,15 @@ def once(say, every, number, given, reference):
         lines = {seed: other.do("cat", f"/var/tmp/chain.{seed}")[0].splitlines() for seed in reference}
         wrong = sum(one != two for seed, found in lines.items() for one, two in zip(found, reference[seed])) + sum(abs(len(found) - LINES) for found in lines.values())
         answers, ended = sum(one["answers"] for one in all_), [one["ended"] for one in all_ if one["ended"]]
-        # The longest was the one that the home was lost in: what came before that waited for points.
-        before = sorted(took for one in all_ if one["took"] for took in one["took"][: one["took"].index(max(one["took"]))]) or [0]
+        # The client is on this server and has its clock. After the loss nobody takes points any more, so nothing waits.
+        before = sorted(took for one in all_ for took, when in zip(one["took"], one["at"]) if when < at) or [0]
+        quick = sum(took < 0.01 for took in before)
         sealed, late = middle(before), before[len(before) * 95 // 100]
         numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
                    "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "late": late, "runs": runs, "back": at - taken_at, "away": len(away), "spread": 100 * spread}
         say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
             f"{'with the same boot of its kernel' if numbers['same'] else 'WITH ANOTHER BOOT'} and {'the same address' if numbers['address'] else 'ANOTHER ADDRESS'}. "
-            f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, and before the loss one at the middle after {sealed:.2f} s, 19 of 20 within {late:.2f} s; "
+            f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, and before the loss one at the middle after {sealed:.2f} s, 19 of 20 within {late:.2f} s, {quick} of {len(before)} within 0.01 s; "
             f"files with a confirmed number missing: {missing}. Of {LINES * len(reference)} lines computed {wrong} wrong.")
         return numbers
     finally:

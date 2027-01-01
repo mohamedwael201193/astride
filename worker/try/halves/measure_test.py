@@ -438,7 +438,7 @@ class Counted(unittest.TestCase):
         def heard(name):
             last = number[0] == 2 and name == 1
             many = answers if last else 40
-            return {"name": name, "answers": many, "wrong": 0, "longest": 9.5 if many else 0.0, "ended": ended if last else None, "took": [0.5, 9.5, *[0.01] * (many - 2)] if many else []}
+            return {"name": name, "answers": many, "wrong": 0, "longest": 9.5 if many else 0.0, "ended": ended if last else None, "took": [0.5, 9.5, *[0.01] * (many - 2)] if many else [], "at": [-1.0, *[9.0] * (many - 1)] if many else []}
 
         def file(name):
             if name.startswith("/var/tmp/chain."):
