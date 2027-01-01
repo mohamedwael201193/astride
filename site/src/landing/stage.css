@@ -110,16 +110,23 @@
   color: var(--fg-3);
   font: 400 19px/1.15 var(--display);
 }
-/* Where there is no scene, the words stand on their own. */
-.acts[data-shown='flat'] .acts__stage {
-  display: none;
+/* While there is no scene the same is drawn flat, where the scene would be. */
+.acts__flat {
+  position: absolute;
+  left: max(42%, 50vw - 740px + 540px);
+  right: max(var(--gut), 50vw - 740px);
+  top: 50%;
+  transform: translateY(-50%);
 }
-.acts[data-shown='flat'] .acts__front {
-  margin-top: 0;
+.acts__flat .flat {
+  max-height: 68vh;
 }
-.acts[data-shown='flat'] .chapter {
-  min-height: 0;
-  padding: 40px 0;
+.carried rect {
+  fill: var(--night-text);
+}
+.carried text {
+  fill: var(--ink);
+  font: 400 18px var(--display);
 }
 @media (min-width: 1000px) and (max-width: 1240px) {
   .chapter > div {
@@ -129,6 +136,11 @@
 @media (max-width: 999px) {
   .acts__stage::after {
     background: linear-gradient(0deg, rgb(7 8 9 / 0.94) 0, rgb(7 8 9 / 0.86) 36%, transparent 58%);
+  }
+  .acts__flat {
+    left: var(--gut);
+    right: var(--gut);
+    top: 32%;
   }
   .acts__drawn {
     bottom: auto;

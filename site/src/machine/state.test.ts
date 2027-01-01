@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { boxOf, BUTTON, inBox, rowY, SHAPE, squareAt } from './size';
+import { boxOf, BUTTON, DEEP, inBox, rowY, SHAPE, squareAt } from './size';
 import { CHAPTERS, CPUS, ENDS, HOME, NEXT, seenAt, SERVERS, somewhere, story, TABLE, Toy } from './state';
 
 const cpus = Array.from({ length: CPUS }, (_, cpu) => cpu);
@@ -94,11 +94,20 @@ describe('the place of the computer on the page', () => {
     const at = [1, 2, 3].map((row) => inBox(BUTTON.x, rowY(row) + BUTTON.y, BUTTON.z));
     for (const { left, top } of at) expect(left > 0.05 && left < 0.95 && top > 0.02 && top < 0.98).toBe(true);
     // The box is 364 pixels wide on a phone of 390.
-    expect((at[0]!.top - at[1]!.top) * (330 / 0.9037)).toBeGreaterThan(44);
+    expect((at[0]!.top - at[1]!.top) * (330 / SHAPE)).toBeGreaterThan(44);
   });
   it('looks at the middle of the picture where the view says', () => {
     const [x, y] = seenAt(TABLE, TABLE.x, TABLE.y, TABLE.z);
     expect([x, y].map((one) => Math.round(one * 1e6) + 0)).toEqual([0, 0]);
+  });
+  it('has no piece of the back row before what is written on the home', () => {
+    // How high each of them is, its king without the cross.
+    const high: Record<string, number> = { a8: 1.24, b8: 1.45, c8: 1.69, d8: 1.94, e8: 1.86, f8: 1.69, g8: 1.45, h8: 1.24 };
+    const written = seenAt(TABLE, 0, rowY(0) - 0.12, DEEP / 2)[1];
+    for (const [square, top] of Object.entries(high)) {
+      const [x, z] = squareAt(square);
+      expect(seenAt(TABLE, x, top, z)[1], square).toBeGreaterThan(written);
+    }
   });
   it('has the white pieces on the visitor’s side', () => {
     expect(squareAt('e1')[1]).toBeGreaterThan(squareAt('e8')[1]);

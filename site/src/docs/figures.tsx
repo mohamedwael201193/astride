@@ -85,8 +85,8 @@ const PAGE = [
   'A program on worker-3 wants to read it. It asks home, and waits.',
   'Home asks worker-1. It may go on reading, but no longer write, and sends what is in the page.',
   'Home, worker-1 and worker-3 may all read now. Nobody may write.',
-  'worker-2 wants to write. Home tells the others that their copies are old, and waits until each has said that it let go.',
-  'Only then may worker-2 write. No old copy is left anywhere.',
+  'worker-2 wants to write. Home tells worker-1 and worker-3 to let go of their copies. It does not wait for an answer.',
+  'worker-2 may write now. Whatever else the others hear from home comes behind the word that their copies are old, so no program can tell.',
 ];
 /** What each server may do with the page at each step: 0 nothing, 1 read, 2 write; and who waits. */
 const MAY: [number[], number][] = [
@@ -94,7 +94,7 @@ const MAY: [number[], number][] = [
   [[0, 2, 0, 0], 3],
   [[1, 1, 0, 0], 3],
   [[1, 1, 0, 1], -1],
-  [[0, 0, 0, 0], 2],
+  [[0, 1, 0, 1], 2],
   [[0, 0, 2, 0], -1],
 ];
 const Page = () => (

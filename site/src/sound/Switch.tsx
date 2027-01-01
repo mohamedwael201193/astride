@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { late } from '../lib/late';
 import { click, plays, type Sound } from './pings';
 import './switch.css';
 
@@ -15,7 +16,7 @@ export function SoundSwitch() {
       return setOn(false);
     }
     setOn(true);
-    const { open } = await import('./tune');
+    const { open } = await late(() => import('./tune'));
     sound.current = open();
     plays(sound.current);
     click(false);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Found } from '../../build/text';
+import { late } from '../lib/late';
 import { useGo } from '../lib/router';
 import { finds } from './finds';
 import { PAGES } from './pages';
@@ -16,7 +17,7 @@ export function Find() {
   const [at, setAt] = useState(0);
   const go = useGo();
   const open = () => {
-    if (!all.length) void import('virtual:find').then((found) => setAll(found.default));
+    if (!all.length) void late(() => import('virtual:find')).then((found) => setAll(found.default), () => {});
     setAsked('');
     setAt(0);
     if (!box.current?.open) box.current?.showModal();

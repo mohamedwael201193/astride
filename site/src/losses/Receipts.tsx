@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { late } from '../lib/late';
 import { thousands, useNear } from '../lib/use';
 import { Lit } from '../ui/Lit';
 import { Field } from './Field';
@@ -13,7 +14,7 @@ export function Receipts() {
   const [near, isNear] = useNear<HTMLElement>();
   const [lamps, setLamps] = useState<Lamps | null>();
   useEffect(() => {
-    if (isNear) void import('../data/lamps.json').then((all) => setLamps(all.default as unknown as Lamps | null));
+    if (isNear) void late(() => import('../data/lamps.json')).then((all) => setLamps(all.default as unknown as Lamps | null), () => {});
   }, [isNear]);
   if (lamps === null) return null;
   return (

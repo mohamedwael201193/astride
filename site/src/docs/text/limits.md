@@ -1,6 +1,6 @@
 # Its limits
 
-Most programs gain nothing by being spread over several servers. Know these before you try it.
+Many programs gain nothing by being spread over several servers. Know these before you try it.
 
 ## What gains nothing
 

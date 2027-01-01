@@ -10,8 +10,30 @@ const settles = (world: World) => {
   expect(world.onTheWay).toBe(0);
 };
 
+describe('a page that two servers read and a third one writes', () => {
+  test('home lets it write without an answer of the readers, and an old copy may be read until the word arrives', async () => {
+    const world = new World(await rules(), 3);
+    world.program(1, READ);
+    world.program(3, READ);
+    settles(world);
+    world.program(2, WRITE);
+    world.through(2, 'from');
+    world.through(2, 'to');
+    // Nobody has let worker-1's word through yet, and worker-2 has written.
+    expect(world.latest).toBe(1);
+    expect(world.isTold(1)).toBe(true);
+    world.program(1, READ);
+    expect(world.past).toMatch(/worker-1 reads 0, and 1 is written already/);
+    expect(world.wrong).toBeNull();
+    world.through(1, 'to');
+    expect([world.has(1), world.past]).toEqual([0, null]);
+    settles(world);
+    expect(world.wrong).toBeNull();
+  });
+});
+
 describe.each([1, 2, 3, 7])('with %i other servers', (far) => {
-  test('no order of a storm has an old page read, and it is a storm', async () => {
+  test('no order of a storm has a page read that is old by what was heard, and it is a storm', async () => {
     const world = new World(await rules(), far);
     world.storm(300_000);
     expect(world.wrong).toBeNull();

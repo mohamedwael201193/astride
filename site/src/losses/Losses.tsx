@@ -19,7 +19,7 @@ export function Losses() {
     <section className="lamps" id="losses" data-ground="night" aria-labelledby="losses-title">
       <div className="wrap">
         <div className="lamps__head">
-          <Lit id="losses-title" lines={[`${thousands(sum('losses'))} servers lost`, sum('wrong') || sum('broken') ? 'under customers.' : 'and no order.']} />
+          <Lit id="losses-title" lines={[`${thousands(sum('losses'))} losses,`, sum('wrong') || sum('broken') ? 'under customers.' : 'and no order lost.']} />
           <p>
             Customers outside placed {thousands(sum('orders'))} orders while the servers under the machine were lost, one after another. {thousands(sum('wrong'))} answers were wrong, and {thousands(sum('broken'))} connections broke. <a href="/play#losses">Print the receipt of any loss</a>.
           </p>

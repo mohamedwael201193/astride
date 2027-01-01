@@ -8,7 +8,7 @@ import { Raw } from '../ui/Code';
 import { Show, Window } from './Window';
 import { usePasses, useTape } from './tape';
 
-/** How long each of the forty seconds is looked at. */
+/** How long each round is looked at, in seconds. */
 const EACH = 1.15;
 
 /** What clients of a database saw confirmed, and what is there, after each loss. */
@@ -63,10 +63,10 @@ export function There() {
             </dl>
           </div>
           <p className="there__says">
-            {step.lost ? `Loss ${step.name}: ${step.lost.server} ${step.lost.how === 'power' ? 'lost its power' : 'was reset'} ${step.lost.at} s into these forty. ` : 'Forty seconds without a loss. '}
+            {step.lost ? `Loss ${step.name}: ${step.lost.server} ${step.lost.how === 'power' ? 'lost its power' : 'was reset'} ${step.lost.at} s into this round. ` : 'A round without a loss. '}
             {step.good ? (at === many_ - 1 ? `Every sum is right, and ${of.broken ? thousands(of.broken) : 'no'} connections broke.` : 'All of it is there.') : 'NOT ALL WAS AS IT SHOULD BE: the raw file says what.'}
           </p>
-          <div className="there__steps" role="group" aria-label="Which forty seconds">
+          <div className="there__steps" role="group" aria-label="Which round">
             {steps.map((one, i) => (
               <button key={one.name} aria-pressed={i === at} data-past={i <= at || undefined} onClick={() => tape.seek(i * EACH + 0.05)} aria-label={one.lost ? `Loss ${one.name}, of ${one.lost.server}` : 'Before any loss'}>
                 <Valve lit={i <= at} />

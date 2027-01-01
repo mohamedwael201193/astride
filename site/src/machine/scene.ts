@@ -42,7 +42,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-import { BUTTON, DEEP, HIGH, INSTRUMENT, PITCH, rowY, squareAt, valveX, WIDE } from './size';
+import { BUTTON, DEEP, FOOT, HIGH, INSTRUMENT, PITCH, rowY, squareAt, valveX, WIDE } from './size';
 import { CPUS, type Pose, SERVERS } from './state';
 import { Table } from './table';
 
@@ -423,7 +423,7 @@ export class Machine {
       this.point.add(row);
     }
     this.column = new Mesh(new PlaneGeometry(0.98, PITCH * SERVERS + 0.2), new MeshBasicMaterial({ color: this.colours.home, transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending }));
-    this.column.position.set(0, (PITCH * SERVERS) / 2 + 0.1, -0.9);
+    this.column.position.set(0, FOOT + (PITCH * SERVERS) / 2 + 0.1, -0.9);
     this.frame.add(this.page, this.lot, this.point, this.column);
     this.world = this.leads.pop()!;
 
@@ -479,7 +479,7 @@ export class Machine {
     const places: [number, number, number][] = [];
     for (let deep = 0; deep < 6; deep++) for (const side of [-1, 1]) for (let out = 0; out < 3; out++) places.push([side * (13.5 + out * 13), -7 - deep * 11, side * -0.16]);
     for (let deep = 1; deep < 6; deep++) places.push([0, -9 - deep * 11, 0]);
-    const tall = PITCH * SERVERS + 0.4;
+    const tall = FOOT + PITCH * SERVERS + 0.4;
     const shelves = Array.from({ length: SERVERS }, (_, row) => at(new BoxGeometry(WIDE, HIGH, DEEP), 0, rowY(row), 0));
     const posts = [-1, 1].flatMap((x) => [-1, 1].map((z) => at(new BoxGeometry(0.2, tall, 0.2), x * (WIDE / 2 + 0.17), tall / 2 - 0.1, z)));
     const frames = new InstancedMesh(merged([...shelves, ...posts]), new MeshStandardMaterial({ color: 0x121110, roughness: 0.75, metalness: 0.5, envMapIntensity: 0.35 }), places.length);
@@ -511,9 +511,9 @@ export class Machine {
     const { frame } = this;
     const steel = new MeshStandardMaterial({ color: 0x24282d, roughness: 0.38, metalness: 0.9 });
     const bright = new MeshStandardMaterial({ color: 0xa9b8b4, roughness: 0.3, metalness: 0.9 });
-    const tall = PITCH * SERVERS + 0.5;
+    const tall = FOOT + PITCH * SERVERS + 0.5;
     const posts = [-1, 1].flatMap((x) => [-1, 1].map((z) => at(new BoxGeometry(0.16, tall, 0.16), x * (WIDE / 2 + 0.17), tall / 2 - 0.1, z * (DEEP / 2 - 0.1))));
-    const rails = [0, tall - 0.2].flatMap((y) => [-1, 1].map((x) => at(new BoxGeometry(0.16, 0.16, DEEP), x * (WIDE / 2 + 0.17), y, 0)));
+    const rails = [0, FOOT, tall - 0.2].flatMap((y) => [-1, 1].map((x) => at(new BoxGeometry(0.16, 0.16, DEEP), x * (WIDE / 2 + 0.17), y, 0)));
     const across = [-1, 1].map((z) => at(new BoxGeometry(WIDE + 0.5, 0.12, 0.12), 0, tall - 0.2, z * (DEEP / 2 - 0.1)));
     frame.add(new Mesh(merged([...posts, ...rails, ...across]), steel));
 
@@ -549,7 +549,7 @@ export class Machine {
     }
 
     // The world is on home's line alone.
-    const line = new CatmullRomCurve3([[WIDE / 2 - 0.1, 0.3, 0.9], [WIDE / 2 + 0.7, 0.24, 1.1], [WIDE / 2 + 1.5, -0.03, 1.7], [WIDE / 2 + 6, -0.05, 2.6], [WIDE / 2 + 20, -0.05, 4]].map(([a, b, c]) => new Vector3(a, b, c)));
+    const line = new CatmullRomCurve3([[WIDE / 2 - 0.1, FOOT + 0.3, 0.9], [WIDE / 2 + 0.7, FOOT + 0.1, 1.1], [WIDE / 2 + 1.5, -0.03, 1.7], [WIDE / 2 + 6, -0.05, 2.6], [WIDE / 2 + 20, -0.05, 4]].map(([a, b, c]) => new Vector3(a, b, c)));
     const world = new ShaderMaterial({ ...LEAD, uniforms: { uGlow: { value: this.colours.home.clone() }, uCold: { value: new Color(0x23272c) }, uTime: { value: 0 }, uOn: { value: 1 }, uSpeed: { value: 0.9 }, uMany: { value: 9 } } });
     frame.add(new Mesh(new TubeGeometry(line, 130, 0.055, 8), world));
     this.leads.push(world);

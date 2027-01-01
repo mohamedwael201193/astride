@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { day } from '../lib/build';
+import { late } from '../lib/late';
 import { thousands, useNear } from '../lib/use';
 import { type Lamps, longest, type Loss, seconds } from '../losses/lamps';
 import { HOW } from '../losses/how';
@@ -25,7 +26,7 @@ export function Hours() {
   const [near, isNear] = useNear<HTMLDivElement>();
   const [lamps, setLamps] = useState<Lamps | null>();
   useEffect(() => {
-    if (isNear) void import('../data/lamps.json').then((all) => setLamps(all.default as unknown as Lamps | null));
+    if (isNear) void late(() => import('../data/lamps.json')).then((all) => setLamps(all.default as unknown as Lamps | null), () => {});
   }, [isNear]);
   if (lamps === null) return null;
   return <div ref={near}>{lamps ? <Of lamps={lamps} /> : <section className="show" id="hours" style={{ minHeight: 760 }} />}</div>;
@@ -46,7 +47,7 @@ function Of({ lamps }: { lamps: Lamps }) {
       more={<a className="link" href="/play#printer">Print the receipt of any loss</a>}
     >
       <Window
-        name="Two hours in sixteen seconds"
+        name={`${hours === 1 ? 'An hour' : `${hours} hours`} in ${LONG} seconds`}
         tape={tape}
         box={box}
         foot={

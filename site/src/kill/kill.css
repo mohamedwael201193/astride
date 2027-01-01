@@ -17,7 +17,7 @@
   isolation: isolate;
   --tall: min(calc(100svh - 96px), 1000px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) min(54vw, calc(var(--tall) * 0.9037));
+  grid-template-columns: minmax(0, 1fr) min(54vw, calc(var(--tall) * 0.8471));
   grid-template-rows: 1fr auto auto 1fr;
   grid-template-areas: '. computer' 'words computer' 'do computer' '. computer';
   column-gap: clamp(20px, 3vw, 56px);
@@ -46,7 +46,7 @@
   position: relative;
   align-self: center;
   width: 100%;
-  aspect-ratio: 0.9037;
+  aspect-ratio: 0.8471;
   container-type: inline-size;
   margin-right: calc(-1 * clamp(0px, 3vw, 50px));
 }
@@ -68,8 +68,9 @@
 /* A red button of the scene is a button of the page as well. */
 .cap {
   position: absolute;
-  width: max(12.6%, 52px);
-  height: max(10%, 46px);
+  width: max(13%, 50px);
+  /* As high as the way from one to the next. */
+  height: 11.8%;
   transform: translate(-50%, -50%);
   color: #fff;
   font: 400 clamp(16px, 3.3cqw, 27px) / 1 var(--display);
@@ -136,11 +137,26 @@
   color: var(--lit-hot);
   font: 400 clamp(22px, 1.9vw, 27px) / 1.2 var(--display);
 }
+.kill__press {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
+.kill__press .btn {
+  min-height: 60px;
+}
 .kill__main {
   min-width: 264px;
   min-height: 60px;
-  margin-top: 18px;
   font-size: 27px;
+}
+.kill__same {
+  max-width: 30em;
+  margin-top: 12px;
+  color: var(--fg-2);
+  font-size: 15.5px;
+  line-height: 1.4;
 }
 .kill__main[aria-disabled='true'] {
   --c: #3a1512;
@@ -154,13 +170,6 @@
   gap: 8px 16px;
   align-items: center;
   margin-top: 16px;
-}
-.kill__live p {
-  flex: 1 1 220px;
-  max-width: 24em;
-  color: var(--fg-2);
-  font-size: 15.5px;
-  line-height: 1.35;
 }
 .byname {
   display: flex;
@@ -338,7 +347,7 @@
   }
   .kill__in {
     /* What the words and the button leave. */
-    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 272px);
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 288px);
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -361,13 +370,33 @@
   }
   .computer {
     align-self: center;
-    width: clamp(290px, calc(var(--room) * 0.9037), min(100vw - 16px, 720px));
+    width: clamp(212px, calc(var(--room) * 0.8471), min(100vw - 16px, 720px));
     margin: 6px -12px 0;
   }
+  /* Without a scene the board gives way, so that the servers and their buttons are seen with it. */
+  .computer[data-shown='flat'] {
+    width: 100%;
+    aspect-ratio: auto;
+    margin-inline: 0;
+  }
+  .flatly .squares {
+    flex: none;
+    height: min(100vw - 40px, max(190px, 100svh - 560px));
+    border: 0;
+  }
   .kill__do {
+    position: relative;
     display: grid;
     width: 100%;
-    margin-top: 6px;
+    margin-top: 10px;
+  }
+  /* What is mirrored in the floor ends where words begin. */
+  .kill__do::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -26px calc(-1 * var(--gut)) 0;
+    background: linear-gradient(transparent, rgb(11 10 9 / 0.95) 26px);
   }
   .kill__says {
     min-height: 2.3em;
@@ -375,10 +404,27 @@
     font-size: 21px;
     line-height: 1.15;
   }
+  /* Both ways to begin are under the thumb, side by side, and whole with air under them. */
+  .kill__press {
+    flex-wrap: nowrap;
+    margin-top: 8px;
+  }
+  .kill__press .btn {
+    min-height: 58px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
   .kill__main {
-    order: 0;
-    min-height: 60px;
+    flex: 1;
+    min-width: 0;
+    font-size: clamp(21px, 6.4vw, 27px);
+  }
+  .kill__do > .kill__main {
     margin: 8px 3px 0;
+  }
+  .kill__same {
+    order: 1;
+    max-width: none;
   }
   .speed {
     order: 2;
@@ -387,7 +433,7 @@
   }
   /* Whoever plays has no large button, and a larger board. */
   .kill[data-now] .kill__in {
-    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 160px);
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 176px);
   }
   .kill__live {
     order: 1;
@@ -402,10 +448,31 @@
   }
 }
 @media (max-width: 999px) and (max-height: 740px) {
+  .kill::before {
+    background: linear-gradient(180deg, rgb(11 10 9 / 0.86) 0, rgb(11 10 9 / 0.72) 110px, transparent 176px);
+  }
   .kill__in {
-    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 214px);
+    --room: calc(100svh - 64px - 2 * min(13.4vw, 9svh, 88px) * 0.88 - 226px);
   }
   .kill__words p {
     display: none;
+  }
+}
+/* A small phone with the bars of its browser: the headline is one line. */
+@media (max-width: 999px) and (max-height: 620px) {
+  .kill__in {
+    --room: calc(100svh - 64px - 34px - 222px);
+  }
+  .kill__words h1 {
+    font-size: min(8.9vw, 40px);
+  }
+  .kill__words .lit__line {
+    display: inline;
+  }
+  .kill__words .lit__line + .lit__line::before {
+    content: ' ';
+  }
+  .computer {
+    margin-top: 0;
   }
 }

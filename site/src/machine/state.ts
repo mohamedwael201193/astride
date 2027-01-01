@@ -35,11 +35,11 @@ export type Pose = {
 };
 
 /** Across the table from it: where the page begins. */
-export const TABLE: View = { turn: -0.13, rise: 0.43, far: 40, x: 0, y: 2.5, z: 4.4 };
+export const TABLE: View = { turn: -0.13, rise: 0.43, far: 40, x: 0, y: 2.9, z: 4.6 };
 /** A little more from above, for whoever plays: the squares are as large as a finger needs them. */
-export const LEANS: View = { turn: -0.04, rise: 0.74, far: 40, x: 0, y: 2.2, z: 5.2 };
+export const LEANS: View = { turn: -0.04, rise: 0.74, far: 40, x: 0, y: 2.6, z: 5.4 };
 /** When it is the visitor's. */
-export const PLAY: View = { turn: -0.3, rise: 0.1, far: 28, x: 0, y: 4, z: 0 };
+export const PLAY: View = { turn: -0.3, rise: 0.1, far: 28, x: 0, y: 4.7, z: 0 };
 
 const rows = (of: (server: number, cpu: number) => number) => Array.from({ length: SERVERS }, (_, server) => Array.from({ length: CPUS }, (_, cpu) => of(server, cpu)));
 
@@ -117,12 +117,12 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const VIEWS: View[] = [
   TABLE,
   // Before one filament that is lit, and the cold ones beside it.
-  { turn: 0.16, rise: 0.05, far: 7.4, x: -0.38, y: 5.42, z: 0 },
-  { turn: -0.08, rise: 0.11, far: 27, x: 0, y: 3.9, z: 0 },
-  { turn: -0.62, rise: 0.1, far: 17.5, x: -1.2, y: 2.5, z: 0 },
-  { turn: 0.38, rise: 0.19, far: 28, x: 0, y: 3.9, z: 0 },
-  { turn: 0.14, rise: 0.28, far: 26, x: 0, y: 3.7, z: 0 },
-  { turn: -0.3, rise: 0.21, far: 31, x: 0.2, y: 3.1, z: 1 },
+  { turn: 0.16, rise: 0.05, far: 7.4, x: -0.38, y: 6.32, z: 0 },
+  { turn: -0.08, rise: 0.11, far: 27, x: 0, y: 4.7, z: 0 },
+  { turn: -0.62, rise: 0.1, far: 17.5, x: -1.2, y: 3.4, z: 0 },
+  { turn: 0.38, rise: 0.19, far: 28, x: 0, y: 4.7, z: 0 },
+  { turn: 0.14, rise: 0.28, far: 26, x: 0, y: 4.5, z: 0 },
+  { turn: -0.3, rise: 0.21, far: 31, x: 0.2, y: 3.8, z: 1 },
 ];
 export const CHAPTERS = VIEWS.length - 1;
 /** How far the last of them goes on after it is read. */

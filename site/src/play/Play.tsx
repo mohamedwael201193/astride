@@ -22,11 +22,11 @@ export default function Play() {
           </a>
           <a href="#rules">
             <b>Be the network</b>
-            <span>Hold words back, and try to have somebody read an old page</span>
+            <span>Hold words back, and try to have a program notice</span>
           </a>
           <a href="#printer">
             <b>Print a loss</b>
-            <span>Every server that was lost in two hours left a receipt</span>
+            <span>Every server that was lost in a long run left a receipt</span>
           </a>
         </nav>
         <Rules />

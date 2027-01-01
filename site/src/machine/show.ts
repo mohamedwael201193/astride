@@ -203,7 +203,10 @@ export abstract class Show {
       if (cpu >= 0) {
         const word = this.under(row, cpu);
         if (!word) return;
-        pen.font = `${Math.min(size, (scale * 1.02) / Math.max(1, word.text.length * 0.43))}px "Jersey 25"`;
+        // A word is no wider than the place under its valve; one that would be too small to be read is left out.
+        const fits = Math.min(size, scale / Math.max(1, word.text.length * 0.47));
+        if (fits < 9.5) return;
+        pen.font = `${fits}px "Jersey 25"`;
         pen.textAlign = 'center';
         pen.fillStyle = isHome ? '#140d04' : word.lit ? '#ffc477' : '#b9b2a4';
         pen.fillText(word.text, x, y);

@@ -96,29 +96,29 @@ function Recording({ play, may, pull, live }: { play: Play; may: boolean; pull: 
         {says(told, head)}
       </p>
       <Speed told={told} head={head} />
-      {mate ? (
-        <button
-          className="btn kill__main"
-          onClick={() => {
-            play.again();
-            click(false);
-          }}
-        >
-          {pulled === null ? 'Again, and kill one' : 'Kill another one'}
-        </button>
-      ) : (
-        <button className="btn btn--red kill__main" onClick={() => pull(2)} aria-disabled={!may}>
-          {may ? 'Kill a server' : `${nameOf(pulled ?? 2)} is dead`}
-        </button>
-      )}
-      {live && (
-        <div className="kill__live">
+      <div className="kill__press">
+        {mate ? (
+          <button
+            className="btn kill__main"
+            onClick={() => {
+              play.again();
+              click(false);
+            }}
+          >
+            {pulled === null ? 'Again, and kill one' : 'Kill another one'}
+          </button>
+        ) : (
+          <button className="btn btn--red kill__main" onClick={() => pull(2)} aria-disabled={!may}>
+            {may ? 'Kill a server' : `${nameOf(pulled ?? 2)} is dead`}
+          </button>
+        )}
+        {live && (
           <button className="btn btn--line" onClick={live}>
             Play it live
           </button>
-          <p>The same four servers, as they are now. Your moves, and your red buttons.</p>
-        </div>
-      )}
+        )}
+      </div>
+      {live && <p className="kill__same">Live are the same servers, as they are now: your moves, and red buttons that really reset them.</p>}
       <p className="kill__note">
         {many(head.many)[0]!.toUpperCase() + many(head.many).slice(1)} games were recorded, and a server was really reset in {many(head.resets)} of them. Your press picks the game in which that one was. <a href="/results#losses">All the others that we killed</a>
       </p>
@@ -223,7 +223,7 @@ function says(told: Recorded, head: Head): ReactNode {
   if (!there) return 'It is your opponent. Kill one of its servers, and see what it does.';
   if (pulled === null) {
     if (mate) return 'Checkmate, and nobody touched a button.';
-    return look.thinks ? 'It thinks, with eight engines on four servers. Kill one.' : (WAYS[look.moves + 1] ?? 'Your move.');
+    return look.thinks ? `It thinks, with ${many(look.engines.length)} engines on ${many(head.names.length)} servers. Kill one.` : (WAYS[look.moves + 1] ?? 'Your move.');
   }
   const name = head.names[pulled]!;
   if (over && game?.up) return `${name} is back after ${Math.round(game.back!)} s, and has been up for ${clock(game.up[1])}. It was ${clock(game.up[0])} before. The computer never restarted.`;
@@ -273,7 +273,7 @@ function Flatly({ told, names, pull, may, picks }: { told: Told; names: string[]
   return (
     <div className="flatly">
       <Squares moves={moves} many={look.moves} picks={picks} />
-      <ol aria-label="The four servers under it">
+      <ol aria-label="The servers under it">
         {names.map((name, server) => {
           const isOut = look.servers[server] === 'o';
           const here = look.engines.filter(([on]) => on === server);
@@ -299,7 +299,7 @@ function Flatly({ told, names, pull, may, picks }: { told: Told; names: string[]
   );
 }
 const Engines = ({ here, thinks }: { here: Look['engines']; thinks: boolean }) => (
-  <span className="srv__thinks" role="img" aria-label={here.length ? `${here.length} of its eight engines think here` : 'none of its engines is here'}>
+  <span className="srv__thinks" role="img" aria-label={here.length ? `${here.length} of its engines think here` : 'none of its engines is here'}>
     {here.map(([, , of], i) => (
       <i key={i} data-thinks={thinks || undefined}>
         {(thinks && of?.slice(0, 4)) || '····'}

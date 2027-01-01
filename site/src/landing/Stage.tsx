@@ -6,12 +6,14 @@ import type { Games } from '../kill/games';
 import { isLive, type Live } from '../kill/live';
 import { type Head, Play } from '../kill/play';
 import { many } from '../lib/build';
+import { late } from '../lib/late';
 import { ENDS, ramp, SERVERS } from '../machine/state';
-import { kept } from '../proof/proofs';
+import { held, kept } from '../proof/proofs';
 import { Lit } from '../ui/Lit';
 import { Plate } from '../ui/Plate';
 import type { Acts } from './acts';
 import { coloursOf } from './colours';
+import { FlatStory } from './FlatStory';
 import { headline } from './proof';
 import './stage.css';
 
@@ -20,7 +22,7 @@ const cap = (word: string) => word[0]!.toUpperCase() + word.slice(1);
 const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = [
   { title: ['One lamp is', 'one processor.'], words: 'Where it glows, the processor runs. In every other server a stand-in sleeps in its place, and is woken if it is called.' },
   { title: ['Four servers.', 'One computer.'], words: 'Each of them has all of it: one memory and eight processors. One Linux runs over the four, and its programs are told of nothing.' },
-  { title: ['One memory,', 'page by page.'], words: 'One server may write a page, or any number may read it. Home puts all that ask in a line, and lets one write when each of the others has said that it let go.' },
+  { title: ['One memory,', 'page by page.'], words: 'One server may write a page, or any number may read it. Home puts all that ask in a line, and tells the others to let go of a page before it lets one write it.' },
   { title: ['Home is told first.', 'Then the world.'], words: 'Before anybody sees what a borrowed server did, it sends home a lot: where each of its processors was, and every page they wrote. The needle waits until home has all of it.' },
   {
     title: ['So that server', 'may go.'],
@@ -38,13 +40,28 @@ const CHAPTERS: { title: string[]; words: ReactNode; happened?: ReactNode }[] = 
         <code>vx machine keep</code> puts a point of the whole machine into the pool every few seconds. When the home dies, the machine goes on from there on another server, in the middle of what it did.
       </>
     ),
-    happened: kept && (
+    happened: held?.[0] ? (
       <>
-        {cap(many(kept.homes))} homes were taken away for good while the machine was counting primes. {cap(many(kept.right))} times the count came out right.
+        {cap(many(held[0].rounds.length))} homes were taken away for good, with {many(held[0].open)} connections open to the machine: {held[0].went === held[0].open ? 'all' : many(held[0].went)} of them went on. <a href="#home-dies">See it</a>
       </>
+    ) : (
+      kept && (
+        <>
+          {cap(many(kept.homes))} homes were taken away for good while the machine was counting primes. {cap(many(kept.right))} times the count came out right.
+        </>
+      )
     ),
   },
 ];
+
+/** How far the story is: chapter n is read when its middle is in the middle of the window. `by`: how far each is past that, in pixels; the first is the table. */
+export function chapterAt(by: number[], high: number) {
+  let n = 0;
+  while (n + 1 < by.length && by[n + 1]! >= 0) n++;
+  const next = by[n + 1];
+  // The words of the last one stand still while it goes on.
+  return next === undefined ? n + Math.min(ENDS, by[n]! / high) : Math.max(0, n + by[n]! / (by[n]! - next));
+}
 
 /** The hall: a game against the computer, and, as one scrolls, what it is that one plays against. One scene for all of it. */
 export function Stage() {
@@ -64,8 +81,8 @@ export function Stage() {
   const [isNow, setIsNow] = useState(false);
   const [from, setFrom] = useState<string | null>(null);
   const source = isNow && live ? live : play;
-  const sources = useRef({ source });
-  sources.current.source = source;
+  const sources = useRef({ source, flat: true });
+  sources.current = { source, flat: !isShown };
 
   // The games, and time: it goes by only while the table is seen.
   useEffect(() => {
@@ -73,7 +90,7 @@ export function Stage() {
     play.waits = quiet;
     // A link may begin later in the game: /?at=19 is its last thought.
     const at = Number(new URLSearchParams(location.search).get('at')) || undefined;
-    void import('../data/games.json').then((all) => play.has(all.default as unknown as Games, at));
+    void late(() => import('../data/games.json')).then((all) => play.has(all.default as unknown as Games, at), () => {});
     let [raf, before] = [0, 0];
     const goes = (now: number) => {
       raf = requestAnimationFrame(goes);
@@ -96,6 +113,34 @@ export function Stage() {
     return show.current?.quietly(source);
   }, [source, shown]);
 
+  // Where one is in the story. It is known before there is a scene, and the flat drawing goes by it as well.
+  const where = useRef(0);
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    const all = host.current!;
+    const chapters = [...all.querySelectorAll<HTMLElement>('.chapter')];
+    const leaves = [...all.querySelectorAll<HTMLElement>('.chapter > div')];
+    const does = all.querySelector<HTMLElement>('.kill__do')!;
+    const look = () => {
+      // On a phone the words stand under the picture, and are gone before they would go over it.
+      const narrow = innerWidth < 1000;
+      for (const one of leaves) one.style.opacity = narrow ? ramp(one.getBoundingClientRect().top / innerHeight, 0.33, 0.47).toFixed(2) : '';
+      does.style.opacity = narrow ? (1 - ramp(scrollY / innerHeight, 0.3, 0.52)).toFixed(2) : '';
+      where.current = chapterAt(
+        [-all.getBoundingClientRect().top, ...chapters.map((one) => innerHeight / 2 - (one.getBoundingClientRect().top + Math.min(one.offsetHeight, innerHeight * 1.16) / 2))],
+        innerHeight,
+      );
+      if (sources.current.flat) setAt(Math.round(where.current * 50) / 50);
+    };
+    look();
+    addEventListener('scroll', look, { passive: true });
+    addEventListener('resize', look);
+    return () => {
+      removeEventListener('scroll', look);
+      removeEventListener('resize', look);
+    };
+  }, []);
+
   const to = from && live ? live.said().can.filter((move) => move.startsWith(from)).map((move) => move.slice(2, 4)) : [];
   const press = (square: string | null) => {
     if (!live) return;
@@ -114,8 +159,12 @@ export function Stage() {
     const begin = async () => {
       try {
         if (new URLSearchParams(location.search).has('flat')) throw new Error('asked for');
-        const { Acts } = await import('./acts');
-        await document.fonts.load('20px "Jersey 25"', 'worker 0');
+        // Until it is here the flat drawing plays the same, and the scene takes over when it comes.
+        const { Acts } = await late(
+          () => import('./acts'),
+          () => gone || setShown('flat'),
+        );
+        await document.fonts.load('20px "Jersey 25"', 'worker 0').catch(() => {});
         if (gone || !stage.current || !canvas.current || !host.current || !box.current) return;
         const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
         const made = new Acts(stage.current, canvas.current, coloursOf(host.current), quiet, words.current!.getContext('2d'), sources.current.source);
@@ -147,22 +196,7 @@ export function Stage() {
         made.resize();
         const seen = new IntersectionObserver(([one]) => made.watch(!!one?.isIntersecting));
         seen.observe(stage.current);
-        const leaves = [...host.current.querySelectorAll<HTMLElement>('.chapter > div')];
-        const does = host.current.querySelector<HTMLElement>('.kill__do')!;
-        const scroll = () => {
-          // On a phone the words stand under the picture, and are gone before they would go over it.
-          const narrow = innerWidth < 1000;
-          for (const one of leaves) one.style.opacity = narrow ? ramp(one.getBoundingClientRect().top / innerHeight, 0.33, 0.47).toFixed(2) : '';
-          does.style.opacity = narrow ? (1 - ramp(scrollY / innerHeight, 0.3, 0.52)).toFixed(2) : '';
-          // Chapter n is read when its middle is in the middle of the window.
-          const middle = innerHeight / 2;
-          const at = [-host.current!.getBoundingClientRect().top, ...[...host.current!.querySelectorAll<HTMLElement>('.chapter')].map((one) => middle - (one.getBoundingClientRect().top + Math.min(one.offsetHeight, innerHeight * 1.16) / 2))];
-          let n = 0;
-          while (n + 1 < at.length && at[n + 1]! >= 0) n++;
-          const next = at[n + 1];
-          // The words of the last one stand still while it goes on.
-          made.scroll(next === undefined ? n + Math.min(ENDS, at[n]! / innerHeight) : Math.max(0, n + at[n]! / (at[n]! - next)));
-        };
+        const scroll = () => made.scroll(where.current);
         scroll();
         addEventListener('scroll', scroll, { passive: true });
         const move = (event: PointerEvent) => {
@@ -205,7 +239,12 @@ export function Stage() {
             {{ page: 'one page', lot: 'the lot', point: 'a point of all of it' }[name]}
           </span>
         ))}
-        <span className="acts__drawn">What moves here is a drawing</span>
+        {!isShown && (
+          <div className="acts__flat" style={{ opacity: ramp(at, 0.3, 0.7) }}>
+            <FlatStory at={at} />
+          </div>
+        )}
+        <span className="acts__drawn" style={isShown ? undefined : { opacity: ramp(at, 0.3, 0.7) }}>What moves here is a drawing</span>
       </div>
       <div
         className="acts__front"

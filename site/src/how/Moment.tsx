@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { type Games, gameOf } from '../kill/games';
-import { day } from '../lib/build';
+import { day, many } from '../lib/build';
+import { late } from '../lib/late';
 import { useNarrow, useNear } from '../lib/use';
 import { Raw } from '../ui/Code';
 import { Show, Window } from '../show/Window';
@@ -9,6 +10,7 @@ import { useTape } from '../show/tape';
 import { closely } from './closely';
 import './moment.css';
 
+const cap = (word: string) => word[0]!.toUpperCase() + word.slice(1);
 const [BEFORE, AFTER] = [2, 3.6];
 const [W, ROW, LEFT] = [720, 46, 96];
 const x = (at: number) => LEFT + ((at + BEFORE) / (BEFORE + AFTER)) * (W - LEFT);
@@ -20,21 +22,22 @@ export function Moment() {
   const [server, setServer] = useState(2);
   const narrow = useNarrow();
   useEffect(() => {
-    if (isNear) void import('../data/games.json').then((all) => setGames(all.default as unknown as Games));
+    if (isNear) void late(() => import('../data/games.json')).then((all) => setGames(all.default as unknown as Games), () => {});
   }, [isNear]);
   const game = games && gameOf(games, server, 2);
   const drawn = useMemo(() => game && closely(game, BEFORE, AFTER), [game]);
   const [box, tape] = useTape(BEFORE + AFTER, 5);
   const now = tape.t - BEFORE;
+  const moved = drawn?.rows.filter((row) => row.was === server).length ?? 0;
   const name = games?.names[server] ?? '';
   return (
     <div ref={near}>
       <Show
         id="closely"
-        title={['Half a second,', 'looked at closely.']}
+        title={['The moment of a loss,', 'looked at closely.']}
         words={
           <>
-            Eight engines think about one move, two on each server, and the red line is the button. {drawn && `For ${drawn.silence.toFixed(1)} s nobody is answered. `}Then all eight go on from where they were. The two of {name || 'the lost server'} are at home now, where four engines share two processors: that is all that it costs.
+            {drawn ? cap(many(drawn.rows.length)) : 'Its'} engines think about one move, and the red line is the button. {drawn && `For ${drawn.silence.toFixed(1)} s nobody is answered. `}Then all of them go on from where they were. {drawn ? cap(many(moved)) : 'Those'} of them {moved === 1 ? 'is' : 'are'} at home now, and {moved === 1 ? 'shares' : 'share'} what home has with those that were there: that is all that it costs.
           </>
         }
         more={
@@ -44,7 +47,7 @@ export function Moment() {
         }
       >
         <Window
-          name="Eight engines, one loss"
+          name="The engines, and one loss"
           tape={tape}
           box={box}
           tabs={
@@ -63,7 +66,7 @@ export function Moment() {
             </>
           }
         >
-          <svg className="closely" viewBox={`0 0 ${W} ${ROW * 8 + 66}`} role="img" aria-label={`What each of eight engines got done in each fifth of a second. ${name} is lost, for ${drawn?.silence.toFixed(1) ?? ''} seconds nobody is answered, and then all of them go on.`}>
+          <svg className="closely" viewBox={`0 0 ${W} ${ROW * 8 + 66}`} role="img" aria-label={`What each of its engines got done in each fifth of a second. ${name} is lost, for ${drawn?.silence.toFixed(1) ?? ''} seconds nobody is answered, and then all of them go on.`}>
             {drawn?.rows.map((row, i) => (
               <g key={i} transform={`translate(0 ${i * ROW + 6})`} data-lost={row.was === server || undefined}>
                 {i % 2 === 0 && (

@@ -48,7 +48,7 @@ export default function How() {
         <Show id="halves" title={['Every server has', 'all eight processors.']} words="Each of them has all of the machine: its memory, and every processor. We call that a half. A processor runs in one half, and in the others a stand-in sleeps in its place. Switch a server off, and see where its two go." more={<More to="/docs/processors">Processors and stand-ins</More>}>
           <Drawn of="bench" />
         </Show>
-        <Show id="page" title={['One writes,', 'or all may read.']} words="There is one memory. Home puts all that want a page in a line. Before it lets one write, each of the others has said that it let go: so nobody ever reads an old page." more={<More to="/docs/memory">Who has a page</More>}>
+        <Show id="page" title={['One writes,', 'or all may read.']} words="There is one memory. Home puts all that want a page in a line, and tells the others to let go of it before it lets one write. Whatever they hear later comes behind that word, so no program can tell that there are several servers." more={<More to="/docs/memory">Who has a page</More>}>
           <Drawn of="page" />
         </Show>
         <Show id="lot" title={['The lot goes home', 'before the world hears.']} words="A borrowed server may vanish between any two instructions. So before anybody sees what it did, home gets all it needs to go on without it, in one message. That is the rule from which the rest follows." more={<More to="/docs/lots">Lots and losses</More>}>

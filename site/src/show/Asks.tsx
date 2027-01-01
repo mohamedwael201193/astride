@@ -6,6 +6,7 @@ import { Raw } from '../ui/Code';
 import { Show, Window } from './Window';
 import { useTape } from './tape';
 
+const cap = (word: string) => word[0]!.toUpperCase() + word.slice(1);
 type Ask = { build: { day: string; servers: number; each: number }; lines: string[] };
 const asks = json as unknown as { refused: Ask; made: Ask } | null;
 /** Of what it printed, the lines that answer the question. */
@@ -36,13 +37,15 @@ export function Asks() {
   if (!asks) return null;
   const { refused, made } = asks;
   const { t } = tape;
+  // So many as the command asked for.
+  const asked = Number(/--cpus (\d+)/.exec(made.lines[0]!)?.[1] ?? CPUS);
   const lit = SECOND + TYPES + 1.5;
   const here = Math.max(0, Math.min(SERVERS, Math.floor((t - lit) / 0.35) + 1));
   const of = Array.from({ length: SERVERS }, (_, server) => Array.from({ length: CPUS }, (_, cpu): State => (server < here && lenderOf(cpu) === server ? 'runs' : 'sleeps')));
   return (
     <Show
       id="asks"
-      title={['Eight processors,', `where a server has ${many(made.build.each)}.`]}
+      title={[`${cap(many(asked))} processors,`, `where a server has ${many(made.build.each)}.`]}
       words={`virtax refuses a machine that no server has room for. This fork gives it a home, and lends it the rest from the ${many(made.build.servers - 1)} others.`}
       more={<a className="link" href="/docs/start">How to ask for one</a>}
     >
@@ -61,7 +64,7 @@ export function Asks() {
             <Printed name="virtax 0.1.29, as released" of={refused.lines[0]!} lines={answers(refused.lines)} t={t} from={0.2} />
             <Printed name="this fork" of={made.lines[0]!} lines={answers(made.lines)} t={t} from={SECOND - (FIRST - 1.9)} />
           </div>
-          <Flat of={of} says={here ? `A drawing: eight processors of one machine, two on each of ${many(here)} servers` : 'A drawing: four servers, and no machine on them'} home={here ? 0 : -1} />
+          <Flat of={of} says={here ? `A drawing: one machine on ${many(here)} servers` : 'A drawing: servers, and no machine on them'} home={here ? 0 : -1} />
         </div>
       </Window>
     </Show>

@@ -12,7 +12,7 @@ import './shows.css';
 const ALL = [
   ['asks', 'More than a server has'],
   ['count', 'A server lost in a count'],
-  ['database', 'A database that lost nothing'],
+  ['database', 'A database and its clients'],
   ...(held ? [['home-dies', 'The home itself']] : []),
   ['hours', 'Hour after hour'],
   ['lot', 'Why nothing is lost'],
@@ -26,7 +26,7 @@ export function Shows() {
         <div className="wrap">
           <Lit id="shows-title" lines={['Do not believe it.', 'Look at it.']} />
           <div>
-            <p>{many(ALL.length)[0]!.toUpperCase() + many(ALL.length).slice(1)} things that it did. Each frame plays what was written down on the servers, and says when that was.</p>
+            <p>{many(ALL.length)[0]!.toUpperCase() + many(ALL.length).slice(1)} things that it did. Each frame plays what was written down on the servers, and says when that was. The last one is worked out in your browser.</p>
             <ol>
               {ALL.map(([id, name]) => (
                 <li key={id}>

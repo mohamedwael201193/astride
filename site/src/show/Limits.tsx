@@ -20,7 +20,7 @@ export function Limits() {
     <section className="limits" id="limits" data-ground="night" aria-labelledby="limits-title">
       <div className="wrap">
         <div className="limits__head">
-          <Lit id="limits-title" lines={['Most programs', 'gain nothing.']} />
+          <Lit id="limits-title" lines={['Many programs', 'gain nothing.']} />
           <p>
             It is for long computations that share little between their threads, and need more processors than their server has. We named {many(rows.length)} programs before we ran them. {many(gain)[0]!.toUpperCase() + many(gain).slice(1)} were faster on all servers than on the best one.
           </p>

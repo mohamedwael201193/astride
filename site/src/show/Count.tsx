@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { day, many } from '../lib/build';
+import { late } from '../lib/late';
 import { Lamps, Rack, title } from '../proof/Race';
 import { haste, known, type Known, lanes } from '../proof/proofs';
 import { Replay } from '../run/Run';
@@ -33,7 +34,7 @@ export function Count() {
   return (
     <Show
       id="count"
-      title={[how === 'power' ? 'A server loses its power.' : 'A server is reset.', 'The count comes out right.']}
+      title={[how === 'power' ? 'A server loses its power.' : 'A server is reset.', of.right === of.losses ? 'The count comes out right.' : `The count is right ${many(of.right)} of ${many(of.losses)} times.`]}
       words={
         <>
           Debian&rsquo;s own primesieve counts the primes below 10<sup>12</sup> in one machine. Anybody can <a href="https://oeis.org/A006880">look the answer up</a>. The program is told of nothing, and is not started again: {many(of.right)} of {many(of.losses)} times the number was right.
@@ -42,7 +43,7 @@ export function Count() {
       more={<a className="link" href="/results#speed">Every count, and what gains by it</a>}
     >
       {at === known.length ? (
-        <Window name="The flight record" tabs={tabs} foot={<>Recorded ten times a second, on four virtual servers. <Raw file="worker/try/halves/results/flight.json" /></>}>
+        <Window name="The flight record" tabs={tabs} foot={<>Recorded ten times a second. <Raw file="worker/try/halves/results/flight.json" /></>}>
           <Flight />
         </Window>
       ) : (
@@ -54,7 +55,7 @@ export function Count() {
 
 function Flight() {
   const [record, setRecord] = useState<Record>();
-  useEffect(() => void import('../data/runs.json').then((all) => setRecord((all.default as unknown as Record[])[0])), []);
+  useEffect(() => void late(() => import('../data/runs.json')).then((all) => setRecord((all.default as unknown as Record[])[0]), () => {}), []);
   return record ? <Replay record={record} /> : <div style={{ height: 600 }} />;
 }
 

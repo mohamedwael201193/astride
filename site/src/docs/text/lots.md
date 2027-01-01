@@ -40,7 +40,7 @@ One of them may just then wait for a page of home's, inside KVM, and that page c
 
 If its vmm is killed or its kernel ends the connection, home knows at once. A server that is reset or without power says nothing. After 0.4 seconds of silence, four words that did not come, it is taken for gone. Until then whoever needs one of its pages waits.
 
-These were losses on purpose, on four separate servers, each held against a run without one:
+These were losses on purpose, on {{servers}} separate servers, each held against a run without one:
 
 - One server at a time, its vmm killed: {{lost}}.
 - One server at a time, reset: {{reset}}.

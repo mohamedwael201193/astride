@@ -1,6 +1,7 @@
 import { type PointerEvent as Press, useEffect, useRef, useState } from 'react';
 
 import { coloursOf } from '../landing/colours';
+import { late } from '../lib/late';
 import { Flat, rowsOf } from '../machine/Flat';
 import { HOME, lenderOf, name, SERVERS, Toy } from '../machine/state';
 import { Lit } from '../ui/Lit';
@@ -43,8 +44,8 @@ export function HallStage() {
     const undo: (() => void)[] = [];
     const begin = async () => {
       try {
-        const { Hall } = await import('./hall');
-        await document.fonts.load('20px "Jersey 25"', 'worker 0');
+        const { Hall } = await late(() => import('./hall'));
+        await document.fonts.load('20px "Jersey 25"', 'worker 0').catch(() => {});
         if (gone || !stage.current || !canvas.current) return;
         const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
         const made = new Hall(stage.current, canvas.current, coloursOf(stage.current), quiet, words.current!.getContext('2d'), setNow);

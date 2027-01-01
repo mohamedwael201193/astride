@@ -6,7 +6,7 @@ Long computations that are in one machine already, share little between their th
 
 A program gains when each of its threads computes in memory of its own. Then each thread can live on another server and has little to ask of the rest. Hashing and simulation are of this kind. A program whose threads now and then take a number from one another gains as well, but [less](/docs/threads#many-threads-of-one-program).
 
-On servers with two processors each, our own test program did {{speed-after-the-ramp}} the work of the best server alone, once it was spread. With the {{ramp}} that this takes, it was {{speed}} in a run of 30 seconds.
+Our own test program did {{speed-after-the-ramp}} the work of the best server alone, once it was spread. With the {{ramp}} that this takes, it was {{speed}} in a run of 30 seconds.
 
 ## It does not
 

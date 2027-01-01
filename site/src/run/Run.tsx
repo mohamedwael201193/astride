@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { day, many, on, which } from '../lib/build';
+import { late } from '../lib/late';
 import { useFrames, useNear, useSeen, useStill } from '../lib/use';
 import { Lit } from '../ui/Lit';
 import { Flat, type State } from '../machine/Flat';
@@ -13,7 +14,7 @@ export function Run() {
   const [runs, setRuns] = useState<Record[]>();
   const [at, setAt] = useState(0);
   useEffect(() => {
-    if (isNear) void import('../data/runs.json').then((all) => setRuns(all.default as unknown as Record[]));
+    if (isNear) void late(() => import('../data/runs.json')).then((all) => setRuns(all.default as unknown as Record[]), () => {});
   }, [isNear]);
   const record = runs?.[at];
   // Nothing recorded for this build yet: then nothing is said.
