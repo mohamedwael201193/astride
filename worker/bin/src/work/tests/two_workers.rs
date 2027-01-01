@@ -2076,6 +2076,14 @@ mod slowed {
             self.0.is_held_back(id)
         }
 
+        fn follower(&self, id: &MachineId) -> Option<NodeName> {
+            self.0.follower(id)
+        }
+
+        fn stays(&self, point: &PointId) -> bool {
+            self.0.stays(point)
+        }
+
         async fn is_sure(&self) -> bool {
             self.0.is_sure().await
         }

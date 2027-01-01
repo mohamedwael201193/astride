@@ -86,22 +86,27 @@ pub fn with_place(mut state: Saved, place: Option<crate::followed::Place>) -> Sa
     state
 }
 
+/// What is in `state` besides the vmm's own: nothing in one that does not begin as a vmm's does, which
+/// no worker adds to and no vmm goes on from.
+fn beside(state: &Saved) -> Result<Beside, prost::DecodeError> {
+    let body = state.0.strip_prefix(MARK.as_slice());
+    Beside::decode(body.and_then(|rest| rest.get(4..)).unwrap_or_default())
+}
+
 /// At which save `state` was taken, if another worker followed the machine.
 pub fn place(state: &Saved) -> Result<Option<crate::followed::Place>, prost::DecodeError> {
-    let body = state.0.get(HEAD..).unwrap_or_default();
-    let Beside { epoch, seq, .. } = Beside::decode(body)?;
+    let Beside { epoch, seq, .. } = beside(state)?;
     Ok((epoch != 0).then_some(crate::followed::Place { epoch, seq }))
 }
 
 /// What `state` has of the machine's disks. It has to be said whole or not at all, so a state that
 /// does not read is an error and never taken for one that has nothing.
 pub fn writes(state: &Saved) -> Result<Writes, prost::DecodeError> {
-    let body = state.0.get(HEAD..).unwrap_or_default();
     let of = |of: OfADisk| {
         let writes = of.writes.into_iter().map(Into::into).collect();
         (BlockName(of.name), writes)
     };
-    Ok(Beside::decode(body)?.disks.into_iter().map(of).collect())
+    Ok(beside(state)?.disks.into_iter().map(of).collect())
 }
 
 /// The worker's own fields, at tags far past any of the vmm's.

@@ -13314,7 +13314,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         // go on at knows of that.
         let is_kept = held_for == HeldFor::Point
             && *kept == Kept::ForCallers
-            && self.parts.cluster.rules() >= virtax_cluster::rules::EIGHTEENTH
+            && virtax_cluster::rules::eighteenth_number(self.parts.cluster.rules())
             && self.parts.cluster.is_held_back(id);
         let mut targets: Vec<(VolumeName, LayerName)> = Vec::new();
         // The layer each disk's last step freezes, by this worker's orders:

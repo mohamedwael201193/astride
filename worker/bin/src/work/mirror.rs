@@ -50,10 +50,15 @@ const AGAIN: Duration = Duration::from_secs(2);
 const PAGES_MOST: u64 = 24 << 20;
 const CHUNK: usize = 1 << 20;
 const PAGE: usize = 4096;
-/// What the host module has one word of marks for.
-const WORD: u64 = 64 * 4096;
-/// How many saves a word is looked at in vain.
-const IN_VAIN: u32 = 4;
+/// What it costs to read a page and to compare it, while all of the machine's processors wait.
+const LOOK: Duration = Duration::from_nanos(1700);
+/// What a write to a page that is protected costs the one processor that does it: on a server, and
+/// on one that is a virtual machine itself.
+const FAULT: Duration = Duration::from_micros(2);
+const FAULT_IN_A_MACHINE: Duration = Duration::from_micros(50);
+/// So many threads read the pages, from so many bytes on.
+const READERS: usize = 4;
+const READ_BY_MORE: usize = 1 << 19;
 /// How many pages are known at the most: 128 MiB of them.
 const KNOWN_MOST: usize = 1 << 15;
 /// After so many saves it is said what they took.
@@ -104,10 +109,9 @@ pub(super) struct Saves {
     /// The pages that it writes again and again, as whoever follows it has them: of such a one only
     /// what changed is sent.
     known: HashMap<u64, Box<[u8]>>,
-    /// For how many saves nothing in each word of sixty-four pages changed, though it is looked at.
-    vain: HashMap<u64, u32>,
-    /// The words that are looked at no more after the next save: a write to them is told again.
-    cold: Vec<u64>,
+    /// The pages are protected with the next save, and only those are read after it that were written
+    /// since. Else all that were written since they were protected last are read again.
+    protects: bool,
     /// Where the pages are read to, again and again: fresh memory would cost more than they do.
     room: Vec<u8>,
     /// What the saves took, for the log.
@@ -135,6 +139,57 @@ struct Took {
 struct Pages {
     runs: Vec<(u64, usize)>,
     room: Vec<u8>,
+}
+
+/// Reads these runs one after another into `room`, by more than one thread if it is much: the
+/// machine waits for it.
+fn reads(reader: &dyn PagesOut, runs: &[(u64, usize)], room: &mut [u8]) -> anyhow::Result<()> {
+    let one = |runs: &[(u64, usize)], mut room: &mut [u8]| {
+        for (at, len) in runs {
+            let into;
+            (into, room) = room.split_at_mut(*len);
+            reader.read(*at, into)?;
+        }
+        anyhow::Ok(())
+    };
+    if room.len() < READ_BY_MORE {
+        return one(runs, room);
+    }
+    let share = room.len().div_ceil(READERS);
+    std::thread::scope(|threads| {
+        let (mut runs, mut room, mut all) = (runs, room, Vec::new());
+        while !runs.is_empty() {
+            let (mut count, mut bytes) = (0, 0);
+            while count < runs.len() && bytes < share {
+                bytes += runs[count].1;
+                count += 1;
+            }
+            let (now, into);
+            (now, runs) = runs.split_at(count);
+            (into, room) = room.split_at_mut(bytes);
+            if runs.is_empty() {
+                one(now, into)?;
+            } else {
+                all.push(threads.spawn(move || one(now, into)));
+            }
+        }
+        all.into_iter().try_for_each(|thread| {
+            let read = thread.join();
+            read.map_err(|_| anyhow::anyhow!("a thread that read pages ended"))?
+        })
+    })
+}
+
+/// What a write to a protected page costs here.
+fn fault() -> Duration {
+    static IS_A_MACHINE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let said = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        said.split_whitespace().any(|flag| flag == "hypervisor")
+    });
+    match *IS_A_MACHINE {
+        true => FAULT_IN_A_MACHINE,
+        false => FAULT,
+    }
 }
 
 fn us(took: Duration) -> u64 {
@@ -168,17 +223,14 @@ impl Saves {
         self.has_base = false;
         self.points.clear();
         self.known.clear();
-        self.vain.clear();
-        self.cold.clear();
+        self.protects = true;
     }
 
     /// What is sent of these pages: what changed of those that are known there, and the others
     /// whole.
     fn differ(&mut self, pages: Pages) -> Vec<virtax_storage::Written> {
         let mut all = Vec::new();
-        // To look at a page costs less than a microsecond, and to have a write to it told costs
-        // the machine a fault of some: so those that are written again and again are looked at.
-        let mut changed = HashMap::<u64, bool>::new();
+        let (mut changed, mut vain) = (0, 0);
         let Pages { runs, room } = pages;
         let mut rest = room.as_slice();
         for (from, len) in runs {
@@ -186,13 +238,13 @@ impl Saves {
             (run, rest) = rest.split_at(len);
             for (number, page) in run.chunks(PAGE).enumerate() {
                 let at = from + (number * PAGE) as u64;
-                let word = changed.entry(at / WORD).or_default();
                 self.took.pages += 1;
                 if let Some(known) = self.known.get_mut(&at) {
                     if known[..] == *page {
+                        vain += 1;
                         continue;
                     }
-                    *word = true;
+                    changed += 1;
                     all.extend(differs(known, page).into_iter().map(|mut piece| {
                         piece.at += at;
                         piece
@@ -200,7 +252,7 @@ impl Saves {
                     known.copy_from_slice(page);
                     continue;
                 }
-                *word = true;
+                changed += 1;
                 all.push(virtax_storage::Written {
                     at,
                     data: page.to_vec(),
@@ -213,16 +265,10 @@ impl Saves {
                 self.known.insert(at, page.into());
             }
         }
-        let mut vain = HashMap::with_capacity(changed.len());
-        for (word, changed) in changed {
-            let times = self.vain.get(&word).copied().unwrap_or_default() + 1;
-            match changed {
-                true => drop(vain.insert(word, 0)),
-                false if times < IN_VAIN => drop(vain.insert(word, times)),
-                false => self.cold.push(word),
-            }
-        }
-        self.vain = vain;
+        // A page that is looked at in vain keeps all processors waiting, and a protected one that is
+        // written costs one of them a fault.
+        let processors = std::thread::available_parallelism().map_or(1, |all| all.get() as u32);
+        self.protects = fault() * changed <= LOOK * vain * processors;
         self.room = room;
         all
     }
@@ -315,8 +361,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 points: VecDeque::new(),
                 reader: None,
                 known: HashMap::new(),
-                vain: HashMap::new(),
-                cold: Vec::new(),
+                protects: true,
                 room: Vec::new(),
                 took: Took::default(),
             })),
@@ -361,9 +406,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 continue;
             }
             match self.saves_once(id, mirror).await {
-                Ok(held) => {
+                Ok(until) => {
                     counted = now;
-                    rests_until = Instant::now() + held * RUNS_FOR;
+                    rests_until = until;
                 }
                 Err(error) => {
                     self.saves_no_more(id, mirror, &error).await;
@@ -472,16 +517,16 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         Ok((taken?, began.elapsed()))
     }
 
-    /// One save, and what waited for it goes. How long the machine was held still.
+    /// One save, and what waited for it goes. Until when the machine is to run now.
     async fn saves_once(
         self: &Arc<Self>,
         id: &MachineId,
         mirror: &Mirror,
-    ) -> anyhow::Result<Duration> {
+    ) -> anyhow::Result<Instant> {
         let began = Instant::now();
         let mut saves = mirror.saves.lock().await;
         if !mirror.is_live.load(Ordering::Acquire) || !saves.has_base {
-            return Ok(Duration::ZERO);
+            return Ok(Instant::now());
         }
         // What is sent from here on waits for the save after this one.
         self.unseen.marks_a_save(id).await?;
@@ -522,6 +567,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 Err(error) => return Err(error),
             }
         };
+        let runs_since = Instant::now();
         let (place, mut says) = self.sends(id, &mut saves, changed).await?;
         let until_sent = began.elapsed();
         drop(saves);
@@ -555,7 +601,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             let each = |all: u64| all / saves;
             tracing::info!(%id, saves, still_us = each(until_still), held_us = each(held_still), state_us = each(state), listed_us = each(listed), read_us = each(read), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
         }
-        Ok(held)
+        Ok(runs_since + held * RUNS_FOR)
     }
 
     /// While the machine is held still: the pages written and what its disks got since this was
@@ -581,7 +627,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         };
         let memory = Arc::clone(&self.parts.memory);
         let has_base = saves.has_base;
-        let cold = std::mem::take(&mut saves.cold);
+        let protects = saves.protects;
         let mut room = std::mem::take(&mut saves.room);
         let asked = Instant::now();
         let pages = blocking(move || {
@@ -594,29 +640,28 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     continue;
                 }
                 let began = Instant::now();
-                let found = memory.looked(region, *size)?;
+                let found = match protects {
+                    true => memory.written(region, *size)?,
+                    false => memory.looked(region, *size)?,
+                };
                 listed += began.elapsed();
                 let began = Instant::now();
+                let first = runs.len();
+                let start = usize::try_from(bytes)?;
                 for (from, len) in found {
                     bytes += len;
                     anyhow::ensure!(
                         bytes <= PAGES_MOST,
                         "it wrote more of its memory than a save carries"
                     );
-                    let (len, until) = (usize::try_from(len)?, usize::try_from(bytes)?);
-                    if room.len() < until {
-                        room.resize(until.next_multiple_of(CHUNK), 0);
-                    }
-                    reader.read(at + from, &mut room[until - len..until])?;
-                    runs.push((at + from, len));
+                    runs.push((at + from, usize::try_from(len)?));
                 }
+                let until = usize::try_from(bytes)?;
+                if room.len() < until {
+                    room.resize(until.next_multiple_of(CHUNK), 0);
+                }
+                reads(reader.as_ref(), &runs[first..], &mut room[start..until])?;
                 read += began.elapsed();
-                // The machine stands still, so they are as they were read just now.
-                for word in &cold {
-                    if let Some(from) = (word * WORD).checked_sub(*at).filter(|from| from < size) {
-                        memory.protects(region, from, (from + WORD).min(*size))?;
-                    }
-                }
             }
             Ok((Pages { runs, room }, listed, read))
         });

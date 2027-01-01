@@ -317,7 +317,12 @@ pub const EIGHTEENTH: u32 = 18;
 
 /// Whether `state` applies changes by the eighteenth rules or newer.
 pub fn eighteenth(state: &crate::state::State) -> bool {
-    crate::rules_of(state) >= EIGHTEENTH
+    eighteenth_number(crate::rules_of(state))
+}
+
+/// [`eighteenth`] for a number of rules.
+pub fn eighteenth_number(rules: u32) -> bool {
+    rules >= EIGHTEENTH
 }
 
 /// Whether a node whose build said `applies` can apply `rules`: one that
