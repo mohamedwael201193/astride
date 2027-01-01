@@ -332,6 +332,8 @@ What it costs, and where it ends:
 
 - An answer to another server waits for a save: how long is measured with every loss of a home ([what was measured](worker/try/halves/results)). The machine is
   held still for some milliseconds for each, so a program that computes *and* answers all the time computes less.
+- To begin takes some seconds. The first point has all of the machine's memory, and the machine is brought together for it as for anybody's: a client may wait up to
+  three seconds for an answer then, once.
 - The journal takes 256 MB of the disk of the server that follows, and the disk has to be one that keeps what it says it has written.
 - If the home and the server that follows it are both lost for good, the machine does not go on by itself: that is two losses at once.
 - Whoever is on the same server as the machine hears it at once, and is lost with it. What the home sends out by its own address, to
