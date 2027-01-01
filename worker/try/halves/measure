@@ -22,6 +22,8 @@ of itself is from there (`told` puts them into the README).
     postgres   a database moves money for clients outside while a server is reset
     home       the power of the machine's own home is cut, which it does not survive
     beside     two machines on the same servers, and a server lost under both
+    jail       what somebody in a vmm could do to the server and its neighbours
+    postgres-home  a database whose home is lost, with a transaction open
     held       the same with connections open to it, which go on: vx machine keep --hold
     answers    what an answer takes of a machine that is kept so, and of one that is not
     goes-back  the same with points of it taken: the machine goes on from the last one, on another home
@@ -70,6 +72,8 @@ from pathlib import Path
 
 import beside
 import goes_back
+import bank
+import drill
 import held
 import quiet
 import home
@@ -1089,7 +1093,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "known": known.known, "postgres": postgres.postgres, "home": home.home, "goes-back": goes_back.goes_back, "held": held.held, "answers": quiet.answers, "beside": beside.beside, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "known": known.known, "postgres": postgres.postgres, "postgres-home": bank.bank, "jail": drill.jail, "home": home.home, "goes-back": goes_back.goes_back, "held": held.held, "answers": quiet.answers, "beside": beside.beside, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 # What takes every server away is asked for from a computer that is none of them.
 OUTSIDE = {"together": together.together}
