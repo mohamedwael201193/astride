@@ -14,7 +14,8 @@
 //! With `--hold` nothing has to be taken back, and connections live: what the machine sends to
 //! other servers waits at its home until a point is ready that has it, so nobody has heard what
 //! no point knows. It goes on under the address that it had, and whoever was connected to it says
-//! once more what was not answered. An answer takes as long as the next point does. What the home
+//! once more what was not answered. An answer takes as long as the next point does: that is taken
+//! where the machine is, on however many workers, and brings nothing home. What the home
 //! sends out by its own address, to somebody outside the cluster, does not wait there.
 //!
 //! Nothing is kept here: whoever is told to keep the machine finds its points in the cluster. The

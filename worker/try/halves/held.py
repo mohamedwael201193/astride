@@ -12,8 +12,9 @@ ends, an answer that is lost, comes twice or says another count, and a number th
 and is not in the file are all seen. Meanwhile programs compute on every processor of the machine,
 the borrowed ones too, and each line that they write has to be the one that arithmetic says.
 
-A point brings the machine together for a moment, and it is spread again after. How much of the
-time it was is looked at for a while, and the home is lost while processors are at other servers."""
+A point is taken of what the home has of the machine, and brings nothing home. How much of the
+time some of its processors were at other servers is looked at for a while, and the home is lost
+while they are."""
 
 import json
 import os
