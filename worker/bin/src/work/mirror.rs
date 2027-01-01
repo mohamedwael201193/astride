@@ -171,7 +171,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             regions,
             disks: wanted.disks.clone(),
             taps: taps
-                .map(|net| crate::vmm::tap_name(&self.parts.taps, &id.0, &net.name.0))
+                .map(|net| crate::vmm::tap_name(&self.parts.paths.taps, &id.0, &net.name.0))
                 .collect(),
             is_apart,
         };
