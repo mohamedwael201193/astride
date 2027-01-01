@@ -429,20 +429,20 @@ class Counted(unittest.TestCase):
     def held(self, answers=40, ended=None, lost=0, spoilt=0):
         """Two homes that are lost; of the second one client hears `answers`, and `lost` of them are in no file."""
         every = [types.SimpleNamespace(name=f"worker-{at}", at=f"at-{at}", cpus=2, do=lambda *_: ("", 0)) for at in range(4)]
-        now, number, lost = [1000.0], [0], [0.0]
+        now, number, gone_at = [1000.0], [0], [0.0]
 
         def passes(seconds=0.0):
             now[0] += seconds
             return now[0]
 
         def cut(*_):
-            lost[0] = passes(1)
-            return lost[0]
+            gone_at[0] = passes(1)
+            return gone_at[0]
 
         def heard(name):
             last = number[0] == 2 and name == 1
             many = answers if last else 40
-            return {"name": name, "answers": many, "wrong": 0, "longest": 9.5 if many else 0.0, "ended": ended if last else None, "took": [0.5, 9.5, *[0.01] * (many - 2)] if many else [], "at": [lost[0] - 0.005, *[lost[0] + 9] * (many - 1)] if many else []}
+            return {"name": name, "answers": many, "wrong": 0, "longest": 9.5 if many else 0.0, "ended": ended if last else None, "took": [0.5, 9.5, *[0.01] * (many - 2)] if many else [], "at": [gone_at[0] - 0.005, *[gone_at[0] + 9] * (many - 1)] if many else []}
 
         def file(name):
             if name.startswith("/var/tmp/chain."):
