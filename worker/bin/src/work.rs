@@ -1915,6 +1915,9 @@ struct Hand<C, P> {
     /// Why the machine's last run ended by itself, as its vmm said when it
     /// was last looked at: none from a vmm of an older build.
     why_ended: Option<String>,
+    /// What is saved of the machine for the worker that follows it: had from when this work looks
+    /// at the machine until it lets it run on, so that no save holds it still meanwhile.
+    saves: Option<tokio::sync::OwnedMutexGuard<mirror::Saves>>,
     /// Whether that end was a fault, as the vmm said.
     faulted: bool,
     /// The machine's vmm ended as the machine started, before it ran, with
@@ -5825,6 +5828,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
             stalls: 0,
             fresh: 0,
             why_ended: None,
+            saves: None,
             faulted: false,
             ended: None,
             forget_again: None,
@@ -9616,6 +9620,7 @@ fn save_under_way(first: bool, unanswered: bool, saved: bool, whole: bool, pendi
 
 impl<C: Cluster, P: Processes> Hand<C, P> {
     async fn run(mut self, id: &MachineId, job: Job, state: &State) -> Back {
+        self.saves = self.shared.saves_of(id).await;
         let mut captured = Vec::new();
         let mut failed = false;
         match job {
@@ -10456,7 +10461,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             if let Some(running) = &self.running {
                 let is_apart = running.is_apart();
                 let orders = running.orders.clone();
-                self.shared.mirrors(id, wanted, &orders, is_apart).await;
+                let saves = self.saves.as_deref_mut();
+                let shared = Arc::clone(&self.shared);
+                shared.mirrors(id, wanted, &orders, is_apart, saves).await;
             }
         }
         if local == Some(Phase::Paused)
@@ -13135,9 +13142,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             }
         }
         // No save of it is taken while it is held still for this.
-        let mirror = match held_for == HeldFor::Point && *kept == Kept::ForCallers {
-            true => self.shared.mirror_of(id),
-            false => None,
+        let mut saves = match (self.saves.take(), held_for == HeldFor::Point) {
+            (Some(saves), true) if *kept == Kept::ForCallers => Some(saves),
+            (None, true) if *kept == Kept::ForCallers => self.shared.saves_of(id).await,
+            _ => None,
         };
         let running = self
             .running
@@ -13155,10 +13163,6 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             )
             .await;
         }
-        let mut saves = match &mirror {
-            Some(mirror) => Some(mirror.saves.lock().await),
-            None => None,
-        };
         let apart = was == Phase::Running
             && held_for == HeldFor::Point
             && *kept == Kept::ForCallers

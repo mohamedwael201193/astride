@@ -136,6 +136,16 @@ pub trait Memory: Send + Sync + 'static {
         self.reader(memory)
     }
 
+    /// As [`Memory::reading`], and only ever what is here, through the host module: a page that
+    /// another worker has now is read as this one has it, and nobody waits for it.
+    fn reading_here(
+        &self,
+        memory: &str,
+        regions: &[(RegionName, u64, u64)],
+    ) -> anyhow::Result<std::sync::Arc<dyn PagesOut>> {
+        self.reading(memory, regions)
+    }
+
     /// Whether a moving machine's last is read through the same kind of
     /// reader as its rounds ([`Memory::reading_last`] as [`Memory::reading`]),
     /// so that the rounds' reader may read the last.
@@ -1082,6 +1092,17 @@ impl Memory for Module {
         } else {
             self.reader(memory)
         }
+    }
+
+    fn reading_here(
+        &self,
+        memory: &str,
+        regions: &[(RegionName, u64, u64)],
+    ) -> anyhow::Result<std::sync::Arc<dyn PagesOut>> {
+        let by_region = ByRegion::try_new(control()?, regions)?;
+        let mut by_region = by_region.context("the loaded host module reads no region")?;
+        by_region.memory = memory.to_owned();
+        Ok(std::sync::Arc::new(by_region))
     }
 
     fn reading(

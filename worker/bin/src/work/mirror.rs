@@ -56,7 +56,7 @@ pub(crate) struct Mirrors(Mutex<BTreeMap<MachineId, Arc<Mirror>>>);
 /// One machine whose saves go to another worker.
 pub(crate) struct Mirror {
     /// Whoever holds the machine still has this: a save, or a hold for a point.
-    pub(super) saves: tokio::sync::Mutex<Saves>,
+    pub(super) saves: Arc<tokio::sync::Mutex<Saves>>,
     /// What is sent waits for saves, and not for points.
     is_live: AtomicBool,
 }
@@ -154,6 +154,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         wanted: &Machine,
         orders: &Orders,
         is_apart: bool,
+        held: Option<&mut Saves>,
     ) {
         if !self.parts.cluster.is_held_back(id)
             || self.parts.cluster.follower(id).is_none()
@@ -175,8 +176,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 .collect(),
             is_apart,
         };
-        if let Some(mirror) = self.mirrors.of(id) {
-            let mut saves = mirror.saves.lock().await;
+        if let Some(saves) = held {
             if saves.has.regions.len() != has.regions.len()
                 || saves.has.disks != has.disks
                 || saves
@@ -192,11 +192,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             saves.has = has;
             return;
         }
+        if self.mirrors.of(id).is_some() {
+            return;
+        }
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |since| u64::try_from(since.as_micros()).unwrap_or(1));
         let mirror = Arc::new(Mirror {
-            saves: tokio::sync::Mutex::new(Saves {
+            saves: Arc::new(tokio::sync::Mutex::new(Saves {
                 has,
                 there: None,
                 at: Place { epoch, seq: 0 },
@@ -206,7 +209,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 ends: BTreeMap::new(),
                 points: VecDeque::new(),
                 reader: None,
-            }),
+            })),
             is_live: AtomicBool::new(false),
         });
         lock(&self.mirrors.0).insert(id.clone(), Arc::clone(&mirror));
@@ -436,7 +439,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             None => {
                 let (memory, name) = (Arc::clone(&self.parts.memory), super::memory_name(id));
                 let regions = placed.clone();
-                let made = blocking(move || memory.reading(&name, &regions)).await?;
+                let made = blocking(move || memory.reading_here(&name, &regions)).await?;
                 saves.reader = Some(Arc::clone(&made));
                 made
             }
@@ -548,10 +551,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         Ok((place, there.says.clone()))
     }
 
-    /// The mirror of a machine that is about to be held still for a point, if it has one: nobody
-    /// else holds it still meanwhile.
-    pub(super) fn mirror_of(&self, id: &MachineId) -> Option<Arc<Mirror>> {
-        self.mirrors.of(id)
+    /// What is saved of the machine, if it is followed: as long as somebody has this, no save
+    /// holds it still.
+    pub(super) async fn saves_of(
+        &self,
+        id: &MachineId,
+    ) -> Option<tokio::sync::OwnedMutexGuard<Saves>> {
+        let mirror = self.mirrors.of(id)?;
+        Some(Arc::clone(&mirror.saves).lock_owned().await)
     }
 
     /// A point of the machine is being taken, and its vmm says it is at `state`: that counts as a
