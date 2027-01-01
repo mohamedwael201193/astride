@@ -306,9 +306,9 @@ static int __init virtax_guest_init(void)
 	error = virtax_split_init(directory, page);
 	if (error)
 		pr_warn("the machine takes no note of processors that other workers run: %d\n", error);
-	/* Without a queue of their own they hear of it by the kernel's. */
+	/* Without it they ask again when their own time for that has come. */
 	if (virtax_peers_init())
-		pr_warn("no queue for those that the machine has connections with\n");
+		pr_warn("no thread tells those that the machine has connections with\n");
 	error = register_nmi_handler(NMI_LOCAL, nmi, 0, "virtax");
 	if (error)
 		goto unsplit;

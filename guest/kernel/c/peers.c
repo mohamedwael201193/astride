@@ -3,13 +3,14 @@
 #include <linux/icmp.h>
 #include <linux/ip.h>
 #include <linux/kernel.h>
+#include <linux/kthread.h>
 #include <linux/ktime.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/sched.h>
 #include <linux/skbuff.h>
 #include <linux/tcp.h>
 #include <linux/version.h>
-#include <linux/workqueue.h>
 #include <net/inet_hashtables.h>
 #include <net/ip.h>
 #include <net/net_namespace.h>
@@ -169,16 +170,18 @@ static void sends_again(struct sock *sk)
 	bh_unlock_sock(sk);
 }
 
-static ktime_t told_at;
+static atomic64_t told = ATOMIC64_INIT(0);
 
-static void hear(struct work_struct *work)
+static void hear(ktime_t told_at)
 {
 	struct sock **all = kvmalloc_array(MOST, sizeof(*all), GFP_KERNEL);
 	unsigned int many, one, time;
+	ktime_t began = ktime_get(), found;
 
 	if (!all)
 		return;
 	many = finds(all);
+	found = ktime_get();
 	local_bh_disable();
 	for (one = 0; one < many; one++)
 		sends_again(all[one]);
@@ -190,33 +193,63 @@ static void hear(struct work_struct *work)
 		sock_gen_put(all[one]);
 	kvfree(all);
 	if (many)
-		pr_info("%u that it has connections with hear that it is back, %lld us after it was told\n",
-			many, ktime_us_delta(ktime_get(), told_at));
+		pr_info("%u that it has connections with hear that it is back: begun %lld us after the notice, found in %lld us, told in %lld us\n",
+			many, ktime_us_delta(began, told_at), ktime_us_delta(found, began),
+			ktime_us_delta(ktime_get(), found));
 }
 
 /*
  * Whatever the machine ran when it was saved runs on now, and wants its processors: a
- * work in the kernel's common queue waited a quarter of a second behind that, and the clients with it.
+ * work in the kernel's common queue waited a quarter of a second behind that, one in a queue of
+ * its own a tenth, and the clients with it. So a thread that goes before all of these waits for it.
  */
-static DECLARE_WORK(hearing, hear);
-static struct workqueue_struct *first;
+static struct task_struct *teller;
+
+static int tells(void *unused)
+{
+	while (!kthread_should_stop()) {
+		s64 at;
+
+		set_current_state(TASK_INTERRUPTIBLE);
+		at = atomic64_xchg(&told, 0);
+		if (!at) {
+			schedule();
+			continue;
+		}
+		__set_current_state(TASK_RUNNING);
+		hear(at);
+	}
+	__set_current_state(TASK_RUNNING);
+	return 0;
+}
 
 void virtax_peers_tell(void)
 {
-	told_at = ktime_get();
-	queue_work(first ?: system_highpri_wq, &hearing);
+	struct task_struct *thread = READ_ONCE(teller);
+
+	if (!thread)
+		return;
+	atomic64_set(&told, ktime_get());
+	wake_up_process(thread);
 }
 
 int virtax_peers_init(void)
 {
-	first = alloc_workqueue("virtax-peers", WQ_HIGHPRI | WQ_UNBOUND | WQ_MEM_RECLAIM, 1);
-	return first ? 0 : -ENOMEM;
+	struct task_struct *thread = kthread_create(tells, NULL, "virtax-peers");
+
+	if (IS_ERR(thread))
+		return PTR_ERR(thread);
+	sched_set_fifo_low(thread);
+	WRITE_ONCE(teller, thread);
+	wake_up_process(thread);
+	return 0;
 }
 
 void virtax_peers_exit(void)
 {
-	cancel_work_sync(&hearing);
-	if (first)
-		destroy_workqueue(first);
-	first = NULL;
+	struct task_struct *thread = teller;
+
+	WRITE_ONCE(teller, NULL);
+	if (thread)
+		kthread_stop(thread);
 }
