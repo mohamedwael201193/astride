@@ -29,6 +29,31 @@ use super::*;
 /// takes home for gone, and a disk may be as slow as it likes.
 const WAITS: Duration = Duration::from_secs(5);
 const LOOKS_AGAIN: Duration = Duration::from_millis(1);
+/// And how long while the module puts nothing away. Its thread sleeps once it has gone
+/// through all pages and found none to put away, as all were used a moment ago, and only
+/// a page that comes wakes it: who waits here for it then waits for himself. It writes some
+/// megabytes at a time, and a slow disk takes them in less than this.
+const STILL: Duration = Duration::from_millis(200);
+
+/// Whether what the module has too much of gets less.
+struct Falls {
+    least: u64,
+    at: Instant,
+}
+
+impl Falls {
+    fn since(at: Instant) -> Self {
+        let least = u64::MAX;
+        Self { least, at }
+    }
+
+    fn goes_on(&mut self, more: u64, now: Instant) -> bool {
+        if more < self.least {
+            (self.least, self.at) = (more, now);
+        }
+        now.saturating_duration_since(self.at) < STILL
+    }
+}
 
 pub(super) struct Disk {
     control: Control,
@@ -44,11 +69,14 @@ impl Disk {
         Ok(Self { control, keep })
     }
 
-    /// Whether the module has more in memory than it is to.
-    fn is_behind(&self) -> bool {
-        let held = self.control.held();
-        // It said so before: one that does not now is given the time all the same.
-        held.map_or(true, |held| held.in_memory.0 > self.keep)
+    /// How much the module has in memory beyond what it is to, if that is anything: `None`
+    /// also where it does not say, as it did before.
+    fn is_behind_by(&self) -> Option<u64> {
+        let held = self.control.held().ok()?;
+        held.in_memory
+            .0
+            .checked_sub(self.keep)
+            .filter(|more| *more > 0)
     }
 }
 
@@ -60,7 +88,12 @@ impl Half {
             return;
         };
         let since = Instant::now();
-        while disk.is_behind() && since.elapsed() < WAITS && !self.is_done() {
+        let mut puts_away = Falls::since(since);
+        while let Some(more) = disk.is_behind_by()
+            && puts_away.goes_on(more, Instant::now())
+            && since.elapsed() < WAITS
+            && !self.is_done()
+        {
             std::thread::sleep(LOOKS_AGAIN);
         }
         let waited = u64::try_from(since.elapsed().as_micros()).unwrap_or(u64::MAX);
@@ -165,6 +198,19 @@ mod tests {
     use super::far::Held;
     use super::putting::PutsAway;
     use super::*;
+
+    /// It waited for the module's thread, which slept until a page would come: five seconds for
+    /// each step of a lender.
+    #[test]
+    fn nobody_waits_for_a_module_that_puts_nothing_away() {
+        let (began, ms) = (Instant::now(), Duration::from_millis);
+        let mut falls = Falls::since(began);
+        assert!(falls.goes_on(80, began));
+        assert!(falls.goes_on(80, began + ms(199)));
+        assert!(falls.goes_on(70, began + ms(199)), "it got less");
+        assert!(falls.goes_on(75, began + ms(398)), "what came meanwhile");
+        assert!(!falls.goes_on(70, began + ms(399)), "no less for long");
+    }
 
     /// What may happen to a page at home, as far as its memory has to do with it.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
