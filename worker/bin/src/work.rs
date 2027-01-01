@@ -10502,8 +10502,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 // cluster agreed before it. The pass that handed this out
                 // found it so, and kept it held, before; one it did not is
                 // found and kept here, still before the start.
-                if self.found_gone(id, wanted, state) {
+                let has_ended = self.found_gone(id, wanted, state);
+                if has_ended {
                     self.keep_held_captures();
+                }
+                if self
+                    .shared
+                    .unseen
+                    .is_left(&self.parts.cluster, id, has_ended)
+                {
+                    bail!(unseen::GOES_ON);
                 }
                 let (span_name, op) = match &wanted.from {
                     Some(_) => (

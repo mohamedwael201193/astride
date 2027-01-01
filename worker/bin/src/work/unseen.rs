@@ -33,6 +33,12 @@ pub(crate) const LABEL: &str = virtax_cluster::rules::HELD_BACK;
 const LOOKS: Duration = Duration::from_millis(10);
 /// With no new point for so long nobody keeps the machine any more.
 const NO_POINT: Duration = Duration::from_secs(60);
+/// Why a machine that is held back is not started again here after its run ended unseen: its
+/// server was reset, or its vmm killed. Whoever keeps it knows it by these words, and has it go on
+/// from its last point (`cli/src/keep.rs`).
+pub(crate) const GOES_ON: &str = "its run ended, and it goes on from its last point";
+/// For how long it is left to them. With nobody there it is started from its disks, as any other.
+const KEEPER_WITHIN: Duration = Duration::from_secs(90);
 /// For how long nothing goes out of a machine that is not this worker's any more: its vmm may
 /// run for a moment yet.
 const LEAVES_WITHIN: Duration = Duration::from_secs(30);
@@ -51,6 +57,8 @@ struct Held {
     machines: BTreeMap<MachineId, Queue>,
     /// Those that nobody took points of any more: their frames go until the next one is taken.
     opened: BTreeSet<MachineId>,
+    /// Those whose run ended unseen, and when that was found.
+    ended: BTreeMap<MachineId, Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +99,31 @@ fn next(is_here: bool, is_held: bool, point: Option<Option<&Point>>, last: Durat
 }
 
 impl Unseen {
+    /// Whether the machine is not to be started here: its run ended unseen, as it `has_ended`
+    /// now or was found before, and nobody has heard of it what its last point does not know.
+    /// Started from its disks it would be another machine, and say so to all that are
+    /// connected to it.
+    pub(super) fn is_left<C: Cluster>(
+        &self,
+        cluster: &Arc<C>,
+        id: &MachineId,
+        has_ended: bool,
+    ) -> bool {
+        let mut held = lock(&self.0);
+        if !cluster.is_held_back(id) {
+            held.ended.remove(id);
+            return false;
+        }
+        if has_ended {
+            held.ended.insert(id.clone(), Instant::now());
+        }
+        let is_left = (held.ended.get(id)).is_some_and(|since| since.elapsed() < KEEPER_WITHIN);
+        if !is_left {
+            held.ended.remove(id);
+        }
+        is_left
+    }
+
     /// From now on nobody hears anything of the machine that no point has, if it is one of
     /// those: before it starts here, and at each pass.
     pub(super) async fn begins<C: Cluster>(

@@ -52,6 +52,10 @@ const FROM: &str = "kept-from";
 const GOES: &str = "kept-lost-home";
 /// On a machine whose worker is to hold back what it sends until a point has it.
 const HELD: &str = "kept-held";
+/// What the worker of a machine that is held back says once its run has ended there, as when its
+/// server was reset or its vmm was killed (`worker/bin/src/work/unseen.rs`): it does not start it
+/// again from its disks.
+const ENDED: &str = "its run ended, and it goes on from its last point";
 /// How often it is asked whether the home is there. The cluster itself says so only once it has
 /// heard nothing of it for `dead_after`.
 const LOOKS: Duration = Duration::from_millis(500);
@@ -266,7 +270,9 @@ impl Keeper {
             match self.home_of(machine).await {
                 Ok(Some((gone, worker))) => {
                     let is_told = gone.machine.labels.contains_key(GOES);
-                    if is_told || worker.health == Health::Dead {
+                    let has_ended = self.hold
+                        && (gone.machine.waiting.as_deref()).is_some_and(|why| why.contains(ENDED));
+                    if is_told || has_ended || worker.health == Health::Dead {
                         return Ok(gone);
                     }
                     if self.hold && self.is_silent(&gone.home, &worker.at, &mut heard).await {
