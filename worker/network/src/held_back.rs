@@ -33,6 +33,8 @@ pub struct HeldBack {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Queue {
     band: u8,
+    /// Whose frames come into it, by where they are from.
+    addresses: Vec<Ipv4Addr>,
     /// A mark is in it: the kernel counts what came before one only.
     is_marked: bool,
 }
@@ -55,6 +57,17 @@ impl HeldBack {
         self.machines.contains_key(machine)
     }
 
+    /// The other machines that have a queue for one of these addresses: what `machine` sends
+    /// would come into theirs.
+    pub fn in_the_way(&self, machine: &str, addresses: &[Ipv4Addr]) -> Vec<String> {
+        let has = |queue: &Queue| queue.addresses.iter().any(|one| addresses.contains(one));
+        let others = self.machines.iter();
+        others
+            .filter(|(of, queue)| *of != machine && has(queue))
+            .map(|(of, _)| of.clone())
+            .collect()
+    }
+
     /// From now on what `machine` sends from these addresses waits.
     pub fn begins(&mut self, machine: &str, addresses: &[Ipv4Addr]) -> Result<(), Error> {
         if self.has(machine) {
@@ -75,6 +88,7 @@ impl HeldBack {
             machine.to_owned(),
             Queue {
                 band,
+                addresses: addresses.to_vec(),
                 is_marked: false,
             },
         );
@@ -235,6 +249,24 @@ mod tests {
         let said = root("tun").join(" ");
         assert!(said.ends_with("prio bands 16 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"));
         assert!(everybodys("tun").join(" ").contains("parent 1:1 pfifo"));
+    }
+
+    #[test]
+    fn a_queue_of_a_machine_before_is_in_the_way_of_the_next_with_its_address() {
+        let (one, other) = (Ipv4Addr::new(10, 64, 0, 14), Ipv4Addr::new(10, 64, 0, 15));
+        let mut held = HeldBack::at("no-such-device");
+        let queue = Queue {
+            band: 1,
+            addresses: vec![one],
+            is_marked: false,
+        };
+        held.machines.insert("before".into(), queue);
+        assert_eq!(held.in_the_way("next", &[other, one]), ["before"]);
+        assert!(held.in_the_way("next", &[other]).is_empty());
+        assert!(
+            held.in_the_way("before", &[one]).is_empty(),
+            "it is its own"
+        );
     }
 
     #[test]

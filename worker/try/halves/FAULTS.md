@@ -1,6 +1,6 @@
 # What went wrong, and what was done about it
 
-Faults of this fork, found between 28 and 31 December 2026, before the build that is here. Each was repaired, and a test, a planted mistake or a
+Faults of this fork, found between 28 December 2026 and 1 January 2027, before the build that is here. Each was repaired, and a test, a planted mistake or a
 measure looks for it since. The words in quotes are the title of the commit. [LEDGER.md](results/LEDGER.md) has every run, by build.
 
 ## Things a run found
@@ -24,6 +24,7 @@ measure looks for it since. The words in quotes are the title of the commit. [LE
 | A database had lived through seven resets, one after another, when the machine ended | Not by a loss: the home's own kernel had no memory left and ended the largest process on it. C's allocator has a place of its own for each new thread and gives little of it back, and with each server that came back home had new threads: the vmm of a machine of 4 GiB had 160 MiB of its own at first, 824 after six losses and 1,065 after ten | "the worker tells a vmm's allocator to give back what it frees": 307 MiB after the fourth loss and after the sixth, and ten losses under the database cost nothing |
 | Living servers were called dead, and `vx machine keep` would have had a healthy machine go on elsewhere | We had set `dead_after` to 5 seconds to be quicker. A worker is heard about every ten | Never committed: virtax's own 30 seconds stay, and [HALVES.md](../../../HALVES.md#when-the-home-itself-dies) says why |
 | A home was lost with connections open that were to live through it. All four were open on the new home, both sides said the same bytes again and again, and nothing went on | What the machine sends waits for a point. The worker let it go once it saw the point ready, by its own report, that was still on its way to the cluster. The worker was lost with that report. So a client had heard an answer that the last point the cluster knew of had not given | "vx machine keep --hold: an answer goes once the cluster has agreed that its point is ready, and not by the word of a worker that may be lost with it" |
+| The second machine that was kept on a server within half a minute of another was not heard by one of its clients | A machine that has left leaves its queue there for 30 seconds, as its vmm may run for a moment yet, and leaves its address to the next one. What the next one sent came into the queue of the one before it, which no point opens any more | "a kept machine is not heard through the queue of the one that had its address before it" |
 | A machine stood still for up to three seconds each time that a server came back to it, and each time that a point was taken | It was brought together page by page, though home had all of it by the last lots. And its init undid all that is set for lent processors, to set it again a second later | "vx machine keep --hold: connections live through the loss of a machine's home; ..." |
 | Eight chess engines were to run on four servers, and all ran on the home. A server that was reset under them took nothing away, and the recorded games looked right | An engine with 300 MB of weights is not worth sending for some seconds, and one that writes all over 60 MB is slowed until it is home. Nobody had asked where they were until the record said it for each | "try/plug: an engine of its own that computes in little memory" |
 
@@ -44,7 +45,7 @@ measure looks for it since. The words in quotes are the title of the commit. [LE
 
 ## Things that are not repaired
 
-They are what [HALVES.md](../../../HALVES.md#its-limits) calls its limits: nothing is lost as long as the home lives; programs bound to lent processors that write all the time can hold up a command for
+They are what [HALVES.md](../../../HALVES.md#its-limits) calls its limits: a machine that nobody keeps needs its home to live; programs bound to lent processors that write all the time can hold up a command for
 tens of seconds; the disk reading straight from memory that programs keep writing is up to hundreds of times slower; a lender that fails again and again
 is asked again and again; many programs gain nothing on several servers, and some are slower.
 

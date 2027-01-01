@@ -72,6 +72,11 @@ enum Next {
     NobodyKeepsIt,
 }
 
+/// Whether the machine is this worker's, and is to run.
+fn is_here(machine: Option<&Machine>, here: &NodeName) -> bool {
+    machine.is_some_and(|one| one.on.as_ref() == Some(here) && one.wanted != Phase::Stopped)
+}
+
 /// `point`: the one that is waited for, if any is, as the cluster has it, if it does.
 fn next(is_here: bool, is_held: bool, point: Option<Option<&Point>>, last: Duration) -> Next {
     match point {
@@ -95,6 +100,9 @@ impl Unseen {
         id: &MachineId,
         machine: &Machine,
     ) {
+        let nets = machine.shape.nets.iter();
+        let addresses: Vec<Ipv4Addr> = nets.filter_map(|net| net.address.parse().ok()).collect();
+        self.gives_way(cluster, &here, id, &addresses).await;
         if !cluster.is_held_back(id) {
             lock(&self.0).opened.remove(id);
             return;
@@ -103,8 +111,6 @@ impl Unseen {
         if goes_by(&lock(&self.0)) {
             return;
         }
-        let nets = machine.shape.nets.iter();
-        let addresses: Vec<Ipv4Addr> = nets.filter_map(|net| net.address.parse().ok()).collect();
         let (held, of) = (Arc::clone(&self.0), id.clone());
         let begun = tokio::task::spawn_blocking(move || {
             let mut held = lock(&held);
@@ -132,6 +138,35 @@ impl Unseen {
                 waiting::says(id, Source::HeldBack, why);
             }
             Err(error) => tracing::warn!(%id, "what the machine sends is not held back: {error}"),
+        }
+    }
+
+    /// A machine that is gone from here leaves its queue for a while, and its address to the
+    /// next one. What that one sends would come into the queue of the one before it, which no
+    /// point opens any more: so that queue goes now, with what is in it.
+    async fn gives_way<C: Cluster>(
+        &self,
+        cluster: &Arc<C>,
+        here: &NodeName,
+        id: &MachineId,
+        addresses: &[Ipv4Addr],
+    ) {
+        let mut before = lock(&self.0).queues.in_the_way(&id.0, addresses);
+        if before.is_empty() {
+            return;
+        }
+        let state = cluster.state();
+        before.retain(|one| !is_here(state.machines.get(&MachineId(one.clone())), here));
+        let held = Arc::clone(&self.0);
+        let gone = tokio::task::spawn_blocking(move || {
+            let mut held = lock(&held);
+            for one in before {
+                held.queues.ends(&one, false);
+                held.machines.remove(&MachineId(one));
+            }
+        });
+        if let Err(error) = gone.await {
+            tracing::warn!(%id, "the queue of the machine before it is in its way: {error}");
         }
     }
 
@@ -178,9 +213,7 @@ async fn follows<C: Cluster>(
         };
         let looks = || {
             let state = cluster.state();
-            let is_here = (state.machines.get(&id)).is_some_and(|machine| {
-                machine.on.as_ref() == Some(&here) && machine.wanted != Phase::Stopped
-            });
+            let is_here = is_here(state.machines.get(&id), &here);
             // As the cluster has agreed it, and not as this worker has just reported it: whoever has
             // the machine go on knows no more than that. Were it let go by a report that is
             // lost with this worker, a client would have heard what the last point has not.

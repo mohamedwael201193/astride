@@ -341,9 +341,10 @@ while it runs all of these are refused, with that reason.
 - A lent processor that sleeps is woken for the timers that the module knows of: those that were set while it was lent, sixteen at a time. For
   any other it looks once a second, so that one may be a second late there (`worker/try/halves/naps.c`).
 - Eight programs that begin at once and write their output line by line hold up everything at home for a second or two.
-- Home is the one server that must not be lost: its processors, its memory, its network and the newest writes to its disks are
-  there. The disks themselves are in virtax's pool, and the machine starts again from them once that server is back; virtax
-  [starts it on no other](https://docs.virtax.dev/setup/worker-failure), and `vx machine keep` has it [go on from a point](#when-the-home-itself-dies). A flush is answered before the write is on any disk, so a home
+- The home is not like the other servers: a machine's processors, memory, network and the newest writes to its disks are there. Unless the
+  machine is kept, it starts again from its disks once that server is back, as virtax has it, and
+  [on no other](https://docs.virtax.dev/setup/worker-failure). One that is kept [goes on elsewhere](#when-the-home-itself-dies), and with `--hold`
+  [its connections do too](#with-its-connections-open), at the price of answers that wait for a point. A flush is answered before the write is on any disk, so a home
   without power can lose the last of them, [up to 2 GiB for each disk](https://docs.virtax.dev/internals/storage). None of that is
   changed here.
 - After a move, a connection that the machine opened itself still [leaves through its old home](https://docs.virtax.dev/build/move) for up

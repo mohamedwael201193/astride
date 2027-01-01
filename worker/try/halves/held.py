@@ -135,7 +135,7 @@ def once(say, every, number, given, reference):
         wrong = sum(one != two for seed, found in lines.items() for one, two in zip(found, reference[seed])) + sum(abs(len(found) - LINES) for found in lines.values())
         answers, ended = sum(one["answers"] for one in all_), [one["ended"] for one in all_ if one["ended"]]
         # The longest was the one that the home was lost in: what came before that waited for points.
-        sealed = middle([took for one in all_ for took in one["took"][: one["took"].index(max(one["took"]))]] or [0])
+        sealed = middle([took for one in all_ if one["took"] for took in one["took"][: one["took"].index(max(one["took"]))]] or [0])
         numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
                    "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "runs": runs, "back": at - taken_at, "away": len(away), "spread": 100 * spread}
         say(f"  {number}: {home.name} is gone for good, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "

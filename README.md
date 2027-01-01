@@ -24,6 +24,21 @@ really reset in nine of them. Which plug, and when, is up to you.
   <a href="VIRTAX.md"><img src="docs/readme/badge-virtax.svg" height="28" alt="A fork of virtax 0.1.29"></a>
 </p>
 
+## In one look
+
+| Asked of it | What came of it | See for yourself |
+|---|---|---|
+| A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
+| A long count, faster than any one server | <!--known:without a loss s middle-->35.0<!--/--> s on four servers, <!--known:alone s-->117.0<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
+| A server reset in the middle of it | done in <!--known:with a loss s middle-->49.6<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
+| The home itself lost for good, with connections open | <!--held-in-short-->It is being measured on this build<!--/--> | [How](#the-home-dies-too) |
+| Every loss between separate servers, all builds | <!--history-in-short-->3,059 losses, 796,953,392 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
+
+**Contents:** [the count](#a-server-is-lost-and-the-count-comes-out-right) · [the home dies too](#the-home-dies-too) · [a
+database](#what-a-client-saw-confirmed-is-there) · [see it](#see-it) · [what it gives](#what-it-gives) · [hour after hour](#hour-after-hour) · [real
+programs](#real-programs) · [how it works](#how-it-works) · [what was hard](#what-was-hard-and-how-it-was-solved) · [what was done to break
+it](#what-was-done-to-break-it) · [run it](#run-it) · [check it](#check-it-yourself)
+
 ## A server is lost, and the count comes out right
 
 Debian's own `primesieve` counts the primes below 10^12 in one machine. There are [37,607,912,018](https://oeis.org/A006880). In the middle of it a
@@ -38,11 +53,26 @@ server under the machine is lost. The program is told of nothing and is not star
 | Two physical servers of 8 processors, **the power of one cut** (build 9dbd8a9c, the one before) | <!--metal/known:alone s-->49.6<!--/--> s | <!--metal/known:without a loss s middle-->39.1<!--/--> s | <!--metal/known:with a loss s middle-->44.4<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
 | Four virtual servers of 2 processors, one reset | <!--known:alone s-->117.0<!--/--> s | <!--known:without a loss s middle-->35.0<!--/--> s | <!--known:with a loss s middle-->49.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
-**And if it is the home that is lost?** Then the machine goes on from a point, on another server and under the same address, with
-`vx machine keep --hold`: what it sends waits until a point has it, so nobody has heard anything that is taken back. <!--held-->It is being measured on this build<!--/-->.
-
 **Three files to read:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), what a lender may
 show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
+
+## The home dies too
+
+A borrowed server costs nothing when it goes. One server is different: the machine's home, where its disks and its network are. So the machine can be
+kept with one command, from any other computer:
+
+```sh
+vx machine keep "$M" --hold --every 5
+```
+
+It takes points of the whole running machine, on all its servers, and what the machine sends to other servers waits at its home until a point has it.
+So nobody has ever heard anything that a point does not know. When the home is silent for 3 seconds, the machine goes on from the last point on
+another server, **with the same kernel, the same address and the connections that were open.**
+
+<!--held-->It is being measured on this build<!--/-->.
+
+It has a price, and the command says how much of it you pay: an answer to another server waits for the next point. [How it
+works, and where it ends](HALVES.md#with-its-connections-open).
 
 ## What a client saw confirmed is there
 
@@ -159,7 +189,66 @@ flowchart LR
   <img src="docs/readme/lot.svg" width="100%" alt="A borrowed server computes and changes three pages. They go home as one lot, with what its processors were at. Home takes it whole, and only then are customers answered. When that server is gone, its two processors go on at home from the last lot.">
 </p>
 
-A server that was only slow is cut off, and cannot come back with an old page. [HALVES.md](HALVES.md) has the design and the file for each part.
+A server that was only slow is cut off, and cannot come back with an old page.
+
+**Who has a page** is a small set of rules with no socket, clock or memory in them, and the vmm runs those same functions. So a test can go
+through every order in which things can happen to a page, and does. **What goes away** is decided inside the machine, by our guest module: a thread
+that computes in its own memory is sent, with its memory ahead of it, and one that keeps the kernel busy or writes what others write stays or is had
+home. Programs are told of nothing and need no change, no wrapper and no word from you.
+
+**With the home gone** three more parts work together: points of the whole machine that virtax already takes, a queue of Linux's own at the home that
+lets nothing out before its point, and one new rule of the cluster by which a machine that nobody has heard may go on without a word of its server.
+
+| To read | What is there |
+|---|---|
+| [`vmm/src/vm/halves/`](worker/vmm/src/vm/halves) | The protocol: pages, tables, lots, losses, the sealed line. [`mod.rs`](worker/vmm/src/vm/halves/mod.rs) lists the parts |
+| [`guest/kernel/c/split.c`](guest/kernel/c/split.c) | Which threads leave, when, and what goes with them |
+| [`worker/kernel/zig/Apart.zig`](worker/kernel/zig/Apart.zig) | The host's side: a page that is elsewhere is waited for, on KVM as it ships |
+| [`cluster/src/apply/lent.rs`](cluster/src/apply/lent.rs) | Who lends to whom, and again after every change |
+| [`network/src/held_back.rs`](worker/network/src/held_back.rs), [`work/unseen.rs`](worker/bin/src/work/unseen.rs), [`cli/src/keep.rs`](cli/src/keep.rs) | The home's death with connections open |
+| [HALVES.md](HALVES.md) | The whole design in one document, with its limits |
+
+## What was hard, and how it was solved
+
+The numbers here are from the work itself; [FAULTS.md](worker/try/halves/FAULTS.md) has each with its commit, beside what went wrong and was not
+foreseen.
+
+**1. A server can vanish between any two instructions.** Its processors were in the middle of something, perhaps with a page that nobody else had.
+What they did and nobody saw may be done again; what somebody saw may not. So the first word that shows anything of what was done there takes
+everything along that home needs to go on without that server, as one message that home takes whole or not at all.
+[A model](worker/vmm/src/vm/halves/kept_model.rs) loses the server at every single point of that, and has to find 36 mistakes that were planted in it.
+
+**2. Page tables cannot be shared at all.** A processor writes to them even as it only reads through them, so they would cross the network on every
+step. Each server has [its own copy of every table](worker/vmm/src/vm/halves/twins.rs), and says what changed in it before anything by which another
+could learn of it. x86 allows exactly that much staleness, and no more.
+
+**3. KVM drops an interrupt for a processor that it does not have.** Stock KVM was a condition we set, so nothing was patched. In the place of each
+absent processor sleeps [a stand-in](worker/vmm/src/vm/halves/standin.rs) of a few lines of 32-bit code. KVM wakes it by its own rules, it says which interrupt came, and the
+real one gets it on the other server.
+
+**4. Linux shares memory between its processors 250 times a second.** On one server nobody notices. On four, each tick was a page there and back.
+Lent processors tick only when something is due, the pages that a tick needs are fetched before it, and a processor at home no longer reads the queues of
+those that are away.
+
+**5. The machine has to know by itself what to send.** Sent too early, a thread pays for a memory that it does not use long; sent wrongly, all of the
+machine waits for it. A thread leaves once it has computed long enough to be worth its memory, one of a kind goes first, and ten
+times a second home reckons what the machine gains by each. What gains nothing comes home, and next time later.
+
+**6. Sixteen threads of one program gained nothing, and we had written that down as a limit.** KVM's own trace said otherwise: both servers stood
+still for 50 ms, several times a second, as a lot waited for a processor that waited for a page, and kept that page from coming in. The primes
+below 10<sup>12</sup> took 51 to 53 s on two physical servers before, and 39 s after.
+
+**7. A lock was free that somebody held.** Once in days of runs. A page that came back as nothing but zeros was taken for the one before it, which
+undid one write. No model had it, as none knew of a page without bytes. It is in the model now, and a [test on a real
+Linux](worker/try/halves/locks.c) shows the fault at once where it is planted again.
+
+**8. An answer was let out by a word that died with its server.** The first time that a home was lost with connections open, both sides said the same
+bytes again for ever. The home had seen that a point was ready and let its answers go, but the cluster had not agreed on that point yet, and the only one
+who knew was gone. Now an answer waits [for the cluster's own word](worker/bin/src/work/unseen.rs).
+
+**9. Our own recording looked right and was not.** Eight chess engines on four servers, one server reset, and the game went on. But the engines had
+too much memory to be worth sending, so all eight were at home and the reset took nothing away. The recorder now writes down where each engine is, and
+the ten games shown here were played with [an engine that computes in little memory](worker/try/plug/engine.c).
 
 ## What was done to break it
 
