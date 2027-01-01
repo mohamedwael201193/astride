@@ -356,7 +356,7 @@ impl Followed {
         journal.takes(place, needed, payload)
     }
 
-    /// Every save of the machine after `point`, laid over each other: none if there never was any.
+    /// Every save of the machine after `point`, laid over each other: none if it was not followed here.
     /// From now on no more are taken. An error where one is missing.
     pub fn since(&self, machine: &str, point: Option<Place>) -> anyhow::Result<Option<Since>> {
         let dir = self.of(machine)?;
@@ -377,7 +377,8 @@ impl Followed {
         }
         all.sort_by_key(|(place, _)| *place);
         let Some((last, _)) = all.last() else {
-            return Ok(None);
+            // It was followed, and sent nothing since.
+            return Ok(Some(Since::default()));
         };
         let last = *last;
         let Some(point) = point else {

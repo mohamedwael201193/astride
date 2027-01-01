@@ -11471,8 +11471,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         taken: &Taken,
         place: Option<crate::followed::Place>,
     ) -> anyhow::Result<Option<crate::followed::Since>> {
-        let of = (taken.of.clone())
-            .filter(|of| of != id && !self.parts.cluster.agreed().machines.contains_key(of));
+        // What was taken does not always say of which machine; the point does.
+        let of = taken.of.clone().or_else(|| {
+            let (state, point) = (self.parts.cluster.state(), wanted.from.as_ref()?);
+            state.points.get(point).map(|point| point.of.clone())
+        });
+        let of = of.filter(|of| of != id && !self.parts.cluster.agreed().machines.contains_key(of));
         let (Some(of), Some(followed)) = (of, self.shared.followed.clone()) else {
             return Ok(None);
         };
@@ -11486,6 +11490,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if let Some(since) = &since {
             tracing::info!(%id, %of, saves = since.saves, pages = since.pages.len(), took = ?began.elapsed(), "the machine goes on from what was saved of it here since its point");
         }
+        // Somebody may have heard what is missing then, so it is never had go on without.
+        anyhow::ensure!(
+            since.is_some() || place.is_none() || !self.parts.cluster.is_held_back(id),
+            "the machine {of} was followed save by save as its point was taken, and not by this worker: it goes on at the one that did"
+        );
         Ok(since)
     }
 
