@@ -343,6 +343,7 @@ async fn a_volume_frozen_here_and_unheard_and_attached_again_is_told_warm() {
         volume: "disk-unheard".to_owned(),
         live: "disk-unheard-live-2".to_owned(),
         if_written: false,
+        leaves_at_most: 0,
     }));
     let whole = tokio::time::timeout(PATIENCE, async {
         loop {

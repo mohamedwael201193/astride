@@ -418,6 +418,7 @@ async fn a_point_cut_by_a_restart_and_attached_again_on_a_new_store_is_served() 
         volume: "disk-cut".to_owned(),
         live: "disk-cut-live-2".to_owned(),
         if_written: false,
+        leaves_at_most: 0,
     }));
     tokio::time::timeout(PATIENCE, async {
         loop {
