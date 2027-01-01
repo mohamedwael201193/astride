@@ -38,6 +38,25 @@ The first server that lends to the machine is the one that follows it, and has i
 
 If anything that was written down is missing, the machine is not had go on, and says why. Somebody may have heard what is missing.
 
+## Keep them all, for good
+
+Give a machine a label, and one command keeps every machine that has it, those made later too:
+
+```sh
+vx machine create "$DEBIAN" --label keep=yes -- sleep infinity
+vx machine keep --hold --label keep=yes
+```
+
+A machine that went on has the label still, so it is kept where it is then. Run it as a service on a computer that is none of the workers, such as a control node:
+
+```ini
+[Service]
+ExecStart=/usr/local/bin/vx machine keep --hold --label keep=yes
+Environment=VIRTAX_API=http://192.0.2.10:7400
+EnvironmentFile=/etc/virtax/keeper.env
+Restart=always
+```
+
 ## What it costs
 
 - **Time for each answer.** One to another server waits until what changed is written down there. The numbers above say how long that is.
@@ -51,12 +70,13 @@ If anything that was written down is missing, the machine is not had go on, and 
 - If the home and the server that follows the machine are both lost for good, it does not go on by itself.
 - If no point has been taken for a minute the queue is opened, as nobody seems to keep the machine any more.
 - It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home. Without them `vx machine get` says that nothing waits.
-- One `vx machine keep` is enough for a machine. Two would make two of it.
+- One `vx machine keep` is enough for a machine, and one for all of a label. Two for the same machine would make two of it.
 
 ## All it can be told
 
 | Option | What it does |
 |---|---|
+| `--label KEY=VALUE` | In place of one machine: every one that has it, now and later. `--tag` and `--name` as well |
 | `--every SECONDS` | How often a point is taken: 15 unless you say otherwise, and 2 with `--hold` |
 | `--hold` | Nothing leaves before another server has it, so that connections go on |
 | `--once` | End once the machine went on, rather than keep the one that it is then |

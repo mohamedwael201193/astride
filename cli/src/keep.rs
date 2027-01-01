@@ -12,18 +12,19 @@
 //! back, and connections end: they have to be made once more. So it is for what computes.
 //!
 //! With `--hold` nothing has to be taken back, and connections live: what the machine sends to
-//! other servers waits at its home until a point is ready that has it, so nobody has heard what
-//! no point knows. It goes on under the address that it had, and whoever was connected to it says
-//! once more what was not answered. An answer takes as long as the next point does: that is taken
-//! where the machine is, on however many workers, and brings nothing home. What the home
-//! sends out by its own address, to somebody outside the cluster, does not wait there.
+//! other servers waits at its home until one other worker has on its disk what the machine was at then
+//! (`worker/bin/src/work/mirror.rs`), so nobody has heard what is known at its home only. It goes
+//! on at that worker, under the address that it had, and whoever was connected to it says once
+//! more what was not answered. What the home sends out by its own address, to somebody outside the
+//! cluster, does not wait there.
 //!
 //! Nothing is kept here: whoever is told to keep the machine finds its points in the cluster. The
 //! machine that was is told to stop before the other one begins, so that its server, once it is
 //! back, does not run it again.
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use clap::Args;
@@ -38,7 +39,9 @@ use crate::cx::Cx;
 use crate::failure::Failure;
 use crate::inside::INTERRUPTED;
 use crate::json::Json;
+use crate::making::filtered;
 use crate::out::{Out, Status, View};
+use crate::words::Filter;
 
 /// How a point that was taken for this is told from others of the machine.
 const NAME: &str = "kept";
@@ -92,8 +95,15 @@ const LEFT: usize = 2;
 
 #[derive(Args)]
 pub struct Keep {
-    #[arg(help = "the machine", add = completion::thing(Thing::Machine))]
-    pub machine: String,
+    #[arg(
+        help = "the machine; or none, and --label, --tag or --name say which are kept, those made later too",
+        add = completion::thing(Thing::Machine),
+        required_unless_present_any = ["label", "tag", "name"],
+        conflicts_with_all = ["label", "tag", "name"]
+    )]
+    pub machine: Option<String>,
+    #[command(flatten)]
+    pub which: Filter,
     #[arg(
         long,
         value_name = "SECONDS",
@@ -810,6 +820,22 @@ impl Keeper {
         );
     }
 
+    fn is_now(&self) -> MachineId {
+        self.now
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Nobody takes points of it any more: what it sends goes out again.
+    async fn lets_go(&self, out: Out) {
+        if self.hold
+            && let Err(failure) = self.holds(self.is_now(), false).await
+        {
+            out.problem(&failure.into());
+        }
+    }
+
     async fn keeps(&self, machine: MachineId, once: bool) -> Result<u8, Failure> {
         let mut machine = machine;
         if self.hold
@@ -856,44 +882,123 @@ impl Keeper {
 }
 
 impl Keep {
-    pub async fn run(self, cx: &mut Cx) -> Ran {
-        let client = cx.client().await?.clone();
-        let machine = client.machine(self.machine).get().await?;
-        let every = self.every.unwrap_or(match self.hold {
-            true => BETWEEN.as_secs_f64(),
-            false => 15.0,
-        });
-        let keeper = Keeper {
+    fn keeper(&self, client: Client, out: Out, machine: MachineId) -> Keeper {
+        Keeper {
             client,
-            out: cx.out,
-            every: Duration::from_secs_f64(every),
+            out,
+            every: Duration::from_secs_f64(self.every()),
             hold: self.hold,
             once: self.once,
-            now: Mutex::new(machine.id.clone()),
+            now: Mutex::new(machine),
+        }
+    }
+
+    fn every(&self) -> f64 {
+        self.every.unwrap_or(match self.hold {
+            true => BETWEEN.as_secs_f64(),
+            false => 15.0,
+        })
+    }
+
+    /// What is said of a machine as it begins to be kept.
+    fn says(&self, out: Out, machine: &MachineId) {
+        let every = match self.every() {
+            0.0 => "after another".to_owned(),
+            every => format!("every {every} s"),
         };
-        cx.out.status(
+        let holds = match self.hold {
+            true => "; what it sends waits until another server has what it was at",
+            false => "",
+        };
+        out.status(
             Status::Doing,
-            &format!(
-                "Keeping machine {}: a point of it {}, and it goes on from the last one if its home dies{}",
-                machine.id,
-                match every {
-                    0.0 => "after another".to_owned(),
-                    every => format!("every {every} s"),
-                },
-                if self.hold { "; what it sends waits for the next one" } else { "" }
-            ),
+            &format!("Keeping machine {machine}: a point of it {every}, and it goes on from the last one if its home dies{holds}"),
         );
+    }
+
+    pub async fn run(self, cx: &mut Cx) -> Ran {
+        let client = cx.client().await?.clone();
+        let Some(machine) = self.machine.clone() else {
+            return self.keeps_all(client, cx.out).await;
+        };
+        let machine = client.machine(machine).get().await?;
+        let keeper = self.keeper(client, cx.out, machine.id.clone());
+        self.says(cx.out, &machine.id);
         tokio::select! {
             ended = keeper.keeps(machine.id, self.once) => ended,
             _ = tokio::signal::ctrl_c() => {
-                let now = keeper.now.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                if self.hold && let Err(failure) = keeper.holds(now, false).await {
-                    cx.out.problem(&failure.into());
+                keeper.lets_go(cx.out).await;
+                Ok(INTERRUPTED)
+            }
+        }
+    }
+
+    /// Keeps every machine that is meant, and looks for new ones: for a service that runs beside
+    /// the cluster. One that cannot be kept any more, as it was removed, is let go.
+    async fn keeps_all(self, client: Client, out: Out) -> Ran {
+        let mut kept: Vec<Arc<Keeper>> = Vec::new();
+        let mut work = tokio::task::JoinSet::new();
+        let ended = async {
+            loop {
+                while let Some(ended) = work.try_join_next() {
+                    let Ok((keeper, ended)): Result<(Arc<Keeper>, Ran), _> = ended else {
+                        continue;
+                    };
+                    kept.retain(|one| !Arc::ptr_eq(one, &keeper));
+                    if let Err(failure) = ended {
+                        out.problem(&failure);
+                    }
+                }
+                let asked = filtered!(client.machines().list(), &self.which).await;
+                let machines = match asked {
+                    Ok(machines) => machines,
+                    Err(failure) if passes(&failure) => Vec::new(),
+                    Err(failure) => return Err(failure.into()),
+                };
+                for machine in new_ones(machines, &kept.iter().map(|one| one.is_now()).collect()) {
+                    let keeper = Arc::new(self.keeper(client.clone(), out, machine.clone()));
+                    self.says(out, &machine);
+                    kept.push(Arc::clone(&keeper));
+                    let once = self.once;
+                    work.spawn(async move {
+                        let ended = keeper.keeps(machine, once).await;
+                        (keeper, ended)
+                    });
+                }
+                tokio::time::sleep(LOOKS * 4).await;
+            }
+        };
+        tokio::select! {
+            ended = ended => ended,
+            _ = tokio::signal::ctrl_c() => {
+                for keeper in &kept {
+                    keeper.lets_go(out).await;
                 }
                 Ok(INTERRUPTED)
             }
         }
     }
+}
+
+/// Those that nobody keeps here yet. One that went on a moment ago is kept under the name of the
+/// one that it was before.
+fn new_ones(machines: Vec<Machine>, kept: &BTreeSet<MachineId>) -> Vec<MachineId> {
+    let is_kept = |machine: &Machine| {
+        let was = machine.labels.get(FROM);
+        kept.contains(&machine.id)
+            || kept
+                .iter()
+                .any(|one| was.is_some_and(|was| was == one.as_str()))
+    };
+    machines
+        .into_iter()
+        .filter(|machine| !is_kept(machine))
+        .filter(|machine| {
+            matches!(machine.wanted, Phase::Running | Phase::Paused)
+                || machine.labels.contains_key(GOES)
+        })
+        .map(|machine| machine.id)
+        .collect()
 }
 
 #[cfg(test)]

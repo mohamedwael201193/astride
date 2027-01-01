@@ -39,6 +39,7 @@ Keeps a machine through the loss of its home. [A page of its own](/docs/keep) sa
 ```sh
 vx machine keep "$M" --every 15            # until you end it
 vx machine keep "$M" --hold                # its connections go on too
+vx machine keep --hold --label keep=yes    # every machine with this label, those made later too
 vx machine keep "$M" --once --json         # end once it went on, and say where it is
 ```
 

@@ -69,7 +69,8 @@ vx machine keep "$M" --hold
 
 One other server follows the machine. What the machine sends waits at its home, for some milliseconds, until that server has written down what the whole
 machine was at when it sent it. So nobody has ever heard anything that is known at one server only. When the home is silent for 0.1 seconds, the machine goes on
-from there on the other one, **with the same kernel, the same address and the connections that were open.**
+from there on the other one, **with the same kernel, the same address and the connections that were open.** `vx machine keep --hold --label keep=yes` is a
+[service for all that have a label](site/src/docs/text/keep.md#keep-them-all-for-good).
 
 <!--held-->20 homes were taken away for good with 80 connections open to the machine: all of them went on. Of 215,806 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.53 s at the middle, and the last one within 0.67 s, 1.84 s at the most. While it was kept so an answer took 31.6 ms at the middle, 5.5 without that, and 19 of 20 came within 97.8 ms, and the machine was on several servers 71% of the time. On 2 physical servers: 10 homes were taken away for good, their power cut, with 40 connections open to the machine: all of them went on. Of 81,432 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.35 s at the middle, and the last one within 0.49 s, 0.56 s at the most. While it was kept so an answer took 53.3 ms at the middle, 5.9 without that, and 19 of 20 came within 145.6 ms, and the machine was on several servers 64% of the time<!--/-->.
 
