@@ -378,7 +378,8 @@ put_away = { file = "/var/lib/virtax/put-away", size = "16GiB" }
   hold has to have room, of every machine on it. If not, or if it puts nothing away, all is as it was. `halves look` says for each
   lender what its loss would cost, and the worker's log says which of the two it is.
 - **With `overcommit` above 1** the cluster may take the machine for one that fits a single server, and put it there whole, on its disk for the rest.
-  That is virtax's own way to have a large machine, and not this one.
+  That is virtax's own way to have a large machine, and not this one. And what is placed on the home later could take the room in the file that was reckoned with as
+  this machine started, which is not looked at again. With 1.0 neither happens.
 - **A disk takes less than a line brings.** Home takes in what a lender says only while its module is not behind with what it has to put away. So a
   program that fills such a machine's memory from other servers is soon as slow as home's disk writes, and what one lender reads of another's passes through home and its
   disk too.
