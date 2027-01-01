@@ -248,6 +248,8 @@ enum Holder {
 const HOLDS_MOST: u64 = 3 << 20;
 /// In more stretches than this a live layer is not told in a point: it is frozen.
 const STRETCHES: usize = 1 << 14;
+/// What a message has for each, besides its bytes: one that is zeros has this alone.
+const STRETCH: u64 = 32;
 
 /// All that `layer`, the live one of `disk`, holds of what it got `from` there in its log on, in
 /// the order of the disk; none if that is more than `most` bytes. Where it reads as zeros no
@@ -282,6 +284,12 @@ fn held_by(
             }
             _ => stretches.push((at, bytes, extent.place.is_some())),
         }
+    }
+    let said = stretches
+        .iter()
+        .map(|(_, bytes, is_data)| STRETCH + if *is_data { *bytes } else { 0 });
+    if said.sum::<u64>() > most {
+        return Ok(None);
     }
     let told = stretches.into_iter().map(|(at, bytes, is_data)| {
         if !is_data {

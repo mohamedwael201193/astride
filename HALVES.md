@@ -343,8 +343,9 @@ What it costs, and where it ends:
   just that second, start it by hand: `vx machine create --point`, with the address.
 - A worker that is replaced makes the queue anew. For some thousandths of a second then what the machine sends does not wait, so do not replace the home's
   worker in the very moment in which that server dies.
-- It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home. Without them `vx machine get` says that what
-  the machine sends does not wait.
+- It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home, and one worker holds back fifteen machines. Without them, and for the
+  sixteenth, `vx machine get` says that what the machine sends does not wait. It is kept all the same: it goes on from its last point, once the cluster is sure that its home is dead, and
+  its connections may end.
 
 ## More memory than any server has
 

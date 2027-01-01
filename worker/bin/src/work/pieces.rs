@@ -10,6 +10,8 @@ use crate::link::Written;
 const MOST: usize = 2 << 20;
 /// What one that has hardly any bytes counts for, as a message names where it is.
 const EACH: usize = 64;
+/// A disk is written by whole sectors, and one of ours by whole blocks of the machine.
+const BLOCK: usize = 4096;
 
 /// The writes in their order, as rows of at most [`MOST`] bytes each.
 pub(super) fn pieces(writes: Vec<Written>) -> Vec<Vec<Written>> {
@@ -22,11 +24,12 @@ pub(super) fn pieces(writes: Vec<Written>) -> Vec<Vec<Written>> {
         } = write;
         let mut rest = data.as_slice();
         loop {
-            if has + EACH + rest.len().min(EACH) > MOST {
+            if has + EACH + rest.len().min(BLOCK) > MOST {
                 all.push(Vec::new());
                 has = 0;
             }
-            let (now, later) = rest.split_at(rest.len().min(MOST - has - EACH));
+            let room = (MOST - has - EACH) / BLOCK * BLOCK;
+            let (now, later) = rest.split_at(rest.len().min(room));
             has += EACH + now.len();
             if let Some(last) = all.last_mut() {
                 last.push(Written {
@@ -87,6 +90,9 @@ mod tests {
         for row in &rows {
             let bytes: usize = row.iter().map(|one| one.data.len() + EACH).sum();
             assert!(bytes <= MOST, "{bytes} bytes in a row");
+            for one in row {
+                assert!(one.at % 512 == 0 && one.data.len() % 512 == 0, "{one:?}");
+            }
         }
         assert!(disk(rows.iter().flatten()) == was, "the same disk");
     }

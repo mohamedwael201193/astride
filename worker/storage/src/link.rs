@@ -738,7 +738,13 @@ impl Link {
     }
 
     fn fail(&self, order: crate::Ordered, why: String, takes_writes: bool, remembered: Remembered) {
-        tracing::warn!(?order, %why, takes_writes, "an order failed");
+        // What a machine wrote is nobody's to read in a log.
+        match &order.order {
+            Some(crate::ordered::Order::Put(put)) => {
+                tracing::warn!(volume = put.volume, writes = put.writes.len(), %why, "what a point has of a disk is not put on it");
+            }
+            _ => tracing::warn!(?order, %why, takes_writes, "an order failed"),
+        }
         self.tell_failed(order, why, takes_writes, false, remembered);
     }
 

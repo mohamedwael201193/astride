@@ -112,6 +112,27 @@ impl HeldBack {
         made
     }
 
+    /// What it sends from an address that it got since waits too.
+    pub fn adds(&mut self, machine: &str, addresses: &[Ipv4Addr]) -> Result<(), Error> {
+        for address in self.lacks(machine, addresses) {
+            let Some(queue) = self.machines.get_mut(machine) else {
+                return Ok(());
+            };
+            tc(&filter(&self.device, queue.band, address))?;
+            queue.addresses.push(address);
+        }
+        Ok(())
+    }
+
+    /// Those of these addresses from which nothing of it comes into its queue.
+    pub fn lacks(&self, machine: &str, addresses: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
+        let Some(queue) = self.machines.get(machine) else {
+            return Vec::new();
+        };
+        let all = addresses.iter().copied();
+        all.filter(|one| !queue.addresses.contains(one)).collect()
+    }
+
     /// What came until now goes with the next [`HeldBack::goes`]. False if a mark waits already:
     /// what comes until then is counted with that of the next one.
     pub fn marks(&mut self, machine: &str) -> Result<bool, Error> {
@@ -378,6 +399,19 @@ mod tests {
         };
         held.machines.insert("before".into(), queue);
         assert_eq!(held.in_the_way("next", &[other, one]), ["before"]);
+        assert_eq!(
+            held.lacks("before", &[one, other]),
+            [other],
+            "it got it since"
+        );
+        assert!(
+            held.adds("before", &[one]).is_ok(),
+            "nothing is asked of the kernel"
+        );
+        assert!(
+            held.adds("before", &[other]).is_err(),
+            "there is no such device"
+        );
         assert!(held.in_the_way("next", &[other]).is_empty());
         assert!(
             held.in_the_way("before", &[one]).is_empty(),

@@ -67,6 +67,7 @@ Restart=always
 
 - Whoever is on the same server as the machine hears it at once, and is lost with it.
 - What the home sends out by its own address, to somebody outside the cluster, does not wait.
+- One worker holds back fifteen machines. What a sixteenth sends does not wait, and `vx machine get` says so: it goes on once the cluster is sure that its home is dead, and its connections may end.
 - If the home and the server that follows the machine are both lost for good, it does not go on by itself.
 - If no point has been taken for a minute the queue is opened, as nobody seems to keep the machine any more.
 - It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home. Without them `vx machine get` says that nothing waits.

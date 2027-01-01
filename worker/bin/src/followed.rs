@@ -171,6 +171,14 @@ fn record(bytes: &[u8]) -> Option<(Place, &[u8], usize)> {
     Some((place, payload, (HEAD + length).next_multiple_of(BLOCK)))
 }
 
+/// The row of the save that a file of a journal begins with.
+fn row(path: &Path) -> Option<u64> {
+    let mut head = [0; HEAD];
+    File::open(path).ok()?.read_exact(&mut head).ok()?;
+    let epoch = head[16..24].try_into().ok()?;
+    (head[..8] == *MARK).then(|| u64::from_le_bytes(epoch))
+}
+
 #[derive(Debug)]
 struct Journal {
     files: Vec<File>,
@@ -352,17 +360,20 @@ impl Followed {
     }
 
     /// Saves of the machine are to come. It takes as long as its journal is written for the first
-    /// time.
-    pub fn begins(&self, machine: &str) -> anyhow::Result<()> {
+    /// time. The highest row that it has of the machine from before, or none: the next has to be above
+    /// it, also where the home's clock went back.
+    pub fn begins(&self, machine: &str) -> anyhow::Result<u64> {
         let dir = self.of(machine)?;
         ensure!(
             !dir.join(CLOSED).exists(),
             "the machine went on here: it is not followed any more"
         );
+        let highest = (0..FILES).filter_map(|number| row(&dir.join(format!("saves-{number}"))));
+        let highest = highest.max().unwrap_or_default();
         let journal = Journal::new(dir)
             .context("there is no journal for the machine on this worker's disk")?;
         lock(&self.journals).insert(machine.to_owned(), Arc::new(Mutex::new(journal)));
-        Ok(())
+        Ok(highest)
     }
 
     /// Takes one: it is on the disk once this returns.
@@ -557,6 +568,23 @@ mod tests {
             "it is closed"
         );
         assert!(again.begins("mch_1").is_err(), "for good");
+    }
+
+    #[test]
+    fn whoever_begins_again_is_told_the_highest_row_there() {
+        let (_dir, followed) = followed();
+        assert_eq!(followed.begins("mch_1").expect("a journal"), 0);
+        let first = save((&[], &[1; 10]), 1, 1);
+        followed
+            .takes("mch_1", at(9, 1), 0, &first)
+            .expect("the first");
+        // Its home began again, and its clock had gone back.
+        assert_eq!(followed.begins("mch_1").expect("the same"), 9);
+        followed
+            .takes("mch_1", at(10, 1), 0, &first)
+            .expect("above it");
+        let since = followed.since("mch_1", Some(at(10, 0))).expect("read");
+        assert_eq!(since.map(|since| since.saves), Some(1));
     }
 
     #[test]

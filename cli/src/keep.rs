@@ -52,6 +52,9 @@ const MARK: &str = "kept-point";
 /// shown of its release. The others have only the name of that, and somebody waits for each of
 /// them, so this one stays (`virtax_cluster::rules::SHOWS_ALL`).
 const FIRST: &str = "kept-first";
+/// Which of its points it is. The clocks of two control nodes may differ by more than lies between two
+/// points, and the one that says when a point was made may be another from one to the next.
+const NUMBER: &str = "kept-number";
 /// On a machine that went on: which one it was before.
 const FROM: &str = "kept-from";
 /// On a machine that is to go on, before anything is done to it: the home that died. Whoever keeps it may
@@ -72,6 +75,8 @@ const HELD: &str = "kept-held";
 /// server was reset or its vmm was killed (`worker/bin/src/work/unseen.rs`): it does not start it
 /// again from its disks.
 const ENDED: &str = "its run ended, and it goes on from its last point";
+/// And by these that nothing of what it sends waits there (`worker/bin/src/work/unseen.rs`).
+const HEARD: &str = "what it sends does not wait";
 /// How often it is asked whether the home is there. The cluster itself says so only once it has
 /// heard nothing of it for `dead_after`.
 const LOOKS: Duration = Duration::from_millis(500);
@@ -134,6 +139,8 @@ fn seconds(said: &str) -> Result<f64, String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Taken {
     id: PointId,
+    /// One that says none is older than all that do.
+    number: u64,
     made: Option<SystemTime>,
     /// It stays as long as the others need what is beside it ([`FIRST`]).
     stays: bool,
@@ -141,13 +148,13 @@ struct Taken {
 
 /// The newest of them.
 fn newest(points: &[Taken]) -> Option<&Taken> {
-    points.iter().max_by_key(|point| point.made)
+    points.iter().max_by_key(|point| (point.number, point.made))
 }
 
 /// Those that no machine will go on from any more: all but the newest ones, and the newest of
 /// those that stay.
 fn spare(mut points: Vec<Taken>) -> Vec<PointId> {
-    points.sort_by_key(|point| std::cmp::Reverse(point.made));
+    points.sort_by_key(|point| std::cmp::Reverse((point.number, point.made)));
     let stays = points
         .iter()
         .find(|point| point.stays)
@@ -234,10 +241,23 @@ async fn ready(client: &Client, machine: &MachineId) -> Result<Vec<Taken>, virta
         })
         .map(|point| Taken {
             stays: point.labels.contains_key(FIRST),
+            number: number(&point.labels),
             id: point.id,
             made: point.made,
         })
         .collect())
+}
+
+fn number(labels: &std::collections::BTreeMap<String, String>) -> u64 {
+    let said = labels.get(NUMBER);
+    said.and_then(|number| number.parse().ok()).unwrap_or(0)
+}
+
+/// The number of the machine's next point: after all there are, those too that are not ready yet.
+async fn next_number(client: &Client, machine: &MachineId) -> Result<u64, virtax::Error> {
+    let points = client.points().list().of(machine.clone()).await?;
+    let last = points.iter().map(|point| number(&point.labels)).max();
+    Ok(last.unwrap_or(0) + 1)
 }
 
 /// Whether the machine has a point that has beside it what its points all need ([`FIRST`]).
@@ -277,9 +297,11 @@ impl Keeper {
             !self.hold || has_first(&self.client, machine).await.unwrap_or_default();
         // Whoever follows it has begun by then: it writes its journal once.
         let mut hurries = Instant::now() + HURRIES;
+        let mut number = None;
         loop {
             let began = Instant::now();
-            match self.take(machine, !has_first, &mut hurries).await {
+            let taken = self.take(machine, !has_first, &mut hurries, &mut number);
+            match taken.await {
                 Ok(is_ready) => {
                     said.clear();
                     has_first |= is_ready;
@@ -340,6 +362,7 @@ impl Keeper {
         machine: &MachineId,
         is_first: bool,
         hurries: &mut Instant,
+        number: &mut Option<u64>,
     ) -> Result<bool, virtax::Error> {
         let handle = self.client.machine(machine.clone());
         let now = handle.get().await?;
@@ -349,7 +372,14 @@ impl Keeper {
         if self.hold && self.waits_for_points(&now).await? {
             *hurries = Instant::now() + HURRIES;
         }
-        let mut point = handle.capture().name(NAME).label(MARK, "yes");
+        let this = match *number {
+            Some(number) => number,
+            None => next_number(&self.client, machine).await?,
+        };
+        // Also if nobody says whether it was taken: a number that is left out does no harm.
+        *number = Some(this + 1);
+        let point = handle.capture().name(NAME).label(MARK, "yes");
+        let mut point = point.label(NUMBER, this.to_string());
         if is_first {
             point = point.label(FIRST, "yes");
         }
@@ -405,7 +435,14 @@ impl Keeper {
                     if is_told || has_ended || worker.health == Health::Dead {
                         return Ok(gone);
                     }
-                    if self.hold && self.is_silent(&gone.home, &worker.at, &mut heard).await {
+                    // What it says is heard where its worker cannot hold it back, and then a home
+                    // that is only silent is not to be left: the cluster has to be sure.
+                    let waits = |why: &str| !why.contains(HEARD);
+                    let waits = gone.machine.waiting.as_deref().is_none_or(waits);
+                    if self.hold
+                        && waits
+                        && self.is_silent(&gone.home, &worker.at, &mut heard).await
+                    {
                         return Ok(gone);
                     }
                 }
@@ -548,7 +585,13 @@ impl Keeper {
                     // Its address is free once it is gone. Its disks stay, and its points.
                     until_done(out, "The machine that was is removed", || {
                         let was = self.client.machine(was.id.clone());
-                        async move { was.remove().await }
+                        async move {
+                            match was.remove().await {
+                                // The answer to the ask before was lost, and it was done.
+                                Err(failure) if failure.class() == Some(Class::Missing) => Ok(()),
+                                done => done.map(drop),
+                            }
+                        }
                     })
                     .await?;
                     // That home may live, and only be slow to answer: another point may have got ready
@@ -616,7 +659,14 @@ impl Keeper {
             .iter()
             .find_map(|(name, disk)| (name == "boot").then(|| disk.clone()))
             .ok_or_else(|| Failure::invalid("the point has no boot disk"))?;
+        let is_asked = std::sync::atomic::AtomicBool::new(false);
         until_done(out, "It is placed", || async {
+            // The answer to the ask before may have been lost, and the machine be there.
+            if is_asked.swap(true, std::sync::atomic::Ordering::Relaxed)
+                && let Some(machine) = self.begun(&was.id).await?
+            {
+                return Ok(machine);
+            }
             if !self.hold {
                 return self.like(was, point, &boot, &disks).await;
             }
@@ -1014,7 +1064,7 @@ fn new_ones(all: &[Seen], kept: &BTreeSet<MachineId>) -> Vec<MachineId> {
                 .any(|kept| one.was.as_deref() == Some(kept.as_str()));
         // Whoever was at it may have ended in the middle: it is taken up where that was left.
         let goes_on = match all.iter().find(|next| was(next, one)) {
-            Some(next) => one.goes && !next.runs && !kept.contains(&next.id),
+            Some(next) => one.goes && !next.runs && !next.goes && !kept.contains(&next.id),
             None => one.runs || one.goes,
         };
         let is_half_made = !one.runs && all.iter().any(|before| was(one, before));
@@ -1031,6 +1081,7 @@ mod tests {
     fn taken(id: &str, seconds: Option<u64>) -> Taken {
         Taken {
             id: id.parse().expect("an id"),
+            number: 0,
             made: seconds.map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
             stays: false,
         }
@@ -1084,6 +1135,13 @@ mod tests {
         assert_eq!(new(&half, &[]), ["a"]);
         assert_eq!(new(&half[..1], &[]), ["a"]);
         assert_eq!(new(&half, &["a"]), [""; 0]);
+        // It went on twice, and both that were are there.
+        let twice = [
+            seen("a", false, None, true),
+            seen("b", false, Some("a"), true),
+            seen("c", true, Some("b"), false),
+        ];
+        assert_eq!(new(&twice, &[]), ["c"]);
         // The one that was has been removed since.
         assert_eq!(new(&both[1..], &[]), ["b"]);
     }
@@ -1108,6 +1166,27 @@ mod tests {
         };
         assert_eq!(gone(vec![stays("a", 1)]), ["b"]);
         assert_eq!(gone(vec![stays("a", 1), stays("0", 0)]), ["b", "0"]);
+    }
+
+    #[test]
+    fn the_last_point_is_the_last_that_was_taken_whatever_the_clocks_say() {
+        let one = |id, number, seconds| Taken {
+            number,
+            ..taken(id, Some(seconds))
+        };
+        // Another control node, whose clock is nine seconds behind, made the last two.
+        let points = vec![
+            one("a", 1, 100),
+            one("b", 2, 102),
+            one("c", 3, 95),
+            one("d", 4, 97),
+        ];
+        assert_eq!(newest(&points).map(|point| point.id.as_str()), Some("d"));
+        let gone: Vec<_> = spare(points)
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(gone, ["b", "a"]);
     }
 
     #[test]

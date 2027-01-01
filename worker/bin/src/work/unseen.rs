@@ -152,6 +152,7 @@ impl Unseen {
         }
         let goes_by = |held: &Held| held.machines.contains_key(id) || held.opened.contains(id);
         if goes_by(&lock(&self.0)) {
+            self.adds(id, addresses).await;
             return;
         }
         let (held, of) = (Arc::clone(&self.0), id.clone());
@@ -181,6 +182,23 @@ impl Unseen {
                 waiting::says(id, Source::HeldBack, why);
             }
             Err(error) => tracing::warn!(%id, "what the machine sends is not held back: {error}"),
+        }
+    }
+
+    /// A net that was plugged in since: what comes from its address waits as well.
+    async fn adds(&self, id: &MachineId, addresses: Vec<Ipv4Addr>) {
+        if lock(&self.0).queues.lacks(&id.0, &addresses).is_empty() {
+            return;
+        }
+        let (held, of) = (Arc::clone(&self.0), id.clone());
+        let adds = move || lock(&held).queues.adds(&of.0, &addresses);
+        match tokio::task::spawn_blocking(adds).await {
+            Ok(Ok(())) => waiting::over(id, Source::HeldBack),
+            Ok(Err(error)) => {
+                let why = format!("what it sends does not wait for its points: {error}");
+                waiting::says(id, Source::HeldBack, why);
+            }
+            Err(error) => tracing::warn!(%id, "a net of the machine is not held back: {error}"),
         }
     }
 

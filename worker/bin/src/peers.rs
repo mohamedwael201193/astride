@@ -476,9 +476,9 @@ async fn follows(
 ) -> anyhow::Result<()> {
     let machine: Arc<str> = first.machine.into();
     let (begins, of) = (followed.clone(), Arc::clone(&machine));
-    tokio::task::spawn_blocking(move || begins.begins(&of)).await??;
+    let epoch = tokio::task::spawn_blocking(move || begins.begins(&of)).await??;
     tracing::info!(%machine, from = first.from, "the machine is followed here, save by save");
-    let begun = wire::Followed { epoch: 0, seq: 0 };
+    let begun = wire::Followed { epoch, seq: 0 };
     say.send(Ok(begun)).await?;
     let mut payload = Vec::new();
     while let Some(chunk) = chunks.message().await? {

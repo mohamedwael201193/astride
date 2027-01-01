@@ -481,8 +481,12 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     ) -> anyhow::Result<()> {
         let is_reached = mirror.saves.lock().await.there.is_some();
         if !is_reached {
-            let there = self.reaches(id, to).await?;
-            mirror.saves.lock().await.there = Some(there);
+            let (there, highest) = self.reaches(id, to).await?;
+            let mut saves = mirror.saves.lock().await;
+            if highest > saves.at.epoch {
+                saves.at.epoch = highest + 1;
+            }
+            saves.there = Some(there);
             tracing::info!(%id, %to, "a worker follows the machine from its next point on");
             return Ok(());
         }
@@ -499,7 +503,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         Ok(())
     }
 
-    async fn reaches(&self, id: &MachineId, to: &NodeName) -> anyhow::Result<There> {
+    async fn reaches(&self, id: &MachineId, to: &NodeName) -> anyhow::Result<(There, u64)> {
         let mut peer = self
             .parts
             .cluster
@@ -516,7 +520,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let answers = tokio::time::timeout(BEGINS_WITHIN, peer.follow(chunks));
         let mut answers = answers.await.context("it does not answer")??.into_inner();
         let ready = tokio::time::timeout(BEGINS_WITHIN, answers.message());
-        ready
+        let begun = ready
             .await
             .context("its journal is not made in time")??
             .context("it ended")?;
@@ -529,7 +533,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 }));
             }
         });
-        Ok(There { sends, says })
+        Ok((There { sends, says }, begun.epoch))
     }
 
     /// Has the machine held still, where it is, for what `takes` does.
@@ -847,8 +851,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 // Those before it have no save after them that is there.
                 saves.points.clear();
                 // Until it is ready nothing goes by a save.
-                if let Some(mirror) = self.mirrors.of(id) {
-                    mirror.is_live.store(false, Ordering::Release);
+                if let Some(mirror) = self.mirrors.of(id)
+                    && mirror.is_live.swap(false, Ordering::AcqRel)
+                {
+                    self.unseen.marks(id, point).await;
                 }
                 saves.at.seq += 1;
                 (saves.ends, saves.state) = (ends, state.to_vec());
@@ -864,6 +870,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 mirror.is_live.store(false, Ordering::Release);
             }
             saves.breaks();
+            // It is held still: all that it sent so far is from before this point, and goes with it.
+            self.unseen.marks(id, point).await;
             return None;
         }
         saves.points.push_back((point.clone(), saves.at.seq));
