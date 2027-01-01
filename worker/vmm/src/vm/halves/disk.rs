@@ -68,6 +68,8 @@ impl Half {
 /// The host module puts memory away for a test, into a file of its own.
 #[cfg(test)]
 pub(super) mod putting {
+    use std::io::Read;
+
     use virtax_machine::{Bytes, HostFile};
 
     use super::*;
@@ -75,7 +77,7 @@ pub(super) mod putting {
     /// The same path each time: the module keeps the file for as long as anything of any
     /// machine on this server is in it, and takes one of the same name for the same.
     const FILE: &str = "/var/tmp/virtax-halves-away";
-    const SIZE: usize = 384 << 20;
+    const SIZE: u64 = 2 << 30;
     const PAGE: u64 = wire::PAGE as u64;
     /// The module begins to put away a little before it has to, by this at the least.
     const BEFORE: u64 = 2048;
@@ -87,14 +89,17 @@ pub(super) mod putting {
 
     impl PutsAway {
         pub fn new() -> Self {
-            let is_there = std::fs::metadata(FILE).is_ok_and(|file| file.len() == SIZE as u64);
-            if !is_there {
-                std::fs::write(FILE, vec![0; SIZE]).expect("room on the disk");
+            let is_there = std::fs::metadata(FILE).is_ok_and(|file| file.len() == SIZE);
+            let puts = Self(Control::open().expect("the host module"));
+            // One in which another machine has something is taken as it is, and never made anew.
+            if !is_there && matches!(puts.0.put_away(None, None), Ok(Ok(_))) {
+                let mut file = std::fs::File::create(FILE).expect("a file");
+                std::io::copy(&mut std::io::repeat(0).take(SIZE), &mut file)
+                    .expect("room on the disk");
                 // The module lets go of what the kernel has of it, which is to be on the disk by then.
                 let file = std::fs::File::open(FILE).expect("it is there");
                 file.sync_all().expect("it is written");
             }
-            let puts = Self(Control::open().expect("the host module"));
             puts.keeps(None);
             puts
         }

@@ -1481,14 +1481,16 @@ impl PutsAway {
     fn beyond(more: u64) -> Self {
         // The same path each time: whatever of another machine on this server went into the
         // file stays there until it is used, and the module takes no other meanwhile.
-        let file = PathBuf::from("/var/tmp/virtax-several-away");
-        if !file.exists() {
+        let file = PathBuf::from("/var/tmp/virtax-halves-away");
+        let control = Control::open().expect("the host module is loaded");
+        // One in which another machine has something is taken as it is, and never made anew.
+        let is_free = matches!(control.put_away(None, None), Ok(Ok(_)));
+        if is_free && std::fs::metadata(&file).map_or(0, |file| file.len()) != 2 << 30 {
             let mut made = std::fs::File::create(&file).expect("a file");
             let some = vec![0; 8 << 20];
             (0..256).for_each(|_| made.write_all(&some).expect("room on the disk"));
             made.sync_all().expect("it is written");
         }
-        let control = Control::open().expect("the host module is loaded");
         let now = control.held().expect("it says what it has").in_memory.0;
         let made = Self {
             control,
@@ -1513,7 +1515,8 @@ impl PutsAway {
 
 impl Drop for PutsAway {
     fn drop(&mut self) {
-        self.keeps(None);
+        let file = virtax_machine::HostFile::from(self.file.clone());
+        let _ = self.control.put_away(Some(&file), None);
         if matches!(self.control.put_away(None, None), Ok(Ok(_))) {
             let _ = std::fs::remove_file(&self.file);
         }
@@ -1530,14 +1533,14 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         std::env::var("SEVERAL_TIMES").map_or(1, |many| many.parse().expect("a number"));
     let mut said = Vec::new();
     for time in 0..times {
-        let puts = PutsAway::beyond(1200 * MIB);
+        let puts = PutsAway::beyond(900 * MIB);
         let mut machine = Machine::new(Shape {
             keep: Some(puts.keep),
             ..LARGE
         })
         .await;
         machine.sends(&[2, 3]).await;
-        let fills = machine.runs(&["/large", "1000", "4", "4"]);
+        let fills = machine.runs(&["/large", "700", "4", "6"]);
         let look = machine.asks(Order::Look(HalvesLook {})).await;
         let ends: Vec<_> = look.if_lost.iter().map(|one| one.ends.as_str()).collect();
         assert_eq!(ends, ["", ""], "why it would end without one of them");
@@ -1557,8 +1560,21 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
             "{ran:?}"
         );
         let after = puts.away();
+        // Once they are back it is on all of them again, with much of it on the disk.
+        let shape = Shape {
+            keep: Some(puts.keep),
+            ..LARGE
+        };
+        machine.is_on_others_again(shape).await;
+        machine.sends(&[2, 3]).await;
+        let again = machine.runs(&["/large", "700", "4", "1"]);
+        let again = again.ends_within(8 * patience()).await;
+        assert!(
+            again.ended == "0" && again.output.contains("WRONG 0"),
+            "{again:?}"
+        );
         said.push(format!(
-            "without one ({first}), then without the other{}, and all 1000 MiB were right in each of 4 rounds; the disk had {} MiB, {} and {} at the end",
+            "without one ({first}), then without the other{}, and all 700 MiB were right in each of 6 rounds, and once more with new halves in the place of the lost; the disk had {} MiB, {} and {} at the end",
             if is_over { " once it was done" } else { "" },
             before / MIB,
             between / MIB,
