@@ -53,7 +53,7 @@ const PAGE: usize = 4096;
 /// What the host module has one word of marks for.
 const WORD: u64 = 64 * 4096;
 /// How many saves a word is looked at in vain.
-const IN_VAIN: u32 = 16;
+const IN_VAIN: u32 = 4;
 /// How many pages are known at the most: 128 MiB of them.
 const KNOWN_MOST: usize = 1 << 15;
 /// After so many saves it is said what they took.
@@ -108,6 +108,8 @@ pub(super) struct Saves {
     vain: HashMap<u64, u32>,
     /// The words that are looked at no more after the next save: a write to them is told again.
     cold: Vec<u64>,
+    /// Where the pages are read to, again and again: fresh memory would cost more than they do.
+    room: Vec<u8>,
     /// What the saves took, for the log.
     took: Took,
 }
@@ -116,17 +118,33 @@ pub(super) struct Saves {
 #[derive(Default)]
 struct Took {
     saves: u64,
+    until_still: u64,
     held_still: u64,
+    state: u64,
+    listed: u64,
+    read: u64,
+    disks: u64,
     until_sent: u64,
     until_said: u64,
     pages: u64,
     bytes: u64,
 }
 
+/// Where each run of pages lies in the machine's memory, how long it is, and all of them one after
+/// another in what they were read to.
+struct Pages {
+    runs: Vec<(u64, usize)>,
+    room: Vec<u8>,
+}
+
+fn us(took: Duration) -> u64 {
+    u64::try_from(took.as_micros()).unwrap_or(u64::MAX)
+}
+
 /// What changed, taken while the machine was held still.
 struct Changed {
     state: Vec<u8>,
-    pages: Vec<(u64, Vec<u8>)>,
+    pages: Pages,
     disks: Vec<Got>,
     ends: BTreeMap<VolumeName, (LayerName, u64)>,
 }
@@ -156,12 +174,16 @@ impl Saves {
 
     /// What is sent of these pages: what changed of those that are known there, and the others
     /// whole.
-    fn differ(&mut self, pages: Vec<(u64, Vec<u8>)>) -> Vec<virtax_storage::Written> {
+    fn differ(&mut self, pages: Pages) -> Vec<virtax_storage::Written> {
         let mut all = Vec::new();
         // To look at a page costs less than a microsecond, and to have a write to it told costs
         // the machine a fault of some: so those that are written again and again are looked at.
         let mut changed = HashMap::<u64, bool>::new();
-        for (from, run) in pages {
+        let Pages { runs, room } = pages;
+        let mut rest = room.as_slice();
+        for (from, len) in runs {
+            let run;
+            (run, rest) = rest.split_at(len);
             for (number, page) in run.chunks(PAGE).enumerate() {
                 let at = from + (number * PAGE) as u64;
                 let word = changed.entry(at / WORD).or_default();
@@ -201,6 +223,7 @@ impl Saves {
             }
         }
         self.vain = vain;
+        self.room = room;
         all
     }
 
@@ -294,6 +317,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 known: HashMap::new(),
                 vain: HashMap::new(),
                 cold: Vec::new(),
+                room: Vec::new(),
                 took: Took::default(),
             })),
             is_live: AtomicBool::new(false),
@@ -466,17 +490,21 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let (changed, held) = loop {
             let mut orders = has.orders.clone();
             let takes = async {
+                saves.took.until_still += us(began.elapsed());
+                let asked = Instant::now();
                 let state = async {
                     let saved = orders.save(virtax_vmm::SaveRequest {}).await;
                     let saved = saved.map_err(|status| {
                         anyhow::anyhow!("its state is not taken: {}", status.message())
                     })?;
-                    anyhow::Ok(saved.into_inner().bytes)
+                    anyhow::Ok((saved.into_inner().bytes, asked.elapsed()))
                 };
                 let (state, rest) = tokio::join!(state, self.changes(id, &mut saves));
                 let (pages, disks, ends) = rest?;
+                let (state, took) = state?;
+                saves.took.state += us(took);
                 anyhow::Ok(Changed {
-                    state: state?,
+                    state,
                     pages,
                     disks,
                     ends,
@@ -504,7 +532,6 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             Err(_) => bail!("the worker that follows it does not say that it has a save"),
         }
         self.unseen.lets_go(id).await?;
-        let us = |took: Duration| u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
         let mut saves = mirror.saves.lock().await;
         let took = &mut saves.took;
         took.saves += 1;
@@ -514,14 +541,19 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         if took.saves >= SAYS_EACH {
             let Took {
                 saves,
+                until_still,
                 held_still,
+                state,
+                listed,
+                read,
+                disks,
                 until_sent,
                 until_said,
                 pages,
                 bytes,
             } = std::mem::take(took);
             let each = |all: u64| all / saves;
-            tracing::info!(%id, saves, held_still_us = each(held_still), until_sent_us = each(until_sent), until_said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
+            tracing::info!(%id, saves, still_us = each(until_still), held_us = each(held_still), state_us = each(state), listed_us = each(listed), read_us = each(read), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
         }
         Ok(held)
     }
@@ -533,11 +565,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         &self,
         id: &MachineId,
         saves: &mut Saves,
-    ) -> anyhow::Result<(
-        Vec<(u64, Vec<u8>)>,
-        Vec<Got>,
-        BTreeMap<VolumeName, (LayerName, u64)>,
-    )> {
+    ) -> anyhow::Result<(Pages, Vec<Got>, BTreeMap<VolumeName, (LayerName, u64)>)> {
         let placed: Vec<(RegionName, u64, u64)> = (saves.has.regions.iter())
             .map(|region| (region.name.clone(), region.at, region.size))
             .collect();
@@ -554,24 +582,35 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let memory = Arc::clone(&self.parts.memory);
         let has_base = saves.has_base;
         let cold = std::mem::take(&mut saves.cold);
+        let mut room = std::mem::take(&mut saves.room);
+        let asked = Instant::now();
         let pages = blocking(move || {
-            let (mut pages, mut bytes) = (Vec::new(), 0);
+            let (mut runs, mut bytes) = (Vec::new(), 0);
+            let (mut listed, mut read) = (Duration::ZERO, Duration::ZERO);
             for (region, at, size) in &placed {
                 if !has_base {
                     // All that was written so far is in the point.
                     memory.written(region, *size)?;
                     continue;
                 }
-                for (from, len) in memory.looked(region, *size)? {
+                let began = Instant::now();
+                let found = memory.looked(region, *size)?;
+                listed += began.elapsed();
+                let began = Instant::now();
+                for (from, len) in found {
                     bytes += len;
                     anyhow::ensure!(
                         bytes <= PAGES_MOST,
                         "it wrote more of its memory than a save carries"
                     );
-                    let mut page = vec![0; usize::try_from(len)?];
-                    reader.read(at + from, &mut page)?;
-                    pages.push((at + from, page));
+                    let (len, until) = (usize::try_from(len)?, usize::try_from(bytes)?);
+                    if room.len() < until {
+                        room.resize(until.next_multiple_of(CHUNK), 0);
+                    }
+                    reader.read(at + from, &mut room[until - len..until])?;
+                    runs.push((at + from, len));
                 }
+                read += began.elapsed();
                 // The machine stands still, so they are as they were read just now.
                 for word in &cold {
                     if let Some(from) = (word * WORD).checked_sub(*at).filter(|from| from < size) {
@@ -579,7 +618,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     }
                 }
             }
-            Ok(pages)
+            Ok((Pages { runs, room }, listed, read))
         });
         let volumes: Vec<_> = saves
             .has
@@ -605,8 +644,12 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             |order| matches!(order, Order::Holds { volume, .. } if volumes.contains(volume)),
             |heard| volumes.iter().all(|volume| heard.got.contains_key(volume)),
         );
+        let disks = async { disks.await.map(|()| asked.elapsed()) };
         let (pages, disks) = tokio::join!(pages, disks);
-        disks?;
+        let (pages, listed, read) = pages?;
+        saves.took.disks += us(disks?);
+        saves.took.listed += us(listed);
+        saves.took.read += us(read);
         let (mut got, mut ends) = (Vec::new(), BTreeMap::new());
         for disk in &saves.has.disks {
             let (live, end, writes) = (self.parts.link.heard)
@@ -620,7 +663,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 });
             }
         }
-        Ok((pages?, got, ends))
+        Ok((pages, got, ends))
     }
 
     /// Sends what changed as the next save: where that is, and where it is said to be there.
