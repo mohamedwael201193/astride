@@ -38,7 +38,7 @@ export function Kill({ play, live, isNow, turns, picks, shown, box, caps }: { pl
           <Lit as="h1" id="kill-title" lines={['Kill this', 'computer.']} warm now />
           {told.live ? (
             <p>
-              You play white. The red buttons are real: each resets that server at once. <span className="kill__more">Tap a piece, and then where it goes. </span><span>A server takes about a minute to come back.</span>
+              You play white. The red buttons are real: each resets that server at once. <span className="kill__more">Tap a piece, and then where it goes. </span><span>While it starts again, the others play on.</span>
             </p>
           ) : (
             <p>
