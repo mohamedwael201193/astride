@@ -108,6 +108,23 @@ def middle(all_):
     return sorted(all_)[len(all_) // 2]
 
 
+def leads(home, every):
+    """Has the control node on the home lead the cluster, so that both are lost at once: another one that leads is started again
+    until it is the home's. What that one is called."""
+    nodes = {one["name"]: one["at"].split(":")[0] for one in asked("node", "list")["members"] if one["kind"] == "control"}
+    if len(nodes) < 3:
+        raise Stops("with fewer than three control nodes the cluster is gone with the one that leads")
+    has = {name: next(one for one in every if at in one.do("hostname -I", 10)[0].split()) for name, at in nodes.items()}
+    for _ in range(40):
+        leader = asked("cluster", "leader")["leader"]
+        leader = leader["name"] if isinstance(leader, dict) else leader
+        if has[leader] is home:
+            return leader
+        has[leader].do("sudo systemctl restart virtax-control", 30)
+        time.sleep(4)
+    raise Stops(f"the control node on {home.name} does not come to lead")
+
+
 def reads(say, machine, path):
     """The words of a file in the machine. A command that is refused has read nothing, which is not an empty file: it is given again, and
     said."""
