@@ -491,7 +491,8 @@ impl Keeper {
             }
         };
         let (is_told, stops, copies) = tokio::join!(is_told, stops, copies);
-        (is_told?, stops?);
+        is_told?;
+        stops?;
         let copies = copies?;
         let machine = match begun {
             Some(machine) => machine,

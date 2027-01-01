@@ -13183,11 +13183,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             }
         }
         // No save of it is taken while it is held still for this.
-        let mut saves = match (self.saves.take(), held_for == HeldFor::Point) {
-            (Some(saves), true) if *kept == Kept::ForCallers => Some(saves),
-            (None, true) if *kept == Kept::ForCallers => self.shared.saves_of(id).await,
-            _ => None,
-        };
+        let mut saves = self.saves.take();
+        if held_for != HeldFor::Point || *kept != Kept::ForCallers {
+            saves = None;
+        } else if saves.is_none() {
+            saves = self.shared.saves_of(id).await;
+        }
         let running = self
             .running
             .as_mut()
