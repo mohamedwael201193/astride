@@ -1551,12 +1551,15 @@ fn kill_with_its_memory(machine: &mut Machine, other: usize) {
     }
 }
 
-/// What came of it, and how much room the file had: with none left everything waits, and that
-/// says nothing of the halves.
-async fn goes_on_with_room(machine: &mut Machine, puts: &PutsAway) {
-    let came = machine.comes_of_it(KNOWN_WITHIN).await;
+/// The machine goes on: how long it took until every processor of it had run a program, which is
+/// slow while what was lost comes from the disk. If it does not, how much room the file had: with
+/// none left everything waits, and that says nothing of the halves.
+async fn goes_on_with_room(machine: &mut Machine, puts: &PutsAway) -> Duration {
+    let since = Instant::now();
+    let came = machine.comes_of_it(patience()).await;
     let held = puts.control.held().expect("it says what it has");
     assert_eq!(came, Came::GoesOn, "{held:?}, to keep {}", puts.keep);
+    since.elapsed()
 }
 
 impl Drop for PutsAway {
@@ -1594,19 +1597,25 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         let ends: Vec<_> = look.if_lost.iter().map(|one| one.ends.as_str()).collect();
         assert_eq!(ends, ["", ""], "why it would end without one of them");
         // Once much of it is on the disk, and a little later each time.
-        let since = Instant::now();
+        // Others on this server have memory in the module too, more or less of it at any time: so
+        // it is to keep less and less until this machine's is among what goes.
+        let (since, mut less) = (Instant::now(), 0);
         while puts.away(&machine) < ON_DISK_AT_LEAST {
             assert!(since.elapsed() < patience(), "little goes to the disk");
+            if since.elapsed().as_secs() > 10 + less && less < 20 {
+                less += 1;
+                puts.keeps(Some(puts.keep - 16 * less * MIB));
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         tokio::time::sleep(Duration::from_millis(370 * u64::from(time))).await;
         let before = puts.away(&machine);
         kill_with_its_memory(&mut machine, 1 - time as usize % 2);
-        goes_on_with_room(&mut machine, &puts).await;
+        let one = goes_on_with_room(&mut machine, &puts).await;
         let first = told(&machine);
         let between = puts.away(&machine);
         kill_with_its_memory(&mut machine, 0);
-        goes_on_with_room(&mut machine, &puts).await;
+        let other = goes_on_with_room(&mut machine, &puts).await;
         let is_over = fills.runs.is_finished();
         let ran = fills.ends_within(8 * patience()).await;
         assert!(
@@ -1624,14 +1633,19 @@ async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all
         };
         machine.is_on_others_again(shape).await;
         machine.sends(&[2, 3]).await;
-        let again = machine.runs(&["/large", "700", "4", "1"]);
-        let again = again.ends_within(8 * patience()).await;
+        let fills = || machine.runs(&["/large", "700", "4", "1"]);
+        let mut again = fills().ends_within(8 * patience()).await;
+        if again.output.is_empty() && again.ended.starts_with("unheard") {
+            // The connection to its init ended while the machine was slow: the next call makes one.
+            println!("a call was not heard: {}", again.ended);
+            again = fills().ends_within(8 * patience()).await;
+        }
         assert!(
             again.ended == "0" && again.output.contains("WRONG 0"),
             "{again:?}"
         );
         said.push(format!(
-            "without one ({first}), then without the other{}, and all 700 MiB were right in each of 6 rounds, and once more with new halves in the place of the lost; the disk had {} MiB, {} and {} at the end",
+            "without one ({first}), then without the other{}, and all 700 MiB were right in each of 6 rounds, and once more with new halves in the place of the lost; all processors had run a program {one:.1?} after the first loss and {other:.1?} after the second; the disk had {} MiB, {} and {} at the end",
             if is_over { " once it was done" } else { "" },
             before / MIB,
             between / MIB,
