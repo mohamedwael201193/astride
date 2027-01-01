@@ -78,8 +78,8 @@ const IN_THE_WAY: Duration = Duration::from_secs(60);
 /// How long a home may say nothing before a machine that is held back goes on elsewhere, and how
 /// often it is knocked at. It does no harm to take one that is slow for gone: what the machine
 /// does there is heard by nobody.
-const SILENT: Duration = Duration::from_millis(150);
-const KNOCKS: Duration = Duration::from_millis(30);
+const SILENT: Duration = Duration::from_millis(100);
+const KNOCKS: Duration = Duration::from_millis(20);
 /// Where a worker listens for the others (`virtax_cluster::ports::WORKERS`).
 const WORKERS: u16 = 7403;
 /// So many points are left: the last one, and the one before it until the next is ready.
@@ -479,15 +479,18 @@ impl Keeper {
                 self.begins(gone, &point, copies).await?
             }
         };
-        if let Some(cpus) = was.lend.filter(|cpus| *cpus > 0) {
-            // It goes on without them, if nobody has any to lend.
-            let _ = self.client.machine(machine.id.clone()).lend(cpus).await;
-        }
-        let machine = until_done(out, "It starts", || {
+        let lends = async {
+            if let Some(cpus) = was.lend.filter(|cpus| *cpus > 0) {
+                // It goes on without them, if nobody has any to lend.
+                let _ = self.client.machine(machine.id.clone()).lend(cpus).await;
+            }
+        };
+        let starts = until_done(out, "It starts", || {
             let machine = self.client.machine(machine.id.clone());
             async move { machine.until(Phase::Running).await }
-        })
-        .await?;
+        });
+        let ((), machine) = tokio::join!(lends, starts);
+        let machine = machine?;
         if let Err(failure) = self.sends_there(was, &machine, ways).await {
             // It runs, and is kept: what finds it from outside is for whoever reads this.
             out.problem(&failure);

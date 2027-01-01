@@ -66,7 +66,7 @@ vx machine keep "$M" --hold
 ```
 
 One other server follows the machine. What the machine sends waits at its home, for some milliseconds, until that server has written down what the whole
-machine was at when it sent it. So nobody has ever heard anything that is known at one server only. When the home is silent for 0.15 seconds, the machine goes on
+machine was at when it sent it. So nobody has ever heard anything that is known at one server only. When the home is silent for 0.1 seconds, the machine goes on
 from there on the other one, **with the same kernel, the same address and the connections that were open.**
 
 <!--held-->10 homes were taken away for good with 40 connections open to the machine: all of them went on. Of 48,544 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 5.8 s after the loss at the middle, and the longest that a client waited for one answer was 10.7 s. With a point every 5 s an answer took 5.00 s, and the machine was on several servers 74% of the time. On 2 physical servers: 6 homes were taken away for good, their power cut, with 24 connections open to the machine: all of them went on. Of 16,042 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. The machine ran again on another server 3.6 s after the loss at the middle, and the longest that a client waited for one answer was 10.9 s. With a point every 5 s an answer took 5.03 s, and the machine was on several servers 87% of the time<!--/-->.

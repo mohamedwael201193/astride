@@ -306,7 +306,7 @@ some tenths of a second, until another row has begun. Once a machine went on, it
 nothing more written there and nothing more let out.
 
 Nor has it to wait until the cluster is sure that the home is dead, which takes half a minute. A home that is alive and only cut off does
-no harm: nothing that the machine says there is heard. So it goes on elsewhere once its home has said nothing for 0.15 seconds, or at once if its worker says
+no harm: nothing that the machine says there is heard. So it goes on elsewhere once its home has said nothing for 0.1 seconds, or at once if its worker says
 that the machine's run ended there. The cluster lets
 go of a machine that is held back without a word of its worker, by the eighteenth of its rules (`cluster/src/rules.rs`).
 
