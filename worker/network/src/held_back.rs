@@ -68,6 +68,14 @@ impl HeldBack {
             .collect()
     }
 
+    /// Takes away the queues that a worker before this one left behind, while none is this one's:
+    /// whoever has such an address now would be heard by no other server.
+    pub fn sweeps(&self) {
+        if self.machines.is_empty() {
+            let _ = tc(&words(&["qdisc", "del", "dev", &self.device, "root"]));
+        }
+    }
+
     /// From now on what `machine` sends from these addresses waits.
     pub fn begins(&mut self, machine: &str, addresses: &[Ipv4Addr]) -> Result<(), Error> {
         if self.has(machine) {
@@ -79,8 +87,7 @@ impl HeldBack {
             .find(|band| !taken(band))
             .ok_or_else(|| Error::HeldBack("this worker holds fifteen machines back".into()))?;
         if self.machines.is_empty() {
-            // One that a worker before this left behind is for no machine that is here.
-            let _ = tc(&words(&["qdisc", "del", "dev", &self.device, "root"]));
+            self.sweeps();
             tc(&root(&self.device))?;
             tc(&everybodys(&self.device))?;
         }

@@ -62,6 +62,10 @@ struct Held {
     /// The point of each that has what the machine is shown of its release beside it, and the
     /// name of that.
     shown: BTreeMap<MachineId, (PointId, String)>,
+    /// What the worker before this one left behind is gone.
+    is_swept: bool,
+    /// When that was asked for the first time.
+    began: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -173,6 +177,7 @@ impl Unseen {
         self.gives_way(cluster, &here, id, &addresses).await;
         if !cluster.is_held_back(id) {
             lock(&self.0).opened.remove(id);
+            self.sweeps(cluster, &here).await;
             return;
         }
         let goes_by = |held: &Held| held.machines.contains_key(id) || held.opened.contains(id);
@@ -206,6 +211,33 @@ impl Unseen {
                 waiting::says(id, Source::HeldBack, why);
             }
             Err(error) => tracing::warn!(%id, "what the machine sends is not held back: {error}"),
+        }
+    }
+
+    /// Once in this worker's life: the queues of the one before it go, if no machine here is
+    /// held back. One that is makes them anew itself, and nothing of it may go out before.
+    async fn sweeps<C: Cluster>(&self, cluster: &Arc<C>, here: &NodeName) {
+        {
+            let mut held = lock(&self.0);
+            // The vmm of one that went on elsewhere may run here for a moment yet.
+            let began = *held.began.get_or_insert_with(Instant::now);
+            if held.is_swept || began.elapsed() < LEAVES_WITHIN {
+                return;
+            }
+        }
+        let state = cluster.state();
+        let is_one_held = |(id, machine)| is_here(Some(machine), here) && cluster.is_held_back(id);
+        if state.machines.iter().any(is_one_held) {
+            return;
+        }
+        let held = Arc::clone(&self.0);
+        let swept = tokio::task::spawn_blocking(move || {
+            let mut held = lock(&held);
+            held.queues.sweeps();
+            held.is_swept = true;
+        });
+        if let Err(error) = swept.await {
+            tracing::warn!("the queues of the worker before this one stay: {error}");
         }
     }
 

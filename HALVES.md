@@ -341,6 +341,8 @@ What it costs, and where it ends:
   cluster's leader has said that the machine is still this worker's. What waits of a machine that went on elsewhere is dropped.
 - The machine that was is removed before the next one begins, as two cannot have one address. If whoever keeps it is stopped in
   just that second, start it by hand: `vx machine create --point`, with the address.
+- A worker that is replaced makes the queue anew. For some thousandths of a second then what the machine sends does not wait, so do not replace the home's
+  worker in the very moment in which that server dies.
 - It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home. Without them `vx machine get` says that what
   the machine sends does not wait.
 
