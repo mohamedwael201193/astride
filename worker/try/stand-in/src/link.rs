@@ -37,6 +37,7 @@ impl From<Order> for wire::Ordered {
                     volume: volume.0,
                     live: live.0,
                     if_written: false,
+                    leaves_at_most: 0,
                 }),
                 Order::Save(layer) => O::Save(wire::OrderSave { layer: layer.0 }),
                 Order::Bring(layers) => O::Bring(wire::OrderBring {

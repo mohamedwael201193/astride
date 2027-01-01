@@ -1517,8 +1517,9 @@ async fn a_layer_of_memory_and_a_frozen_layer_of_a_disk_go_into_the_pool_and_mem
             worker.answer_volume(&volume, 1 << 30).await;
             worker.order(ordered::Order::Freeze(virtax_storage::OrderFreeze {
                 volume: volume.clone(),
-                live: format!("{volume, leaves_at_most: 0, }-live-2"),
+                live: format!("{volume}-live-2"),
                 if_written: false,
+                leaves_at_most: 0,
             }));
             let mut frozen = false;
             let mut whole = false;
