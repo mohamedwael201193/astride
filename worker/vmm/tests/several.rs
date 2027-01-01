@@ -1467,3 +1467,108 @@ async fn control_the_same_machine_with_more_room_is_held_beyond_that_bound() {
         ),
     );
 }
+
+/// The host module puts memory away for as long as this is there.
+struct PutsAway {
+    control: Control,
+    file: PathBuf,
+    /// How much it keeps in memory.
+    keep: u64,
+}
+
+impl PutsAway {
+    /// Beyond `more` than it has now.
+    fn beyond(more: u64) -> Self {
+        // The same path each time: whatever of another machine on this server went into the
+        // file stays there until it is used, and the module takes no other meanwhile.
+        let file = PathBuf::from("/var/tmp/virtax-several-away");
+        if !file.exists() {
+            let mut made = std::fs::File::create(&file).expect("a file");
+            let some = vec![0; 8 << 20];
+            (0..256).for_each(|_| made.write_all(&some).expect("room on the disk"));
+            made.sync_all().expect("it is written");
+        }
+        let control = Control::open().expect("the host module is loaded");
+        let now = control.held().expect("it says what it has").in_memory.0;
+        let made = Self {
+            control,
+            file,
+            keep: now + more,
+        };
+        made.keeps(Some(made.keep));
+        made
+    }
+
+    fn keeps(&self, keep: Option<u64>) {
+        let file = virtax_machine::HostFile::from(self.file.clone());
+        let done = self.control.put_away(Some(&file), keep.map(Bytes));
+        done.expect("the host module answers")
+            .expect("it puts away");
+    }
+
+    fn away(&self) -> u64 {
+        self.control.held().expect("it says what it has").put_away.0
+    }
+}
+
+impl Drop for PutsAway {
+    fn drop(&mut self) {
+        self.keeps(None);
+        if matches!(self.control.put_away(None, None), Ok(Ok(_))) {
+            let _ = std::fs::remove_file(&self.file);
+        }
+    }
+}
+
+/// A machine with more memory than any half may hold, whose home has the rest on its disk, is
+/// filled and read back by programs on all three, each word known by its place and its round,
+/// while first the one half is killed and then the other.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine on several halves: needs KVM, the host module and what worker/try/halves/several prepares"]
+async fn a_machine_larger_than_any_half_goes_on_without_one_and_then_without_all() {
+    let times: u32 =
+        std::env::var("SEVERAL_TIMES").map_or(1, |many| many.parse().expect("a number"));
+    let mut said = Vec::new();
+    for time in 0..times {
+        let puts = PutsAway::beyond(1200 * MIB);
+        let mut machine = Machine::new(Shape {
+            keep: Some(puts.keep),
+            ..LARGE
+        })
+        .await;
+        machine.sends(&[2, 3]).await;
+        let fills = machine.runs(&["/large", "1000", "4", "4"]);
+        let look = machine.asks(Order::Look(HalvesLook {})).await;
+        let ends: Vec<_> = look.if_lost.iter().map(|one| one.ends.as_str()).collect();
+        assert_eq!(ends, ["", ""], "why it would end without one of them");
+        // In the middle of the first filling, or a little later each time.
+        tokio::time::sleep(Duration::from_millis(400 + 370 * u64::from(time))).await;
+        let before = puts.away();
+        kill(&mut machine, &[1 - time as usize % 2]);
+        assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+        let first = told(&machine);
+        let between = puts.away();
+        kill(&mut machine, &[0]);
+        assert_eq!(machine.comes_of_it(KNOWN_WITHIN).await, Came::GoesOn);
+        let is_over = fills.runs.is_finished();
+        let ran = fills.ends_within(8 * patience()).await;
+        assert!(
+            ran.ended == "0" && ran.output.contains("WRONG 0"),
+            "{ran:?}"
+        );
+        let after = puts.away();
+        said.push(format!(
+            "without one ({first}), then without the other{}, and all 1000 MiB were right in each of 4 rounds; the disk had {} MiB, {} and {} at the end",
+            if is_over { " once it was done" } else { "" },
+            before / MIB,
+            between / MIB,
+            after / MIB
+        ));
+        println!("{}", said.last().expect("it was said"));
+        assert!(after > 0, "nothing was on the disk: nothing is shown of it");
+    }
+    did(
+        "a machine of 1536 MiB on three halves with room for 640 MiB each, whose home has the rest on its disk, goes on",
+        &said.join("; "),
+    );
+}
