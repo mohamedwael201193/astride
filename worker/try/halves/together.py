@@ -6,8 +6,9 @@ nothing is left but the last point and what the cluster wrote down. Once the ser
 are back, the machine goes on from that point by itself: the same boot of its kernel, and every
 program in the middle of what it did.
 
-A client outside of all the servers has connections open to a program in the machine, by a public
-port. Each number that it sends is written to a file there, the file is made to reach the disk, and
+A client outside of all the servers has connections open to a program in the machine, by a relay on
+the first server, which begins again with it: what the machine says goes there only once a point has
+it. Each number that it sends is written to a file there, the file is made to reach the disk, and
 only then the number comes back. A connection through a server that lost its memory ends, so the
 client makes it once more, and is told how many numbers the file has: never fewer than were
 confirmed. Programs compute on every processor meanwhile, and each line that they write has to be
@@ -18,6 +19,7 @@ This is run on a computer that is none of the servers, with `vx` and ssh to each
 import json
 import os
 import random
+import shlex
 import socket
 import threading
 import time
@@ -45,6 +47,35 @@ s = socket.create_server(("", {PORT}))
 while True:
     threading.Thread(target=one, args=(s.accept()[0],), daemon=True).start()
 """
+RELAY = f"""
+import socket, threading
+def copies(a, b):
+    try:
+        while some := a.recv(65536):
+            b.sendall(some)
+    except OSError:
+        pass
+    for one in (a, b):
+        try:
+            one.shutdown(2)
+        except OSError:
+            pass
+def one(a):
+    try:
+        b = socket.create_connection(("ADDRESS", {PORT}), 2)
+    except OSError:
+        return a.close()
+    b.settimeout(None)
+    for line in (a, b):
+        line.setsockopt(6, 1, 1)
+    threading.Thread(target=copies, args=(a, b), daemon=True).start()
+    copies(b, a)
+s = socket.create_server(("", {PORT}))
+while True:
+    threading.Thread(target=one, args=(s.accept()[0],), daemon=True).start()
+"""
+BEGINS = """sudo sh -c 'printf "%s" "$1" > /etc/measure-relay.py; printf "[Service]\\nExecStart=/usr/bin/python3 /etc/measure-relay.py\\nRestart=always\\nRestartSec=0.2\\n[Install]\\nWantedBy=multi-user.target\\n" > /etc/systemd/system/measure-relay.service; systemctl daemon-reload; systemctl enable --now measure-relay; sync' sh """
+ENDS = "sudo systemctl disable --now measure-relay; sudo rm -f /etc/systemd/system/measure-relay.service /etc/measure-relay.py"
 # No journal is written out before, and nothing is told.
 RESETS = "sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'"
 
@@ -99,13 +130,12 @@ def from_outside():
 
 
 def once(say, every, number, given, reference):
-    # The port of the world is on the first server, and a connection that ends at a machine's own home is not held back.
+    # The relay is not at the machine's home: what is heard there is not held back.
     door, home, *_ = every
-    door_at = next(one["blocks"][0].split("/")[0] for one in asked("range", "list")["ranges"] if one["use"] == "ports")
     machine = Machine(2 * home.cpus, given.memory, on=home, name=f"together-{number}", disk=named("disk", os.environ.get("PROGRAMS_DISK", "programs")))
-    port, kept, other, clients = None, None, None, []
+    kept, other, clients = None, None, []
     try:
-        port = asked("port", "allocate", "ports", "tcp", "--to", f"{machine.id}:eth0:{PORT}")
+        door.do(BEGINS + shlex.quote(RELAY.replace("ADDRESS", machine.address())), 20)
         until(120, lambda: len(machine.lent()) >= 1, "nobody lends to it", 0.3)
         machine.do("python3", "-c", "import sys; open('/program.py', 'w').write(sys.argv[1])", KEEPS)
         machine.do("sh", "-c", "setsid python3 /program.py > /answers.out 2>&1 < /dev/null &")
@@ -114,7 +144,7 @@ def once(say, every, number, given, reference):
         boot = machine.boot()
         kept = Holds(machine, given.each_s)
         until(60, kept.ready, "no point of it is ready", 0.2)
-        clients = [Client(name, (port.get("address") or door_at, port["port"])) for name in range(CONNECTIONS)]
+        clients = [Client(name, (door.at, PORT)) for name in range(CONNECTIONS)]
         until(60, lambda: all(one.confirmed for one in clients), "the client hears nothing of the machine", 0.2)
         time.sleep(random.uniform(10, 20))
         before = sum(one.confirmed for one in clients)
@@ -144,8 +174,7 @@ def once(say, every, number, given, reference):
             one.over.set()
         if kept:
             kept.ends()
-        if port:
-            vx("port", "release", port["id"], check=False)
+        door.do(ENDS, 20)
         if other:
             other.__exit__()
         machine.__exit__()
@@ -163,7 +192,7 @@ def together(given, say):
     if len(every) < 2:
         raise Stops("it takes two servers")
     say(__doc__.split("\n\n", 1)[1].strip())
-    say(f"\nA point every {given.each_s:g} s. {len(every)} servers, and the cluster's own record is on {sum(one['kind'] == 'control' for one in asked('node', 'list')['members'])} of them.")
+    say(f"\nA point every {given.each_s:g} s. {len(every)} servers, and the cluster's own record is on {len(asked('node', 'list')['controls'])} of them.")
     reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 5) + 1)]
     total = lambda what: sum(one[what] for one in all_)
