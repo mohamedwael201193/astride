@@ -418,6 +418,11 @@ const MOST_LAYERS: usize = 64;
 /// And it is said in one message, which has four megabytes at the most.
 const BESIDE_AT_MOST: u64 = 3 << 20;
 
+/// What each of so many disks may have of it: the message is one for all of them.
+fn most_beside(disks: usize) -> u64 {
+    BESIDE_AT_MOST / u64::try_from(disks.max(1)).unwrap_or(u64::MAX)
+}
+
 /// A freeze of a machine's memory in words: the host module refuses one
 /// more layer under a region that has as many as it may have with no room
 /// (ENOSPC), and that is said as what it is, never as an OS error.
@@ -13418,7 +13423,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     volume: volume.clone(),
                     live: step,
                     if_written,
-                    leaves_at_most: if is_kept { BESIDE_AT_MOST } else { 0 },
+                    leaves_at_most: if is_kept { most_beside(lives.len()) } else { 0 },
                 });
             }
         }

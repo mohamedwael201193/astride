@@ -92,6 +92,14 @@ mod tests {
     }
 
     #[test]
+    fn what_a_point_has_of_all_disks_is_one_message_however_many_they_are() {
+        for disks in 0..40 {
+            let all = super::super::most_beside(disks) * disks as u64;
+            assert!(all <= 3 << 20, "{disks} disks have {all} bytes");
+        }
+    }
+
+    #[test]
     fn few_writes_are_one_row_and_none_are_none() {
         let writes = vec![written(0, vec![1; 512]), written(8192, vec![2; 4096])];
         assert_eq!(pieces(writes.clone()), [writes]);
