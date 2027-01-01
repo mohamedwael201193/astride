@@ -149,7 +149,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `metal/goes-back`, `metal/programs` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md).
 

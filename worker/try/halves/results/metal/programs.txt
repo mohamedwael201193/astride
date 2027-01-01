@@ -1,28 +1,45 @@
-# 2026-12-31 04:23:50 UTC, on 2 servers
-# worker-0, the home: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.26
-# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.07
-# there and back, ms: worker-0 worker-1 0.043
-# worker/vmm is the git tree 9dbd8a9c; virtax-vmm has the sha256 6c848e9b3a1cb20a, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# 2027-01-01 08:46:33 UTC, on 2 servers
+# worker-0, the home: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.29
+# worker-1: 8 processors of an Intel(R) Xeon(R) CPU E3-1270 v6 @ 3.80GHz, 31.2 GiB, Linux 7.0.0-56-generic, AVIC ?, load before 0.09
+# there and back, ms: worker-0 worker-1 0.362
+# worker/vmm is the git tree e631a80a5d9c; virtax-vmm has the sha256 92c755b60e2841da, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
 # no other machine of the cluster runs
-# made by: worker/try/halves/measure programs --stop-others --after 'bash /home/boxd/after-reset.sh' --alone 1 --rounds 1 --only primesieve openssl --out results/programs.txt
+# made by: worker/try/halves/measure programs --stop-others --after 'bash /home/boxd/after-reset.sh' --plain --threads --alone 1 --rounds 1 --only openssl primesieve john povray x265 openblas --out results/programs.txt
 
 Real programs, each on a machine of 8 processors on worker-0 alone and on one machine of 16 on all 2. All have 4G of memory.
 And once more on worker-0 alone with 16 jobs or threads at once, as many as on all, where the others there have 8.
 Only the machine that is measured runs: it is started, writes all of its memory once, does its work and is stopped, and the order of the places turns round with each round.
+The machine of 16 is told nothing (no VIRTAX_SPREAD): a program in it sees the processors of its home, and is given 16 threads all the same: the machine sends those that it finds worth it.
 Seconds, less is better. What the jobs of a queue made has to be the same in every place and round. The controls are a program that fails, which
 must not get a time, and a queue in which one job is given another part, which must not count as the same.
 
 control: found: a program that fails is said to have failed
 control: found: with one part of sixteen exchanged for another a queue makes ea8021e16d22 and not 684f52be9ea3
 
-round 1, openssl, worker-0: 184.113 s
-round 1, openssl, 16 at once: 184.336 s
-round 1, openssl, all: 97.265 s
-round 1, primesieve, worker-0: 22.913 s
-round 1, primesieve, 16 at once: 23.059 s
-round 1, primesieve, all: 20.083 s
+round 1, openssl, worker-0: 184.314 s
+round 1, openssl, 16 at once: 184.416 s
+round 1, openssl, all: 96.648 s
+round 1, primesieve, worker-0: 22.911 s
+round 1, primesieve, 16 at once: 22.816 s
+round 1, primesieve, all: 19.02 s
+round 1, john, worker-0: 15.286 s
+round 1, john, 16 at once: 16.023 s
+round 1, john, all: 15.23 s
+round 1, povray, worker-0: 19.718 s
+round 1, povray, 16 at once: 19.804 s
+round 1, povray, all: 19.796 s
+round 1, x265, worker-0: 14.754 s
+round 1, x265, 16 at once: 15.004 s
+round 1, x265, all: 15.328 s
+round 1, openblas, worker-0: 6.783 s
+round 1, openblas, 16 at once: 6.939 s
+round 1, openblas, all: 6.428 s
 
 middle of 1, seconds; times the best server alone; and what was expected before any was run:
-openssl           worker-0 184.1, 16 at once 184.3, all 97.3: 1.89 times, gains; expected: gains
-primesieve        worker-0 22.9, 16 at once 23.1, all 20.1: 1.14 times, gains; expected: gains
-In numbers: programs: 2; gain: 2; the same: 0; lose: 0; failed: 0; not reached: 0; same made: 0; best times: 1.89; servers alone: 1; worst times: 1.14; rounds: 1; control: found; servers: 2
+openssl           worker-0 184.3, 16 at once 184.4, all 96.6: 1.91 times, gains; expected: gains
+primesieve        worker-0 22.9, 16 at once 22.8, all 19.0: 1.20 times, gains; expected: gains
+openblas          worker-0 6.8, 16 at once 6.9, all 6.4: 1.06 times, gains; expected: gains
+john              worker-0 15.3, 16 at once 16.0, all 15.2: 1.00 times, the same; expected: gains
+povray            worker-0 19.7, 16 at once 19.8, all 19.8: 1.00 times, the same; expected: gains
+x265              worker-0 14.8, 16 at once 15.0, all 15.3: 0.96 times, the same; expected: gains
+In numbers: programs: 6; gain: 3; the same: 3; lose: 0; failed: 0; not reached: 0; same made: 0; best times: 1.91; servers alone: 1; worst times: 0.96; rounds: 1; control: found; servers: 2
