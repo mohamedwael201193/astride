@@ -189,7 +189,7 @@ def builds():
     # The newest of those that are kept, which ./verify holds against the files that are here: a copy without git has no other word for it.
     here = max((path.read_text(encoding="utf-8").split("\n", 1)[0] for path in (HERE / "builds").glob("*.txt")), key=lambda said: int(said.split()[4])).split()[-1]
     others = {}
-    for where, says in ((HERE / "results", ""), (HERE / "results/metal", "metal/")):
+    for where, says in ((HERE / "results", ""), (HERE / "results/over-nvme", "over-nvme/"), (HERE / "results/metal", "metal/")):
         for path in sorted(where.glob("*.txt")):
             of = re.search(r"worker/vmm is the git tree ([\w.-]+)", path.read_text(encoding="utf-8"))
             if of and not of[1].startswith("virtax-") and not (here or of[1]).startswith(of[1]):

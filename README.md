@@ -150,7 +150,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `made`, `together` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `known`, `lost`, `postgres`, `speed`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `made`, `together`, `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `known`, `lost`, `postgres`, `speed`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 
