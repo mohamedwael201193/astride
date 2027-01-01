@@ -33,7 +33,7 @@
 [release]
 url = "https://github.com/mohamedwael201193/astride/releases/download"
 # The release, whose files are at <url>/releases/<version>/.
-version = "0.1.29-astride.1"
+version = "0.1.29-astride.2"
 
 # -----------------------------------------------------------------------------
 # Cluster-wide settings

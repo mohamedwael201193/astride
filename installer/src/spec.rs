@@ -16,7 +16,7 @@ pub const DEFAULT_RELEASE_URL: &str =
 /// The release a cluster file without a version gets. Not `latest`, which is
 /// virtax's own newest: its nodes know nothing of the rules by which this
 /// fork's lend.
-pub const DEFAULT_RELEASE: &str = "0.1.29-astride.1";
+pub const DEFAULT_RELEASE: &str = "0.1.29-astride.2";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
