@@ -1470,6 +1470,8 @@ struct Shared<C, P> {
     gate: Arc<stopping::Gate>,
     /// Machines nobody may hear anything of that no point of theirs has.
     unseen: unseen::Unseen,
+    /// The memory of machines that may go on here at any moment.
+    ahead: ahead::Ahead,
 }
 
 /// The first pause before a registry that answered what may change (too many
@@ -2632,6 +2634,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Background {
     GiveUpUnused,
+    BringAhead,
     SweepLeftOver,
     ForgetConnections,
     SweepOwnOpenings,
@@ -4473,6 +4476,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 telemetry_attached: Arc::new(Mutex::new(BTreeSet::new())),
                 gate: Arc::default(),
                 unseen: unseen::Unseen::default(),
+                ahead: ahead::Ahead::default(),
                 wake,
                 try_now: Mutex::default(),
             }),
@@ -6153,6 +6157,8 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                     tracing::error!("{error:#}");
                 }
             });
+        self.shared
+            .in_the_background(Background::BringAhead, Shared::bring_ahead);
         self.forget_layers(&state);
         self.give_back_ended_states();
         self.give_back_ended_memory();
@@ -7510,7 +7516,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let expected = lock(&self.expecting)
             .values()
             .any(|expected| expected.layers.contains(layer));
-        if expected {
+        if expected || self.ahead.needs(layer) {
             tracing::debug!(%layer, "a layer of memory is kept, not forgotten: a machine expected here needs it");
             return Ok(None);
         }
@@ -7591,6 +7597,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 .values()
                 .flat_map(|expected| expected.layers.iter().cloned()),
         );
+        used.extend(self.ahead.layers());
         // Layers the file of what is left over names are not tried at all:
         // they are kept for a machine or under a region left over.
         let named: BTreeSet<MemoryLayerName> = lock(&self.left_over)
@@ -15992,6 +15999,7 @@ fn assets(boot: &Boot) -> Option<vmm::Assets> {
 #[cfg(test)]
 mod tests;
 
+mod ahead;
 mod alter;
 mod asking;
 mod built;

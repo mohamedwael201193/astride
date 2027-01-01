@@ -478,7 +478,7 @@ impl Keeper {
             }
             // The cluster may take the one that is gone for alive still.
             let mut refused = None;
-            for on in self.others(&gone.home).await? {
+            for on in self.others(was, &gone.home).await? {
                 match self.like(was, point, &boot, &disks).on(on).await {
                     Err(failure) if failure.class() == Some(Class::Exhausted) => {
                         refused = Some(failure);
@@ -494,9 +494,10 @@ impl Keeper {
         .await
     }
 
-    /// The workers that may take the machine in the place of `home`, those with the most memory
-    /// left first.
-    async fn others(&self, home: &NodeName) -> Result<Vec<NodeName>, virtax::Error> {
+    /// The workers that may take the machine that `was`, in the place of `home`. Those that lend
+    /// to it are asked first: the first of them has its memory already
+    /// (`worker/bin/src/work/ahead.rs`). Then those with the most memory left.
+    async fn others(&self, was: &Machine, home: &NodeName) -> Result<Vec<NodeName>, virtax::Error> {
         let nodes = self.client.nodes().await?;
         let mut others: Vec<_> = nodes
             .members
@@ -509,9 +510,9 @@ impl Keeper {
             .collect();
         others.sort_by_key(|worker| {
             let bytes = |of: Option<virtax::Bytes>| of.map_or(0, u64::from);
-            std::cmp::Reverse(
-                bytes(worker.memory_total).saturating_sub(bytes(worker.memory_in_use)),
-            )
+            let left = bytes(worker.memory_total).saturating_sub(bytes(worker.memory_in_use));
+            let lends = was.lent.iter().position(|lent| lent.by == worker.name);
+            (lends.unwrap_or(usize::MAX), std::cmp::Reverse(left))
         });
         Ok(others.into_iter().map(|worker| worker.name).collect())
     }
