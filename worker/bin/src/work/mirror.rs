@@ -124,6 +124,7 @@ struct Took {
     saves: u64,
     until_still: u64,
     held_still: u64,
+    resumes: u64,
     state: u64,
     listed: u64,
     read: u64,
@@ -190,6 +191,15 @@ fn fault() -> Duration {
         true => FAULT_IN_A_MACHINE,
         false => FAULT,
     }
+}
+
+// TRY: to be taken out
+fn knob(number: usize, or: u32) -> u32 {
+    let said = std::fs::read_to_string("/run/virtax/try-mirror").unwrap_or_default();
+    said.split_whitespace()
+        .nth(number)
+        .and_then(|one| one.parse().ok())
+        .unwrap_or(or)
 }
 
 fn us(took: Duration) -> u64 {
@@ -500,7 +510,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     async fn stands<T>(
         has: &mut Has,
         takes: impl Future<Output = anyhow::Result<T>>,
-    ) -> anyhow::Result<(T, Duration)> {
+    ) -> anyhow::Result<(T, Duration, Duration)> {
         let request = virtax_vmm::PauseRequest {
             apart: has.is_apart,
         };
@@ -510,11 +520,12 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .map_err(|status| anyhow::anyhow!("it is not held still: {}", status.message()))?;
         let began = Instant::now();
         let taken = takes.await;
+        let resumes = Instant::now();
         has.orders
             .resume(virtax_vmm::ResumeRequest {})
             .await
             .map_err(|status| anyhow::anyhow!("it is not resumed: {}", status.message()))?;
-        Ok((taken?, began.elapsed()))
+        Ok((taken?, began.elapsed(), resumes.elapsed()))
     }
 
     /// One save, and what waited for it goes. Until when the machine is to run now.
@@ -532,7 +543,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         self.unseen.marks_a_save(id).await?;
         let mut has = saves.has.clone();
         let until = Instant::now() + SAVES_WITHIN;
-        let (changed, held) = loop {
+        let (changed, held, resumes) = loop {
             let mut orders = has.orders.clone();
             let takes = async {
                 saves.took.until_still += us(began.elapsed());
@@ -582,6 +593,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let took = &mut saves.took;
         took.saves += 1;
         took.held_still += us(held);
+        took.resumes += us(resumes);
         took.until_sent += us(until_sent);
         took.until_said += us(began.elapsed());
         if took.saves >= SAYS_EACH {
@@ -589,6 +601,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 saves,
                 until_still,
                 held_still,
+                resumes,
                 state,
                 listed,
                 read,
@@ -599,9 +612,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 bytes,
             } = std::mem::take(took);
             let each = |all: u64| all / saves;
-            tracing::info!(%id, saves, still_us = each(until_still), held_us = each(held_still), state_us = each(state), listed_us = each(listed), read_us = each(read), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
+            tracing::info!(%id, saves, still_us = each(until_still), held_us = each(held_still), resumes_us = each(resumes), state_us = each(state), listed_us = each(listed), read_us = each(read), disks_us = each(disks), sent_us = each(until_sent), said_us = each(until_said), pages = each(pages), bytes = each(bytes), "what a save of the machine took, at the mean");
         }
-        Ok(runs_since + held * RUNS_FOR)
+        Ok(runs_since + held * knob(0, RUNS_FOR) + Duration::from_millis(knob(1, 0).into()))
     }
 
     /// While the machine is held still: the pages written and what its disks got since this was
