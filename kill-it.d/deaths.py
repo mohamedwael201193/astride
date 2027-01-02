@@ -15,7 +15,9 @@ from servers import Stops, until
 
 PORT = 7070
 COUNTS = f"""
-import os, socket, threading
+import os, socket, sys, threading
+# On the home's own processors, as the disk and the network are there.
+os.sched_setaffinity(0, range(int(sys.argv[1])))
 def one(c):
     c.setsockopt(6, 1, 1)
     file = os.open("/counted", os.O_CREAT | os.O_WRONLY | os.O_APPEND)
@@ -65,11 +67,12 @@ says()
 """
 
 
-# One program for each processor, in its own memory: a line for so many steps of arithmetic, each from the one before. So a
-# processor or a page that is not what it was shows in every line after it. They compute while there is a file /compute.
+# One program for each processor that the home has not, in its own memory: a line for so many steps of arithmetic, each from
+# the one before. So a processor or a page that is not what it was shows in every line after it. They stand still, and cost
+# nothing, but for the moments around a loss.
 STEPS = 1_000_000
 CHAIN = ("$| = 1; use integer; my ($x, $n) = ($ARGV[0], 0); "
-         f"while (1) {{ select(undef, undef, undef, 0.2) while !-e \"/compute\"; for (1 .. {STEPS}) {{ $x = ($x * 1103515245 + 12345) & 0x7fffffff }} $n++; print \"$n $x\\n\" }}")
+         f"while (1) {{ for (1 .. {STEPS}) {{ $x = ($x * 1103515245 + 12345) & 0x7fffffff }} $n++; print \"$n $x\\n\" }}")
 
 
 def chain(seed, lines):
@@ -91,7 +94,7 @@ class Machine:
     def as_now(self, id_):
         """The same machine once it went on: another name of its own, and the rest as it was."""
         other = Machine(self.vx, id_, self.servers.values())
-        other.cpus = self.cpus
+        other.cpus, other.seeds = self.cpus, self.seeds
         return other
 
     def do(self, *words, seconds=30):
@@ -103,16 +106,23 @@ class Machine:
             raise Stops(f"a program does not begin in the machine: {out.strip()[-300:]}")
 
     def computes(self, on):
-        self.do("touch" if on else "rm", "/compute")
+        out, end = self.do("sh", "-c", f"kill -{'CONT' if on else 'STOP'} $(cat /var/tmp/chain.*.pid)")
+        if end:
+            raise Stops(f"the programs in the machine are not told to {'go on' if on else 'stand still'}: {out.strip()[-200:]}")
 
-    def has_programs(self):
-        for seed in range(1, self.cpus + 1):
-            self.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
+    def has_programs(self, home_cpus):
+        """Begins them, each on a processor of its own that the home has not, where they stand still."""
+        self.seeds = range(home_cpus, self.cpus)
+        for seed in self.seeds:
+            out, end = self.do("sh", "-c", f"taskset -c {seed} setsid perl -e '{CHAIN}' {seed} > /var/tmp/chain.{seed} 2>&1 < /dev/null & echo $! > /var/tmp/chain.{seed}.pid")
+            if end:
+                raise Stops(f"a program does not begin in the machine: {out.strip()[-200:]}")
+        self.computes(False)
 
     def computed(self):
         """How many lines its programs have computed, and how many of those are wrong."""
         lines, wrong = 0, 0
-        for seed in range(1, self.cpus + 1):
+        for seed in self.seeds:
             out, end = self.do("cat", f"/var/tmp/chain.{seed}", seconds=60)
             if end:
                 raise Stops(f"what a program computed is not read out of the machine: {out.strip()[-200:]}")
