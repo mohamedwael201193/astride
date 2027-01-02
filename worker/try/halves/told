@@ -213,10 +213,11 @@ def goes_back():
 def held():
     """A home that is gone for good with connections open to the machine."""
     every = numbers("held")
+    keeper = ", kept by the cluster itself," if " --by-cluster" in text("held") else ""
     all_ = "all" if every["connections went on"] == every["connections open"] else every["connections went on"]
-    return (f"{every['homes lost']} homes were taken away for good{', their power cut,' if ' --cut ' in text('held') else ''} with {every['connections open']} connections open to the machine: {all_} of them went on. "
+    return (f"{every['homes lost']} homes were taken away for good{', their power cut,' if ' --cut ' in text('held') else ''} with {every['connections open']} connections open to the machine{keeper.rstrip(",")}: {all_} of them went on. "
             f"Of {many(every['answers'])} answers {many(every['answers wrong'])} were wrong, and {many(every['confirmed missing'])} writes that a client saw confirmed were missing. "
-            f"After the loss the first client was answered again within {every['first heard again after s middle']} s at the middle, and the last one within {every['all heard again after s middle']} s, {every['all heard again after s most']} s at the most. "
+            f"After the loss the first client was answered again within {every['first heard again after s middle']} s at the middle, and the last one within {every['all heard again after s middle']} s, {every['all heard again after s most']} s at the most{', with what it says first at its new home waiting for yet another server as well' if keeper else ''}. "
             f"While it was kept so an answer took {every['an answer after ms middle']} ms at the middle, {every['not kept an answer after ms']} without that, and 19 of 20 came within {every['an answer after ms 19 of 20']} ms, and the machine was on several servers {every['spread percent middle']}% of the time")
 
 

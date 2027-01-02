@@ -403,6 +403,13 @@ follows it. That one translates it, and it is where the machine goes on.
 
 ### Who agrees that the home is dead
 
+**Who does all of this?** The cluster itself, once `vx machine keep MACHINE --hold --by-cluster` has told it to. That writes a label on the machine and ends. The control node that leads looks for
+such machines and keeps them ([`kept.rs`](control/bin/src/kept.rs)), with the same code that the command runs ([`keeper`](keeper/src/lib.rs)) over its own API. If it dies, the next one that leads finds
+in the cluster all that there is to know, and goes on where that was left, also in the middle of a move. One that leads no more lets go at once, and whatever it still asks for nobody agrees to, so there are never two keepers.
+Its key to its own API is made anew each time that the node starts, and is written down nowhere.
+
+The home is taken for silent once five knocks within 0.1 s were not answered, each of which had all of that time.
+
 The cluster has to agree to all of this, and it agrees through one control node that leads. If that one was on the home, another one has to be chosen first, which virtax does after one to two seconds
 of silence. So a control node that leads looks once in a second whether its server is the home of a machine that is kept so, and offers the lead to the
 next one while nothing is wrong (`control/bin/src/elsewhere.rs`). In a test with three of them, and changes proposed all the while, that takes some hundredths of a second and no change is lost.
