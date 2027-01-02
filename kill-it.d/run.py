@@ -118,26 +118,27 @@ def story(vx, servers, given, holds=lambda where: None):
     says("as a control, the same machine with nobody to keep it")
     client.goes_on(20, given.patience, "it does not go on")
     client.begins_to_listen()
+    ahead = client.is_ahead_by()
     home.loses_power()
+    # Its QEMU is gone by now. On the client's clock that is this moment, or a little before it.
     lost = time.monotonic()
+    gone = lost + ahead
     says(f"{home.name}, ITS HOME, HAS NO POWER")
-    time.sleep(20)
-    still = client.seen()["confirmed"]
-    time.sleep(5)
-    silent = client.seen()["confirmed"] == still
+    time.sleep(25)
+    silent = not deaths.heard_after(client.seen(), gone)
     says(f"after 25 s the client {'has heard nothing' if silent else 'STILL HEARS FROM IT'}. {home.name} has its power back, as the machine waits for that server")
     deaths.is_back(home, vx, given.patience)
     machine.answers(300, "the machine does not start again on its home")
     anew = machine.boot() != boot
     # Nobody in the new boot knows the client's connection. It may hear so at its next try, which comes later each time, or not for
-    # a long while: what counts is that no number was confirmed on it from the loss until the machine ran again, and none after.
+    # a long while: what counts is that no number was confirmed on it since the loss, by the time that the client noted with each.
     with contextlib.suppress(Stops):
         until(20, lambda: client.seen()["ended"], "it is open still, and nobody answers on it")
     now = client.seen()
-    silent = silent and now["confirmed"] == still
+    silent = not deaths.heard_after(now, gone)
     how = f"ended: {now['ended']}" if now["ended"] else "has nobody who answers on it"
     waited = time.monotonic() - lost
-    says(f"the machine {'started anew, another boot' if anew else 'HAS THE SAME BOOT'}, and the client's connection {how}. {'No number was confirmed' if silent else 'A NUMBER WAS CONFIRMED'} in the {waited:.0f} s since the loss")
+    says(f"the machine {'started anew, another boot' if anew else 'HAS THE SAME BOOT'}, and the client's connection {how}. {'No number was confirmed' if silent else 'A NUMBER WAS CONFIRMED'} in the {waited:.0f} s since the loss, by the client's own clock")
     found.append(("its home died, not kept", silent and anew, f"another boot, and the connection {how}: no number confirmed in {waited:.0f} s, as it is without `keep`" if silent and anew else f"{'another' if anew else 'THE SAME'} boot, {'no number' if silent else 'A NUMBER'} confirmed since the loss"))
 
     if too_soon:

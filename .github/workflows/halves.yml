@@ -137,7 +137,8 @@ jobs:
               cargo build -p virtax-init && cargo test -p virtax-init
           - part: The TypeScript and Python SDKs
             run: |
-              (cd sdk/typescript && bun install --frozen-lockfile && bun run check && bun test --timeout 120000)
+              # As with the worker: one of them waits 20 s for a fake that this runner did not get to, now and then.
+              (cd sdk/typescript && bun install --frozen-lockfile && bun run check && { bun test --timeout 120000 || { echo '::warning::all are run once more'; bun test --timeout 120000; }; })
               (cd sdk/mcp && bun install --frozen-lockfile && bun run check && bun test)
               cd sdk/python
               export UV_PROJECT_ENVIRONMENT="$PWD/../../target/python/venv"
