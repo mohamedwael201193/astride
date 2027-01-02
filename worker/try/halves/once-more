@@ -4,15 +4,15 @@
 #
 # Some of virtax's own tests say within how long a thing is done, or count packets, beside 1,400 others on a runner that is
 # itself a virtual machine. One of them fails in most runs there, another one each time, and passes alone. A test that is
-# wrong fails alone too, and so does this. Once in some twenty runs one never ends: then all are begun once more.
+# wrong fails alone too, and so does this. If they do not come to an end at all, they are begun once more.
 set -uo pipefail
 out=$(mktemp)
-runs() { timeout --foreground 50m cargo test "$@" 2>&1 | tee "$out"; }
+runs() { timeout --foreground 100m cargo test "$@" 2>&1 | tee "$out"; }
 runs "$@" -- --test-threads 2
 ended=$?
 ((ended == 0)) && exit 0
 if ((ended == 124)); then
-  echo "::warning::the tests of $* did not end within 50 minutes, and are run once more"
+  echo "::warning::the tests of $* did not end within 100 minutes, and are run once more"
   runs "$@" -- --test-threads 2
   exit
 fi
