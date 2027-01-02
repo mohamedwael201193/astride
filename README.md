@@ -92,6 +92,8 @@ from there on the other one, **with the same kernel, the same address and the co
 
 What it costs: <!--answers-->An answer of a machine that does nothing else took 2.71 ms at the middle while it was kept and 0.23 without that, and 7.28 ms with twenty clients at once; with all of its processors computing 5.88 ms, and 0.98 without<!--/-->.
 
+And a home that is only cut off for a while, and comes back? <!--silent-->5 homes lost nothing and were only heard of by nobody for a while: 5 times the machine went on elsewhere, 0 of 66,510 answers were wrong, 0 confirmed writes missing, and when that home was heard again it ran the machine no more<!--/-->.
+
 <!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and answered 23.0 s after the loss at the middle. Of 47,418 writes that a client saw confirmed 0 were missing<!--/-->.
 
 **Three files to read:** [`rules.rs`](worker/bin/src/followed/rules.rs), who may go on and when; [`mirror.rs`](worker/bin/src/work/mirror.rs), one save and what waits for it;
