@@ -81,23 +81,26 @@ show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lende
 ## The home dies too
 
 A borrowed server costs nothing when it goes. One server is different: the machine's home, where its disks and its network are. A machine waits there until
-its server is back: "[Its machines can't be started on another worker](https://docs.virtax.dev/setup/worker-failure)", as virtax's own runbook says. This fork does not wait. The machine is
-kept with one command, from any other computer:
+its server is back: "[Its machines can't be started on another worker](https://docs.virtax.dev/setup/worker-failure)", as virtax's own runbook says. This fork does not wait. One
+command tells the cluster to keep the machine, and ends:
 
 ```sh
-vx machine keep "$M" --hold
+vx machine keep "$M" --hold --by-cluster
 ```
 
-One other server follows the machine. What the machine sends waits at its home, for some milliseconds, until that server has written down what the whole
+From then on the control node that leads [is its keeper](control/bin/src/kept.rs), and the next one that leads after it. Nothing else has to run. One other server follows the machine. What the machine sends waits at its home, for some milliseconds, until that server has written down what the whole
 machine was at when it sent it. So no other server, and nobody who comes in through one, has ever heard anything that is known at the home only. (What it sends out into the world by its home's own address does not wait, and those connections end with the home. With `--outside` [they live too](HALVES.md#the-connections-that-it-opens-to-the-world).) When the home is silent for 0.1 seconds, the machine goes on
-from there on the other one, **with the same kernel, the same address and the connections that were open.** `vx machine keep --hold --label keep=yes` is a
-[service for all that have a label](site/src/docs/text/keep.md#keep-them-all-for-good).
+from there on the other one, **with the same kernel, the same address and the connections that were open.** A machine that is made
+with `--label kept-by-cluster=hold` is [kept from its beginning](site/src/docs/text/keep.md#who-keeps-it).
 
 <!--held-->20 homes were taken away for good with 80 connections open to the machine: all of them went on. Of 215,806 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.53 s at the middle, and the last one within 0.67 s, 1.84 s at the most. While it was kept so an answer took 31.6 ms at the middle, 5.5 without that, and 19 of 20 came within 97.8 ms, and the machine was on several servers 71% of the time. On 2 physical servers: 10 homes were taken away for good, their power cut, with 40 connections open to the machine: all of them went on. Of 81,432 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.35 s at the middle, and the last one within 0.49 s, 0.56 s at the most. While it was kept so an answer took 53.3 ms at the middle, 5.9 without that, and 19 of 20 came within 145.6 ms, and the machine was on several servers 64% of the time<!--/-->.
 
+One run is not explained for certain. With a build before this one two writes that clients had seen confirmed [were written down as missing](worker/try/halves/results/not-passed/held-on-6503d89b.txt), once. Every home since had none missing. We believe that our tool read a file
+that the machine had refused to give, and repaired that, but it is [an inference](worker/try/halves/FAULTS.md).
+
 What it costs: <!--answers-->An answer of a machine that does nothing else took 2.45 ms at the middle while it was kept and 0.23 without that, and 5.85 ms with twenty clients at once; with all of its processors computing 4.12 ms, and 0.26 without<!--/-->.
 
-And a home that is only cut off for a while, and comes back? <!--silent-->5 homes lost nothing and were only heard of by nobody for a while: 5 times the machine went on elsewhere, 0 of 66,510 answers were wrong, 0 confirmed writes missing, and when that home was heard again it ran the machine no more<!--/-->.
+And a home that is only cut off for a while, and comes back? <!--silent-->5 homes lost nothing and were only heard of by nobody for a while: 5 times the machine went on elsewhere, 0 of 77,424 answers were wrong, 0 confirmed writes missing, and when that home was heard again it ran the machine no more<!--/-->.
 
 And if the control node that leads the cluster was on the home? <!--leads-->The control node that led the cluster was on the home each time that a machine began to be kept, and had handed the lead to another server when that home was taken away: 40 of 40 connections went on over 10 homes, 0 of 136,128 answers were wrong, 0 confirmed writes missing, and the last client was answered again after 0.50 s at the middle, 0.86 s at the most<!--/-->.
 
