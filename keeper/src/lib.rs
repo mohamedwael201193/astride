@@ -266,9 +266,6 @@ where
     }
 }
 
-/// Which home answered last, and when.
-type Heard = (NodeName, Instant);
-
 pub struct Keeper {
     client: Client,
     out: Arc<dyn Hears>,
@@ -328,6 +325,53 @@ async fn has_first(client: &Client, machine: &MachineId) -> Result<bool, virtax:
 async fn tidies_up(client: Client, machine: MachineId) {
     for old in spare(ready(&client, &machine).await.unwrap_or_default()) {
         let _ = client.point(old).remove().await;
+    }
+}
+
+/// Knocks there once and again, and says whether all was silent for [`SILENT`]. It ends with the first answer. A computer
+/// that is busy itself may not get to look for an answer for that long, so it is so many knocks as well.
+async fn silent(at: SocketAddr) -> bool {
+    let began = Instant::now();
+    let mut knocks = tokio::task::JoinSet::new();
+    let mut left = SILENT.as_millis().div_ceil(KNOCKS.as_millis());
+    loop {
+        knocks.spawn(async move {
+            match tokio::net::TcpStream::connect(at).await {
+                Ok(_) => true,
+                // Its kernel says that nobody listens: a worker that is being replaced.
+                Err(error) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+            }
+        });
+        let next = tokio::time::sleep(KNOCKS);
+        tokio::pin!(next);
+        loop {
+            tokio::select! {
+                biased;
+                Some(answered) = knocks.join_next() => {
+                    if answered.unwrap_or(false) {
+                        return false;
+                    }
+                }
+                () = &mut next => break,
+            }
+        }
+        left = left.saturating_sub(1);
+        if left == 0 && began.elapsed() >= SILENT {
+            return true;
+        }
+    }
+}
+
+/// How sure it is that a worker with so much memory `left` has room for a machine with `memory`, the surest first. To go
+/// on there from a point, the machine needs its memory and the layers of the point, which are as much again at the most.
+fn room(left: u64, memory: u64) -> u8 {
+    const BESIDE: u64 = 256 << 20;
+    if left >= memory.saturating_mul(2).saturating_add(BESIDE) {
+        0
+    } else if left >= memory.saturating_add(BESIDE) {
+        1
+    } else {
+        2
     }
 }
 
@@ -489,7 +533,8 @@ impl Keeper {
     /// Waits until the machine is to go on elsewhere: the cluster says that its home is dead, or,
     /// if nobody hears what it does there, that home says nothing any more.
     async fn dies(&self, machine: &MachineId) -> Result<Gone, Stopped> {
-        let mut heard: Option<Heard> = None;
+        // The home that answered last.
+        let mut heard: Option<NodeName> = None;
         let began = Instant::now();
         loop {
             match self.home_of(machine).await {
@@ -531,37 +576,22 @@ impl Keeper {
         }
     }
 
-    /// Whether `home`, which was heard before, has not been for [`SILENT`]. It may be alive all the same:
-    /// what the machine does there is heard by nobody, so it does no harm if it goes on elsewhere
-    /// too soon. Without that only the cluster can say so. While it says nothing it is knocked at
-    /// again and again, and the cluster is asked nothing meanwhile.
-    async fn is_silent(&self, home: &NodeName, at: &str, heard: &mut Option<Heard>) -> bool {
+    /// Whether `home`, which was heard before, is silent now: of all knocks within [`SILENT`], one every
+    /// [`KNOCKS`], none was answered, and the first of them has waited for all of that time. So neither a slow answer nor
+    /// a lost packet makes it silent, nor how long the cluster took for what it was asked before this. It may
+    /// be alive all the same: what the machine does there is heard by nobody, so it does no harm if it goes on
+    /// elsewhere too soon. Without that only the cluster can say so.
+    async fn is_silent(&self, home: &NodeName, at: &str, heard: &mut Option<NodeName>) -> bool {
         let at = at
             .parse::<SocketAddr>()
             .map(|at| at.ip())
             .or_else(|_| at.parse::<IpAddr>());
         let Ok(at) = at else { return false };
-        loop {
-            let began = Instant::now();
-            let knock = tokio::net::TcpStream::connect((at, WORKERS));
-            let answers = match tokio::time::timeout(KNOCKS, knock).await {
-                Ok(Ok(_)) => true,
-                // Its kernel says that nobody listens: a worker that is being replaced.
-                Ok(Err(error)) => error.kind() == std::io::ErrorKind::ConnectionRefused,
-                Err(_) => false,
-            };
-            if answers {
-                *heard = Some((home.clone(), Instant::now()));
-                return false;
-            }
-            match heard {
-                Some((known, last)) if known == home && last.elapsed() > SILENT => return true,
-                Some((known, _)) if known == home => {
-                    tokio::time::sleep(KNOCKS.saturating_sub(began.elapsed())).await;
-                }
-                _ => return false,
-            }
+        if silent(SocketAddr::new(at, WORKERS)).await {
+            return heard.as_ref() == Some(home);
         }
+        *heard = Some(home.clone());
+        false
     }
 
     /// Whether the machine's home is dead, as the cluster says.
@@ -767,8 +797,9 @@ impl Keeper {
         .await
     }
 
-    /// The workers that may take the machine that `was`, in the place of `home`. Those that lend
-    /// to it are asked first: the first of them has its memory already
+    /// The workers that may take the machine that `was`, in the place of `home`. Those that surely have room for it come
+    /// first: the one that is gone is removed before the other is made, so a refusal then is a machine
+    /// that waits. Of those, the ones that lend to it are asked first: the first of them has its memory already
     /// (`worker/bin/src/work/ahead.rs`). Then those with the most memory left.
     async fn others(
         &self,
@@ -789,7 +820,8 @@ impl Keeper {
             let bytes = |of: Option<virtax::Bytes>| of.map_or(0, u64::from);
             let left = bytes(worker.memory_total).saturating_sub(bytes(worker.memory_in_use));
             let lends = was.lent.iter().position(|lent| lent.by == worker.name);
-            (lends.unwrap_or(usize::MAX), std::cmp::Reverse(left))
+            let room = room(left, u64::from(was.shape.memory));
+            (room, lends.unwrap_or(usize::MAX), std::cmp::Reverse(left))
         });
         Ok(others
             .into_iter()
@@ -1063,6 +1095,32 @@ mod tests {
             made: seconds.map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
             stays: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_home_is_silent_once_no_knock_is_answered_and_not_while_one_is() {
+        let listens = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listens.local_addr().unwrap();
+        assert!(!silent(at).await);
+        drop(listens);
+        assert!(!silent(at).await, "its kernel answers that nobody listens");
+        // Kept for documents: nobody has it. Where there is no way to it at all that is as silent.
+        let began = Instant::now();
+        assert!(silent("192.0.2.1:7403".parse().unwrap()).await);
+        assert!(
+            began.elapsed() >= SILENT,
+            "the first knock had all of the time"
+        );
+    }
+
+    #[test]
+    fn a_server_with_room_for_the_machine_and_its_point_comes_first() {
+        let mib = |n: u64| n << 20;
+        assert_eq!(room(mib(1452), mib(256)), 0);
+        assert_eq!(room(mib(600), mib(256)), 1);
+        assert_eq!(room(mib(416), mib(256)), 2);
+        assert_eq!(room(mib(1420), mib(512)), 0);
+        assert_eq!(room(mib(1168), mib(512)), 1);
     }
 
     #[test]
