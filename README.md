@@ -151,7 +151,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
   <!--speed-->3.64 times (1.84 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->8.9 s<!--/--> that takes.
 
 - **Losses that cost nothing.** Every line of every program was held against a run without a loss.
-  - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
+  - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 1.1 s, and went on<!--/-->.
   - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.4 to 1.5 s, and went on<!--/-->.
   - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing. Open connections were silent for 0.2 to 0.7 s, and went on<!--/-->.
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 1.9 s, and went on<!--/-->.
@@ -184,7 +184,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `known-home`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `safe`, `secret`, `soak` with build bf902120; `known-home`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 
