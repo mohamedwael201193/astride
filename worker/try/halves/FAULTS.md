@@ -1,6 +1,6 @@
 # What went wrong, and what was done about it
 
-Faults of this fork, found between 28 December 2026 and 1 January 2027, before the build that is here. Each was repaired, and a test, a planted mistake or a
+Faults of this fork, found between 28 December 2026 and 2 January 2027, before the build that is here. Each was repaired, and a test, a planted mistake or a
 measure looks for it since. The words in quotes are the title of the commit. [LEDGER.md](results/LEDGER.md) has every run, by build.
 
 ## Things a run found
@@ -69,6 +69,9 @@ measure looks for it since. The words in quotes are the title of the commit. [LE
 They are what [HALVES.md](../../../HALVES.md#its-limits) calls its limits: a machine that nobody keeps needs its home to live; programs bound to lent processors that write all the time can hold up a command for
 tens of seconds; the disk reading straight from memory that programs keep writing is up to hundreds of times slower; a lender that fails again and again
 is asked again and again; many programs gain nothing on several servers, and some are slower.
+| A machine larger than its home stood still when a server was lost, and nothing was heard of it again | Home had to put memory away on its disk before it could take in what the lost server had had, and waited for the module's thread that does so. That thread slept, as it saw no lack yet, and waited in its turn for home to take more. Now home waits only while something is put away | "halves: home waits for its disk only while the module puts something away", and the commits after it up to 006cd026 |
+| With each vmm in a jail no machine could be lent a processor any more | The jail took away what lending used and nobody had written down: a higher priority for the threads that answer for pages, the state of a neighbour's process in `/proc`, and the files that a vmm before it had left. Each has a narrow way through now, and the rest stays shut | "A vmm can use up little, and none runs where its jail cannot be had", and the commits before it |
+| After the loss of a home a client sat in silence for up to a second, though the machine ran again | Linux doubles the time before it says a thing again. The machine's module now tells each client, as the machine goes on, in a way that TCP has taken since [RFC 6069](https://www.rfc-editor.org/rfc/rfc6069) as a sign to try at once | "A machine that goes on tells its clients before anything else" |
 
 ## Faults of the measuring itself
 
@@ -84,3 +87,9 @@ is asked again and again; many programs gain nothing on several servers, and som
 - `measure held` said "0.1 s after" of a home without power. It had begun to count once the server had not answered a ping for a second. It counts
   from the last answer now, and every result made the old way was measured again.
 - The client of `measure held` began a moment before the program that it talks to, was refused, and one round of ten was said to have lost all of its connections.
+- A machine whose servers had all been lost at once was said to answer after 44.6 s. Part of that was ours: a service that lays the lab's network when a
+  server starts had a wrong word in it, failed, and was tried again and again on the first server. Another part was the product's: whoever keeps a machine
+  waited out a control node that was silent, and asks the others after a second now. Both are repaired, and it was measured again.
+- Two writes that a client had seen confirmed were written down as missing, once, after a home's loss. Twenty more homes of the same build had none
+  missing, and the tool was seen to count a command that the machine had refused to run as a file without an end. That this was it in the first case as well
+  is an inference. [What that run said](results/not-passed/held-on-6503d89b.txt) is kept with those that did not pass.
