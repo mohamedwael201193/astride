@@ -263,6 +263,7 @@ fn worker_routes() -> Routes {
         replies: Vec::new(),
         public: Vec::new(),
         connected: Vec::new(),
+        ..virtax_network::Routes::default()
     }
 }
 
@@ -304,6 +305,7 @@ fn ingress_routes(ports: &[u16]) -> Routes {
             .map(public)
             .collect(),
         connected: Vec::new(),
+        ..virtax_network::Routes::default()
     }
 }
 

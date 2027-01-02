@@ -259,7 +259,7 @@ def world():
     """Connections that the machine opened itself, to a computer outside."""
     every = numbers("world")
     return (f"{every['homes lost']} homes were taken away for good with {every['connections open']} connections open that the machine had made to a computer outside: {every['connections went on']} of them went on, {many(every['numbers heard'])} numbers were heard there, {every['not in their place']} of them missing, twice or out of their place, "
-            f"and that computer heard nothing for {every['longest silence s middle']} s at the middle, {every['longest silence s most']} s at the most")
+            f"and as the home was lost that computer heard nothing for {every['silent by the loss s middle']} s at the middle, {every['silent by the loss s most']} s at the most")
 
 
 def silent():

@@ -31,11 +31,13 @@ import json, socket, sys, threading, time
 all_ = {{}}
 def one(c, at):
     c.setsockopt(6, 1, 1); c.settimeout(60)
-    did = dict(name=None, heard=0, wrong=0, last=time.time(), longest=0.0, ended=None, by=at[0])
+    did = dict(name=None, heard=0, wrong=0, last=time.time(), gaps=[], ended=None, by=at[0])
     try:
         did["name"] = c.recv(8, socket.MSG_WAITALL).decode(); all_[did["name"]] = did
         while len(said := c.recv(8, socket.MSG_WAITALL)) == 8:
-            now = time.time(); did["longest"] = max(did["longest"], now - did["last"]); did["last"] = now
+            now = time.time()
+            if now - did["last"] > 0.2: did["gaps"].append([did["last"], now])
+            did["last"] = now
             did["heard"] += 1; did["wrong"] += int(said) != did["heard"]
             c.sendall(b"%08d" % did["heard"])
         did["ended"] = "it was closed"
@@ -103,10 +105,12 @@ def once(say, every, number, given):
         # What that computer has heard the machine has written down, and both have the same numbers.
         missing = sum(said[int(one["name"])][: one["heard"]] != [f"{n:08d}" for n in range(1, one["heard"] + 1)] for one in ours)
         control = after[0]["silent"] > 15 or after[0]["ended"] is not None
+        # Its clock and this one's may differ by some thousandths of a second. What began before the loss and ended after it is the loss's.
+        spans = lambda one: max((end - start for start, end in one["gaps"] if start < at + 2 and end > at), default=0.2)
         numbers = {"on": len(on), "heard": sum(one["heard"] for one in ours), "wrong": sum(one["wrong"] for one in ours), "missing": missing, "same": other.boot() == boot and other.address() == address,
-                   "longest": max(one["longest"] for one in ours), "control": control, "by": by, "after": sum(one["heard"] - before[int(one["name"])]["heard"] for one in ours)}
+                   "longest": max(map(spans, ours)), "first": min(map(spans, ours)), "other": max((end - start for one in ours for start, end in one["gaps"] if not (start < at + 2 and end > at)), default=0.2), "control": control, "by": by, "after": sum(one["heard"] - before[int(one["name"])]["heard"] for one in ours)}
         say(f"  {number}: {home.name} is gone for good, with {CONNECTIONS} connections open from the machine to a computer outside, which saw them come from {', '.join(sorted(by))}. The machine went on at {other.state()['on']}, {'with the same boot of its kernel and the same address' if numbers['same'] else 'NOT THE SAME'}. "
-            f"{len(on)} of them went on: {numbers['heard']} numbers heard there, {numbers['after']} of them after that, {numbers['wrong']} missing, twice or out of their place, silent for {numbers['longest']:.2f} s at the longest; files of the machine without one that was heard: {missing}. The one that was made before {'ended' if control else 'WENT ON AS WELL'}.")
+            f"{len(on)} of them went on: {numbers['heard']} numbers heard there, {numbers['after']} of them after that, {numbers['wrong']} missing, twice or out of their place, the first silent for {numbers['first']:.2f} s by the loss and the last for {numbers['longest']:.2f} s, and none for more than {numbers['other']:.2f} s at any other time; files of the machine without one that was heard: {missing}. The one that was made before {'ended' if control else 'WENT ON AS WELL'}.")
         return numbers
     finally:
         if hears:
@@ -133,5 +137,5 @@ def world(given, say, every):
     all_ = [once(say, every, number, given) for number in range(1, (given.times or 5) + 1)]
     total = lambda what: sum(one[what] for one in all_)
     say.ends(homes_lost=len(all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("on"), numbers_heard=total("heard"), heard_after_the_loss=total("after"), not_in_their_place=total("wrong"), files_without_one=total("missing"),
-             longest_silence_s_middle=f"{middle([one['longest'] for one in all_]):.2f}", longest_silence_s_most=f"{max(one['longest'] for one in all_):.2f}", control="ended each time" if all(one["control"] for one in all_) else "DID NOT END", servers=len(every))
+             silent_by_the_loss_s_middle=f"{middle([one['longest'] for one in all_]):.2f}", silent_by_the_loss_s_most=f"{max(one['longest'] for one in all_):.2f}", silent_at_another_time_s_most=f"{max(one['other'] for one in all_):.2f}", control="ended each time" if all(one["control"] for one in all_) else "DID NOT END", servers=len(every))
     return all(one["same"] and one["on"] == CONNECTIONS and not (one["wrong"] or one["missing"]) and one["control"] for one in all_)

@@ -109,9 +109,16 @@ def middle(all_):
 
 
 def leader():
-    """The control node that leads the cluster, by its name."""
-    said = asked("cluster", "leader")["leader"]
-    return said["name"] if isinstance(said, dict) else said
+    """The control node that leads the cluster, by its name. `vx` says it at once, and each new one as it comes."""
+    asks = subprocess.Popen(["vx", "cluster", "leader", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        said = asks.stdout.readline() if select.select([asks.stdout], [], [], 30)[0] else ""
+    finally:
+        asks.kill()
+        asks.wait()
+    if not said.strip():
+        raise Stops("no control node leads the cluster")
+    return json.loads(said)["leader"]["name"]
 
 
 def leads(home, every):

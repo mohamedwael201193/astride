@@ -183,6 +183,7 @@ fn worker_routes() -> Routes {
         replies: Vec::new(),
         public: Vec::new(),
         connected: Vec::new(),
+        ..virtax_network::Routes::default()
     }
 }
 
