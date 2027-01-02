@@ -273,6 +273,13 @@ impl Processes for Program {
                 .custom_flags(libc::O_NOFOLLOW)
                 .open(&log)?
         };
+        if self.shows.is_some() {
+            // It is shown what is there as it begins. On a new server the first one begins before any
+            // machine has had its assets made.
+            let cache = Processes::assets(self);
+            virtax_vmm::assets::seen::lets_vmms_in(&cache)
+                .with_context(|| format!("no place for assets in {}", cache.display()))?;
+        }
         let mut command = tokio::process::Command::new(&self.program);
         command
             .arg("--orders")
