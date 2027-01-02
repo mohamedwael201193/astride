@@ -33,6 +33,7 @@ really reset in nine of them. Which plug, and when, is up to you.
 | A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
 | A long count, faster than any one server | <!--known:without a loss s middle-->34.4<!--/--> s on four servers, <!--known:alone s-->114.6<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
 | A server reset in the middle of it | done in <!--known:with a loss s middle-->43.6<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
+| Somebody breaks out of a machine into its vmm | <!--jail-->Of 31 things that somebody in a vmm could try, 31 work as root, as every vmm ran before, and 0 in the jail that each vmm enters here; the machine beside it runs on<!--/--> | [jail.txt](worker/try/halves/results/jail.txt), [how](HALVES.md#what-a-vmm-may-do-beside-that) |
 | Every loss between separate servers, all builds | <!--history-in-short-->3,284 losses, 917,790,904 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
 
 virtax's own [comparison with vSphere](https://virtax.dev/blog/virtax-vs-vmware/) names what speaks for the other side: that it "survives a host failure without dropping a connection". On this fork a machine of
@@ -88,6 +89,8 @@ from there on the other one, **with the same kernel, the same address and the co
 [service for all that have a label](site/src/docs/text/keep.md#keep-them-all-for-good).
 
 <!--held-->20 homes were taken away for good with 80 connections open to the machine: all of them went on. Of 215,806 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.53 s at the middle, and the last one within 0.67 s, 1.84 s at the most. While it was kept so an answer took 31.6 ms at the middle, 5.5 without that, and 19 of 20 came within 97.8 ms, and the machine was on several servers 71% of the time. On 2 physical servers: 10 homes were taken away for good, their power cut, with 40 connections open to the machine: all of them went on. Of 81,432 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.35 s at the middle, and the last one within 0.49 s, 0.56 s at the most. While it was kept so an answer took 53.3 ms at the middle, 5.9 without that, and 19 of 20 came within 145.6 ms, and the machine was on several servers 64% of the time<!--/-->.
+
+What it costs: <!--answers-->An answer of a machine that does nothing else took 2.71 ms at the middle while it was kept and 0.23 without that, and 7.28 ms with twenty clients at once; with all of its processors computing 5.88 ms, and 0.98 without<!--/-->.
 
 <!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and answered 23.0 s after the loss at the middle. Of 47,418 writes that a client saw confirmed 0 were missing<!--/-->.
 
