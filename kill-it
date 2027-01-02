@@ -24,7 +24,7 @@ no() { echo "kill-it: $*" >&2; exit 2; }
 case " $* " in *" --help "* | *" -h "*) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"; exec python3 "$here/kill-it.d/run.py" --help ;; esac
 [ "$(uname -sm)" = "Linux x86_64" ] || no "this is $(uname -sm), and it takes Linux on x86-64"
 [ -e /dev/kvm ] || no "there is no /dev/kvm: turn on virtualization, or nested virtualization, for this computer"
-cat /sys/module/kvm_{intel,amd}/parameters/nested 2>/dev/null | grep -q '^[Y1]' || no "a virtual machine here may not make some of its own: nested=1 for the module kvm_intel or kvm_amd"
+grep -qs '^[Y1]' /sys/module/kvm_{intel,amd}/parameters/nested || no "a virtual machine here may not make some of its own: nested=1 for the module kvm_intel or kvm_amd"
 for one in qemu-system-x86_64:qemu-system-x86 qemu-img:qemu-utils python3:python3 openssl:openssl ssh:openssh-client ssh-keygen:openssh-client; do
     command -v "${one%:*}" >/dev/null || no "there is no ${one%:*}: sudo apt install ${one#*:}"
 done

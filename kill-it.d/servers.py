@@ -150,7 +150,9 @@ class Server:
             "ca_certs": {"trusted": [authority]},
             "write_files": [{"path": "/etc/hosts", "append": True, "content": f"{names}\n"}, {"path": "/etc/cloud/cloud.cfg.d/99-hosts.cfg", "content": "manage_etc_hosts: false\n"}],
             # Nothing looks for work by itself while this is measured.
-            "runcmd": [["systemctl", "disable", "--now", "unattended-upgrades", "apt-daily.timer", "apt-daily-upgrade.timer", "snapd", "snapd.socket", "multipathd"]],
+            "runcmd": [["systemctl", "disable", "--now", "unattended-upgrades", "apt-daily.timer", "apt-daily-upgrade.timer", "snapd", "snapd.socket", "multipathd"],
+                       # It has done its work. At the next boot it would put a network of its own in the place of this one.
+                       ["touch", "/etc/cloud/cloud-init.disabled"]],
         })).encode()
 
     def begins(self):
