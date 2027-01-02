@@ -65,6 +65,25 @@ says()
 """
 
 
+# One program for each processor, in its own memory: a line for so many steps of arithmetic, each from the one before. So a
+# processor or a page that is not what it was shows in every line after it.
+STEPS = 1_000_000
+CHAIN = ("$| = 1; use integer; my ($x, $n) = ($ARGV[0], 0); "
+         f"while (1) {{ for (1 .. {STEPS}) {{ $x = ($x * 1103515245 + 12345) & 0x7fffffff }} $n++; print \"$n $x\\n\" }}")
+
+
+def chain(seed, lines):
+    """The same lines, by another way: so many steps of x * a + b at once are one such step with another a and b."""
+    a, b, size = 1, 0, 1 << 31
+    for _ in range(STEPS):
+        a, b = a * 1103515245 % size, (b * 1103515245 + 12345) % size
+    x, all_ = seed, []
+    for line in range(1, lines + 1):
+        x = (x * a + b) % size
+        all_.append(f"{line} {x}")
+    return all_
+
+
 class Machine:
     def __init__(self, vx, id_, servers):
         self.vx, self.id, self.servers = vx, id_, {one.name: one for one in servers}
@@ -76,6 +95,30 @@ class Machine:
         out, end = self.do("python3", "-c", "import subprocess, sys; open('/program.py', 'w').write(sys.argv[1]); subprocess.Popen(['python3', '/program.py', *sys.argv[2:]], stdin=subprocess.DEVNULL, stdout=open('/said', 'w'), stderr=subprocess.STDOUT, start_new_session=True)", program, *words)
         if end:
             raise Stops(f"a program does not begin in the machine: {out.strip()[-300:]}")
+
+    def computes(self):
+        for seed in range(1, self.cpus + 1):
+            self.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
+
+    def computed(self):
+        """How many lines its programs have computed, and how many of those are wrong."""
+        lines, wrong = 0, 0
+        for seed in range(1, self.cpus + 1):
+            out, end = self.do("cat", f"/var/tmp/chain.{seed}", seconds=60)
+            if end:
+                raise Stops(f"what a program computed is not read out of the machine: {out.strip()[-200:]}")
+            # The last one may be half written.
+            found = out.split("\n")[:-1]
+            lines += len(found)
+            wrong += sum(one != two for one, two in zip(found, chain(seed, len(found))))
+        return lines, wrong
+
+    def has_some_away(self, seconds):
+        """What `halves look` says on the home, once processors are at a lender, or after so long what it says then."""
+        end = time.monotonic() + seconds
+        while not (now := self.look().get("away", [])) and time.monotonic() < end:
+            time.sleep(0.1)
+        return now
 
     def state(self):
         return self.vx.asked("machine", "get", self.id)
@@ -113,11 +156,11 @@ class Machine:
         until(seconds, is_it, lambda: f"{server.name} does not lend to it: {self.lent()} {tries[-1:]}", 2)
 
 
-def made(vx, servers, disk, name, cpus, memory, on, spreads):
+def made(vx, servers, disk, network, name, cpus, memory, on, spreads):
     copy = vx.asked("disk", "copy", disk, "--name", f"disk-of-{name}")["id"]
     vx("disk", "wait", copy, seconds=120)
     spread = ["--env", "VIRTAX_SPREAD=1"] if spreads else []
-    machine = Machine(vx, vx.asked("machine", "create", copy, "--name", name, "--cpus", cpus, "--memory", memory, "--on", on.name, *spread, "--", "sleep", "infinity", seconds=120)["id"], servers)
+    machine = Machine(vx, vx.asked("machine", "create", copy, "--name", name, "--cpus", cpus, "--memory", memory, "--on", on.name, "--net", f"eth0={network}", *spread, "--", "sleep", "infinity", seconds=120)["id"], servers)
     machine.cpus = cpus
     vx("machine", "wait", machine.id, "running", seconds=240)
     return machine.answers(240, f"the machine {name} does not answer")
@@ -159,6 +202,16 @@ def missing(machine, confirmed):
     return int(out)
 
 
+def leader(vx):
+    """The control node that leads the cluster, and so the server that it is on."""
+    return vx.asked("node", "list").get("leader") or "no control node"
+
+
+def at_the(away, lender):
+    """What `halves look` said a moment before, and no more than that."""
+    return f"A moment before, `halves look` said that processors {', '.join(map(str, away))} were at {lender.name}" if away else "A moment before, `halves look` said that all of its processors were at home"
+
+
 class Kept:
     """`vx machine keep --hold`, on a server that is not the home."""
 
@@ -166,10 +219,11 @@ class Kept:
         self.vx, self.machine = vx, machine
         self.program = vx.on.start(vx.words("machine", "keep", machine.id, "--hold", "--once", "--json") + " 2>&1")
 
+    def is_over(self):
+        return self.program.poll() is not None
+
     def is_ready(self):
-        if self.program.poll() is not None:
-            raise Stops(f"`vx machine keep` ended: {self.program.stdout.read().strip()[-400:]}")
-        return any("kept-point" in (one.get("labels") or {}) and one.get("of") == self.machine.id and one.get("ready") for one in self.vx.asked("point", "list")["points"])
+        return self.is_over() or any("kept-point" in (one.get("labels") or {}) and one.get("of") == self.machine.id and one.get("ready") for one in self.vx.asked("point", "list")["points"])
 
     def went_on(self, seconds):
         try:
