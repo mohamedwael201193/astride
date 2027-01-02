@@ -12,10 +12,11 @@ What a home's death costs is another matter, and measured elsewhere (`measure ho
 home is moved before its power goes, not after."""
 
 import json
+import sys
 import time
 
 from killed import PORTS, Echo, Said, confirmed, is_back, prepared, reads_back, without_a_loss
-from servers import Machine, Stops, built, faults, run, until, vx
+from servers import Machine, Stops, built, faults, run, tried, until, vx
 
 ROUNDS = 1200
 RESETS = "sudo sh -c 'echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger'"
@@ -85,7 +86,8 @@ def once(say, every, number, lives, right, memory):
 
         def drained(server):
             """The server has no part of the machine any more, and others have all of it."""
-            vx("node", "drain", server.name)
+            # The server that was lost a moment ago may have had the control node that led: then it is said again, as vx asks for.
+            until(30, lambda: tried("node", "drain", server.name)[1] == 0, f"{server.name} is not drained", 1)
 
             def is_empty():
                 on = next(one for one in every if one.name == machine.state()["on"])
@@ -120,9 +122,9 @@ def once(say, every, number, lives, right, memory):
             bad.append(f"{len(said.lived)} of 2 programs came to their end")
     finally:
         machine.__exit__()
-        if bad or not steps:
+        if bad or not steps or sys.exc_info()[0]:
             for one in (home, lender):
-                vx("node", "undrain", one.name, check=False)
+                until(60, lambda one=one: tried("node", "undrain", one.name)[1] == 0, f"{one.name} does not serve again", 2)
     if bad:
         say(f"  NOT AS IT SHOULD BE: {'; '.join(bad)}")
     return steps, bad, many
