@@ -19,7 +19,12 @@ It runs on the server that is to be the machine's home, and finds the others in 
 | `known` | A number that everybody can look up, counted while a server is lost |
 | `postgres` | A database that is not ours: what its clients saw confirmed is there after a server under it is lost |
 | `home`, `goes-back` | The home is lost, without `vx machine keep` and with it |
-| `held` | The same with connections open to the machine |
+| `held` | The same with connections open to the machine: its home reset, cut off for a while, with the control node that leads on it, or only taken for dead |
+| `world` | The same with connections open that the machine itself made to a computer outside |
+| `together` | Every server loses its memory at the same moment |
+| `postgres-home` | The database again, and its home is lost |
+| `answers` | What one small answer takes while the machine is kept |
+| `jail` | What somebody in a vmm could do to its server and its neighbours |
 | `replaced` | Every server under a running machine is replaced by another |
 | `beside` | Two machines on the same servers |
 | `order` | The order of memory between processors of all servers |
