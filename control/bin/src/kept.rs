@@ -86,8 +86,8 @@ fn is_over(now: &MachineId, how: How, told: &[(Seen, How)], state: &State) -> bo
         Some((seen, wanted)) => !seen.goes && *wanted != how,
         None => state
             .table::<Machines>()
-            .in_order()
-            .any(|machine| machine.id == now.as_str() && !machine.labels.contains_key(GOES)),
+            .get(&String::from(now.as_str()))
+            .is_some_and(|machine| !machine.labels.contains_key(GOES)),
     }
 }
 

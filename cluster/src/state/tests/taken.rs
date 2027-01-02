@@ -243,6 +243,11 @@ const ORDER_FREE: &[(&str, &str, &str)] = &[
         "homes",
         "a set of the addresses of the homes of kept machines",
     ),
+    (
+        "control/bin/src/kept.rs",
+        "told",
+        "the machines that the cluster is told to keep, each kept on its own",
+    ),
 ];
 
 /// The type an ordered kind's field names: `members` is `Members`.
