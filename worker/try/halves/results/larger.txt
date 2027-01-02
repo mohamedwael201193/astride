@@ -1,0 +1,77 @@
+# 2027-01-02 03:43:21 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.09
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.12
+# there and back, ms: worker-0 worker-1 0.301, worker-0 worker-2 0.335, worker-0 worker-3 0.300, worker-1 worker-2 0.346, worker-1 worker-3 0.261, worker-2 worker-3 0.369
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure memory --lose 4 --times 2 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/larger.txt
+
+A machine with 11898 MiB, and no server has more than 7932. What its home has no room for of what the others hold is on its home's disk, where the host
+module puts memory away. A thread on each of its 8 processors fills its part of 9518 MiB, reads it back, and reads that of the next, 2 rounds of it. In each of
+4 runs another server is reset, drawn by lot, in the middle of the first filling and while that is read, by turns. The lots are those of seed 642208661. Each run has a
+new machine. Beside the threads a program on the first processor answers a connection from outside ten times a second: its longest silence is how long the machine
+stood still. And each thread says how long its slowest MiB took. The control is the same program that leaves one word out in each part, which has to be found.
+
+as the cluster has it: [{"asked": false, "by": "worker-1", "cpus": 2, "memory": 3087007744, "room": 3858759680}, {"asked": false, "by": "worker-2", "cpus": 2, "memory": 3087007744, "room": 3858759680}, {"asked": false, "by": "worker-3", "cpus": 2, "memory": 3214934016, "room": 4018667520}], kept at home at the most 3858759680
+control: found: 256 MiB by 8 threads, WRONG 16
+
+with no loss:
+   142.6 s  round 1, each writes its own: 0.07 GiB/s, wrong 0, the longest MiB took 5.26 s
+   171.9 s  round 1, each reads its own: 0.32 GiB/s, wrong 0, the longest MiB took 0.07 s
+   222.6 s  round 1, each reads the next one's: 0.18 GiB/s, wrong 0, the longest MiB took 0.67 s
+   369.9 s  round 2, each writes its own: 0.06 GiB/s, wrong 0, the longest MiB took 0.70 s
+   404.4 s  round 2, each reads its own: 0.27 GiB/s, wrong 0, the longest MiB took 0.11 s
+   434.2 s  round 2, each reads the next one's: 0.31 GiB/s, wrong 0, the longest MiB took 2.51 s
+    the longest silence of the connection was 3.10 s; at the most 5871 MiB were on the disk
+
+run 1:
+    37.2 s  worker-1 IS RESET, with 0 MiB on the disk of the machine's home
+   128.6 s  round 1, each writes its own: 0.07 GiB/s, wrong 0, the longest MiB took 8.89 s
+   184.0 s  round 1, each reads its own: 0.17 GiB/s, wrong 0, the longest MiB took 0.23 s
+   259.9 s  round 1, each reads the next one's: 0.12 GiB/s, wrong 0, the longest MiB took 0.68 s
+   392.3 s  round 2, each writes its own: 0.07 GiB/s, wrong 0, the longest MiB took 1.37 s
+   453.3 s  round 2, each reads its own: 0.15 GiB/s, wrong 0, the longest MiB took 0.38 s
+   524.9 s  round 2, each reads the next one's: 0.13 GiB/s, wrong 0, the longest MiB took 0.66 s
+    the vmm at home: 2027-01-02T03:52:27.884152Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=1176536 took=145.675492ms
+    the vmm at home: 2027-01-02T03:52:27.964052Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 3s" last=false
+    worker-1 was reset 37.2 s after the beginning. Home had seen to it in 0.15 s. The machine's connection was silent for 6.70 s at the longest, and the slowest MiB of any thread took 8.89 s. The next time that all 9518 MiB were read took 76 s; 0 words wrong; at the most 5908 MiB on the disk
+
+run 2:
+   143.5 s  round 1, each writes its own: 0.07 GiB/s, wrong 0, the longest MiB took 5.18 s
+   170.4 s  worker-1 IS RESET, with 5808 MiB on the disk of the machine's home
+   182.0 s  round 1, each reads its own: 0.24 GiB/s, wrong 0, the longest MiB took 3.33 s
+   254.0 s  round 1, each reads the next one's: 0.13 GiB/s, wrong 0, the longest MiB took 1.16 s
+   395.6 s  round 2, each writes its own: 0.07 GiB/s, wrong 0, the longest MiB took 0.40 s
+   465.8 s  round 2, each reads its own: 0.13 GiB/s, wrong 0, the longest MiB took 0.35 s
+   537.1 s  round 2, each reads the next one's: 0.13 GiB/s, wrong 0, the longest MiB took 0.43 s
+    the vmm at home: 2027-01-02T04:04:02.175706Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=745435 took=124.386459ms
+    the vmm at home: 2027-01-02T04:04:02.279730Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 3s" last=false
+    worker-1 was reset 170.4 s after the beginning. Home had seen to it in 0.12 s. The machine's connection was silent for 3.01 s at the longest, and the slowest MiB of any thread took 3.33 s. The next time that all 9518 MiB were read took 72 s; 0 words wrong; at the most 5829 MiB on the disk
+
+run 3:
+    71.9 s  worker-1 IS RESET, with 2060 MiB on the disk of the machine's home
+   139.8 s  round 1, each writes its own: 0.07 GiB/s, wrong 0, the longest MiB took 4.80 s
+   201.6 s  round 1, each reads its own: 0.15 GiB/s, wrong 0, the longest MiB took 2.97 s
+   281.1 s  round 1, each reads the next one's: 0.12 GiB/s, wrong 0, the longest MiB took 1.28 s
+   430.8 s  round 2, each writes its own: 0.06 GiB/s, wrong 0, the longest MiB took 4.20 s
+   490.2 s  round 2, each reads its own: 0.16 GiB/s, wrong 0, the longest MiB took 0.40 s
+   561.8 s  round 2, each reads the next one's: 0.13 GiB/s, wrong 0, the longest MiB took 3.47 s
+    the vmm at home: 2027-01-02T04:11:55.842478Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=1196816 took=178.271835ms
+    the vmm at home: 2027-01-02T04:11:55.937937Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 3s" last=false
+    worker-1 was reset 71.9 s after the beginning. Home had seen to it in 0.18 s. The machine's connection was silent for 3.44 s at the longest, and the slowest MiB of any thread took 4.80 s. The next time that all 9518 MiB were read took 79 s; 0 words wrong; at the most 5882 MiB on the disk
+
+run 4:
+   139.0 s  round 1, each writes its own: 0.07 GiB/s, wrong 0, the longest MiB took 8.61 s
+   169.7 s  round 1, each reads its own: 0.30 GiB/s, wrong 0, the longest MiB took 0.57 s
+   200.0 s  worker-1 IS RESET, with 5806 MiB on the disk of the machine's home
+   222.4 s  round 1, each reads the next one's: 0.18 GiB/s, wrong 0, the longest MiB took 3.29 s
+   460.7 s  round 2, each writes its own: 0.04 GiB/s, wrong 0, the longest MiB took 2.38 s
+   546.8 s  round 2, each reads its own: 0.11 GiB/s, wrong 0, the longest MiB took 0.90 s
+   615.2 s  round 2, each reads the next one's: 0.14 GiB/s, wrong 0, the longest MiB took 0.58 s
+    the vmm at home: 2027-01-02T04:23:57.876519Z  WARN virtax_vmm::vm::halves::lost: the processors of a half that is gone go on here processors=2 pages=521210 took=114.461762ms
+    the vmm at home: 2027-01-02T04:23:57.960639Z  WARN virtax_vmm::vm::halves::home: a half is gone and had nothing of the machine: it goes on without why="the other half is gone: nothing was heard of it for 3s" last=false
+    worker-1 was reset 200.0 s after the beginning. Home had seen to it in 0.11 s. The machine's connection was silent for 1.95 s at the longest, and the slowest MiB of any thread took 3.29 s. The next time that all 9518 MiB were read took 68 s; 0 words wrong; at the most 5824 MiB on the disk
+
+In numbers: machine mib: 11898; largest server mib: 7932; filled mib: 9518; rounds: 2; losses: 4; went on: 4; wrong: 0; longest silence s: 6.70; longest silence with no loss s: 3.10; longest seen to s: 0.18; read back s: 79; read with no loss s: 51; most on the disk mib: 5908; not as they should be: 0; control: found; servers: 4
