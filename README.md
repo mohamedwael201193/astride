@@ -94,7 +94,17 @@ machine was at when it sent it. So no other server, and nobody who comes in thro
 from there on the other one, **with the same kernel, the same address and the connections that were open.** A machine that is made
 with `--label kept-by-cluster=hold` is [kept from its beginning](site/src/docs/text/keep.md#who-keeps-it).
 
-<!--held-->20 homes were taken away for good with 80 connections open to the machine, kept by the cluster itself: all of them went on. Of 139,915 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.64 s at the middle, and the last one within 0.75 s, 1.25 s at the most, with what it says first at its new home waiting for yet another server as well. While it was kept so an answer took 36.2 ms at the middle, 5.3 without that, and 19 of 20 came within 107.8 ms, and the machine was on several servers 67% of the time. On 2 physical servers: 10 homes were taken away for good, their power cut, with 40 connections open to the machine: all of them went on. Of 81,432 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.35 s at the middle, and the last one within 0.49 s, 0.56 s at the most. While it was kept so an answer took 53.3 ms at the middle, 5.9 without that, and 19 of 20 came within 145.6 ms, and the machine was on several servers 64% of the time<!--/-->.
+| | Four virtual servers, reset | Two physical servers, the power cut |
+|---|---|---|
+| Homes taken away for good | <!--held:homes lost-->20<!--/--> | <!--metal/held:homes lost-->10<!--/--> |
+| Connections open, and how many went on | <!--held:connections open-->80<!--/-->, <!--held:connections went on-->80<!--/--> | <!--metal/held:connections open-->40<!--/-->, <!--metal/held:connections went on-->40<!--/--> |
+| Answers, and how many were wrong | <!--held:answers-->139915<!--/-->, <!--held:answers wrong-->0<!--/--> | <!--metal/held:answers-->81432<!--/-->, <!--metal/held:answers wrong-->0<!--/--> |
+| Writes that a client saw confirmed, and were missing | <!--held:confirmed missing-->0<!--/--> | <!--metal/held:confirmed missing-->0<!--/--> |
+| The first client was answered again after, at the middle | <!--held:first heard again after s middle-->0.64<!--/--> s | <!--metal/held:first heard again after s middle-->0.35<!--/--> s |
+| Every client was, at the middle and at the most | <!--held:all heard again after s middle-->0.75<!--/--> s, <!--held:all heard again after s most-->1.25<!--/--> s | <!--metal/held:all heard again after s middle-->0.49<!--/--> s, <!--metal/held:all heard again after s most-->0.56<!--/--> s |
+| Of the time before, the machine was on several servers | <!--held:spread percent middle-->67<!--/-->% | <!--metal/held:spread percent middle-->64<!--/-->% |
+
+The virtual ones were kept by the cluster itself, and are kept after that too: what the machine says first at its new home waits for yet another server as well. The raw files: [virtual](worker/try/halves/results/held.txt), [physical](worker/try/halves/results/metal/held.txt).
 
 One run is not explained for certain. With a build before this one two writes that clients had seen confirmed [were written down as missing](worker/try/halves/results/not-passed/held-on-6503d89b.txt), once. <!--homes-->Since then a machine went on without its home 70 times on this build, with 669,116 writes or transactions that somebody outside had seen confirmed, and 0 were missing<!--/-->. We believe that our tool read a file
 that the machine had refused to give, and repaired that, but it is [an inference](worker/try/halves/FAULTS.md).
