@@ -1,0 +1,49 @@
+# 2027-01-01 07:13:21 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.05
+# there and back, ms: worker-0 worker-1 0.115, worker-0 worker-2 0.110, worker-0 worker-3 0.141, worker-1 worker-2 0.140, worker-1 worker-3 0.108, worker-2 worker-3 0.142
+# worker/vmm is the git tree e631a80a5d9c; virtax-vmm has the sha256 92c755b60e2841da, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure postgres --times 10 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/postgres.txt
+
+PostgreSQL as its own project ships it, with nothing changed but how much memory it may use
+and where it runs. By itself much of it stays at the machine's home, as it asks the kernel for
+so much. Here all of it is bound to the processors that other servers run, so that whatever it
+does is done on a server that will be lost. Its client is pgbench, which comes with it, outside
+of the machine, on the server that is its home: sixteen connections that each move money
+between accounts, one transaction after another. In the middle of that the one of those servers
+is lost on which most of it runs at that moment. The database is not told and not started again.
+
+What a client saw confirmed has to be there: each transaction leaves one row in a table of its
+own, so there are as many rows as pgbench counted. And what was moved has to add up: the sums
+of all accounts, tellers, branches and of that table are one number. At the end PostgreSQL's
+own programs look through every table, index and checksum.
+
+postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+
+worker-0 alone, 2 processors:
+  alone: no loss: 38,154 transactions confirmed, 953 in a second, none for 0 s at the longest; 38,154 rows of 38,154, all sums are one, 0 connections broken, 0 failed, the same start of the database
+
+One machine of 8 processors on 4 servers, the database bound to [2, 3, 4, 5, 6, 7], which other servers run, 10 losses:
+  before: no loss: 5,471 transactions confirmed, 135 in a second, none for 3 s at the longest; 5,471 rows of 5,471, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  1: worker-1 reset 38.1 s after it began with 6 of its 22 processes there (lenders 3, then 2): 4,709 transactions confirmed, 111 in a second, none for 2 s at the longest; 10,180 rows of 10,180, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  2: worker-1 reset 14.0 s after it began with 17 of its 22 processes there (lenders 3, then 2): 19,352 transactions confirmed, 516 in a second, none for 4 s at the longest; 29,532 rows of 29,532, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  3: worker-1 reset 18.1 s after it began with 17 of its 22 processes there (lenders 3, then 2): 16,431 transactions confirmed, 452 in a second, none for 3 s at the longest; 45,963 rows of 45,963, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  4: worker-1 reset 10.2 s after it began with 17 of its 22 processes there (lenders 3, then 2): 20,954 transactions confirmed, 545 in a second, none for 3 s at the longest; 66,917 rows of 66,917, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  5: worker-1 reset 18.6 s after it began with 17 of its 22 processes there (lenders 3, then 2): 17,588 transactions confirmed, 473 in a second, none for 3 s at the longest; 84,505 rows of 84,505, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  6: worker-1 reset 18.7 s after it began with 17 of its 22 processes there (lenders 3, then 2): 16,065 transactions confirmed, 430 in a second, none for 3 s at the longest; 100,570 rows of 100,570, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  7: worker-1 reset 17.5 s after it began with 17 of its 22 processes there (lenders 3, then 2): 16,453 transactions confirmed, 443 in a second, none for 3 s at the longest; 117,023 rows of 117,023, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  8: worker-1 reset 18.6 s after it began with 17 of its 22 processes there (lenders 3, then 2): 17,597 transactions confirmed, 473 in a second, none for 3 s at the longest; 134,620 rows of 134,620, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  9: worker-1 reset 19.0 s after it began with 17 of its 22 processes there (lenders 3, then 2): 19,096 transactions confirmed, 520 in a second, none for 1 s at the longest; 153,716 rows of 153,716, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  10: worker-1 reset 12.2 s after it began with 17 of its 22 processes there (lenders 3, then 2): 19,572 transactions confirmed, 458 in a second, none for 2 s at the longest; 173,288 rows of 173,288, all sums are one, 0 connections broken, 0 failed, the same start of the database
+
+control: found: with one row taken out by hand there are 173,287, one too few
+pg_amcheck --heapallindexed and pg_checksums: nothing wrong
+pg_amcheck: warning: skipping database "template1": amcheck is not installed
+amcheck 0
+Files scanned:   963
+Blocks scanned:  35180
+Bad checksums:  0
+In numbers: servers lost: 10; processes that ran there: 159; right after a loss: 10; confirmed transactions: 173288; connections broken: 0; not a transaction for s most: 4; alone tps: 953; without a loss tps: 135; with a loss tps middle: 465; clean: yes; control: found; servers: 4

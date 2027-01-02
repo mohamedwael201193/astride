@@ -106,9 +106,9 @@ without all of the others, so what it has at one instant is the whole machine al
 
 ## What a client saw confirmed is there
 
-<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 173,288 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 4 s at the longest. On 2 physical servers: the server lost its power 8 times, and 8 times all of 864,747 confirmed transactions were there. No connection broke, and the same programs found nothing wrong<!--/-->.
+<!--postgres-->PostgreSQL 17.12 moved money for 16 clients outside while a server that its machine ran on was reset, 10 times: 10 times every transaction that a client saw confirmed was there, 149,948 in all, every sum was right and 0 connections broke. PostgreSQL's own programs found nothing wrong in any table, index or checksum. Nothing was confirmed for 3 s at the longest. On 2 physical servers: the server lost its power 8 times, and 8 times all of 864,747 confirmed transactions were there. No connection broke, and the same programs found nothing wrong<!--/-->.
 
-Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->135 transactions in a second, against 953 on one server. On 2 physical servers: 1,589 transactions in a second, against 4,588 on one server<!--/-->.
+Being spread is no gain for a database, whose processes all write the same memory: <!--postgres-speed-->269 transactions in a second, against 689 on one server. On 2 physical servers: 1,589 transactions in a second, against 4,588 on one server<!--/-->.
 
 ## See it
 
@@ -175,7 +175,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `postgres`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 

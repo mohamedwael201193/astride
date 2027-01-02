@@ -1,10 +1,10 @@
-# 2027-01-01 07:13:21 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# 2027-01-02 03:24:27 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
 # worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.05
-# there and back, ms: worker-0 worker-1 0.115, worker-0 worker-2 0.110, worker-0 worker-3 0.141, worker-1 worker-2 0.140, worker-1 worker-3 0.108, worker-2 worker-3 0.142
-# worker/vmm is the git tree e631a80a5d9c; virtax-vmm has the sha256 92c755b60e2841da, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# there and back, ms: worker-0 worker-1 0.202, worker-0 worker-2 0.146, worker-0 worker-3 0.188, worker-1 worker-2 0.167, worker-1 worker-3 0.216, worker-2 worker-3 0.204
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure postgres --times 10 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/postgres.txt
 
@@ -24,26 +24,26 @@ own programs look through every table, index and checksum.
 postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
 
 worker-0 alone, 2 processors:
-  alone: no loss: 38,154 transactions confirmed, 953 in a second, none for 0 s at the longest; 38,154 rows of 38,154, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  alone: no loss: 27,566 transactions confirmed, 689 in a second, none for 0 s at the longest; 27,566 rows of 27,566, all sums are one, 0 connections broken, 0 failed, the same start of the database
 
 One machine of 8 processors on 4 servers, the database bound to [2, 3, 4, 5, 6, 7], which other servers run, 10 losses:
-  before: no loss: 5,471 transactions confirmed, 135 in a second, none for 3 s at the longest; 5,471 rows of 5,471, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  1: worker-1 reset 38.1 s after it began with 6 of its 22 processes there (lenders 3, then 2): 4,709 transactions confirmed, 111 in a second, none for 2 s at the longest; 10,180 rows of 10,180, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  2: worker-1 reset 14.0 s after it began with 17 of its 22 processes there (lenders 3, then 2): 19,352 transactions confirmed, 516 in a second, none for 4 s at the longest; 29,532 rows of 29,532, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  3: worker-1 reset 18.1 s after it began with 17 of its 22 processes there (lenders 3, then 2): 16,431 transactions confirmed, 452 in a second, none for 3 s at the longest; 45,963 rows of 45,963, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  4: worker-1 reset 10.2 s after it began with 17 of its 22 processes there (lenders 3, then 2): 20,954 transactions confirmed, 545 in a second, none for 3 s at the longest; 66,917 rows of 66,917, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  5: worker-1 reset 18.6 s after it began with 17 of its 22 processes there (lenders 3, then 2): 17,588 transactions confirmed, 473 in a second, none for 3 s at the longest; 84,505 rows of 84,505, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  6: worker-1 reset 18.7 s after it began with 17 of its 22 processes there (lenders 3, then 2): 16,065 transactions confirmed, 430 in a second, none for 3 s at the longest; 100,570 rows of 100,570, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  7: worker-1 reset 17.5 s after it began with 17 of its 22 processes there (lenders 3, then 2): 16,453 transactions confirmed, 443 in a second, none for 3 s at the longest; 117,023 rows of 117,023, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  8: worker-1 reset 18.6 s after it began with 17 of its 22 processes there (lenders 3, then 2): 17,597 transactions confirmed, 473 in a second, none for 3 s at the longest; 134,620 rows of 134,620, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  9: worker-1 reset 19.0 s after it began with 17 of its 22 processes there (lenders 3, then 2): 19,096 transactions confirmed, 520 in a second, none for 1 s at the longest; 153,716 rows of 153,716, all sums are one, 0 connections broken, 0 failed, the same start of the database
-  10: worker-1 reset 12.2 s after it began with 17 of its 22 processes there (lenders 3, then 2): 19,572 transactions confirmed, 458 in a second, none for 2 s at the longest; 173,288 rows of 173,288, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  before: no loss: 9,960 transactions confirmed, 269 in a second, none for 1 s at the longest; 9,960 rows of 9,960, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  1: worker-1 reset 19.8 s after it began with 17 of its 22 processes there (lenders 3, then 2): 14,571 transactions confirmed, 366 in a second, none for 0 s at the longest; 24,531 rows of 24,531, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  2: worker-1 reset 14.0 s after it began with 17 of its 22 processes there (lenders 3, then 2): 11,578 transactions confirmed, 321 in a second, none for 2 s at the longest; 36,109 rows of 36,109, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  3: worker-1 reset 18.7 s after it began with 17 of its 22 processes there (lenders 3, then 2): 10,894 transactions confirmed, 295 in a second, none for 1 s at the longest; 47,003 rows of 47,003, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  4: worker-1 reset 20.1 s after it began with 17 of its 22 processes there (lenders 3, then 2): 11,829 transactions confirmed, 325 in a second, none for 2 s at the longest; 58,832 rows of 58,832, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  5: worker-1 reset 17.7 s after it began with 17 of its 22 processes there (lenders 3, then 2): 12,593 transactions confirmed, 346 in a second, none for 2 s at the longest; 71,425 rows of 71,425, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  6: worker-1 reset 14.8 s after it began with 17 of its 22 processes there (lenders 3, then 2): 14,992 transactions confirmed, 352 in a second, none for 2 s at the longest; 86,417 rows of 86,417, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  7: worker-1 reset 10.8 s after it began with 17 of its 22 processes there (lenders 3, then 2): 20,117 transactions confirmed, 554 in a second, none for 1 s at the longest; 106,534 rows of 106,534, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  8: worker-1 reset 17.1 s after it began with 17 of its 22 processes there (lenders 3, then 2): 14,867 transactions confirmed, 389 in a second, none for 2 s at the longest; 121,401 rows of 121,401, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  9: worker-2 reset 18.0 s after it began with 17 of its 22 processes there (lenders 3, then 2): 16,553 transactions confirmed, 442 in a second, none for 3 s at the longest; 137,954 rows of 137,954, all sums are one, 0 connections broken, 0 failed, the same start of the database
+  10: worker-2 reset 12.7 s after it began with 17 of its 22 processes there (lenders 3, then 2): 11,994 transactions confirmed, 291 in a second, none for 1 s at the longest; 149,948 rows of 149,948, all sums are one, 0 connections broken, 0 failed, the same start of the database
 
-control: found: with one row taken out by hand there are 173,287, one too few
+control: found: with one row taken out by hand there are 149,947, one too few
 pg_amcheck --heapallindexed and pg_checksums: nothing wrong
 pg_amcheck: warning: skipping database "template1": amcheck is not installed
 amcheck 0
 Files scanned:   963
-Blocks scanned:  35180
+Blocks scanned:  35027
 Bad checksums:  0
-In numbers: servers lost: 10; processes that ran there: 159; right after a loss: 10; confirmed transactions: 173288; connections broken: 0; not a transaction for s most: 4; alone tps: 953; without a loss tps: 135; with a loss tps middle: 465; clean: yes; control: found; servers: 4
+In numbers: servers lost: 10; processes that ran there: 170; right after a loss: 10; confirmed transactions: 149948; connections broken: 0; not a transaction for s most: 3; alone tps: 689; without a loss tps: 269; with a loss tps middle: 349; clean: yes; control: found; servers: 4
