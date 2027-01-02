@@ -203,7 +203,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `order`, `ordinary`, `safe`, `secret`, `soak` with build bf902120; `known-home`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `ordinary`, `soak` with build bf902120; `known-home`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 
@@ -347,10 +347,10 @@ own questions to the cluster had counted as the home's silence. Now [five knocks
 
 | Tried | Came of it |
 |---|---|
-| The order of memory between processors of all servers | <!--order-->3,545,600 turns, 0 outcomes that x86 forbids<!--/--> |
+| The order of memory between processors of all servers | <!--order-->2,091,392 turns, 0 outcomes that x86 forbids<!--/--> |
 | Processors sent over and fetched back all the time | <!--moves-->6 machines, 19,347 processors moved, 0.8 billion additions counted twice, 0 machines not as they should be<!--/--> |
 | Files confirmed with fsync as servers that lend died | <!--files-->9,006 files it had confirmed, 0 lost<!--/--> |
-| A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
+| A word written all over the memory, looked for on the wire | <!--secret-->270,386 packets, the word in 0 of them<!--/--> |
 | New machines one after another | <!--soak-->19 machines, 57 jobs, 0 stood still<!--/--> |
 
 On the way twelve faults of virtax itself came up. Each was shown on virtax as released, its authors confirmed each, and all are repaired now.

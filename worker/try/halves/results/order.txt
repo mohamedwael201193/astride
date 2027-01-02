@@ -1,108 +1,108 @@
-# 2026-12-31 14:28:49 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.27
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.10
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.19
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.09
-# there and back, ms: worker-0 worker-1 0.156, worker-0 worker-2 0.098, worker-0 worker-3 0.152, worker-1 worker-2 0.158, worker-1 worker-3 0.177, worker-2 worker-3 0.171
-# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# 2027-01-02 14:40:41 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.15
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.15
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.13
+# there and back, ms: worker-0 worker-1 0.076, worker-0 worker-2 0.072, worker-0 worker-3 0.079, worker-1 worker-2 0.085, worker-1 worker-3 0.066, worker-2 worker-3 0.068
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
-# made by: worker/try/halves/measure order --minutes 30 --stop-others --out results/order.txt
+# made by: worker/try/halves/measure order --minutes 20 --stop-others --out results/order.txt
 
 Four processors take the parts of small programs, on words of two pages, and what each has read is held against what x86 allows. Which
 processors: one on each server, and two on each of two, a minute each, again and again. How often each outcome came is said, the allowed
 ones too. The control is a program that writes in the wrong order: what is forbidden to the right one is what it asks for, and has to be seen.
 
-one processor on each of four servers; message passing: 31104 turns
-    neither is new                                    36856
-    only what was written first                        1873
+one processor on each of four servers; message passing: 21408 turns
+    neither is new                                    26909
+    only what was written first                        1218
     only what was written second                          0  <- x86 forbids it
-    both are new                                      54583
-one processor on each of four servers; store buffering, fenced: 29344 turns
+    both are new                                      36097
+one processor on each of four servers; store buffering, fenced: 20384 turns
     both old                                              0  <- x86 forbids it
-    first old, second new                             13834
-    first new, second old                             14983
-    both new                                            527
-one processor on each of four servers; load buffering: 30176 turns
-    both old                                            642
-    first old, second new                             14232
-    first new, second old                             15302
+    first old, second new                              9973
+    first new, second old                             10094
+    both new                                            317
+one processor on each of four servers; load buffering: 21280 turns
+    both old                                            432
+    first old, second new                             10845
+    first new, second old                             10003
     both new                                              0  <- x86 forbids it
-one processor on each of four servers; independent reads of independent writes: 29024 turns
-    one reader old old, the other old old              1359
-    one reader old old, the other old new               493
-    one reader old old, the other new old               543
-    one reader old old, the other new new              2031
-    one reader old new, the other old old               819
+one processor on each of four servers; independent reads of independent writes: 20544 turns
+    one reader old old, the other old old               894
+    one reader old old, the other old new               332
+    one reader old old, the other new old               305
+    one reader old old, the other new new              1046
+    one reader old new, the other old old               395
     one reader old new, the other old new                 4
-    one reader old new, the other new old              2532
-    one reader old new, the other new new              1787
-    one reader new old, the other old old               677
-    one reader new old, the other old new              1962
+    one reader old new, the other new old              1783
+    one reader old new, the other new new              1091
+    one reader new old, the other old old               217
+    one reader new old, the other old new              1413
     one reader new old, the other new old                 0  <- x86 forbids it
-    one reader new old, the other new new              1220
-    one reader new new, the other old old              1925
-    one reader new new, the other old new              1692
-    one reader new new, the other new old              1453
-    one reader new new, the other new new             10527
-one processor on each of four servers; atomic additions: 30464 turns
+    one reader new old, the other new new               923
+    one reader new new, the other old old              1306
+    one reader new new, the other old new              1183
+    one reader new new, the other new old              1047
+    one reader new new, the other new new              8605
+one processor on each of four servers; atomic additions: 21344 turns
     a number twice                                        0  <- x86 forbids it
-    four different numbers                            30464
-one processor on each of four servers; store buffering, unfenced: 30368 turns
+    four different numbers                            21344
+one processor on each of four servers; store buffering, unfenced: 21696 turns
     both old                                              0  (allowed, and never seen)
-    first old, second new                             14871
-    first new, second old                             14951
-    both new                                            546
-one processor on each of four servers; control: message passing, written wrong: 29888 turns
-    neither is new                                    35103
-    only what was written first                         330
-    only what was written second                        242  <- the control: it has to be seen
-    both are new                                      53989
-two on each of two servers; message passing: 491136 turns
-    neither is new                                   913840
-    only what was written first                       21504
+    first old, second new                             11201
+    first new, second old                             10160
+    both new                                            335
+one processor on each of four servers; control: message passing, written wrong: 20992 turns
+    neither is new                                    24523
+    only what was written first                         221
+    only what was written second                        162  <- the control: it has to be seen
+    both are new                                      38070
+two on each of two servers; message passing: 287616 turns
+    neither is new                                   526110
+    only what was written first                       12388
     only what was written second                          0  <- x86 forbids it
-    both are new                                     538064
-two on each of two servers; store buffering, fenced: 434784 turns
+    both are new                                     324350
+two on each of two servers; store buffering, fenced: 255232 turns
     both old                                              0  <- x86 forbids it
-    first old, second new                            213557
-    first new, second old                            214368
-    both new                                           6859
-two on each of two servers; load buffering: 483936 turns
-    both old                                          10166
-    first old, second new                            237549
-    first new, second old                            236221
+    first old, second new                            127098
+    first new, second old                            123046
+    both new                                           5088
+two on each of two servers; load buffering: 280448 turns
+    both old                                           6197
+    first old, second new                            137615
+    first new, second old                            136636
     both new                                              0  <- x86 forbids it
-two on each of two servers; independent reads of independent writes: 480960 turns
-    one reader old old, the other old old             77105
-    one reader old old, the other old new              7708
-    one reader old old, the other new old             17985
-    one reader old old, the other new new             30049
-    one reader old new, the other old old              7179
-    one reader old new, the other old new                53
-    one reader old new, the other new old             43654
-    one reader old new, the other new new             24339
-    one reader new old, the other old old             18859
-    one reader new old, the other old new             42454
+two on each of two servers; independent reads of independent writes: 279744 turns
+    one reader old old, the other old old             44281
+    one reader old old, the other old new              4464
+    one reader old old, the other new old             10371
+    one reader old old, the other new new             17122
+    one reader old new, the other old old              4869
+    one reader old new, the other old new                33
+    one reader old new, the other new old             22905
+    one reader old new, the other new new             15687
+    one reader new old, the other old old             10523
+    one reader new old, the other old new             24929
     one reader new old, the other new old                 0  <- x86 forbids it
-    one reader new old, the other new new             12016
-    one reader new new, the other old old             33193
-    one reader new new, the other old new             25573
-    one reader new new, the other new old             12441
-    one reader new new, the other new new            128352
-two on each of two servers; atomic additions: 483008 turns
+    one reader new old, the other new new              8369
+    one reader new new, the other old old             16691
+    one reader new new, the other old new             15800
+    one reader new new, the other new old              7519
+    one reader new new, the other new new             76181
+two on each of two servers; atomic additions: 283328 turns
     a number twice                                        0  <- x86 forbids it
-    four different numbers                           483008
-two on each of two servers; store buffering, unfenced: 485344 turns
-    both old                                            469
-    first old, second new                            244681
-    first new, second old                            235769
-    both new                                           4425
-two on each of two servers; control: message passing, written wrong: 476064 turns
-    neither is new                                   913286
-    only what was written first                        4753
-    only what was written second                       7137  <- the control: it has to be seen
-    both are new                                     503016
+    four different numbers                           283328
+two on each of two servers; store buffering, unfenced: 279488 turns
+    both old                                            472
+    first old, second new                            137631
+    first new, second old                            138877
+    both new                                           2508
+two on each of two servers; control: message passing, written wrong: 277888 turns
+    neither is new                                   520059
+    only what was written first                        2811
+    only what was written second                       4164  <- the control: it has to be seen
+    both are new                                     306630
 
-A word that two servers write in turn takes 1194 us to go there and back (middle of 28 times; within one server it is a fraction of one).
+A word that two servers write in turn takes 1323 us to go there and back (middle of 19 times; within one server it is a fraction of one).
 
-In numbers: turns: 3545600; forbidden: 0; control seen: 7379; allowed and never seen: 1; word there and back us: 1194; faults of the kernel: 0; minutes: 30; servers: 4
+In numbers: turns: 2091392; forbidden: 0; control seen: 4326; allowed and never seen: 1; word there and back us: 1323; faults of the kernel: 0; minutes: 20; servers: 4
