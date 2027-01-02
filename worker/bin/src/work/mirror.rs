@@ -44,6 +44,10 @@ const RUNS_FOR: u32 = 1;
 const SAYS_WITHIN: Duration = Duration::from_millis(400);
 /// For how long a good instant for a save is looked for.
 const SAVES_WITHIN: Duration = Duration::from_millis(400);
+/// What a vmm says that is to hold a machine still on several workers and has all of it again, and
+/// while it is being brought together (`worker/vmm/src/vm/mod.rs`, `halves/point.rs`).
+const TOGETHER: &str = "the machine is on one worker";
+const COMES_TOGETHER: &str = "its halves end";
 /// How long it may take to write the journal there for the first time.
 const BEGINS_WITHIN: Duration = Duration::from_secs(30);
 /// How soon it is tried again after it failed.
@@ -647,13 +651,23 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         }
         // What is sent from here on waits for the save after this one.
         self.unseen.marks_a_save(id).await?;
-        let (until, apart) = (Instant::now() + SAVES_WITHIN, saves.has.is_apart);
+        let until = Instant::now() + SAVES_WITHIN;
         // If this fails on the way, nobody has it any more, and the vmm has the machine run on.
         let mut holds = (saves.holds.take()).unwrap_or_else(|| Holds::of(&saves.has));
         saves.took.until_asked += us(began.elapsed());
-        while let Err(error) = holds.holds(apart).await {
-            // One of its processors was on its way just then.
-            if Instant::now() >= until {
+        while let Err(error) = holds.holds(saves.has.is_apart).await {
+            let said = format!("{error:#}");
+            // It was brought together since the last pass looked: it is held as one that is here alone.
+            if saves.has.is_apart && said.contains(TOGETHER) {
+                saves.has.is_apart = false;
+                continue;
+            }
+            // One of its processors was on its way just then, or all of them come home.
+            let more = match said.contains(COMES_TOGETHER) {
+                true => 3 * SAVES_WITHIN,
+                false => Duration::ZERO,
+            };
+            if Instant::now() >= until + more {
                 return Err(error.context("it is not held still"));
             }
             tokio::time::sleep(LOOKS).await;

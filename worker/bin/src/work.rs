@@ -1538,6 +1538,8 @@ struct Shared<C, P> {
     gate: Arc<stopping::Gate>,
     /// Machines nobody may hear anything of that no point of theirs has.
     unseen: unseen::Unseen,
+    /// The machines that went on here from what was saved of another one, and when.
+    went_on: Mutex<BTreeMap<MachineId, Instant>>,
     /// The memory of machines that may go on here at any moment.
     ahead: ahead::Ahead,
     /// Machines here that another worker follows.
@@ -4660,6 +4662,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 telemetry_attached: Arc::new(Mutex::new(BTreeSet::new())),
                 gate: Arc::default(),
                 unseen: unseen::Unseen::default(),
+                went_on: Mutex::default(),
                 ahead: ahead::Ahead::default(),
                 mirrors: mirror::Mirrors::default(),
                 followed: None,
@@ -11699,6 +11702,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let since = blocking(move || followed.since(&machine, place)).await?;
         if let Some(since) = &since {
             tracing::info!(%id, %of, saves = since.saves, pages = since.pages.len(), took = ?began.elapsed(), "the machine goes on from what was saved of it here since its point");
+            let mut went_on = lock(&self.shared.went_on);
+            went_on.retain(|_, at| at.elapsed() < lent::RESTS);
+            went_on.insert(id.clone(), Instant::now());
         }
         // Somebody may have heard what is missing then, so it is never had go on without.
         anyhow::ensure!(

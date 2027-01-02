@@ -2,8 +2,8 @@
 //!
 //! A machine that is held back (`vx machine keep --hold`) goes on from its last point as soon as
 //! its home says nothing, and then it waits for its memory: all of that lies in the pool, and the
-//! larger the machine, the longer it takes. So the first of the workers that lend to it has the
-//! memory of its points all along. Of each point only what changed since the one before has to
+//! larger the machine, the longer it takes. So the worker that follows it save by save has the
+//! memory of its points all along, or, as long as none does, the first of those that lend to it. Of each point only what changed since the one before has to
 //! come. Whoever has the machine go on asks that worker first (`cli/src/keep.rs`).
 //!
 //! It is a copy and no more: the machine goes on without it, and where it would take more than
@@ -49,11 +49,11 @@ impl Ahead {
     }
 }
 
-/// Whether `here` is the one that has the memory of this machine ahead.
-fn is_first(machine: &Machine, here: &NodeName) -> bool {
-    machine.wanted == Phase::Running
-        && machine.on.as_ref() != Some(here)
-        && machine.lent.first().is_some_and(|lent| lent.by == *here)
+/// Whether `here` is the one that has the memory of this machine ahead: the one that follows it, as
+/// it goes on there and nowhere else, whether that lends to it or not.
+fn is_first(machine: &Machine, here: &NodeName, follower: Option<&NodeName>) -> bool {
+    let first = follower.or_else(|| machine.lent.first().map(|lent| &lent.by));
+    machine.wanted == Phase::Running && machine.on.as_ref() != Some(here) && first == Some(here)
 }
 
 /// The layers of the points that the machine could go on from, without those that only an older
@@ -81,7 +81,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     pub(super) fn bring_ahead(&self) {
         let (state, here) = (self.parts.cluster.state(), self.node());
         let mine = state.machines.iter().filter(|(id, machine)| {
-            is_first(machine, &here) && self.parts.cluster.is_held_back(id)
+            let cluster = &self.parts.cluster;
+            cluster.is_held_back(id) && is_first(machine, &here, cluster.follower(id).as_ref())
         });
         for (id, machine) in mine {
             let layers = of_points(&state, id, |point| self.parts.cluster.stays(point));
@@ -139,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_that_lends_has_it_and_never_its_home() {
+    fn whoever_follows_it_has_it_or_the_first_that_lends_and_never_its_home() {
         let lent = |by: &str| Lent {
             by: NodeName(by.into()),
             cpus: 1,
@@ -175,10 +176,20 @@ mod tests {
             arriving: None,
             begin: None,
         };
-        assert!(is_first(&machine, &NodeName("one".into())));
-        assert!(!is_first(&machine, &NodeName("two".into())));
-        assert!(!is_first(&machine, &NodeName("home".into())));
+        let has = |machine: &Machine, follower: Option<&str>| {
+            let follower = follower.map(NodeName::from);
+            ["one", "two", "three", "home"]
+                .into_iter()
+                .filter(|here| is_first(machine, &NodeName::from(*here), follower.as_ref()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(has(&machine, None), ["one"]);
+        assert_eq!(has(&machine, Some("two")), ["two"]);
+        assert_eq!(has(&machine, Some("home")), [""; 0]);
+        machine.lent.clear();
+        assert_eq!(has(&machine, Some("three")), ["three"]);
+        assert_eq!(has(&machine, None), [""; 0]);
         machine.wanted = Phase::Stopped;
-        assert!(!is_first(&machine, &NodeName("one".into())));
+        assert_eq!(has(&machine, Some("three")), [""; 0]);
     }
 }

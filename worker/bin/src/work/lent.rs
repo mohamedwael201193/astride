@@ -162,6 +162,16 @@ enum Came<'a> {
 /// By machine, its lenders that had none.
 pub(super) type NotLentBy = BTreeMap<MachineId, BTreeMap<NodeName, NotLent>>;
 
+/// For how long a machine that went on here after its home was lost is on this worker alone. To be
+/// parted stops it for some tenths of a second, and whoever is connected to it has just
+/// waited.
+pub(super) const RESTS: Duration = Duration::from_secs(4);
+
+/// It is lent processors a moment after it went on here.
+#[derive(Debug, thiserror::Error)]
+#[error("it went on here a moment ago, and answers those who waited for it first")]
+struct WentOn;
+
 /// A machine is lent processors once it uses all of its own.
 #[derive(Debug, thiserror::Error)]
 #[error("its kernel has not started all of its processors yet")]
@@ -318,7 +328,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     pub(super) async fn lend(&mut self, id: &MachineId, wanted: &Machine) {
         match self.lent(id, wanted).await {
             Ok(()) => waiting::over(id, Source::Lent),
-            Err(error) if error.is::<Starting>() => {
+            Err(error) if error.is::<Starting>() || error.is::<WentOn>() => {
                 waiting::says(id, Source::Lent, error.to_string());
             }
             Err(error) => {
@@ -437,8 +447,17 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             _ => there.unwrap_or(0),
         };
         let done = running.lenders == Lenders::of(&wanted.lent) && there == wanted.lent.len();
+        let went_on = super::lock(&self.shared.went_on).get(id).copied();
         let healed = match done {
             true => Ok(()),
+            // One of which only a part is here has no choice.
+            false
+                if there == 0
+                    && wanted.kept.is_none()
+                    && went_on.is_some_and(|at| at.elapsed() < RESTS) =>
+            {
+                return Err(WentOn.into());
+            }
             false => self.part(id, wanted, there).await,
         };
         self.shares(wanted).await?;

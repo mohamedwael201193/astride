@@ -172,11 +172,12 @@ def once(say, every, number, given, reference):
         machine.do("sh", "-c", "setsid python3 /program.py > /answers.out 2>&1 < /dev/null &")
         for seed in reference:
             machine.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} {LINES} {STEPS} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
+        # Before anything is open: what goes through a control node ends with it.
+        controls = leads(home, every) if getattr(given, "leads", False) else None
         boot, address = machine.boot(), machine.address()
         asks = client.start("python3", "/program.py", address)
         # What an answer takes with nobody to keep the machine.
         time.sleep(6)
-        controls = leads(home, every) if getattr(given, "leads", False) else None
         tries = getattr(given, "rehearse", False)
         kept = Holds(machine, given.each_s, getattr(given, "kept_on", False), rehearse=tries)
         until(60, kept.ready, "no point of it is ready", 0.2)
