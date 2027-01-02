@@ -124,8 +124,12 @@ jobs:
             run: cargo test -p virtax-cluster
           # Two at a time: some of virtax's own tests say within how many milliseconds a thing is done, and four at a time on a
           # runner of four processors had one of 1,309 fail in each of two runs, another one each time.
+          # One of them sends hundreds of questions at once to a socket. With the runner's own room for a socket some are lost
+          # before they are read, now and then, and it counts all.
           - part: The worker
-            run: cargo test -p virtax-worker --bin virtax-worker -- --test-threads 2
+            run: |
+              sudo sysctl -w net.core.rmem_default=4194304
+              cargo test -p virtax-worker --bin virtax-worker -- --test-threads 2
           - part: The command line, the clients and init
             run: |
               cargo test -p virtax-cli -p virtax -p virtax-client -p virtax-control-api
