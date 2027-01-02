@@ -1084,6 +1084,7 @@ struct Held {
     /// no less than this of what it had.
     keeps_memory: Option<u64>,
     taken_with_state: bool,
+    given_taps: BTreeSet<String>,
     taken_state: Option<Vec<u8>>,
     /// Runs on from a state taken without the hypervisor it runs itself,
     /// with no whole save since, as a vmm says.
@@ -1479,7 +1480,15 @@ impl Vmm for FakeVmm {
         {
             return Err(Status::unavailable("this vmm holds no taps"));
         }
-        self.0.lock().unwrap().held_taps = taps;
+        let mut held = self.0.lock().unwrap();
+        // As the kernel has it with a vmm that has a user of its own.
+        if let Some(tap) = taps.iter().find(|tap| !held.given_taps.contains(*tap)) {
+            return Err(Status::permission_denied(format!(
+                "the tap {tap} cannot be opened: it was not given to this vmm"
+            )));
+        }
+        held.held_taps = taps;
+        drop(held);
         Ok(Response::new(vmm::Spare::default()))
     }
 
@@ -2462,6 +2471,20 @@ impl Processes for FakeProcesses {
 
     fn signalled(&self, socket: &Path) -> Option<i32> {
         self.signalled.lock().unwrap().remove(socket)
+    }
+
+    fn gives(
+        &self,
+        socket: &Path,
+        _volumes: &BTreeSet<VolumeName>,
+        taps: &[String],
+        _assets: Option<&virtax_vmm::Assets>,
+    ) -> anyhow::Result<()> {
+        if let Some((_, vmm)) = self.running.lock().unwrap().get(socket) {
+            let given = taps.iter().cloned();
+            vmm.0.lock().unwrap().given_taps.extend(given);
+        }
+        Ok(())
     }
 
     async fn end_as_asked(&self, socket: &Path, within: Duration) -> anyhow::Result<()> {
