@@ -44,6 +44,14 @@ The first server that lends to the machine is the one that follows it, and has i
 
 If anything that was written down is missing, the machine is not had go on, and says why. Somebody may have heard what is missing.
 
+## Try it first
+
+```sh
+vx machine keep "$M" --hold --rehearse
+```
+
+This takes the home for dead though it is well. Ten seconds after another server began to follow the machine, it goes on there, with its connections open, and the command ends. {{rehearse}}.
+
 ## Keep them all, for good
 
 Give a machine a label, and one command keeps every machine that has it, those made later too:

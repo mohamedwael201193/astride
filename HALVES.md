@@ -379,6 +379,8 @@ What it costs, and where it ends:
   sixteenth, `vx machine get` says that what the machine sends does not wait. It is kept all the same: it goes on from its last point, once the cluster is sure that its home is dead, and
   its connections may end.
 
+`vx machine keep MACHINE --hold --rehearse` does all of this once with a home that is well. A home that is taken for dead by mistake is a case that the design has to bear anyhow, so anybody may try it on a machine in use.
+
 ### The connections that it opens to the world
 
 ```sh

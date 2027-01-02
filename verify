@@ -324,7 +324,7 @@ class Checks:
             self.goes_back(path)
         for path in self.files("held"):
             self.held(path)
-        for path in self.files("held-leads"):
+        for path in (*self.files("held-leads"), *self.files("held-silent"), *self.files("held-rehearse"), *self.files("held-on")):
             self.held(path)
         for path in self.files("world"):
             self.world(path)
@@ -393,7 +393,7 @@ class Checks:
     def held(self, path):
         """Homes gone for good with connections open: each has a line, and the sums are of these."""
         text = path.read_text(encoding="utf-8")
-        ones = re.findall(r"^  (\d+): (\S+) is gone for good, with (\d+) of the machine's \d+ processors at other servers, as (\d+)% of the time before, and (\d+) connections open\. ([\d.]+) s after, the machine answered on (\S+), "
+        ones = re.findall(r"^  (\d+): (\S+) (?:is gone for good|says nothing to anybody for [\d.]+ s and is back, without the machine|is well and was only taken for dead, without the machine now), with (\d+) of the machine's \d+ processors at other servers, as (\d+)% of the time before, and (\d+) connections open\. ([\d.]+) s after, the machine answered on (\S+), "
                           r"(with the same boot of its kernel|WITH ANOTHER BOOT) and (the same address|ANOTHER ADDRESS)\. The first client had its next answer after (?P<first>[\d.]+) s, and every one after (?P<every>[\d.]+) s\. (\d+) connections went on(?: \(ENDED: [^)]*\))?: (\d+) answers, (\d+) wrong, the longest after ([\d.]+) s, and before the loss one at the middle after ([\d.]+) ms, 19 of 20 within ([\d.]+) ms, where it took ([\d.]+) ms with nobody to keep the machine; "
                           r"files with a confirmed number missing: (\d+)\. Of (\d+) lines computed (\d+) wrong\.$", text, re.M)
         every_s = re.search(r"^A point every (\S+) s\.$", text, re.M)

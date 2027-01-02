@@ -16,7 +16,10 @@
 //! (`worker/bin/src/work/mirror.rs`), so nobody has heard what is known at its home only. It goes
 //! on at that worker, under the address that it had, and whoever was connected to it says once
 //! more what was not answered. What the home sends out by its own address, to somebody outside the
-//! cluster, does not wait there.
+//! cluster, does not wait there: with `--outside` it leaves by that other worker, and waits too.
+//!
+//! With `--rehearse` a home is taken for dead that is not, and all of it is done once. It is what
+//! happens as well if a home is only cut off for a moment, so it costs the machine no more than that.
 //!
 //! Nothing is kept here: whoever is told to keep the machine finds its points in the cluster. The
 //! machine that was is told to stop before the other one begins, so that its server, once it is
@@ -96,6 +99,9 @@ const KNOCKS: Duration = Duration::from_millis(20);
 /// For how long points come one after another once another worker is to follow the machine: what
 /// it sends waits for them until that one does.
 const HURRIES: Duration = Duration::from_secs(6);
+/// How long a machine is kept before its home is taken for dead to try it: points come one after another
+/// for [`HURRIES`], and saves after them.
+const REHEARSES: Duration = Duration::from_secs(10);
 /// Where a worker listens for the others (`virtax_cluster::ports::WORKERS`).
 const WORKERS: u16 = 7403;
 /// So many points are left: the last one, and the one before it until the next is ready.
@@ -135,6 +141,13 @@ pub struct Keep {
         help = "have the connections that it opens to the world from now on leave by the server that follows it: they live through the loss of its home too, and end if that other server is lost"
     )]
     pub outside: bool,
+    #[arg(
+        long,
+        requires = "hold",
+        conflicts_with_all = ["label", "tag", "name"],
+        help = "try it: once another server follows the machine, take its home for dead, have the machine go on there, and end. The home loses nothing. Do not run it beside another that keeps the same machine"
+    )]
+    pub rehearse: bool,
 }
 
 fn seconds(said: &str) -> Result<f64, String> {
@@ -227,6 +240,8 @@ struct Keeper {
     every: Duration,
     hold: bool,
     outside: bool,
+    /// When its home is taken for dead though it is not, from the moment that the machine is kept.
+    rehearse: Option<Duration>,
     once: bool,
     /// The machine that is kept now: another one each time that it went on.
     now: Mutex<MachineId>,
@@ -436,9 +451,17 @@ impl Keeper {
     /// if nobody hears what it does there, that home says nothing any more.
     async fn dies(&self, machine: &MachineId) -> Result<Gone, Failure> {
         let mut heard: Option<Heard> = None;
+        let began = Instant::now();
         loop {
             match self.home_of(machine).await {
                 Ok(Some((gone, worker))) => {
+                    // As with a home that is only cut off: what the machine does there from now on is heard by nobody.
+                    if self.rehearse.is_some_and(|after| began.elapsed() > after)
+                        && gone.machine.labels.contains_key(AT)
+                        && newest(&ready(&self.client, machine).await?).is_some()
+                    {
+                        return Ok(gone);
+                    }
                     let is_told = gone.machine.labels.contains_key(GOES);
                     let has_ended = self.hold
                         && (gone.machine.waiting.as_deref()).is_some_and(|why| why.contains(ENDED));
@@ -874,8 +897,12 @@ impl Keeper {
             .and_then(|made| SystemTime::now().duration_since(made).ok())
             .map_or(0.0, |since| since.as_secs_f64());
         let on = now.on.as_ref().map_or("a worker", NodeName::as_str);
+        let (why, so) = match self.rehearse {
+            Some(_) => ("was taken for dead to try it, and lost nothing", "that"),
+            None => ("is dead", "the cluster said so"),
+        };
         let text = format!(
-            "Its home {} is dead. The machine {} went on as {} on {on}, {after:.1} s after the cluster said so, from the point {}, taken {back:.1} s ago.",
+            "Its home {} {why}. The machine {} went on as {} on {on}, {after:.1} s after {so}, from the point {}, taken {back:.1} s ago.",
             gone.home, gone.machine.id, now.id, point.id
         );
         self.out.item(
@@ -956,7 +983,8 @@ impl Keep {
             every: Duration::from_secs_f64(self.every()),
             hold: self.hold,
             outside: self.outside,
-            once: self.once,
+            rehearse: self.rehearse.then_some(REHEARSES),
+            once: self.once || self.rehearse,
             now: Mutex::new(machine),
         }
     }
@@ -995,7 +1023,7 @@ impl Keep {
         let keeper = self.keeper(client, cx.out, machine.id.clone());
         self.says(cx.out, &machine.id);
         tokio::select! {
-            ended = keeper.keeps(machine.id, self.once) => ended,
+            ended = keeper.keeps(machine.id, self.once || self.rehearse) => ended,
             _ = tokio::signal::ctrl_c() => {
                 keeper.lets_go(cx.out).await;
                 Ok(INTERRUPTED)

@@ -91,9 +91,9 @@ class Holds(Kept):
     """The product, as whoever has such a machine would run it. Nothing of its work is done here. With `goes_on` it
     keeps the machine that went on too, so what that one says first waits for another server as well."""
 
-    def __init__(self, machine, every, goes_on=False, outside=False):
+    def __init__(self, machine, every, goes_on=False, outside=False, rehearse=False):
         self.machine, self.began, self.goes_on = machine, time.time(), goes_on
-        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", *(["--outside"] if outside else []), "--every", f"{every:g}", *([] if goes_on else ["--once"]), "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if goes_on else subprocess.PIPE, text=True)
+        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", *(["--outside"] if outside else []), *(["--rehearse"] if rehearse else []), "--every", f"{every:g}", *([] if goes_on or rehearse else ["--once"]), "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if goes_on else subprocess.PIPE, text=True)
 
     def went_on(self, seconds):
         if not self.goes_on:
@@ -176,17 +176,20 @@ def once(say, every, number, given, reference):
         # What an answer takes with nobody to keep the machine.
         time.sleep(6)
         controls = leads(home, every) if getattr(given, "leads", False) else None
-        kept = Holds(machine, given.each_s, getattr(given, "kept_on", False))
+        tries = getattr(given, "rehearse", False)
+        kept = Holds(machine, given.each_s, getattr(given, "kept_on", False), rehearse=tries)
         until(60, kept.ready, "no point of it is ready", 0.2)
         time.sleep(4)
         from_here = time.time()
-        seen, end = [], time.time() + max(20, 4 * given.each_s) + random.uniform(0, given.each_s)
+        # One that tries it goes on by itself ten seconds after it began.
+        seen, end = [], time.time() + (1 if tries else max(20, 4 * given.each_s) + random.uniform(0, given.each_s))
         while time.time() < end:
             seen.append(len(looks(home, machine).get("away", [])))
             time.sleep(0.2)
         away, spread = [], sum(map(bool, seen)) / max(len(seen), 1)
         end = time.time() + 3 * given.each_s + 5
-        while not away and time.time() < end:
+        away = looks(home, machine).get("away", []) if tries else away
+        while not away and not tries and time.time() < end:
             away = looks(home, machine).get("away", [])
         if given.cut:
             home.do(AWAY, 20)
@@ -194,14 +197,18 @@ def once(say, every, number, given, reference):
         if controls:
             led = leader()
             say(f"  {led} leads the cluster, and is on {controls[led].name}{', the home that is lost now' if controls[led] is home else '. It was on the home when the machine began to be kept'}.")
-        at = cut(home, given, SILENT.format(silent) if silent else GONE)
-        went, taken_at = kept.went_on(240)
+        if tries:
+            went, taken_at = kept.went_on(240)
+            at = time.time() - went["went_on_after_s"]
+        else:
+            at = cut(home, given, SILENT.format(silent) if silent else GONE)
+            went, taken_at = kept.went_on(240)
         other = as_it_is(machine, went)
         other.up(120)
         runs = time.time() - at
         time.sleep(15 + silent)
         two = None
-        if silent:
+        if silent or tries:
             # It is back, and nobody asked it to run what goes on elsewhere by now.
             until(60, lambda: run([*SSH, home.at, "true"], 8)[1] == 0, f"{home.name} does not speak again", 1)
             two = not until(30, lambda: not looks(home, machine), every=1)
@@ -223,7 +230,7 @@ def once(say, every, number, given, reference):
         heard = sorted(max((after - before for before, after in zip(one["at"], one["at"][1:]) if at - 2 < after and before < at + 5), default=999) for one in all_)
         numbers = {"open": CONNECTIONS - len(ended), "answers": answers, "bad": sum(one["wrong"] for one in all_), "missing": missing, "lines": wrong, "same": other.boot() == boot,
                    "address": other.address() == address, "waited": max(one["longest"] for one in all_), "each": sealed, "late": late, "alone": alone, "runs": runs, "two": two, "heard": heard[0], "heard_all": heard[-1], "back": at - taken_at, "away": len(away), "spread": 100 * spread}
-        gone = f"says nothing to anybody for {silent:g} s and is back{', WHERE THE MACHINE STILL RUNS' if two else ', without the machine'}" if silent else "is gone for good"
+        gone = f"says nothing to anybody for {silent:g} s and is back{', WHERE THE MACHINE STILL RUNS' if two else ', without the machine'}" if silent else f"is well and was only taken for dead{', AND STILL RUNS IT' if two else ', without the machine now'}" if tries else "is gone for good"
         say(f"  {number}: {home.name} {gone}, with {len(away)} of the machine's {machine.processors} processors at other servers, as {100 * spread:.0f}% of the time before, and {CONNECTIONS} connections open. {runs:.1f} s after, the machine answered on {other.state()['on']}, "
             f"{'with the same boot of its kernel' if numbers['same'] else 'WITH ANOTHER BOOT'} and {'the same address' if numbers['address'] else 'ANOTHER ADDRESS'}. The first client had its next answer after {heard[0]:.2f} s, and every one after {heard[-1]:.2f} s. "
             f"{numbers['open']} connections went on{'' if not ended else ' (ENDED: ' + '; '.join(ended) + ')'}: {answers} answers, {numbers['bad']} wrong, the longest after {numbers['waited']:.1f} s, and before the loss one at the middle after {1000 * sealed:.1f} ms, 19 of 20 within {1000 * late:.1f} ms, where it took {1000 * alone:.1f} ms with nobody to keep the machine; "
@@ -253,6 +260,8 @@ def held(given, say, every):
         say("\nWith two servers in all, the other one lends, has the client, and is where the machine goes on.")
     if getattr(given, "kept_on", False):
         say("\nIt is kept after that too, so what it says first at the other server waits until yet another one has it.")
+    if getattr(given, "rehearse", False):
+        say("\nThe home loses nothing here and answers all the while: `vx machine keep --hold --rehearse` takes it for dead, to try it.")
     if getattr(given, "silent", 0):
         say("\nThe home loses nothing here: all that it sends is dropped for a while, and it goes on with the machine, as it does not know. Whoever keeps the machine takes it for gone. Then it is heard again.")
     say(f"\nA point every {given.each_s:g} s.")
