@@ -9,7 +9,7 @@
 It is one Linux machine, running on four separate servers at once, and it is about to beat you at chess. Pull the plug of any server that it borrows
 while it thinks. It slows down, and makes its move.
 
-**[Kill it, on your phone](https://astride-vm.vercel.app)** · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
+**[Kill it, on your phone](https://astride-vm.vercel.app)** (a recording of the real thing) · [Documentation](https://astride-vm.vercel.app/docs/start) · [How it
 works](HALVES.md) · [Raw results](worker/try/halves/results) · [Every run of every build](worker/try/halves/results/LEDGER.md)
 
 Astride is a fork of virtax. A running machine borrows processors and memory of other servers, and each of those may be gone from one moment to
@@ -28,12 +28,27 @@ really reset in nine of them. Which plug, and when, is up to you.
 
 | Asked of it | What came of it | See for yourself |
 |---|---|---|
+| The home itself lost for good, with connections open | <!--held-in-short-->80 of 80 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.67 s at the middle. On 2 physical servers: 40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.49 s at the middle<!--/--> | [How](#the-home-dies-too) |
+| Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 44.6 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
 | A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
 | A long count, faster than any one server | <!--known:without a loss s middle-->34.4<!--/--> s on four servers, <!--known:alone s-->114.6<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
 | A server reset in the middle of it | done in <!--known:with a loss s middle-->43.6<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
-| The home itself lost for good, with connections open | <!--held-in-short-->80 of 80 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.67 s at the middle. On 2 physical servers: 40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.49 s at the middle<!--/--> | [How](#the-home-dies-too) |
-| Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 44.6 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
 | Every loss between separate servers, all builds | <!--history-in-short-->3,284 losses, 917,790,904 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
+
+virtax's own [comparison with vSphere](https://virtax.dev/blog/virtax-vs-vmware/) names what speaks for the other side: that it "survives a host failure without dropping a connection". On this fork a machine of
+virtax does that too, with one command, over plain TCP.
+
+**What it does with virtax:** one machine of virtax runs on several of its workers, by its own scheduler, pool, points and API: [the design](HALVES.md).
+**How hard it is:** [what stood in the way](#what-was-hard-and-how-it-was-solved), each with its answer. **How well it is built:** rules that [a model goes through in every order](worker/bin/src/followed/model.rs), [every fault of
+ours](worker/try/halves/FAULTS.md), and [every run of every build](worker/try/halves/results/LEDGER.md).
+
+| If you have | |
+|---|---|
+| one minute | [Kill it](https://astride-vm.vercel.app): a recorded machine, whose servers were really reset |
+| five minutes | [`rules.rs`](worker/bin/src/followed/rules.rs), who may go on after a home's death |
+| ten minutes, no server | `./verify` counts the numbers on this page again from the raw files. `./verify --control` tampers with them, and has to be caught |
+| half an hour, one server | `./try-it`: a real Linux on three halves, some of them killed |
+| an evening, two servers | [Run it](#run-it), and pull a plug |
 
 **Contents:** [the count](#a-server-is-lost-and-the-count-comes-out-right) · [the home dies too](#the-home-dies-too) · [a
 database](#what-a-client-saw-confirmed-is-there) · [see it](#see-it) · [what it gives](#what-it-gives) · [hour after hour](#hour-after-hour) · [real
@@ -75,6 +90,9 @@ from there on the other one, **with the same kernel, the same address and the co
 <!--held-->20 homes were taken away for good with 80 connections open to the machine: all of them went on. Of 215,806 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.53 s at the middle, and the last one within 0.67 s, 1.84 s at the most. While it was kept so an answer took 31.6 ms at the middle, 5.5 without that, and 19 of 20 came within 97.8 ms, and the machine was on several servers 71% of the time. On 2 physical servers: 10 homes were taken away for good, their power cut, with 40 connections open to the machine: all of them went on. Of 81,432 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.35 s at the middle, and the last one within 0.49 s, 0.56 s at the most. While it was kept so an answer took 53.3 ms at the middle, 5.9 without that, and 19 of 20 came within 145.6 ms, and the machine was on several servers 64% of the time<!--/-->.
 
 <!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and answered 44.6 s after the loss at the middle. Of 25,442 writes that a client saw confirmed 0 were missing<!--/-->.
+
+**Three files to read:** [`rules.rs`](worker/bin/src/followed/rules.rs), who may go on and when; [`mirror.rs`](worker/bin/src/work/mirror.rs), one save and what waits for it;
+[`held_back.rs`](worker/network/src/held_back.rs), the kernel's queue in which the machine's words wait.
 
 Nothing has to be brought home for that. At any moment the home could go on
 without all of the others, so what it has at one instant is the whole machine already, and only what changed since the last time goes to the server that follows. [How it works, and where it ends](HALVES.md#with-its-connections-open).
@@ -341,7 +359,7 @@ servers. The same runs [on every push](.github/workflows/halves.yml). And [by ha
 
 ## Built in the hackathon
 
-All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.30](https://github.com/mohamedwael201193/astride/compare/v0.1.30...main)
+All of what this fork adds, from 27 December 2026 on. [The difference to virtax 0.1.30](https://github.com/mohamedwael201193/astride/compare/ffa62d95155b...main)
 is in its commits; those of the first two days were split afterwards.
 
 | Part of virtax | What it can do now |
