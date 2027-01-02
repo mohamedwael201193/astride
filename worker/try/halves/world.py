@@ -16,7 +16,7 @@ import shlex
 import time
 
 from goes_back import BACK, GONE, as_it_is
-from held import Holds, middle
+from held import BY_CLUSTER, keeps, middle
 from killed import is_back
 from replaced import looks
 from servers import SSH, Machine, Stops, asked, cut, named, run, tried, until
@@ -85,7 +85,7 @@ def once(say, every, number, given):
         begins(0)
         until(30, lambda: 0 in heard(), "the computer outside hears nothing of the machine", 0.5)
         boot, address = machine.boot(), machine.address()
-        kept = Holds(machine, given.each_s, outside=True)
+        kept = keeps(given, machine, outside=True)
         until(60, kept.ready, "no point of it is ready", 0.2)
         until(60, lambda: machine.state().get("labels", {}).get("kept-at"), "no server follows it", 0.3)
         time.sleep(4)
@@ -135,7 +135,7 @@ def once(say, every, number, given):
 def world(given, say, every):
     if len(every) < 3 or not given.outside:
         raise Stops("it takes three servers, and with --outside the address of a computer that is none of them and lets this one in by ssh")
-    say(__doc__.split("\n\n", 1)[1].strip() + f"\n\nA point every {given.each_s:g} s.\n")
+    say(__doc__.split("\n\n", 1)[1].strip() + "\n" + (BY_CLUSTER + "\n" if given.by_cluster else "") + f"\nA point every {given.each_s:g} s.\n")
     all_ = [once(say, every, number, given) for number in range(1, (given.times or 5) + 1)]
     total = lambda what: sum(one[what] for one in all_)
     say.ends(homes_lost=len(all_), connections_open=len(all_) * CONNECTIONS, connections_went_on=total("on"), numbers_heard=total("heard"), heard_after_the_loss=total("after"), not_in_their_place=total("wrong"), files_without_one=total("missing"),

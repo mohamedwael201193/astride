@@ -104,6 +104,53 @@ class Holds(Kept):
         return went, time.time() - went["point_age_s"]
 
 
+class ByCluster:
+    """The cluster keeps it: one command tells it to and ends, and from then on nothing runs for it but the control nodes. That it went on
+    is seen as anybody would see it: a machine is there that says it was this one."""
+
+    def __init__(self, machine, outside=False):
+        self.machine, self.began, self.now = machine, time.time(), machine.id
+        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", "--by-cluster", *(["--outside"] if outside else []), "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def ready(self):
+        if self.program.poll() is None:
+            return False
+        if self.program.returncode:
+            raise Stops(f"`vx machine keep --by-cluster` ended with {self.program.returncode}: {self.program.communicate()[1][-400:]}")
+        return Kept.ready(self)
+
+    def went_on(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            out, code = tried("machine", "list", "--label", f"kept-from={self.machine.id}", "--json")
+            try:
+                there = json.loads(out)["machines"] if code == 0 else []
+            except ValueError:
+                # A word beside it, as that a control node does not answer just now.
+                there = []
+            if there:
+                self.now = there[0]["id"]
+                return {"now": self.now}, time.time()
+            time.sleep(0.1)
+        raise Stops(f"the cluster did not have it go on within {seconds} s")
+
+    def ends(self):
+        if self.program.poll() is None:
+            self.program.kill()
+        self.program.wait()
+        tried("machine", "keep", self.now, "--let-go")
+
+
+def keeps(given, machine, goes_on=False, outside=False, rehearse=False):
+    """Whoever keeps the machine: the cluster itself, or a command that runs."""
+    if getattr(given, "by_cluster", False):
+        return ByCluster(machine, outside)
+    return Holds(machine, given.each_s, goes_on, outside, rehearse)
+
+
+BY_CLUSTER = "\nThe cluster itself keeps the machine: `vx machine keep --hold --by-cluster` tells it to and ends. Nothing runs for it after that but the three control nodes, and the home that is lost has one of them."
+
+
 def middle(all_):
     return sorted(all_)[len(all_) // 2]
 
@@ -180,7 +227,7 @@ def once(say, every, number, given, reference):
         # What an answer takes with nobody to keep the machine.
         time.sleep(6)
         tries = getattr(given, "rehearse", False)
-        kept = Holds(machine, given.each_s, getattr(given, "kept_on", False), rehearse=tries)
+        kept = keeps(given, machine, getattr(given, "kept_on", False), rehearse=tries)
         until(60, kept.ready, "no point of it is ready", 0.2)
         time.sleep(4)
         from_here = time.time()
@@ -269,6 +316,8 @@ def held(given, say, every):
         say("\nThe home loses nothing here: all that it sends is dropped for a while, and it goes on with the machine, as it does not know. Whoever keeps the machine takes it for gone. Then it is heard again.")
     if getattr(given, "by_turns", False):
         say(f"\nThe home is another server each time: {', '.join(one.name for one in every[1:])}, and from the beginning again. The client is on {every[0].name}.")
+    if getattr(given, "by_cluster", False):
+        say(BY_CLUSTER)
     say(f"\nA point every {given.each_s:g} s.")
     reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]

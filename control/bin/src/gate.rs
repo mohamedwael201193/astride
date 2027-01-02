@@ -21,6 +21,8 @@ const OPEN: [&str; 6] = [
 ];
 
 pub const OPERATOR: &str = "operator";
+/// The id that this node's own key goes by.
+const OWN: &str = "own";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum With {
@@ -93,16 +95,61 @@ pub fn of<T>(request: &tonic::Request<T>) -> Result<Caller, tonic::Status> {
 type StateOf =
     std::sync::Arc<dyn Fn() -> std::sync::Arc<virtax_cluster::state::State> + Send + Sync>;
 
+/// The proof of this control node's own calls to itself, as the keeper of machines makes them. It is made anew
+/// each time the node starts, is known to it alone and written down nowhere. So no other node takes it: once
+/// another one leads, whoever still calls with it is refused there.
+#[derive(Clone)]
+pub struct OwnKey {
+    secret: String,
+}
+
+impl OwnKey {
+    /// # Errors
+    ///
+    /// The system has no randomness to give.
+    pub fn new() -> Result<Self, getrandom::Error> {
+        let mut bytes = [0_u8; 32];
+        getrandom::fill(&mut bytes)?;
+        let secret = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok(Self { secret })
+    }
+
+    pub fn secret(&self) -> &str {
+        &self.secret
+    }
+}
+
 #[derive(Clone)]
 pub struct Gate {
     state: StateOf,
+    own: Option<Vec<u8>>,
 }
 
 impl Gate {
     pub fn new(api: Api) -> Self {
         Self {
             state: std::sync::Arc::new(move || api.state()),
+            own: None,
         }
+    }
+
+    /// Takes this node's own calls too.
+    pub fn with_own(mut self, key: &OwnKey) -> Self {
+        self.own = Some(hash(key.secret()));
+        self
+    }
+
+    fn caller(&self, proof: Option<&str>) -> Option<Caller> {
+        // Hashes are compared, so how long it takes says nothing of the key.
+        if let (Some(own), Some(proof)) = (&self.own, proof)
+            && *own == hash(proof)
+        {
+            return Some(Caller {
+                person: OPERATOR.to_owned(),
+                with: With::Key(OWN.to_owned()),
+            });
+        }
+        caller(&(self.state)(), proof)
     }
 }
 
@@ -153,7 +200,7 @@ where
             .and_then(|value| value.strip_prefix("Bearer "))
             .filter(|proof| !proof.is_empty())
             .map(str::to_owned);
-        let found = caller(&(self.gate.state)(), proof.as_deref());
+        let found = self.gate.caller(proof.as_deref());
         match found {
             Some(caller) => {
                 request.extensions_mut().insert(caller);
@@ -199,7 +246,19 @@ mod tests {
                 });
                 Arc::new(state)
             }),
+            own: None,
         }
+    }
+
+    #[test]
+    fn a_node_takes_its_own_key_and_no_other_node_does() {
+        let (here, there) = (OwnKey::new().unwrap(), OwnKey::new().unwrap());
+        let gate = gate().with_own(&here);
+        let caller = gate.caller(Some(here.secret())).expect("its own key");
+        assert_eq!(caller.person, OPERATOR);
+        assert_eq!(gate.caller(Some(there.secret())), None);
+        assert_eq!(gate.caller(None), None);
+        assert!(gate.caller(Some("signed-in")).is_some());
     }
 
     async fn trusted(path: &str, proof: Option<&str>) -> Option<bool> {

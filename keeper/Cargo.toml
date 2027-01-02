@@ -1,0 +1,15 @@
+[package]
+name = "virtax-keeper"
+license = "Apache-2.0"
+description = "Keeps a machine: points of it one after another, and it goes on elsewhere once its home is gone. For vx and for the control nodes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+virtax.workspace = true
+
+[lints]
+workspace = true

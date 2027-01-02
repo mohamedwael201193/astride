@@ -17,7 +17,7 @@ import time
 
 import postgres
 from goes_back import BACK, GONE, as_it_is
-from held import Holds
+from held import BY_CLUSTER, keeps
 from killed import is_back
 from replaced import looks
 from servers import SSH, Stops, asked, cut, named, run, tried, until
@@ -37,7 +37,7 @@ def once(say, every, number, disk, given):
         boot = machine.boot()
         opened = client.start("sh", "-c", OPENS.format(bin=postgres.BIN, at=database.at))
         until(20, lambda: client.do("cat", "/said")[0].strip() == "1", "the open transaction does not begin")
-        kept = Holds(machine, given.each_s)
+        kept = keeps(given, machine)
         until(60, kept.ready, "no point of it is ready", 0.2)
         time.sleep(3)
         began = time.time()
@@ -86,7 +86,7 @@ def once(say, every, number, disk, given):
 def bank(given, say, every):
     if len(every) < 3:
         raise Stops("it takes three servers: a home, one with the clients, and one where the machine goes on")
-    say(__doc__.split("\n\n", 1)[1].strip() + f"\n\nA point every {given.each_s:g} s.\n")
+    say(__doc__.split("\n\n", 1)[1].strip() + "\n" + (BY_CLUSTER + "\n" if given.by_cluster else "") + f"\nA point every {given.each_s:g} s.\n")
     disk = named("disk", os.environ.get("POSTGRES_DISK", "postgres"))
     rows = [once(say, every, number, disk, given) for number in range(1, (given.times or 5) + 1)]
     total = lambda what: int(sum(row[what] or 0 for row in rows))

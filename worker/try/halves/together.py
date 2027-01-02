@@ -27,7 +27,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from goes_back import CHAIN, STEPS, as_it_is, chain, far
-from held import Holds, middle
+from held import BY_CLUSTER, keeps, middle
 from servers import Machine, Server, Stops, asked, named, until, vx
 
 PORT, CONNECTIONS, LINES = 7071, 4, 400
@@ -144,7 +144,7 @@ def once(say, every, number, given, reference):
         for seed in reference:
             machine.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} {LINES} {STEPS} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
         boot = machine.boot()
-        kept = Holds(machine, given.each_s)
+        kept = keeps(given, machine)
         until(60, kept.ready, "no point of it is ready", 0.2)
         clients = [Client(name, (door.at, PORT)) for name in range(CONNECTIONS)]
         until(60, lambda: all(one.confirmed for one in clients), "the client hears nothing of the machine", 0.2)
@@ -196,6 +196,8 @@ def together(given, say):
     if len(every) < 2:
         raise Stops("it takes two servers")
     say(__doc__.split("\n\n", 1)[1].strip())
+    if given.by_cluster:
+        say(BY_CLUSTER)
     say(f"\nA point every {given.each_s:g} s. {len(every)} servers, and the cluster's own record is on {len(asked('node', 'list')['controls'])} of them.")
     reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 5) + 1)]

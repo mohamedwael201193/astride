@@ -35,6 +35,7 @@ mod inside;
 mod issue;
 mod issuer;
 mod judged;
+mod kept;
 mod license;
 mod limits;
 mod machine;
@@ -245,7 +246,8 @@ async fn run(Configuration { common, own }: Configuration) -> anyhow::Result<()>
     let _ = rustls::crypto::ring::default_provider().install_default();
     let api = Api::new(Arc::new(cluster));
 
-    let gate = gate::Gate::new(api.clone());
+    let own_key = gate::OwnKey::new().map_err(|error| anyhow::anyhow!("no randomness: {error}"))?;
+    let gate = gate::Gate::new(api.clone()).with_own(&own_key);
     let api_layer = virtax_program::telemetry::grpc::GrpcServerLayer::new(
         virtax_program::telemetry::grpc::GrpcTrust::AuthenticatedOnly,
         virtax_control_api::METHODS,
@@ -281,6 +283,7 @@ async fn run(Configuration { common, own }: Configuration) -> anyhow::Result<()>
     tokio::spawn(issue::obtain(api.clone(), stop.clone()));
     tokio::spawn(drain::drain(api.clone(), stop.clone()));
     tokio::spawn(elsewhere::lead(api.clone(), stop.clone()));
+    tokio::spawn(kept::keep(api.clone(), own.listen, own_key, stop.clone()));
     tokio::spawn(
         Arc::clone(&api.events).record(Arc::clone(api.cluster.repository()), stop.clone()),
     );

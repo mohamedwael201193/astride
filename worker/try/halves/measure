@@ -1117,6 +1117,7 @@ def main():
     words.add_argument("--silent", type=float, default=0, help="held: the home loses nothing and only says nothing to anybody for so many seconds, and is back")
     words.add_argument("--by-turns", action="store_true", help="held: the home is another server each time, all but this one by turns")
     words.add_argument("--rehearse", action="store_true", help="held: the home loses nothing and is only taken for dead: vx machine keep --rehearse")
+    words.add_argument("--by-cluster", action="store_true", help="held, world, postgres-home, together: the cluster itself keeps the machine (vx machine keep --by-cluster), in place of a command that runs")
     words.add_argument("--leads", action="store_true", help="held: the control node that leads the cluster is on the home when the machine begins to be kept (it takes three)")
     words.add_argument("--outside", help="world: the address of a computer that is none of the servers, which this one reaches by ssh")
     words.add_argument("--kept-on", action="store_true", help="held: keep the machine that went on as well")

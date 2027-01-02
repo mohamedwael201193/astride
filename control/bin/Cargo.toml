@@ -32,12 +32,14 @@ tower.workspace = true
 url.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+virtax.workspace = true
 virtax-cluster = { workspace = true, features = ["telemetry"] }
 virtax-control-api.workspace = true
 virtax-client.workspace = true
 flate2.workspace = true
 virtax-init-proto.workspace = true
 virtax-license.workspace = true
+virtax-keeper.workspace = true
 virtax-machine.workspace = true
 tracing-opentelemetry.workspace = true
 virtax-program = { workspace = true, features = ["otel", "pair"] }

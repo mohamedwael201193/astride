@@ -321,7 +321,7 @@ fn lends(node: &Row, machines: &[Placed]) -> Option<String> {
 fn follows(node: &Row, machines: &[Placed]) -> Option<String> {
     let all = machines
         .iter()
-        .filter(|machine| machine.labels.get(crate::keep::AT) == Some(&node.name))
+        .filter(|machine| machine.labels.get(virtax_keeper::AT) == Some(&node.name))
         .map(called);
     Some(all.collect::<Vec<_>>().join(", ")).filter(|said| !said.is_empty())
 }
