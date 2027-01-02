@@ -55,7 +55,8 @@ endpoint = "https://store.kill-it:{store_port}"
 bucket = "pool"
 prefix = "cluster"
 region = "here"
-size = "64GiB"
+# Each worker takes a piece of 64 GiB for itself and another as that fills. Nothing is set aside for it: what is written is all that is there.
+size = "2TiB"
 key = {{ id = "kill-it", secret = "{key}" }}
 """
     for one in servers:
@@ -100,4 +101,6 @@ class Vx:
         return self.on.do(self.words(*words), seconds, check=True)[0]
 
     def asked(self, *words, **more):
-        return json.loads(self(*words, "--json", **more))
+        # What comes after `--` is the machine's own command.
+        at = words.index("--") if "--" in words else len(words)
+        return json.loads(self(*words[:at], "--json", *words[at:], **more))
