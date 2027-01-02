@@ -10,6 +10,19 @@ service Replica {
   // From rules 5: the state sent row by row, a piece at a time.
   rpc RestoreRows(stream RestorePiece) returns (RestoreAnswer);
   rpc Vote(VoteRequest) returns (VoteAnswer);
+  // The node that leads offers its lead to one of the others, and tells all
+  // of them. A node that does not know this call takes no part in it, and the
+  // one that leads is chosen again.
+  rpc HandOver(HandOverRequest) returns (HandOverAnswer);
+}
+
+message HandOverRequest {
+  // openraft's own request, in its own JSON.
+  bytes raft = 1;
+}
+
+message HandOverAnswer {
+  bytes raft = 1;
 }
 
 message LearnRequest {

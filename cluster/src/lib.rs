@@ -570,6 +570,23 @@ impl Cluster {
         self.raft.as_ref().map(raft::lag).unwrap_or_default()
     }
 
+    /// The other control nodes that could lead at once, by their ids, while this one leads: each
+    /// has answered it within the last second and lacks next to nothing.
+    pub fn could_lead(&self) -> Vec<u64> {
+        self.raft.as_ref().map(raft::could_lead).unwrap_or_default()
+    }
+
+    /// Offers the lead to the control node `to`. It is chosen by the others as any other is; if it
+    /// is not within an election's time, this one may be chosen again. Nothing comes of it while
+    /// this node does not lead.
+    pub async fn offers_the_lead(&self, to: u64) -> Result<(), anyhow::Error> {
+        let raft = self
+            .raft
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("not a control node"))?;
+        Ok(raft.trigger().transfer_leader(to).await?)
+    }
+
     pub fn node(&self) -> &Node {
         &self.node
     }

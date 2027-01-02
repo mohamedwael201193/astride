@@ -6,7 +6,8 @@ use std::time::Duration;
 use openraft::error::{NetworkError, RPCError, ReplicationClosed, StreamingError, Unreachable};
 use openraft::network::{Backoff, RPCOption, RaftNetworkFactory};
 use openraft::raft::{
-    AppendEntriesRequest, AppendResult, SnapshotResponse, VoteRequest, VoteResponse,
+    AppendEntriesRequest, AppendResult, SnapshotResponse, TransferLeaderRequest,
+    TransferLeaderResponse, VoteRequest, VoteResponse,
 };
 use openraft::type_config::alias::{SnapshotOf, VoteOf};
 use openraft::{BasicNode, RaftNetworkV2};
@@ -20,8 +21,8 @@ use crate::proof::{Carry, NodeProof};
 use crate::proto::replica_client::ReplicaClient;
 use crate::proto::restore_piece::Piece;
 use crate::proto::{
-    LearnRequest, RestoreHeader, RestorePiece, RestoreTrailer, RestoredCount, RestoredRow,
-    RestoredRows, VoteRequest as Asked,
+    HandOverRequest, LearnRequest, RestoreHeader, RestorePiece, RestoreTrailer, RestoredCount,
+    RestoredRow, RestoredRows, VoteRequest as Asked,
 };
 use crate::sizes::{BYTES_AT_ONCE, LARGEST_MESSAGE};
 
@@ -280,6 +281,21 @@ impl RaftNetworkV2<Types> for Peer {
                     "no vote within {budget:?}, the time an election allows it"
                 )))
             })
+    }
+
+    async fn transfer_leader(
+        &mut self,
+        rpc: TransferLeaderRequest<Types>,
+        option: RPCOption,
+    ) -> Result<TransferLeaderResponse<Types>, RPCError<Types>> {
+        let budget = option.hard_ttl();
+        let raft = encode(&rpc)?;
+        let replica = self.replica()?;
+        let answer = tokio::time::timeout(budget, replica.hand_over(HandOverRequest { raft }))
+            .await
+            .map_err(|_| unreachable(format!("no answer within {budget:?} to the lead offered")))?
+            .map_err(unreachable)?;
+        decode(&answer.into_inner().raft)
     }
 
     async fn full_snapshot(

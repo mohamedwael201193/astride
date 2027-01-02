@@ -182,6 +182,83 @@ async fn one_control_node_agrees_alone_and_keeps_what_it_agreed() {
     .expect("the test finishes within two minutes");
 }
 
+/// The lead goes where it is offered, in far less than an election after a silence takes, with changes
+/// proposed all the while: each of them is agreed, and once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lead_goes_to_the_control_node_it_is_offered_to_while_changes_are_proposed() {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let keep = tempfile::tempdir().unwrap();
+        let common = common(&addresses(3));
+        let mut nodes = Vec::new();
+        for n in 0..3 {
+            nodes.push(up(&common, n, keep.path()).await);
+        }
+        propose(&nodes[0].cluster, network("net-first")).await;
+        let over = CancellationToken::new();
+        let writes = tokio::spawn({
+            let (cluster, over) = (Arc::clone(&nodes[0].cluster), over.clone());
+            async move {
+                let mut last = None;
+                for n in 0.. {
+                    if over.is_cancelled() {
+                        return (n, last);
+                    }
+                    last = Some(propose(&cluster, network(&format!("net-{n}"))).await);
+                }
+                unreachable!("it goes on until it is told")
+            }
+        });
+        let mut took = Vec::new();
+        for _ in 0..6 {
+            let (from, to) = tokio::time::timeout(PATIENCE, async {
+                loop {
+                    for up in &nodes {
+                        if let (true, Some(to)) =
+                            (up.cluster.is_leader(), up.cluster.could_lead().last())
+                        {
+                            return (&up.cluster, *to);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("one of them leads, and another could");
+            let began = std::time::Instant::now();
+            from.offers_the_lead(to).await.expect("it is offered");
+            let name = from
+                .control_of(to)
+                .expect("it is a control node")
+                .name
+                .clone();
+            let next = nodes.iter().find(|up| *up.cluster.node().name() == name);
+            let next = &next.expect("it is one of the three").cluster;
+            tokio::time::timeout(PATIENCE, async {
+                while !next.is_leader() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .expect("it leads in time");
+            took.push(began.elapsed());
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        over.cancel();
+        let (written, last) = writes.await.expect("the changes were agreed");
+        println!("{written} changes meanwhile; the lead went over in {took:?}");
+        took.sort();
+        assert!(took[3] < Duration::from_millis(700), "{took:?}");
+        for up in &nodes {
+            reached(&up.cluster, last.expect("some were written")).await;
+            let state = up.cluster.repository().agreed().1;
+            assert_eq!(state.table::<Networks>().in_order().count(), written + 1);
+            up.stop.cancel();
+        }
+    })
+    .await
+    .expect("the test finishes within two minutes");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn three_control_nodes_agree_and_any_of_them_proposes() {
     tokio::time::timeout(std::time::Duration::from_secs(120), async {

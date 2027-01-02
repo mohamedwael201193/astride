@@ -366,6 +366,35 @@ pub fn lag(raft: &Raft) -> Vec<(u64, u64)> {
     lags(&raft.metrics().borrow_watched())
 }
 
+/// How many entries a node may lack that is to lead at once: it is given them before it is chosen.
+const NEXT_TO_NOTHING: u64 = 1000;
+
+/// How long ago a node that is to lead has answered at most. It is asked every quarter of a second.
+const LATELY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The voters but `raft`'s own that could lead in its place at once, while it leads.
+pub fn could_lead(raft: &Raft) -> Vec<u64> {
+    use openraft::Instant as _;
+    use openraft::async_runtime::watch::WatchReceiver;
+    let metrics = raft.metrics().borrow_watched().clone();
+    let Some(answered) = metrics.heartbeat.as_ref() else {
+        return Vec::new();
+    };
+    let near: std::collections::BTreeSet<u64> = lags(&metrics)
+        .into_iter()
+        .filter(|(_, lag)| *lag <= NEXT_TO_NOTHING)
+        .map(|(id, _)| id)
+        .collect();
+    voters(metrics.membership_config.membership())
+        .into_iter()
+        .filter(|id| *id != metrics.id && near.contains(id))
+        .filter(|id| {
+            let at = answered.get(id).and_then(Option::as_ref);
+            at.is_some_and(|at| at.elapsed() < LATELY)
+        })
+        .collect()
+}
+
 /// How long the leader takes at most to be sure that it leads, for
 /// [`agreed_up_to`].
 pub const SURE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);

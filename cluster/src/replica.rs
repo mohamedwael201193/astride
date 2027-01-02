@@ -1,13 +1,13 @@
 use openraft::async_runtime::watch::WatchReceiver;
-use openraft::raft::{AppendEntriesRequest, VoteRequest};
+use openraft::raft::{AppendEntriesRequest, TransferLeaderRequest, VoteRequest};
 use openraft::type_config::alias::{SnapshotMetaOf, SnapshotOf, VoteOf};
 use serde::Serialize;
 use tonic::{Request, Response, Status};
 
 use crate::proto::restore_piece::Piece;
 use crate::proto::{
-    LearnAnswer, LearnRequest, RestoreAnswer, RestorePiece, RestoreRequest, VoteAnswer,
-    VoteRequest as Asked, replica_server,
+    HandOverAnswer, HandOverRequest, LearnAnswer, LearnRequest, RestoreAnswer, RestorePiece,
+    RestoreRequest, VoteAnswer, VoteRequest as Asked, replica_server,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -196,6 +196,17 @@ impl replica_server::Replica for Replica {
         Ok(Response::new(RestoreAnswer {
             at: header.at,
             raft: answer(result)?,
+        }))
+    }
+
+    async fn hand_over(
+        &self,
+        request: Request<HandOverRequest>,
+    ) -> Result<Response<HandOverAnswer>, Status> {
+        let raft = self.raft()?;
+        let rpc: TransferLeaderRequest<Types> = read(&request.into_inner().raft)?;
+        Ok(Response::new(HandOverAnswer {
+            raft: answer(raft.handle_transfer_leader(rpc).await)?,
         }))
     }
 
