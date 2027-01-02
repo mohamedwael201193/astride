@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use virtax::{Class as Refused, Client, Machine, MachineId, NodeName};
 use virtax_keeper::{
-    AT, BETWEEN, BY_CLUSTER, Hears, How, Keeper, LOOKS, REHEARSES, Seen, Stopped, WentOn, new_ones,
+    AT, BETWEEN, BY_CLUSTER, HELD, Hears, How, Keeper, LOOKS, OUTSIDE, REHEARSES, Seen, Stopped,
+    WentOn, new_ones,
 };
 
 use crate::Ran;
@@ -137,6 +138,21 @@ fn passes(failure: &virtax::Error) -> bool {
     )
 }
 
+/// The labels of a machine that the cluster is told to keep as `said` says, or not to keep any more. What
+/// it sends is not held back any more then either: the control node that leads may be another one by now than the
+/// one that kept it, and knows nothing of that.
+fn labels<'a>(
+    now: impl Iterator<Item = (&'a String, &'a String)>,
+    said: Option<&str>,
+) -> Vec<(String, String)> {
+    let is_over =
+        |key: &str| key == BY_CLUSTER || (said.is_none() && [HELD, OUTSIDE].contains(&key));
+    let stay = now.filter(|(key, _)| !is_over(key));
+    let stay = stay.map(|(key, value)| (key.clone(), value.clone()));
+    stay.chain(said.map(|said| (BY_CLUSTER.to_owned(), said.to_owned())))
+        .collect()
+}
+
 /// Tells the cluster to keep the machine as `said` says, or not to keep it any more.
 async fn tells(
     client: &Client,
@@ -144,11 +160,8 @@ async fn tells(
     said: Option<&str>,
 ) -> Result<(), virtax::Error> {
     let mut update = client.machine(machine.id.clone()).update();
-    for (key, value) in machine.labels.iter().filter(|(key, _)| *key != BY_CLUSTER) {
+    for (key, value) in labels(machine.labels.iter(), said) {
         update = update.label(key, value);
-    }
-    if let Some(said) = said {
-        update = update.label(BY_CLUSTER, said);
     }
     update.await.map(drop)
 }
@@ -306,5 +319,30 @@ impl Keep {
                 Ok(INTERRUPTED)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_that_is_let_go_is_held_back_no_more_and_has_its_own_labels_still() {
+        let has = |keys: &[&str]| -> std::collections::BTreeMap<String, String> {
+            let all = keys.iter().map(|key| ((*key).to_owned(), "yes".to_owned()));
+            all.collect()
+        };
+        let keys = |now: &[&str], said| -> Vec<String> {
+            let labels = labels(has(now).iter(), said);
+            labels.into_iter().map(|(key, _)| key).collect()
+        };
+        assert_eq!(keys(&["app", BY_CLUSTER, HELD, OUTSIDE], None), ["app"]);
+        assert_eq!(keys(&["app"], Some("hold")), ["app", BY_CLUSTER]);
+        let again = keys(&["app", BY_CLUSTER, HELD], Some("hold"));
+        assert_eq!(
+            again,
+            ["app", HELD, BY_CLUSTER],
+            "it is held back all the while"
+        );
     }
 }

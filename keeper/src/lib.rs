@@ -63,10 +63,10 @@ pub const AT: &str = "kept-at";
 pub const BETWEEN: Duration = Duration::from_secs(2);
 /// On a machine whose worker is to hold back what it sends until another server has what the
 /// machine was at then.
-const HELD: &str = "kept-held";
+pub const HELD: &str = "kept-held";
 /// On one whose connections to the world leave by the worker that follows it
 /// (`virtax_cluster::rules::LEAVES_BY_IT`).
-const OUTSIDE: &str = "kept-outside";
+pub const OUTSIDE: &str = "kept-outside";
 /// What the worker of a machine that is held back says once its run has ended there, as when its
 /// server was reset or its vmm was killed (`worker/bin/src/work/unseen.rs`): it does not start it
 /// again from its disks.
