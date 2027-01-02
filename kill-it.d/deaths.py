@@ -249,9 +249,6 @@ class Kept:
             raise Stops(f"`vx machine keep` ended with {self.program.returncode}: {out.strip()[-400:]}")
         return self.machine.as_now(json.loads(last)["now"])
 
-    def lets_go(self):
-        """It has ended, as it was told to once the machine went on."""
-
 
 class KeptByCluster:
     """`vx machine keep --hold --by-cluster`: the control node that leads keeps it, and no command of ours runs. The machine that
@@ -278,10 +275,12 @@ class KeptByCluster:
         return True
 
     def went_on(self, seconds):
-        return self.machine.as_now(until(seconds, self.other, f"the cluster did not have it go on", 0.5))
+        """The machine that it is now, kept no more: so it stays this one while it is looked at."""
+        def is_let_go():
+            other = self.other()
+            return other if other and not self.vx.tried("machine", "keep", other, "--let-go")[1] else None
 
-    def lets_go(self):
-        self.vx("machine", "keep", self.other() or self.machine.id, "--let-go")
+        return self.machine.as_now(until(seconds, is_let_go, "the cluster did not have it go on", 0.2))
 
 
 def keeps(vx, machine):
