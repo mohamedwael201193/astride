@@ -174,7 +174,7 @@ def main():
         says(f"it takes 20 GiB of disk, and {given.cache} has {shutil.disk_usage(given.cache).free >> 30} free")
         return 2
     ending, work, servers, good = Ends(), Path(tempfile.mkdtemp(prefix="run-", dir=given.cache)), [], False
-    for stops in (signal.SIGTERM, signal.SIGHUP):
+    for stops in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(stops, signal.default_int_handler)
 
     def holds(where):
