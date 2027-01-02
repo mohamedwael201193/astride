@@ -70,7 +70,7 @@ Together: capture a machine to snapshot it, start machines from the point to for
 
 ## Install
 
-Install `vx`, the command line, on Linux or macOS:
+Install `vx`, the command line, on Linux or macOS. This is virtax's own, which knows neither `lend` nor `keep`: [the README](README.md#run-it) has this fork's.
 
 ```sh
 curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | sh

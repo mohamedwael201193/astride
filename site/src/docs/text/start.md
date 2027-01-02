@@ -1,6 +1,6 @@
 # Start
 
-You need two servers, one command to install, and an image. At the end you have a machine with more processors than either server.
+You need two servers, one command to install, and an image. At the end you have a machine with more processors than any of the servers has. To see its home die takes three.
 
 ## What it takes
 
@@ -19,7 +19,17 @@ chmod +x virtax-install
 ./virtax-install up cluster.toml
 ```
 
-A cluster of virtax 0.1.29 is upgraded in place by the same `up`, once the two lines under `[release]` in its `cluster.toml` are those that this fork's `init` writes: `url = "https://github.com/mohamedwael201193/astride/releases/download"` and `version = "0.1.30-astride.1"`. Lending begins once the cluster has raised its rules, [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back). After that the cluster cannot go back to virtax's own releases, so do not put this on a cluster that has to follow them.
+Do this on any x86-64 Linux that reaches the servers by ssh. One of them will do. Then take this fork's own `vx`, as virtax's knows neither `lend` nor `keep`, and tell it where the cluster is:
+
+```sh
+curl -fsSL https://github.com/mohamedwael201193/astride/releases/latest/download/vx-linux-x86_64.tar.gz | tar xz
+sudo install "$(find . -name vx -type f | head -1)" /usr/local/bin/vx
+export VIRTAX_API=...              # the address of a control node, as in cluster.toml
+export VIRTAX_API_KEY="$(cat .virtax-state/api-key)"
+vx node list
+```
+
+On a new cluster a machine is lent processors at once. One of virtax 0.1.29 or 0.1.30 is upgraded in place by the same `up`, once the two lines under `[release]` in its `cluster.toml` are those that this fork's `init` writes: its own `url`, and the `version` of the newest release. Lending begins once the cluster has raised its rules, [an hour after its last node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back). After that the cluster cannot go back to virtax's own releases, so do not put this on a cluster that has to follow them.
 
 ## Make a machine larger than a server
 
@@ -27,12 +37,15 @@ A cluster of virtax 0.1.29 is upgraded in place by the same `up`, once the two l
 vx disk from-image docker.io/library/debian:trixie-slim --name debian
 # it says the id of the disk: put it in $DEBIAN
 vx machine create "$DEBIAN" --cpus 8 --memory 2G --wait -- sleep infinity
+# it says the id of the machine: put it in $M
 ```
+
+Ask for more processors than your largest server has, and for no more than all of them have together.
 
 You ask for nothing else. A machine that is larger than its server is lent the rest, and the answer says by whom:
 
 ```console
-$ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
+$ vx machine create "$DEBIAN" --cpus 8 --memory 2G ...
        Phase: stopped → running
       Worker: worker-0
   Processors: 8 of at most 8

@@ -340,17 +340,25 @@ On the way twelve faults of virtax itself came up. Each was shown on virtax as r
 ## Run it
 
 It installs as virtax does, from this fork's own release, on two servers or more: x86-64 with KVM, Linux 6.17 or later, ssh and `sudo` without a
-password. A cluster of virtax 0.1.29 is upgraded in place by the same
-`up`, once its file has the two lines under `[release]` that this `init` writes. It lends once its rules are raised, [an hour after the last
-node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), and stays with this fork's releases from then on.
+password. To see a home die takes three. Give these commands on any x86-64 Linux that reaches the servers by ssh; one of them will do.
 
 ```sh
 curl -fsSL -o virtax-install https://github.com/mohamedwael201193/astride/releases/latest/download/virtax-install-linux-x86_64
 chmod +x virtax-install && ./virtax-install init     # writes cluster.toml: put your servers and the pool in it
-./virtax-install up cluster.toml
+./virtax-install up cluster.toml                     # on all servers; the operator's key is in .virtax-state/api-key then
 ```
 
-Then, with [`vx`](https://github.com/mohamedwael201193/astride/releases) and an image:
+Then this fork's own `vx`, as virtax's knows neither `lend` nor `keep`, and where the cluster is:
+
+```sh
+curl -fsSL https://github.com/mohamedwael201193/astride/releases/latest/download/vx-linux-x86_64.tar.gz | tar xz
+sudo install "$(find . -name vx -type f | head -1)" /usr/local/bin/vx
+export VIRTAX_API=...                                # the address of a control node, as in cluster.toml
+export VIRTAX_API_KEY="$(cat .virtax-state/api-key)"
+vx node list
+```
+
+And a machine:
 
 ```sh
 vx disk from-image docker.io/library/debian:trixie-slim --name debian       # says the id: $DEBIAN
@@ -361,6 +369,9 @@ sudo halves look "$M"                                                       # on
 ```
 
 `vx machine keep "$M" --hold`, on any computer but the home, has the machine go on if the home dies, and with `--outside` the connections that it opens to the world as well. `vx machine lend "$M" 2` lends to one that runs already.
+
+On a new cluster this works at once. One of virtax 0.1.29 or 0.1.30 is upgraded in place by the same `up`, once its file has the two lines under `[release]` that this `init` writes: it lends once its rules are raised, [an hour after the last
+node](https://docs.virtax.dev/setup/upgrades#rules-and-going-back), and stays with this fork's releases from then on.
 
 ## Ask an agent
 
@@ -377,7 +388,7 @@ claude                                      # "Which machines would die with wor
 
 ```sh
 git clone https://github.com/mohamedwael201193/astride && cd astride
-./verify             # counts the raw results anew, line by line; needs Python only
+./verify             # counts the raw results anew, line by line; needs Python only (on Windows: python verify)
 ./verify --control   # the same on tampered results: each has to be caught
 ./try-it             # a real Linux on three halves in this one server, some of them killed
 ```
