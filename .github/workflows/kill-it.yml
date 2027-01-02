@@ -1,0 +1,31 @@
+# `./kill-it` on an empty server of GitHub's: three servers on it, a machine over two of them, and its home loses its power with a
+# connection open. The runner is a virtual machine itself, so the servers are a second level and the machine is a third.
+name: kill-it
+on:
+  push: { branches: [killit] }
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kill-it:
+    name: A machine's home dies, and its connection goes on
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: QEMU, and the right to open /dev/kvm
+        run: |
+          nproc; free -m | sed -n 2p; df -h "$HOME" | tail -1; cat /sys/module/kvm_{intel,amd}/parameters/nested 2>/dev/null || true
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils > /dev/null
+          sudo chmod 666 /dev/kvm
+      - name: ./kill-it
+        run: ./kill-it --keep --patience 1200
+      - name: What the servers said
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kill-it
+          path: |
+            ~/.cache/kill-it/run-*/*.log
+            ~/.cache/kill-it/run-*/*.console
+            ~/.cache/kill-it/run-*/*.journal

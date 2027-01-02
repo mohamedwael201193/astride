@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import fcntl
 import os
 import shutil
 import signal
@@ -23,7 +24,7 @@ def says(what):
     print(f"[{time.monotonic() - BEGAN:5.0f} s] {what}", flush=True)
 
 
-def story(vx, servers, given):
+def story(vx, servers, given, holds=lambda where: None):
     """One machine and one connection through two losses, then the same without `keep`. What came of each, for the end."""
     one, two, three = servers
     disk = vx.asked("disk", "from-image", "docker.io/library/python:3.13-slim", "--name", "python", seconds=300)["id"]
@@ -41,8 +42,7 @@ def story(vx, servers, given):
     client = deaths.Client(small, machine.address())
     client.goes_on(50, 60, "no number is confirmed")
     says(f"a client on {three.name} has one connection to it, and sends a number once the one before is on the machine's disk: {client.says()}")
-    if given.hold_at == "lent":
-        signal.pause()
+    holds("lent")
     found = []
 
     # Its home. `keep` takes one for dead that says nothing for a tenth of a second. It may, as it harms nobody: the connection
@@ -125,50 +125,91 @@ def story(vx, servers, given):
     return all(good for _, good, _ in found)
 
 
+def taken_away(work):
+    """A run that was ended in a way that it could not clean up after: what is left of it goes now."""
+    for pid in work.glob("*.pid"):
+        with contextlib.suppress(OSError, ValueError):
+            number = int(pid.read_text())
+            # That number may be another program's by now.
+            if str(work).encode() in Path(f"/proc/{number}/cmdline").read_bytes():
+                os.kill(number, signal.SIGKILL)
+    shutil.rmtree(work, ignore_errors=True)
+
+
+def free_mib():
+    return next(int(line.split()[1]) // 1024 for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable"))
+
+
 def main():
-    words = argparse.ArgumentParser(prog="kill-it")
-    words.add_argument("--version", default="0.1.29-astride.2")
-    words.add_argument("--releases", default=cluster.RELEASES)
-    words.add_argument("--memory", type=int, default=3584)
-    words.add_argument("--cpus", type=int, default=2)
-    words.add_argument("--cache", type=Path, default=Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "kill-it")
-    words.add_argument("--patience", type=int, default=420)
-    words.add_argument("--too-soon", type=int, default=5)
-    words.add_argument("--hold-at", choices=["servers", "installed", "lent", "over"])
+    words = argparse.ArgumentParser(prog="kill-it", add_help=True, usage="kill-it [options]")
+    words.add_argument("--version", default="0.1.29-astride.2", help="the release of this fork that is installed (%(default)s)")
+    words.add_argument("--releases", default=cluster.RELEASES, help=argparse.SUPPRESS)
+    words.add_argument("--local", type=Path, metavar="DIR", help="once that is installed, put this build in its place: a directory with virtax-worker, virtax-vmm, virtax-control, halves, vx, bzImage, virtax_guest.ko, guest-init/ and kmod/")
+    words.add_argument("--memory", type=int, metavar="MIB", help="of each server (3584, or less if less is free, and 2816 at the least)")
+    words.add_argument("--cpus", type=int, default=2, help="of each server (%(default)s); the machine has twice as many")
+    words.add_argument("--patience", type=int, default=600, metavar="S", help="how long a server may take to be up (%(default)s)")
+    words.add_argument("--too-soon", type=int, default=5, metavar="N", help="how often a server that is well may be taken for dead, on a computer with much to do, before this gives up (%(default)s)")
+    words.add_argument("--cache", type=Path, default=Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "kill-it", help="where the downloads stay (%(default)s)")
+    words.add_argument("--keep", action="store_true", help="leave the directory of this run, with every log, there at the end")
+    words.add_argument("--hold-at", choices=["servers", "installed", "lent", "over"], help="stop there and leave the servers running, until Ctrl-C")
     given = words.parse_args()
     given.cache.mkdir(parents=True, exist_ok=True)
-    ending, work = Ends(), Path(tempfile.mkdtemp(prefix="run-", dir=given.cache))
+    lock = (given.cache / "lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        says("kill-it runs here already")
+        return 2
+    for old in given.cache.glob("run-*"):
+        taken_away(old)
+    given.memory = given.memory or max(2816, min(3584, (free_mib() - 1536) // 3))
+    if free_mib() < 3 * given.memory + 1024:
+        says(f"three servers of {given.memory} MiB and the rest take {3 * given.memory + 1024} MiB of memory, and {free_mib()} are free")
+        return 2
+    if shutil.disk_usage(given.cache).free < 20 << 30:
+        says(f"it takes 20 GiB of disk, and {given.cache} has {shutil.disk_usage(given.cache).free >> 30} free")
+        return 2
+    ending, work, servers, good = Ends(), Path(tempfile.mkdtemp(prefix="run-", dir=given.cache)), [], False
     for stops in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(stops, signal.default_int_handler)
+
+    def holds(where):
+        if given.hold_at == where:
+            says(f"it stops here, as it was told. The servers run: ssh -F {work}/ssh_config server-3. Ctrl-C ends them")
+            signal.pause()
+
     try:
-        says(f"everything of this run is in {work}")
+        says(f"three servers on this computer, {given.cpus} processors and {given.memory} MiB each; its logs are in {work}")
         image = fetched(IMAGE, IMAGE_SUM, given.cache / "ubuntu-26.04.img")
         cluster.programs(work, given.cache, given.version, given.releases)
-        says(f"the servers' Linux and the release {given.version} are here, each with the sum that is written down for it")
+        says(f"a Linux for them, and the release {given.version} of this fork: each is the file whose sum is written down")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kill-it", "-f", str(work / "key")], check=True)
         port = free_port()
         authority, seeds = store(work, ending, port), Seeds(ending)
         Server.lan_port = free_port()
-        servers = [Server(number, work, seeds, ending, given.memory, given.cpus, port, authority) for number in (1, 2, 3)]
+        servers += [Server(number, work, seeds, ending, given.memory, given.cpus, port, authority) for number in (1, 2, 3)]
         ssh_config(work, servers)
         for one in servers:
+            # A worker keeps 20 GiB free, so the disk is large. Only what is written takes room here.
             subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", str(image), "-F", "qcow2", str(work / f"{one.name}.qcow2"), "64G"], check=True)
             one.begins()
         with ThreadPoolExecutor(3) as all_:
-            list(all_.map(lambda one: until(420, one.is_up, f"{one.name} does not come up: {one.log}", 2), servers))
-        says(f"three servers run: {servers[0].do('uname -r; nproc')[0].split()}")
-        if given.hold_at == "servers":
-            signal.pause()
+            list(all_.map(lambda one: until(given.patience, one.is_up, f"{one.name} does not come up: {one.log}", 2), servers))
+        says(f"three servers run, each with Linux {servers[0].do('uname -r', check=True)[0].strip()} of its own")
+        holds("servers")
         (work / "cluster.toml").write_text(cluster.cluster_file(servers, given.version, given.releases, port))
-        cluster.installs(work, servers, work / "install.log", 1500)
-        says("this fork is installed on them")
+        says("$ ./virtax-install up cluster.toml")
+        cluster.installs(work, servers, work / "install.log", 3 * given.patience)
+        if given.local:
+            cluster.puts(given.local, work, servers)
+            says(f"the build in {given.local} is in the place of the release")
         vx = cluster.Vx(work, servers, servers[2])
-        if given.hold_at == "installed":
-            signal.pause()
-        found = story(vx, servers, given)
-        if given.hold_at == "over":
-            signal.pause()
-        return 0 if found else 1
+        until(180, lambda: sum(line.count(" alive ") for line in vx.tried("node", "list")[0].splitlines()) == 3, "the three workers do not all serve", 2)
+        says("it is installed: three control nodes, three workers, and a pool for the disks outside of all of them")
+        holds("installed")
+        good = story(vx, servers, given, holds)
+        holds("over")
+        return 0 if good else 1
     except Stops as why:
         says(f"IT STOPS: {why}")
         return 2
@@ -176,7 +217,19 @@ def main():
         says("interrupted")
         return 130
     finally:
+        if not good:
+            for one in servers:
+                with contextlib.suppress(Exception):
+                    (work / f"{one.name}.journal").write_text(one.do("sudo journalctl -b --no-pager -p info -u 'virtax*' -n 4000", 30)[0])
         ending.now()
+        for large in [*work.glob("*.qcow2"), work / "pool"]:
+            shutil.rmtree(large, ignore_errors=True) if large.is_dir() else large.unlink(missing_ok=True)
+        for secret in [*work.glob("*.key"), work / "key", work / "cluster.toml", work / ".virtax-state"]:
+            shutil.rmtree(secret, ignore_errors=True) if secret.is_dir() else secret.unlink(missing_ok=True)
+        if good and not given.keep:
+            shutil.rmtree(work, ignore_errors=True)
+        elif servers:
+            says(f"its logs are left in {work}")
 
 
 if __name__ == "__main__":

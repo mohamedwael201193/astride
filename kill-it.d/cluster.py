@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -77,6 +78,40 @@ def installs(work, servers, log, seconds):
         raise Stops(f"virtax-install ended with {ended}: " + " / ".join(log.read_text(errors="replace").strip().splitlines()[-4:]))
 
 
+PUTS = """set -e
+cd /tmp/build
+systemctl stop virtax-worker virtax-storage virtax-control
+pkill -x virtax-vmm || true
+if [ -d kmod ]; then
+    make -C kmod KERNELDIR=/lib/modules/$(uname -r)/build VIRTAX_TEST_HOOKS= modules > module.log 2>&1 || { tail -5 module.log; exit 1; }
+    rmmod virtax_host || true
+    at=$(dirname "$(modinfo -n virtax_host)"); rm -f "$at"/virtax_host.ko*; install -m644 kmod/virtax_host.ko "$at/"; depmod; modprobe virtax_host
+fi
+for one in virtax-worker virtax-vmm virtax-control halves; do [ ! -f $one ] || install -m755 $one /usr/local/bin/$one; done
+at=/usr/share/virtax/guest
+[ ! -f bzImage ] || install -m644 bzImage $at/bzImage
+[ ! -f virtax_guest.ko ] || install -m644 virtax_guest.ko $at/assets/kernel/virtax_guest.ko
+if [ -d guest-init ]; then
+    sum() { ls "$1" | grep -E '^[0-9a-f]{64}$'; }
+    rm -f "$at/assets/init/$(sum $at/assets/init)"; install -m644 guest-init/$(sum guest-init) $at/assets/init/; install -m755 guest-init/root $at/assets/init/root
+    sed -i "s/^VIRTAX_GUEST_LIBRARY=.*/VIRTAX_GUEST_LIBRARY=$(sum guest-init)/" $at/manifest
+fi
+systemctl start virtax-control virtax-storage virtax-worker
+"""
+
+
+def puts(build, work, servers):
+    """A build that is not released, in the place of what was installed."""
+    if (build / "vx").exists():
+        shutil.copy(build / "vx", work / "vx")
+    for one in servers:
+        with subprocess.Popen(["tar", "-C", str(build), "-cf", "-", "."], stdout=subprocess.PIPE) as packed:
+            put = subprocess.run(one.words("rm -rf /tmp/build && mkdir /tmp/build && tar -xf - -C /tmp/build"), stdin=packed.stdout, timeout=300)
+        if put.returncode:
+            raise Stops(f"{build} is not copied to {one.name}")
+        one.do(f"sudo bash -c {shlex.quote(PUTS)}", 600, check=True)
+
+
 class Vx:
     """`vx` on one of the servers, as whoever runs the cluster has it. The key is in a file there that root alone reads."""
 
@@ -91,7 +126,6 @@ class Vx:
             subprocess.run(one.words("umask 077; cat > ~/vx.env"), input=said, text=True, timeout=30, check=True)
 
     def words(self, *words):
-        import shlex
         return f"set -a; . ~/vx.env; exec vx {shlex.join(map(str, words))}"
 
     def tried(self, *words, seconds=60):
