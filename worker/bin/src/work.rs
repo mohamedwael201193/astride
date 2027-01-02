@@ -1032,6 +1032,7 @@ struct Receiving {
 /// The vmm kept for a coming machine and what it is to be built ahead as.
 struct Building {
     socket: PathBuf,
+    volumes: BTreeSet<VolumeName>,
     request: vmm::PrepareRequest,
     from: NodeName,
     shows: bool,
@@ -9131,9 +9132,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let Some(wanted) = self.parts.cluster.state().machines.get(id).cloned() else {
             return Err(Prepared::Not("the cluster does not know it".into()));
         };
+        let volumes = (wanted.disks.iter())
+            .map(|disk| disk.volume.clone())
+            .collect();
         let (request, _) = self.handed(id, &wanted, taps, None);
         Ok(Building {
             socket,
+            volumes,
             request: vmm::PrepareRequest {
                 machine: request.machine,
                 fittings: request.fittings,
@@ -9146,6 +9151,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
 
     async fn build_ahead(&self, building: &Building) -> anyhow::Result<()> {
         tokio::time::timeout(BUILDING_AHEAD, async {
+            // Its taps are its own since it was expected.
+            {
+                let (processes, at) = (Arc::clone(&self.parts.processes), building.socket.clone());
+                let volumes = building.volumes.clone();
+                let fittings = building.request.fittings.as_ref();
+                let assets = fittings.and_then(|fittings| fittings.assets.clone());
+                blocking(move || processes.gives(&at, &volumes, &[], assets.as_ref())).await?;
+            }
             let mut orders = crate::vmm::connect(&building.socket).await?;
             orders.prepare(building.request.clone()).await?;
             Ok(())
@@ -10348,6 +10361,17 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
         tracing::info!(%id, taps = ?nets.iter().map(|(tap, _, _)| tap.as_str()).collect::<Vec<_>>(), frames = redirect::COMING_QUEUE, "the taps of a coming machine hold this many frames a queue while it is on its way");
         let (socket, mut orders) = self.spare().await?;
+        // A vmm with a user of its own opens only what it was given, here as at a start.
+        let given = {
+            let (shared, at) = (Arc::clone(&self.shared), socket.clone());
+            let taps: Vec<_> = nets.iter().map(|(tap, _, _)| tap.clone()).collect();
+            let volumes = volumes.iter().cloned().collect();
+            blocking(move || (shared.parts.processes).gives(&at, &volumes, &taps, None)).await
+        };
+        if let Err(error) = given {
+            lock(&self.spares).push(socket);
+            return Err(error.context(format!("a vmm is not given what {id} has")));
+        }
         let held = orders
             .hold(vmm::HoldRequest {
                 taps: nets.iter().map(|(tap, _, _)| tap.clone()).collect(),
