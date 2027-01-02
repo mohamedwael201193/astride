@@ -122,7 +122,7 @@ def story(vx, servers, given, holds=lambda where: None):
     found.append(("its home died, not kept", silent and anew, f"connection ended, another boot, silent for {client.silence():.0f} s: as it is without `keep`"))
 
     if too_soon:
-        says(f"{too_soon} times a server that was well was taken for dead: this computer had much to do")
+        says(f"{too_soon} times a server that was well was not heard for a moment and taken for dead: that is not counted as a loss")
     print()
     for what, good, how in found:
         print(f"  {'as it should be' if good else 'NOT AS IT SHOULD BE'}   {what + ':':26}{how}")
