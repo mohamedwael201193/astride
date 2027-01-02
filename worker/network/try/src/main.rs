@@ -301,6 +301,7 @@ fn routes(host: &Host) -> anyhow::Result<Routes> {
             })
             .collect::<anyhow::Result<_>>()?,
         connected: Vec::new(),
+        ..virtax_network::Routes::default()
     })
 }
 
