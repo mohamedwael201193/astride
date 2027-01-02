@@ -401,10 +401,11 @@ follows it. That one translates it, and it is where the machine goes on.
 ### Who agrees that the home is dead
 
 The cluster has to agree to all of this, and it agrees through one control node that leads. If that one was on the home, another one has to be chosen first, which virtax does after one to two seconds
-of silence. So a control node that leads looks once in a second whether its server is the home of a machine that is kept so, or follows one, and offers the lead to another one on a server that is
-needed less, while nothing is wrong (`control/bin/src/elsewhere.rs`). In a test with three of them, and changes proposed all the while, that takes some hundredths of a second and no change is lost.
-Nothing rests on it but time: who leads is decided by Raft as ever. A server is known by its address, so give a control node and a worker on one server the same one. One offer that
-came to nothing is made again after ten seconds, then after twenty, and so on. With a single control node on the home, nobody is left to agree: put it elsewhere, or have three.
+of silence. So a control node that leads looks once in a second whether its server is the home of a machine that is kept so, and offers the lead to the
+next one while nothing is wrong (`control/bin/src/elsewhere.rs`). In a test with three of them, and changes proposed all the while, that takes some hundredths of a second and no change is lost.
+Nothing rests on it but time: who leads is decided by Raft as ever. The cluster does not know which control node and which worker share a server, as each has an address of its own; a control node
+tells whether an address is its own server's, and asks that of itself alone. If all of them are beside such homes the lead goes round, less often each time, up to ten minutes apart.
+With a single control node on the home, nobody is left to agree: put it elsewhere, or have three.
 
 ## More memory than any server has
 

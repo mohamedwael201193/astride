@@ -309,6 +309,8 @@ pub fn routes(view: &View, node: &NodeName, dns: Option<IpAddr>) -> Routes {
         replies: Vec::new(),
         public,
         connected: Vec::new(),
+        // Neither is for an ingress node: no machine is on it.
+        ..Routes::default()
     }
 }
 

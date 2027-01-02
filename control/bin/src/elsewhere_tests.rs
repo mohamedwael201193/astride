@@ -19,7 +19,7 @@ fn cluster(machines: impl IntoIterator<Item = Placed>) -> State {
     state
 }
 
-fn kept(id: &str, home: &str, follower: Option<&str>) -> Placed {
+fn kept(id: &str, home: &str) -> Placed {
     let mut machine = Placed {
         id: id.to_owned(),
         on: Some(home.to_owned()),
@@ -27,61 +27,39 @@ fn kept(id: &str, home: &str, follower: Option<&str>) -> Placed {
     };
     machine.set_wanted(Phase::Running);
     machine.labels.insert(HELD_BACK.into(), "yes".into());
-    if let Some(follower) = follower {
-        machine.labels.insert(FOLLOWED_BY.into(), follower.into());
-    }
     machine
 }
 
-fn from(own: u8, state: &State) -> Option<u64> {
-    let at: Vec<String> = (1..=3).map(|n| format!("10.0.0.{n}")).collect();
-    let others = (1..=3u64).zip(&at).filter(|(n, _)| *n != u64::from(own));
-    better(
-        state,
-        &format!("10.0.0.{own}"),
-        others.map(|(n, at)| (n, at.as_str())),
-    )
-}
-
 #[test]
-fn the_lead_leaves_a_home_for_the_server_that_no_kept_machine_needs() {
-    let state = cluster([kept("m", "w-1", Some("w-2"))]);
-    assert_eq!(from(1, &state), Some(3));
-    assert_eq!(from(2, &state), Some(3));
-    assert_eq!(from(3, &state), None);
-}
-
-#[test]
-fn a_server_that_follows_one_is_better_than_its_home() {
-    let state = cluster([kept("m", "w-1", Some("w-2")), kept("n", "w-3", None)]);
-    assert_eq!(from(1, &state), Some(2));
-    assert_eq!(from(2, &state), None, "no other one is better");
-}
-
-#[test]
-fn a_server_that_is_home_and_follower_is_a_home() {
-    let state = cluster([kept("m", "w-1", Some("w-2")), kept("n", "w-2", Some("w-1"))]);
-    assert_eq!((from(1, &state), from(2, &state)), (Some(3), Some(3)));
-}
-
-#[test]
-fn nothing_moves_where_every_server_is_a_home_or_no_machine_is_kept_so() {
-    let homes = ["w-1", "w-2", "w-3"].map(|home| kept(home, home, None));
-    assert_eq!(from(1, &cluster(homes)), None);
-    let mut other = kept("m", "w-1", None);
+fn the_homes_are_those_of_machines_that_are_kept_with_their_connections_and_run() {
+    let mut other = kept("other", "w-2");
     other.labels.clear();
-    assert_eq!(from(1, &cluster([other])), None);
-    let mut stopped = kept("m", "w-1", None);
+    let mut stopped = kept("stopped", "w-2");
     stopped.set_wanted(Phase::Stopped);
-    assert_eq!(from(1, &cluster([stopped])), None);
+    let state = cluster([kept("m", "w-1"), kept("n", "w-1"), other, stopped]);
+    assert_eq!(homes(&state), ["10.0.0.1"].into());
+    assert_eq!(homes(&cluster([])), BTreeSet::new());
 }
 
 #[test]
-fn nobody_to_lead_in_its_place_is_no_offer() {
-    assert_eq!(
-        better(&cluster([kept("m", "w-1", None)]), "10.0.0.1", []),
-        None
-    );
+fn the_lead_comes_by_every_control_node() {
+    let all = [7, 3, 9];
+    let others = |own: u64| all.into_iter().filter(|id| *id != own).collect::<Vec<_>>();
+    let mut at = 7;
+    let mut came_by = BTreeSet::new();
+    for _ in all {
+        at = next(at, &others(at)).expect("there are others");
+        came_by.insert(at);
+    }
+    assert_eq!(came_by, all.into());
+    assert_eq!(next(7, &[]), None, "nobody could lead in its place");
+}
+
+#[tokio::test]
+async fn a_server_knows_its_own_addresses() {
+    assert!(is_here("127.0.0.1").await);
+    // Kept for documents: no server has it.
+    assert!(!is_here("192.0.2.1").await);
 }
 
 #[test]

@@ -81,7 +81,7 @@ The control nodes do, and one of them leads. The lead leaves a server as soon as
 
 {{leads}}.
 
-Have three control nodes, and give one that is on the same server as a worker the same address.
+Have three control nodes, on three servers. With a single one on the home, nobody is left to agree.
 
 ## What it costs
 

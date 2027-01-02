@@ -570,6 +570,11 @@ impl Cluster {
         self.raft.as_ref().map(raft::lag).unwrap_or_default()
     }
 
+    /// This node's own id among the control nodes.
+    pub fn own_id(&self) -> u64 {
+        raft::id(self.node.name())
+    }
+
     /// The other control nodes that could lead at once, by their ids, while this one leads: each
     /// has answered it within the last second and lacks next to nothing.
     pub fn could_lead(&self) -> Vec<u64> {

@@ -9,16 +9,17 @@
 //! the lead is only offered, the other one is chosen as ever, and if it is not, the one
 //! that offered it is chosen again.
 //!
-//! A control node and a worker are taken for one server if the cluster's configuration gives both
-//! the same address.
+//! The cluster does not know which control node and which worker are on one server, as each has an
+//! address of its own. But a control node can tell whether an address is its own server's. So the one
+//! that leads asks that of itself alone, and offers the lead to the next one, which asks itself the same.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use virtax_cluster::proto::learner;
-use virtax_cluster::rules::{FOLLOWED_BY, HELD_BACK};
+use virtax_cluster::rules::HELD_BACK;
 use virtax_cluster::state::{Machines, Members, State};
 use virtax_machine::proto::Phase;
 
@@ -27,63 +28,43 @@ use crate::api::Api;
 const EVERY: Duration = Duration::from_secs(1);
 
 /// How long after the lead was offered it is offered again, at first and at last: twice as long
-/// each time. One that comes back at once is not to go to and fro.
+/// each time. Where every control node is beside such a home it is not to go round and round.
 const FIRST_PAUSE: Duration = Duration::from_secs(10);
 const LAST_PAUSE: Duration = Duration::from_secs(600);
 
-/// What a server is to the machines that are kept so: the more it is, the less the lead belongs
-/// there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Is {
-    Nothing,
-    /// It follows one of them. Its loss is no haste: the home goes on.
-    Follower,
-    Home,
-}
-
-/// What the servers are of which kept machines need anything, by their addresses.
-fn needed(state: &State) -> BTreeMap<&str, Is> {
-    let mut workers = BTreeMap::new();
-    for machine in state.table::<Machines>().in_order() {
-        if machine.labels.contains_key(HELD_BACK) && machine.wanted() == Phase::Running {
-            let home = machine.on.as_deref().map(|name| (name, Is::Home));
-            let follower = machine.labels.get(FOLLOWED_BY);
-            let follower = follower.map(|name| (name.as_str(), Is::Follower));
-            for (name, is) in home.into_iter().chain(follower) {
-                let known = workers.entry(name).or_insert(is);
-                *known = is.max(*known);
-            }
-        }
-    }
-    if workers.is_empty() {
-        return BTreeMap::new();
-    }
-    state
-        .table::<Members>()
+/// The addresses of the workers that are the home of a machine which is kept so.
+fn homes(state: &State) -> BTreeSet<&str> {
+    let workers: BTreeSet<&str> = state
+        .table::<Machines>()
         .in_order()
+        .filter(|machine| machine.labels.contains_key(HELD_BACK))
+        .filter(|machine| machine.wanted() == Phase::Running)
+        .filter_map(|machine| machine.on.as_deref())
+        .collect();
+    if workers.is_empty() {
+        return BTreeSet::new();
+    }
+    let members = state.table::<Members>().in_order();
+    members
         .filter_map(|member| match member.node.as_ref()?.kind.as_ref()? {
-            learner::Kind::Worker(worker) => {
-                Some((worker.at.as_str(), *workers.get(worker.name.as_str())?))
+            learner::Kind::Worker(worker) if workers.contains(worker.name.as_str()) => {
+                Some(worker.at.as_str())
             }
-            learner::Kind::Ingress(_) => None,
+            learner::Kind::Worker(_) | learner::Kind::Ingress(_) => None,
         })
         .collect()
 }
 
-/// The one of `others` that is to lead in place of the control node at `own`: the first of those
-/// whose server is needed least, and none if that is no better.
-fn better<'a>(
-    state: &State,
-    own: &str,
-    others: impl IntoIterator<Item = (u64, &'a str)>,
-) -> Option<u64> {
-    let needed = needed(state);
-    let is = |at: &str| needed.get(at).copied().unwrap_or(Is::Nothing);
-    let (least, to) = others
-        .into_iter()
-        .map(|(id, at)| (is(at), id))
-        .min_by_key(|(is, _)| *is)?;
-    (least < is(own)).then_some(to)
+/// Whether `at` is an address of this server: only then can something here have it for its own.
+async fn is_here(at: &str) -> bool {
+    tokio::net::UdpSocket::bind((at, 0)).await.is_ok()
+}
+
+/// The one of `others` that the lead is offered to by `own`: the next one by its id, so that it comes
+/// by all of them, whoever offers it.
+fn next(own: u64, others: &[u64]) -> Option<u64> {
+    let after = others.iter().filter(|id| **id > own).min();
+    after.or_else(|| others.iter().min()).copied()
 }
 
 /// When the lead may be offered.
@@ -107,8 +88,8 @@ impl Offers {
     }
 }
 
-/// Offers the lead to another control node whenever this one leads and stands on a server that
-/// a kept machine needs more.
+/// Offers the lead to another control node whenever this one leads and is on the server of such a
+/// home.
 pub async fn lead(api: Api, stop: CancellationToken) {
     let mut offers = Offers::default();
     loop {
@@ -121,18 +102,15 @@ pub async fn lead(api: Api, stop: CancellationToken) {
         if !cluster.is_leader() || !offers.may(now) {
             continue;
         }
-        let Some(own) = cluster
-            .controls()
-            .iter()
-            .find(|control| control.name == *cluster.node().name())
-        else {
+        let state = api.state();
+        let mut is_home = false;
+        for at in homes(&state) {
+            is_home = is_home || is_here(at).await;
+        }
+        if !is_home {
             continue;
-        };
-        let others = cluster.could_lead();
-        let others = others
-            .iter()
-            .filter_map(|id| Some((*id, cluster.control_of(*id)?.at.as_str())));
-        let Some(to) = better(&api.state(), own.at.as_str(), others) else {
+        }
+        let Some(to) = next(cluster.own_id(), &cluster.could_lead()) else {
             continue;
         };
         offers.made(now);
