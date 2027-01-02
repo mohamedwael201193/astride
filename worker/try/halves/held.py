@@ -131,8 +131,9 @@ def leads(home, every):
     for _ in range(40):
         if has[leader()] is home:
             return has
-        has[leader()].do("sudo systemctl restart virtax-control", 30)
-        time.sleep(4)
+        # For longer than the others wait before they choose another one.
+        has[leader()].do("sudo systemctl stop virtax-control; sleep 4; sudo systemctl start virtax-control", 40)
+        time.sleep(3)
     raise Stops(f"the control node on {home.name} does not come to lead")
 
 
