@@ -160,7 +160,8 @@ def is_short(say, client, words):
 
 
 def once(say, every, number, given, reference):
-    here, home, *_ = every
+    here, *homes = every
+    home = homes[(number - 1) % len(homes) if getattr(given, "by_turns", False) else 0]
     disk = named("disk", os.environ.get("PROGRAMS_DISK", "programs"))
     machine = Machine(2 * home.cpus, given.memory, on=home, name=f"held-{number}", disk=disk)
     client, kept, other = None, None, None
@@ -266,6 +267,8 @@ def held(given, say, every):
         say("\nThe home loses nothing here and answers all the while: `vx machine keep --hold --rehearse` takes it for dead, to try it.")
     if getattr(given, "silent", 0):
         say("\nThe home loses nothing here: all that it sends is dropped for a while, and it goes on with the machine, as it does not know. Whoever keeps the machine takes it for gone. Then it is heard again.")
+    if getattr(given, "by_turns", False):
+        say(f"\nThe home is another server each time: {', '.join(one.name for one in every[1:])}, and from the beginning again. The client is on {every[0].name}.")
     say(f"\nA point every {given.each_s:g} s.")
     reference = {seed: chain(seed, LINES) for seed in range(1, 2 * every[1].cpus + 1)}
     all_ = [once(say, every, number, given, reference) for number in range(1, (given.times or 10) + 1)]
