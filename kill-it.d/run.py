@@ -56,8 +56,8 @@ def story(vx, servers, given, holds=lambda where: None):
         machine.is_lent_by(lends, 300)
         led = deaths.leader(vx)
         before = client.begins_to_listen()
-        says(f"$ vx machine keep {machine.id} --hold        (on {three.name})")
-        kept = deaths.Kept(vx, machine)
+        kept = deaths.keeps(vx, machine)
+        says(f"$ vx machine keep {machine.id} {kept.says}        (on {three.name})")
         until(180, kept.is_ready, "no point of it is ready", 1)
         client.goes_on(20, 120, "it does not go on as it is kept")
         away = machine.has_some_away(home, 10, kept.is_over)
@@ -79,6 +79,7 @@ def story(vx, servers, given, holds=lambda where: None):
     silence, same = client.silence(), machine.boot() == boot
     lacks = deaths.missing(machine, now["confirmed"])
     says(f"it went on, on {machine.home().name}: {'the same boot of its kernel' if same else 'ANOTHER BOOT'}, the same connection, silent for {silence:.2f} s. {now['confirmed']} confirmed, {before['confirmed']} of them before the loss, {lacks} missing")
+    kept.lets_go()
     found.append(("its home died, kept", same and not lacks and not now["wrong"], f"connection open, same boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing"))
 
     # One that lends: the server that was the home, once it is back.

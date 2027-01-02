@@ -88,6 +88,12 @@ class Machine:
     def __init__(self, vx, id_, servers):
         self.vx, self.id, self.servers = vx, id_, {one.name: one for one in servers}
 
+    def as_now(self, id_):
+        """The same machine once it went on: another name of its own, and the rest as it was."""
+        other = Machine(self.vx, id_, self.servers.values())
+        other.cpus = self.cpus
+        return other
+
     def do(self, *words, seconds=30):
         return self.vx.tried("machine", "exec", self.id, "--", *words, seconds=seconds)
 
@@ -220,6 +226,8 @@ def at_the(away, lender):
 class Kept:
     """`vx machine keep --hold`, on a server that is not the home."""
 
+    says = "--hold"
+
     def __init__(self, vx, machine):
         self.vx, self.machine = vx, machine
         self.program = vx.on.start(vx.words("machine", "keep", machine.id, "--hold", "--once", "--json") + " 2>&1")
@@ -239,9 +247,46 @@ class Kept:
         last = (out.strip().splitlines() or [""])[-1]
         if self.program.returncode or not last.startswith("{"):
             raise Stops(f"`vx machine keep` ended with {self.program.returncode}: {out.strip()[-400:]}")
-        other = Machine(self.vx, json.loads(last)["now"], self.machine.servers.values())
-        other.cpus = self.machine.cpus
-        return other
+        return self.machine.as_now(json.loads(last)["now"])
+
+    def lets_go(self):
+        """It has ended, as it was told to once the machine went on."""
+
+
+class KeptByCluster:
+    """`vx machine keep --hold --by-cluster`: the control node that leads keeps it, and no command of ours runs. The machine that
+    it is after a loss has the same name and is kept as well."""
+
+    says = "--hold --by-cluster"
+
+    def __init__(self, vx, machine):
+        self.vx, self.machine = vx, machine
+        # It ends once another server follows the machine. One that is kept already, after a server was taken for dead, is no fault.
+        vx("machine", "keep", machine.id, "--hold", "--by-cluster", seconds=240)
+
+    def other(self):
+        all_ = self.vx.tried("machine", "list", "--json")[0]
+        if not all_.startswith("{"):
+            # No control node leads for the moment.
+            return None
+        return next((one["id"] for one in json.loads(all_)["machines"] if one.get("name") == "counts" and one["id"] != self.machine.id), None)
+
+    def is_over(self):
+        return self.other() is not None
+
+    def is_ready(self):
+        return True
+
+    def went_on(self, seconds):
+        return self.machine.as_now(until(seconds, self.other, f"the cluster did not have it go on", 0.5))
+
+    def lets_go(self):
+        self.vx("machine", "keep", self.other() or self.machine.id, "--let-go")
+
+
+def keeps(vx, machine):
+    by_cluster = "--by-cluster" in vx.tried("machine", "keep", "--help")[0]
+    return (KeptByCluster if by_cluster else Kept)(vx, machine)
 
 
 def is_back(server, vx, seconds):
