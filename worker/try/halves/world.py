@@ -90,7 +90,8 @@ def once(say, every, number, given):
         until(60, lambda: machine.state().get("labels", {}).get("kept-at"), "no server follows it", 0.3)
         time.sleep(4)
         for name in range(1, CONNECTIONS + 1):
-            begins(name)
+            # A command that is refused has begun nothing, and is given again.
+            until(20, lambda name=name: begins(name)[1] == 0, "a command into the machine is refused", 0.3)
         until(30, lambda: len(heard()) == CONNECTIONS + 1, "not every connection is open", 0.5)
         time.sleep(random.uniform(10, 20))
         before = heard()
