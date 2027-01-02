@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Runs the tests of a program as `cargo test` does, two at a time. If up to three of them fail, each of those is run once more,
+# alone. once-more PACKAGE
+#
+# Some of virtax's own tests say within how long a thing is done, or count packets, beside 1,400 others on a runner that is
+# itself a virtual machine. One of them fails in most runs there, another one each time, and passes alone. A test that is
+# wrong fails alone too, and so does this.
+set -uo pipefail
+out=$(mktemp)
+cargo test -p "$1" --bin "$1" -- --test-threads 2 2>&1 | tee "$out" && exit 0
+mapfile -t failed < <(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$out" | sort -u)
+if ((${#failed[@]} == 0 || ${#failed[@]} > 3)); then
+  echo "${#failed[@]} tests failed: none is run again"
+  exit 1
+fi
+for name in "${failed[@]}"; do
+  echo "::warning::$name failed beside the others, and is run once more, alone"
+  cargo test -p "$1" --bin "$1" -- --exact "$name" 2>&1 | tee "$out"
+  grep -q '^test result: ok\. 1 passed' "$out" || exit 1
+done

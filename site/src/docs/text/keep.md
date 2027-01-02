@@ -1,6 +1,6 @@
 # When its home dies
 
-One command keeps a machine through the loss of its home. Run it on any computer that reaches the cluster's API, but not on the home itself.
+One command keeps a machine through the loss of its home. [The cluster itself can do it](#who-keeps-it), or the command, on any computer that reaches the cluster's API but the home itself.
 
 A server that lends may vanish at any moment, and nothing has to be done for that. The home is another matter: the machine's memory, its network and its own processors are there. Virtax starts such a machine again from its disks once that server is back. This does not wait for that server.
 
@@ -52,24 +52,25 @@ vx machine keep "$M" --hold --rehearse
 
 This takes the home for dead though it is well. Ten seconds after another server began to follow the machine, it goes on there, with its connections open, and the command ends. {{rehearse}}.
 
-## Keep them all, for good
+## Who keeps it
 
-Give a machine a label, and one command keeps every machine that has it, those made later too:
+The cluster does, if it is told to once:
 
 ```sh
-vx machine create "$DEBIAN" --label keep=yes -- sleep infinity
-vx machine keep --hold --label keep=yes
+vx machine keep "$M" --hold --by-cluster
 ```
 
-A machine that went on has the label still, so it is kept where it is then. Run it as a service on a computer that is none of the workers, such as a control node:
+The command waits until another server follows the machine, says which, and ends. From then on the control node that leads the cluster is the keeper, and the next one that leads after it. Nothing of yours has to run. The machine that it becomes after a loss is kept in the same way.
 
+Have a machine kept from its beginning with a label:
+
+```sh
+vx machine create "$DEBIAN" --label kept-by-cluster=hold -- sleep infinity
 ```
-[Service]
-ExecStart=/usr/local/bin/vx machine keep --hold --label keep=yes
-Environment=VIRTAX_API=http://192.0.2.10:7400
-EnvironmentFile=/etc/virtax/keeper.env
-Restart=always
-```
+
+`hold-outside` is the same with `--outside`. `vx machine keep "$M" --let-go` ends it, and the machine runs on.
+
+Without `--by-cluster` the command itself is the keeper, for as long as it runs. That is good for a try, or for a cluster where only some control nodes have this build. With `--label keep=yes` in the place of a machine it keeps all that have the label. Run it on a computer that is none of the workers.
 
 ## And those that it opens itself
 
@@ -105,7 +106,7 @@ Have three control nodes, on three servers. With a single one on the home, nobod
 - If the home and the server that follows the machine are both lost for good, it does not go on by itself.
 - If no point has been taken for a minute the queue is opened, as nobody seems to keep the machine any more.
 - It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home. Without them `vx machine get` says that nothing waits.
-- One `vx machine keep` is enough for a machine, and one for all of a label. Two for the same machine would make two of it.
+- One keeper is enough for a machine. Two `vx machine keep` for the same one would make two of it. While the cluster keeps it, `vx machine keep` is refused.
 
 ## All it can be told
 
@@ -114,6 +115,10 @@ Have three control nodes, on three servers. With a single one on the home, nobod
 | `--label KEY=VALUE` | In place of one machine: every one that has it, now and later. `--tag` and `--name` as well |
 | `--every SECONDS` | How often a point is taken: 15 unless you say otherwise, and 2 with `--hold` |
 | `--hold` | Nothing leaves before another server has it, so that connections go on |
+| `--outside` | With `--hold`: what the machine opens to the world from then on leaves by the server that follows it |
+| `--by-cluster` | With `--hold`: the cluster itself keeps it from then on, and the command ends |
+| `--let-go` | The cluster keeps it no more |
+| `--rehearse` | With `--hold`: take the home for dead once, to try it |
 | `--once` | End once the machine went on, rather than keep the one that it is then |
 | `--json` | Say where it went on as one object |
 
