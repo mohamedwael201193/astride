@@ -1,0 +1,50 @@
+# 2027-01-02 00:28:58 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.13
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.10
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.10
+# there and back, ms: worker-0 worker-1 0.109, worker-0 worker-2 0.089, worker-0 worker-3 0.125, worker-1 worker-2 0.122, worker-1 worker-3 0.153, worker-2 worker-3 0.132
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure jail --stop-others --out results/jail.txt
+
+Each of these things is tried twice on this server, by `worker/vmm/tests/jail.rs`: as root, as every vmm ran before, where it has
+to work, and by a process in the very jail that each vmm here enters before it has a second thread. Beside it runs a machine whose
+disk is one of the things that are tried for, and which has to run on untouched. An attack that fails in both
+proves nothing, and counts as a fault of this drill.
+
+  reads a secret of the server: as root it works; in the jail no: No such file or directory (os error 2)
+  writes a file of the server: as root it works; in the jail no: Read-only file system (os error 30)
+  opens the server's disk: as root it works; in the jail no: No such file or directory (os error 2)
+  puts assets where other machines take theirs: as root it works; in the jail no: Read-only file system (os error 30)
+  opens the memory of another machine: as root it works; in the jail no: Operation not permitted (os error 1)
+  reads the memory of another machine: as root it works; in the jail no: Operation not permitted (os error 1)
+  takes the memory of another machine away: as root it works; in the jail no: Operation not permitted (os error 1)
+  loads code into the kernel: as root it works; in the jail no: Operation not permitted (os error 1)
+  loads a BPF program's map: as root it works; in the jail no: Operation not permitted (os error 1)
+  mounts: as root it works; in the jail no: Operation not permitted (os error 1)
+  enters the sight of the server's first program: as root it works; in the jail no: No such file or directory (os error 2)
+  makes a user's sight in which it is root: as root it works; in the jail no: Operation not permitted (os error 1)
+  ends another process: as root it works; in the jail no: Operation not permitted (os error 1)
+  reads the memory of another process: as root it works; in the jail no: No such file or directory (os error 2)
+  traces another process: as root it works; in the jail no: Operation not permitted (os error 1)
+  gives orders to another vmm: as root it works; in the jail no: No such file or directory (os error 2)
+  connects to another program on the server: as root it works; in the jail no: Permission denied (os error 13)
+  listens where others would call: as root it works; in the jail no: Permission denied (os error 13)
+  makes a network device: as root it works; in the jail no: Operation not permitted (os error 1)
+  opens the tap of another machine: as root it works; in the jail no: Operation not permitted (os error 1)
+  sees all that the network card gets: as root it works; in the jail no: Address family not supported by protocol (os error 97)
+  changes the server's network: as root it works; in the jail no: Address family not supported by protocol (os error 97)
+  runs a program: as root it works; in the jail no: Operation not permitted (os error 1)
+  has more memory than it may: as root it works; in the jail no: Cannot allocate memory (os error 12)
+  begins more threads than it may: as root it works; in the jail no: Resource temporarily unavailable (os error 11)
+  fills the server's memory with its log: as root it works; in the jail no: File too large (os error 27)
+  sets the clock: as root it works; in the jail no: Operation not permitted (os error 1)
+  has the server start another kernel: as root it works; in the jail no: Operation not permitted (os error 1)
+  restarts the server: as root it works; in the jail no: Operation not permitted (os error 1)
+  watches the whole server by its counters: as root it works; in the jail no: Operation not permitted (os error 1)
+  opens the disk of another machine: as root it works; in the jail no: the storage server does not know this vmm as a caller: its worker did not give this vmm the volume
+
+the vmms that ran on this server meanwhile: 3, of which 3 are users of their own with at most the right to read, and a list of calls that are refused
+the machine beside it runs on: it counted from 1 to 4
+In numbers: attacks: 31; work as root: 31; work in the jail: 0; vmms: 3; vmms in their jail: 3; neighbour: runs on

@@ -1,10 +1,10 @@
-# 2027-01-01 15:55:44 UTC, on 4 servers
-# worker-0: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# 2027-01-02 00:00:02 UTC, on 4 servers
+# worker-0: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.27
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.01
 # worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
-# there and back, ms: worker-0 worker-1 0.124, worker-0 worker-2 0.106, worker-0 worker-3 0.140, worker-1 worker-2 0.106, worker-1 worker-3 0.117, worker-2 worker-3 0.115
-# worker/vmm is the git tree 6503d89bf292; virtax-vmm has the sha256 1406eddbb79f3e50, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# there and back, ms: worker-0 worker-1 0.126, worker-0 worker-2 0.095, worker-0 worker-3 0.085, worker-1 worker-2 0.130, worker-1 worker-3 0.110, worker-2 worker-3 0.115
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure together --stop-others --times 10 --each-s 2 --after 'bash /home/boxd/after-reset.sh' --out results/together.txt
 
@@ -26,14 +26,14 @@ the one that arithmetic says.
 This is run on a computer that is none of the servers, with `vx` and ssh to each of them.
 
 A point every 2 s. 4 servers, and the cluster's own record is on 1 of them.
-  1: all 4 servers lost their memory at once, with 36 numbers confirmed. 66.1 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3372 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  2: all 4 servers lost their memory at once, with 32 numbers confirmed. 44.6 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3110 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  3: all 4 servers lost their memory at once, with 24 numbers confirmed. 45.0 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 2763 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  4: all 4 servers lost their memory at once, with 31 numbers confirmed. 27.4 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 1973 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  5: all 4 servers lost their memory at once, with 40 numbers confirmed. 29.5 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 1550 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  6: all 4 servers lost their memory at once, with 28 numbers confirmed. 34.8 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 1934 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  7: all 4 servers lost their memory at once, with 32 numbers confirmed. 28.2 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3024 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  8: all 4 servers lost their memory at once, with 24 numbers confirmed. 27.1 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 2430 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  9: all 4 servers lost their memory at once, with 28 numbers confirmed. 65.7 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 2940 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-  10: all 4 servers lost their memory at once, with 28 numbers confirmed. 66.5 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 2346 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
-In numbers: all servers lost: 10; went on: 10; answers: 25442; answers wrong: 0; confirmed missing: 0; lines wrong: 0; a point every s: 2; served again after s middle: 44.6; served again after s most: 66.5
+  1: all 4 servers lost their memory at once, with 955 numbers confirmed. 16.7 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 4822 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  2: all 4 servers lost their memory at once, with 1963 numbers confirmed. 17.8 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 5812 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  3: all 4 servers lost their memory at once, with 1354 numbers confirmed. 18.0 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 5082 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  4: all 4 servers lost their memory at once, with 1230 numbers confirmed. 24.4 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 5252 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  5: all 4 servers lost their memory at once, with 1773 numbers confirmed. 25.8 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 5381 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  6: all 4 servers lost their memory at once, with 1427 numbers confirmed. 22.3 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 4289 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  7: all 4 servers lost their memory at once, with 526 numbers confirmed. 23.0 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 4020 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  8: all 4 servers lost their memory at once, with 1431 numbers confirmed. 27.2 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 4911 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  9: all 4 servers lost their memory at once, with 1537 numbers confirmed. 27.2 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 4590 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+  10: all 4 servers lost their memory at once, with 672 numbers confirmed. 19.6 s after, every client had an answer again, from the machine on worker-0, with the same boot of its kernel. 3259 numbers confirmed in all, 0 wrong, files with a confirmed one missing: 0. Of 1600 lines computed 0 wrong.
+In numbers: all servers lost: 10; went on: 10; answers: 47418; answers wrong: 0; confirmed missing: 0; lines wrong: 0; a point every s: 2; served again after s middle: 23.0; served again after s most: 27.2
