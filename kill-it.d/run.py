@@ -46,8 +46,8 @@ def story(vx, servers, given, holds=lambda where: None):
     holds("lent")
     found = []
 
-    # Its home. `keep` takes one for dead that says nothing for a tenth of a second. It may, as it harms nobody: the connection
-    # goes on all the same. But on a computer with much to do that comes by itself, and it is no loss of power. So it is said, and tried again.
+    # Its home. `keep` does not wait until it is sure that a home is dead, as going on too soon harms nobody: the connection goes
+    # on all the same. But that is no loss of power, and on a computer with much to do it comes by itself. So it is said, and tried again.
     other = {one.name: two, two.name: one}
     too_soon = 0
     while True:
@@ -65,11 +65,11 @@ def story(vx, servers, given, holds=lambda where: None):
             break
         too_soon += 1
         if too_soon > given.too_soon:
-            raise Stops(f"{too_soon} times a server that is well was not heard for a tenth of a second and was taken for dead: this computer has too much to do for three servers")
+            raise Stops(f"{too_soon} times a server that is well was taken for dead: this computer has too much to do for three servers")
         machine = kept.went_on(5).answers(120, "the machine that went on does not answer")
         machine.computes(False)
         now = client.goes_on(20, 120, "the client does not hear from it again")
-        says(f"{home.name} IS WELL, but was not heard for a tenth of a second and was taken for dead: the machine went on, on {machine.home().name}, with the same connection ({now['confirmed']} confirmed). That is no loss of power, so once more from there")
+        says(f"{home.name} IS WELL, and was taken for dead all the same: the machine went on, on {machine.home().name}, with the same connection ({now['confirmed']} confirmed). That is no loss of power, so once more from there")
     home.loses_power()
     says(f"{home.name}, ITS HOME, HAS NO POWER: kill -9 of its QEMU. {deaths.at_the(away, lends)}. {led} led the cluster{', and was on it' if led[-1] == home.name[-1] else ''}")
     machine = kept.went_on(180)
@@ -123,7 +123,7 @@ def story(vx, servers, given, holds=lambda where: None):
     found.append(("its home died, not kept", silent and anew, f"connection ended, another boot, silent for {client.silence():.0f} s: as it is without `keep`"))
 
     if too_soon:
-        says(f"{too_soon} times a server that was well was not heard for a moment and taken for dead: that is not counted as a loss")
+        says(f"{too_soon} times a server that was well was taken for dead: that is not counted as a loss")
     print()
     for what, good, how in found:
         print(f"  {'as it should be' if good else 'NOT AS IT SHOULD BE'}   {what + ':':26}{how}")
@@ -150,7 +150,7 @@ def main():
     words.add_argument("--version", default="0.1.29-astride.2", help="the release of this fork that is installed (%(default)s)")
     words.add_argument("--releases", default=cluster.RELEASES, help=argparse.SUPPRESS)
     words.add_argument("--local", type=Path, metavar="DIR", help="once that is installed, put this build in its place: a directory with virtax-worker, virtax-vmm, virtax-control, halves, vx, bzImage, virtax_guest.ko, guest-init/ and kmod/")
-    words.add_argument("--memory", type=int, metavar="MIB", help="of each server (3584, or less if less is free, and 2816 at the least)")
+    words.add_argument("--memory", type=int, metavar="MIB", help="of the two servers that the machine runs on (3584, or less if less is free, and 3072 at the least); the third, with the client, has 2432")
     words.add_argument("--cpus", type=int, default=2, help="of each server (%(default)s); the machine has twice as many")
     words.add_argument("--patience", type=int, default=600, metavar="S", help="how long a server may take to be up (%(default)s)")
     words.add_argument("--too-soon", type=int, default=5, metavar="N", help="how often a server that is well may be taken for dead, on a computer with much to do, before this gives up (%(default)s)")
@@ -167,9 +167,11 @@ def main():
         return 2
     for old in given.cache.glob("run-*"):
         taken_away(old)
-    given.memory = given.memory or max(2816, min(3584, (free_mib() - 1536) // 3))
-    if free_mib() < 3 * given.memory + 1024:
-        says(f"three servers of {given.memory} MiB and the rest take {3 * given.memory + 1024} MiB of memory, and {free_mib()} are free")
+    third = 2432
+    given.memory = given.memory or max(3072, min(3584, (free_mib() - 1024 - third) // 2))
+    takes = 2 * given.memory + third + 1024
+    if free_mib() < takes:
+        says(f"three servers and the rest take {takes} MiB of memory, and {free_mib()} are free")
         return 2
     if shutil.disk_usage(given.cache).free < 20 << 30:
         says(f"it takes 20 GiB of disk, and {given.cache} has {shutil.disk_usage(given.cache).free >> 30} free")
@@ -184,7 +186,7 @@ def main():
             signal.pause()
 
     try:
-        says(f"three servers on this computer, {given.cpus} processors and {given.memory} MiB each; its logs are in {work}")
+        says(f"three servers on this computer, {given.cpus} processors each, with {given.memory}, {given.memory} and {third} MiB of memory; its logs are in {work}")
         image = fetched(IMAGE, IMAGE_SUM, given.cache / "ubuntu-26.04.img")
         cluster.programs(work, given.cache, given.version, given.releases)
         says(f"a Linux for them, and the release {given.version} of this fork: each is the file whose sum is written down")
@@ -194,7 +196,7 @@ def main():
         Server.lines = tempfile.mkdtemp(prefix="kill-it-")
         ending.all.append(lambda: shutil.rmtree(Server.lines, ignore_errors=True))
         switch(work, Server.lines, ending)
-        servers += [Server(number, work, seeds, ending, given.memory, given.cpus, port, authority) for number in (1, 2, 3)]
+        servers += [Server(number, work, seeds, ending, third if number == 3 else given.memory, given.cpus, port, authority) for number in (1, 2, 3)]
         ssh_config(work, servers)
         for one in servers:
             # A worker keeps 20 GiB free, so the disk is large. Only what is written takes room here.
