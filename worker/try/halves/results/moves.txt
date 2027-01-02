@@ -1,10 +1,10 @@
-# 2026-12-31 14:01:01 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.17
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.09
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.27
-# there and back, ms: worker-0 worker-1 0.163, worker-0 worker-2 0.135, worker-0 worker-3 0.145, worker-1 worker-2 0.159, worker-1 worker-3 0.135, worker-2 worker-3 0.136
-# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# 2027-01-02 14:20:28 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.26
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.15
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.08
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.11
+# there and back, ms: worker-0 worker-1 0.083, worker-0 worker-2 0.066, worker-0 worker-3 0.096, worker-1 worker-2 0.072, worker-1 worker-3 0.070, worker-2 worker-3 0.078
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure moves --minutes 10 --stop-others --out results/moves.txt
 
@@ -12,13 +12,13 @@ Processors are sent and fetched all the time, which ones is drawn by lot, while 
 writes pages of its own (check), then maps and unmaps memory (maps), and files are copied and compared by their sums. The controls are the same
 programs with a mistake in them: additions that are not atomic, a word that is left out, a copy that is changed.
 
-control, check: found: 50059400 additions, 49794483 found; 5005940 times under the lock, 5005940 found; 18521978 pages read back; 1 wrong
-control, maps: found: 138 times 6 MiB mapped and unmapped, 8832 additions, 3 wrong
+control, check: found: 47119000 additions, 46694365 found; 4711900 times under the lock, 4711900 found; 17434030 pages read back; 1 wrong
+control, maps: found: 138 times 6 MiB mapped and unmapped, 8832 additions, 2 wrong
 control, files: found: 1 files copied, 1 differ
-machine 1: as it should be; 3114 processors moved by 1500 orders, ms median 4, p99 32, most 58, 0 refused; 114657800 additions, 114657800 found; 11465780 times under the lock, 11465780 found; 42423386 pages read back; 0 wrong; 87 times 6 MiB mapped and unmapped, 5568 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
-machine 2: as it should be; 3190 processors moved by 1525 orders, ms median 4, p99 31, most 271, 0 refused; 103915400 additions, 103915400 found; 10391540 times under the lock, 10391540 found; 38448698 pages read back; 0 wrong; 77 times 6 MiB mapped and unmapped, 4928 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
-machine 3: as it should be; 3120 processors moved by 1479 orders, ms median 4, p99 32, most 49, 0 refused; 100137600 additions, 100137600 found; 10013760 times under the lock, 10013760 found; 37050912 pages read back; 0 wrong; 70 times 6 MiB mapped and unmapped, 4480 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
-machine 4: as it should be; 3069 processors moved by 1492 orders, ms median 4, p99 33, most 54, 0 refused; 124660600 additions, 124660600 found; 12466060 times under the lock, 12466060 found; 46124422 pages read back; 0 wrong; 78 times 6 MiB mapped and unmapped, 4992 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
-machine 5: as it should be; 3263 processors moved by 1544 orders, ms median 4, p99 32, most 255, 0 refused; 105135400 additions, 105135400 found; 10513540 times under the lock, 10513540 found; 38900098 pages read back; 0 wrong; 82 times 6 MiB mapped and unmapped, 5248 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
-machine 6: as it should be; 3171 processors moved by 1477 orders, ms median 4, p99 34, most 57, 0 refused; 145521200 additions, 145521200 found; 14552120 times under the lock, 14552120 found; 53842844 pages read back; 0 wrong; 77 times 6 MiB mapped and unmapped, 4928 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
-In numbers: machines: 6; processors moved: 18927; additions counted twice: 694028000; files copied: 240; not as they should be: 0; orders refused: 0; order ms median: 4; order ms p99: 32; controls found: all; servers: 4
+machine 1: as it should be; 3326 processors moved by 1579 orders, ms median 4, p99 33, most 63, 0 refused; 127110600 additions, 127110600 found; 12711060 times under the lock, 12711060 found; 47030922 pages read back; 0 wrong; 110 times 6 MiB mapped and unmapped, 7040 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 2: as it should be; 3117 processors moved by 1517 orders, ms median 4, p99 33, most 297, 0 refused; 108931800 additions, 108931800 found; 10893180 times under the lock, 10893180 found; 40304766 pages read back; 0 wrong; 83 times 6 MiB mapped and unmapped, 5312 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 3: as it should be; 3172 processors moved by 1483 orders, ms median 4, p99 33, most 180, 10 refused; 187263200 additions, 187263200 found; 18726320 times under the lock, 18726320 found; 69287384 pages read back; 0 wrong; 89 times 6 MiB mapped and unmapped, 5696 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 4: as it should be; 3259 processors moved by 1561 orders, ms median 4, p99 40, most 265, 0 refused; 119270600 additions, 119270600 found; 11927060 times under the lock, 11927060 found; 44130122 pages read back; 0 wrong; 75 times 6 MiB mapped and unmapped, 4800 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 5: as it should be; 3262 processors moved by 1542 orders, ms median 4, p99 31, most 46, 0 refused; 115491800 additions, 115491800 found; 11549180 times under the lock, 11549180 found; 42731966 pages read back; 0 wrong; 88 times 6 MiB mapped and unmapped, 5632 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+machine 6: as it should be; 3211 processors moved by 1545 orders, ms median 4, p99 30, most 58, 0 refused; 107198400 additions, 107198400 found; 10719840 times under the lock, 10719840 found; 39663408 pages read back; 0 wrong; 84 times 6 MiB mapped and unmapped, 5376 additions, 0 wrong; 40 files copied, 0 differ; faults its kernel spoke of: 0
+In numbers: machines: 6; processors moved: 19347; additions counted twice: 765266400; files copied: 240; not as they should be: 0; orders refused: 10; order ms median: 4; order ms p99: 33; controls found: all; servers: 4

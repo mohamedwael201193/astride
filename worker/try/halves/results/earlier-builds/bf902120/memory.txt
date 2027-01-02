@@ -1,0 +1,34 @@
+# 2026-12-31 11:25:11 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
+# there and back, ms: worker-0 worker-1 0.132, worker-0 worker-2 0.114, worker-0 worker-3 0.148, worker-1 worker-2 0.130, worker-1 worker-3 0.140, worker-2 worker-3 0.143
+# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure memory --stop-others --out results/memory.txt
+
+A machine with 11898 MiB, and no server has more than 7932. A thread on each processor fills its part of 9518 MiB, reads it back, and reads that of
+the next. How much of the machine each server holds is asked of the host module there, four times a second. The control is the same program that
+leaves one word out in each part, which has to be found.
+
+as the cluster has it: [{"asked": false, "by": "worker-1", "cpus": 2, "memory": 3087007744, "room": 3858759680}, {"asked": false, "by": "worker-2", "cpus": 2, "memory": 3087007744, "room": 3858759680}, {"asked": false, "by": "worker-3", "cpus": 2, "memory": 3214934016, "room": 4018667520}], kept at home at the most 3858759680
+
+control: found: 256 MiB by 8 threads, WRONG 16
+    40 s  round 1, each writes its own: 0.23 GiB/s, wrong 0
+    41 s  round 1, each reads its own: 15.88 GiB/s, wrong 0
+    75 s  round 1, each reads the next one's: 0.28 GiB/s, wrong 0
+    99 s  round 2, each writes its own: 0.39 GiB/s, wrong 0
+    99 s  round 2, each reads its own: 24.84 GiB/s, wrong 0
+   130 s  round 2, each reads the next one's: 0.31 GiB/s, wrong 0
+   156 s  round 3, each writes its own: 0.36 GiB/s, wrong 0
+   156 s  round 3, each reads its own: 28.15 GiB/s, wrong 0
+   187 s  round 3, each reads the next one's: 0.30 GiB/s, wrong 0
+   188 s  9518 MiB by 8 threads, WRONG 0
+
+the most that each server held of the machine at any time:
+  worker-0: 3285 MiB of the 3680 MiB it was given room for, and the server has 7932
+  worker-1: 2808 MiB of the 3680 MiB it was given room for, and the server has 7932
+  worker-2: 2742 MiB of the 3680 MiB it was given room for, and the server has 7932
+  worker-3: 3202 MiB of the 3832 MiB it was given room for, and the server has 7932
+In numbers: machine mib: 11898; largest server mib: 7932; filled mib: 9518; rounds: 3; wrong: 0; seconds: 192; most held mib: 3285; servers over their room: 0; faults of the kernel: 0; control: found; servers: 4
