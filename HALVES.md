@@ -340,7 +340,8 @@ A processor that is at a device just then, or on its way, makes the instant a ba
 quarter of a second the machine is brought together for a point, as `vx machine capture` does for anybody else's.
 
 Where it goes on, its memory is there before it is needed: the server that follows it has the memory of its points all along, and of each
-point only what changed since the one before has to come (`worker/bin/src/work/ahead.rs`). It is a
+point only what changed since the one before has to come (`worker/bin/src/work/ahead.rs`). Where it was on several servers it is on one alone
+for four seconds after that, and is parted again then: that stops it for some tenths of a second, and whoever is connected to it has just waited. It is a
 copy and no more: where it would take more than half of what the server has left there is none, and the memory comes from the pool then.
 
 Nor do its clients wait longer than they must. Each of them has asked in vain meanwhile, and TCP waits twice as long after each time. So as soon as the machine runs
