@@ -408,7 +408,8 @@ of silence. So a control node that leads looks once in a second whether its serv
 next one while nothing is wrong (`control/bin/src/elsewhere.rs`). In a test with three of them, and changes proposed all the while, that takes some hundredths of a second and no change is lost.
 Nothing rests on it but time: who leads is decided by Raft as ever. The cluster does not know which control node and which worker share a server, as each has an address of its own; a control node
 tells whether an address is its own server's, and asks that of itself alone. If all of them are beside such homes the lead goes round, less often each time, up to ten minutes apart.
-With a single control node on the home, nobody is left to agree: put it elsewhere, or have three.
+With a single control node on the home, nobody is left to agree: put it elsewhere, or have three. And if a third one does not hear
+the one that leads, its own asks for votes may keep the lead from leaving: then the loss of both takes [some seconds](worker/try/halves/results/not-passed/held-leads-two-cut-off.txt), and no more.
 
 ## More memory than any server has
 

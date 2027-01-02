@@ -41,6 +41,9 @@ by `echo b > /proc/sysrq-trigger`, as in `killed.py`.
 
 **On GitHub's own runners,** which anybody can ask for by hand: [`on-github/losses.txt`](on-github/losses.txt), a line from each. The halves are processes there, not servers.
 
+**Ten homes lost while two of the three control nodes could not hear each other** are in [`not-passed/held-leads-two-cut-off.txt`](not-passed/held-leads-two-cut-off.txt): a fault of the lab's network, which nobody had seen until then. All 40 connections went on and no answer was wrong,
+but in the tenth round the lead could not leave the home, as the third node, which did not hear the leader, asked for votes of its own all the while. The next answer came after 6.5 s. It was measured again with the network whole.
+
 **A run that says two confirmed writes were missing** is [`not-passed/held-on-6503d89b.txt`](not-passed/held-on-6503d89b.txt), of an earlier build. The tool asked the machine for its files with a command, and took one
 that was refused for a file without words; commands were refused now and then while that build saved a machine. In twenty more homes lost with the same build, with a tool that asks again, none was missing. That this was the cause is likely and not
 proved, as the old file does not say what the command answered. The build that is here makes such a command wait.
