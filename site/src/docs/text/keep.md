@@ -40,7 +40,7 @@ A database of somebody else: {{postgres-home}}.
 
 {{answers}}.
 
-The first server that lends to the machine is the one that follows it, and has its memory all along. If every server loses its power at once, what was written down is on disks still, and the machine goes on from it once they are back.
+The first server that lends to the machine and surely has room for all of it is the one that follows it, and has its memory all along. If every server loses its power at once, what was written down is on disks still, and the machine goes on from it once they are back.
 
 If anything that was written down is missing, the machine is not had go on, and says why. Somebody may have heard what is missing.
 
