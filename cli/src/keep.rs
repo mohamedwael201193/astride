@@ -153,29 +153,49 @@ fn labels<'a>(
         .collect()
 }
 
-/// Tells the cluster to keep the machine as `said` says, or not to keep it any more.
+/// Tells the cluster to keep the machine as `said` says, or not to keep it any more. The control node that leads may be another one
+/// in the middle of that, so it is asked again for a while: it does no harm to say it twice.
 async fn tells(
     client: &Client,
-    machine: &Machine,
+    machine: &MachineId,
     said: Option<&str>,
 ) -> Result<(), virtax::Error> {
-    let mut update = client.machine(machine.id.clone()).update();
-    for (key, value) in labels(machine.labels.iter(), said) {
-        update = update.label(key, value);
+    let began = Instant::now();
+    loop {
+        let told = async {
+            let handle = client.machine(machine.clone());
+            let now = handle.get().await?;
+            let mut update = handle.update();
+            for (key, value) in labels(now.labels.iter(), said) {
+                update = update.label(key, value);
+            }
+            update.await.map(drop)
+        };
+        match told.await {
+            Err(failure) if passes(&failure) && began.elapsed() < TAKES_UP => {
+                tokio::time::sleep(LOOKS).await;
+            }
+            told => return told,
+        }
     }
-    update.await.map(drop)
 }
 
 /// Has the cluster keep it, and waits until another server follows the machine.
 async fn hands_over(client: &Client, out: Out, machine: &Machine, outside: bool) -> Ran {
-    tells(client, machine, Some(How::said(outside))).await?;
+    tells(client, &machine.id, Some(How::said(outside))).await?;
     out.status(
         Status::Doing,
         &format!("The cluster is told to keep machine {}", machine.id),
     );
     let began = Instant::now();
     while began.elapsed() < TAKES_UP {
-        let now = client.machine(machine.id.clone()).get().await?;
+        let now = match client.machine(machine.id.clone()).get().await {
+            Err(failure) if passes(&failure) => {
+                tokio::time::sleep(LOOKS).await;
+                continue;
+            }
+            now => now?,
+        };
         if let Some(by) = now.labels.get(AT) {
             out.item(
                 Json::from(serde_json::json!({ "machine": now.id.as_str(), "kept_by": "the cluster", "followed_by": by })),
@@ -238,7 +258,7 @@ impl Keep {
         };
         let machine = client.machine(machine).get().await?;
         if self.let_go {
-            tells(&client, &machine, None).await?;
+            tells(&client, &machine.id, None).await?;
             cx.out.status(
                 Status::Done,
                 &format!("The cluster keeps machine {} no more", machine.id),
