@@ -31,8 +31,8 @@ really reset in nine of them. Which plug, and when, is up to you.
 | The home itself lost for good, with connections open | <!--held-in-short-->80 of 80 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.67 s at the middle. On 2 physical servers: 40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.49 s at the middle<!--/--> | [How](#the-home-dies-too) |
 | Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 23.0 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
 | A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
-| A long count, faster than any one server | <!--known:without a loss s middle-->34.4<!--/--> s on four servers, <!--known:alone s-->114.6<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
-| A server reset in the middle of it | done in <!--known:with a loss s middle-->43.6<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
+| A long count, faster than any one server | <!--known:without a loss s middle-->35.6<!--/--> s on four servers, <!--known:alone s-->130.5<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
+| A server reset in the middle of it | done in <!--known:with a loss s middle-->45.0<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
 | Somebody breaks out of a machine into its vmm | <!--jail-->Of 31 things that somebody in a vmm could try, 31 work as root, as every vmm ran before, and 0 in the jail that each vmm enters here; the machine beside it runs on<!--/--> | [jail.txt](worker/try/halves/results/jail.txt), [how](HALVES.md#what-a-vmm-may-do-beside-that) |
 | Every loss between separate servers, all builds | <!--history-in-short-->3,284 losses, 917,790,904 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
 
@@ -68,7 +68,7 @@ server under the machine is lost. The program is told of nothing and is not star
 | | One server alone | All of them | All, and one lost on the way | Right |
 |---|---|---|---|---|
 | Two physical servers of 8 processors, **the power of one cut** | <!--metal/known:alone s-->49.4<!--/--> s | <!--metal/known:without a loss s middle-->39.0<!--/--> s | <!--metal/known:with a loss s middle-->46.2<!--/--> s | <!--metal/known:right after a loss-->5<!--/--> of <!--metal/known:servers lost-->5<!--/--> |
-| Four virtual servers of 2 processors, one reset | <!--known:alone s-->114.6<!--/--> s | <!--known:without a loss s middle-->34.4<!--/--> s | <!--known:with a loss s middle-->43.6<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
+| Four virtual servers of 2 processors, one reset | <!--known:alone s-->130.5<!--/--> s | <!--known:without a loss s middle-->35.6<!--/--> s | <!--known:with a loss s middle-->45.0<!--/--> s | <!--known:right after a loss-->10<!--/--> of <!--known:servers lost-->10<!--/--> |
 
 **Three files to read:** [`pages.rs`](worker/vmm/src/vm/halves/pages.rs), who has a page; [`kept.rs`](worker/vmm/src/vm/halves/kept.rs), what a lender may
 show; [`lost.rs`](worker/vmm/src/vm/halves/lost.rs), what home does when a lender is gone.
@@ -173,7 +173,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `known`, `lost`, `postgres`, `speed`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `lost`, `postgres`, `speed`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 

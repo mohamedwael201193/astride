@@ -1,10 +1,10 @@
-# 2027-01-01 04:29:05 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.22
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.25
+# 2027-01-02 01:04:58 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
 # worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.16
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
-# there and back, ms: worker-0 worker-1 0.102, worker-0 worker-2 0.071, worker-0 worker-3 0.081, worker-1 worker-2 0.101, worker-1 worker-3 0.071, worker-2 worker-3 0.077
-# worker/vmm is the git tree e631a80a5d9c; virtax-vmm has the sha256 92c755b60e2841da, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.00
+# there and back, ms: worker-0 worker-1 0.104, worker-0 worker-2 0.155, worker-0 worker-3 0.116, worker-1 worker-2 0.154, worker-1 worker-3 0.076, worker-2 worker-3 0.095
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure known --times 10 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/known.txt
 
@@ -19,27 +19,27 @@ primesieve 12.7, <https://github.com/kimwalisch/primesieve>
 control: found: asked for the primes below 10^12 + 1000 it says 37,607,912,055, which is not the number
 
 worker-0 alone, 2 processors:
-  alone: 37,607,912,018: right, 114.6 s, the same boot, nproc says 2
+  alone: 37,607,912,018: right, 130.5 s, the same boot, nproc says 2
 
 One machine of 8 processors on 4 servers, without a loss and then with one, 10 times:
-  1, no loss: 37,607,912,018: right, 38.8 s, the same boot, nproc says 8
-  1, a loss: 37,607,912,018, with worker-1 reset 10.0 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 46.6 s, the same boot, nproc says 8
-  2, no loss: 37,607,912,018: right, 35.9 s, the same boot, nproc says 8
-  2, a loss: 37,607,912,018, with worker-2 reset 13.9 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 45.2 s, the same boot, nproc says 8
-  3, no loss: 37,607,912,018: right, 34.7 s, the same boot, nproc says 8
-  3, a loss: 37,607,912,018, with worker-3 reset 14.2 s after it began, on which its processors [6, 7] ran (lenders 3, then 2): right, 43.9 s, the same boot, nproc says 8
-  4, no loss: 37,607,912,018: right, 34.3 s, the same boot, nproc says 8
-  4, a loss: 37,607,912,018, with worker-1 reset 6.2 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 42.5 s, the same boot, nproc says 8
-  5, no loss: 37,607,912,018: right, 34.1 s, the same boot, nproc says 8
-  5, a loss: 37,607,912,018, with worker-2 reset 13.4 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 42.7 s, the same boot, nproc says 8
-  6, no loss: 37,607,912,018: right, 34.0 s, the same boot, nproc says 8
-  6, a loss: 37,607,912,018, with worker-3 reset 8.6 s after it began, on which its processors [6, 7] ran (lenders 3, then 2): right, 43.3 s, the same boot, nproc says 8
-  7, no loss: 37,607,912,018: right, 34.2 s, the same boot, nproc says 8
-  7, a loss: 37,607,912,018, with worker-1 reset 6.1 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 43.0 s, the same boot, nproc says 8
-  8, no loss: 37,607,912,018: right, 34.5 s, the same boot, nproc says 8
-  8, a loss: 37,607,912,018, with worker-2 reset 6.8 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 44.7 s, the same boot, nproc says 8
-  9, no loss: 37,607,912,018: right, 34.0 s, the same boot, nproc says 8
-  9, a loss: 37,607,912,018, with worker-3 reset 6.2 s after it began, on which its processors [6, 7] ran (lenders 3, then 2): right, 43.1 s, the same boot, nproc says 8
-  10, no loss: 37,607,912,018: right, 34.5 s, the same boot, nproc says 8
-  10, a loss: 37,607,912,018, with worker-1 reset 5.6 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 44.7 s, the same boot, nproc says 8
-In numbers: servers lost: 10; processors that ran there: 20; right after a loss: 10; right without: 10; alone s: 114.6; without a loss s middle: 34.4; with a loss s middle: 43.6; with a loss s most: 46.6; control: found; servers: 4
+  1, no loss: 37,607,912,018: right, 40.6 s, the same boot, nproc says 8
+  1, a loss: 37,607,912,018, with worker-1 reset 12.5 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 46.8 s, the same boot, nproc says 8
+  2, no loss: 37,607,912,018: right, 38.4 s, the same boot, nproc says 8
+  2, a loss: 37,607,912,018, with worker-2 reset 5.4 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 48.7 s, the same boot, nproc says 8
+  3, no loss: 37,607,912,018: right, 36.0 s, the same boot, nproc says 8
+  3, a loss: 37,607,912,018, with worker-3 reset 5.5 s after it began, on which its processors [6, 7] ran (lenders 3, then 2): right, 44.7 s, the same boot, nproc says 8
+  4, no loss: 37,607,912,018: right, 34.8 s, the same boot, nproc says 8
+  4, a loss: 37,607,912,018, with worker-1 reset 7.1 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 45.2 s, the same boot, nproc says 8
+  5, no loss: 37,607,912,018: right, 35.2 s, the same boot, nproc says 8
+  5, a loss: 37,607,912,018, with worker-2 reset 5.5 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 44.9 s, the same boot, nproc says 8
+  6, no loss: 37,607,912,018: right, 35.3 s, the same boot, nproc says 8
+  6, a loss: 37,607,912,018, with worker-3 reset 7.6 s after it began, on which its processors [6, 7] ran (lenders 3, then 2): right, 44.3 s, the same boot, nproc says 8
+  7, no loss: 37,607,912,018: right, 34.6 s, the same boot, nproc says 8
+  7, a loss: 37,607,912,018, with worker-1 reset 12.2 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 43.7 s, the same boot, nproc says 8
+  8, no loss: 37,607,912,018: right, 34.9 s, the same boot, nproc says 8
+  8, a loss: 37,607,912,018, with worker-2 reset 14.8 s after it began, on which its processors [4, 5] ran (lenders 3, then 2): right, 42.7 s, the same boot, nproc says 8
+  9, no loss: 37,607,912,018: right, 36.3 s, the same boot, nproc says 8
+  9, a loss: 37,607,912,018, with worker-3 reset 9.6 s after it began, on which its processors [6, 7] ran (lenders 3, then 2): right, 45.8 s, the same boot, nproc says 8
+  10, no loss: 37,607,912,018: right, 37.3 s, the same boot, nproc says 8
+  10, a loss: 37,607,912,018, with worker-1 reset 8.1 s after it began, on which its processors [2, 3] ran (lenders 3, then 2): right, 48.3 s, the same boot, nproc says 8
+In numbers: servers lost: 10; processors that ran there: 20; right after a loss: 10; right without: 10; alone s: 130.5; without a loss s middle: 35.6; with a loss s middle: 45.0; with a loss s most: 48.7; control: found; servers: 4
