@@ -493,7 +493,7 @@ class Counted(unittest.TestCase):
             boot, address, up = lambda _: "a", lambda _: "10.64.0.14", lambda *_: None
             state, __exit__ = lambda _: {"on": "worker-3"}, lambda *_: None
 
-        def kept(*_):
+        def kept(*_, **__):
             number[0] += 1
             return types.SimpleNamespace(began=0.0, ready=lambda: True, went_on=lambda _: ({"now": "mch_2"}, passes(6.0) - 8), ends=lambda: None)
 
