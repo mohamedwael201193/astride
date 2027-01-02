@@ -99,7 +99,7 @@ with `--label kept-by-cluster=hold` is [kept from its beginning](site/src/docs/t
 One run is not explained for certain. With a build before this one two writes that clients had seen confirmed [were written down as missing](worker/try/halves/results/not-passed/held-on-6503d89b.txt), once. Every home since had none missing. We believe that our tool read a file
 that the machine had refused to give, and repaired that, but it is [an inference](worker/try/halves/FAULTS.md).
 
-What it costs: <!--answers-->An answer of a machine that does nothing else took 2.45 ms at the middle while it was kept and 0.23 without that, and 5.85 ms with twenty clients at once; with all of its processors computing 4.12 ms, and 0.26 without<!--/-->.
+What it costs: <!--answers-->An answer of a machine that does nothing else took 2.39 ms at the middle while it was kept and 0.22 without that, and 5.74 ms with twenty clients at once; with all of its processors computing 4.39 ms, and 0.67 without<!--/-->.
 
 And a home that is only cut off for a while, and comes back? <!--silent-->5 homes lost nothing and were only heard of by nobody for a while: 5 times the machine went on elsewhere, 0 of 77,424 answers were wrong, 0 confirmed writes missing, and when that home was heard again it ran the machine no more<!--/-->.
 

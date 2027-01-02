@@ -1,9 +1,9 @@
-# 2027-01-02 07:57:34 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.21
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.06
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.01
-# there and back, ms: worker-0 worker-1 0.072, worker-0 worker-2 0.078, worker-0 worker-3 0.077, worker-1 worker-2 0.090, worker-1 worker-3 0.063, worker-2 worker-3 0.087
+# 2027-01-02 11:20:10 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.26
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.01
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.18
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
+# there and back, ms: worker-0 worker-1 0.089, worker-0 worker-2 0.052, worker-0 worker-3 0.069, worker-1 worker-2 0.075, worker-1 worker-3 0.066, worker-2 worker-3 0.075
 # worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure answers --stop-others --out results/answers.txt
@@ -15,28 +15,28 @@ its disk for an answer: `held` is the one where it does.
 
 A machine with 2 processors and 1 GiB on worker-1, its client on worker-0.
 
-  it does nothing else, not kept, 1 at once: 33258 answers, 0 wrong; ms at the middle 0.22, 19 of 20 within 0.31, 99 of 100 within 0.38, at the most 2.7
-  it does nothing else, not kept, 20 at once: 66920 answers, 0 wrong; ms at the middle 1.98, 19 of 20 within 5.41, 99 of 100 within 8.16, at the most 25.9
-  it does nothing else, kept, 1 at once: 3084 answers, 0 wrong; ms at the middle 2.41, 19 of 20 within 3.07, 99 of 100 within 4.75, at the most 68.7
-  it does nothing else, kept, 20 at once: 23705 answers, 0 wrong; ms at the middle 5.85, 19 of 20 within 9.19, 99 of 100 within 19.93, at the most 309.8
-  it does nothing else, not kept, 1 at once: 31854 answers, 0 wrong; ms at the middle 0.23, 19 of 20 within 0.34, 99 of 100 within 0.41, at the most 8.4
-  it does nothing else, not kept, 20 at once: 68617 answers, 0 wrong; ms at the middle 1.95, 19 of 20 within 5.12, 99 of 100 within 7.77, at the most 33.2
-  it does nothing else, kept, 1 at once: 3099 answers, 0 wrong; ms at the middle 2.45, 19 of 20 within 3.07, 99 of 100 within 4.53, at the most 75.2
-  it does nothing else, kept, 20 at once: 23922 answers, 0 wrong; ms at the middle 5.78, 19 of 20 within 9.09, 99 of 100 within 19.33, at the most 457.1
-  it does nothing else, not kept, 1 at once: 31702 answers, 0 wrong; ms at the middle 0.23, 19 of 20 within 0.35, 99 of 100 within 0.45, at the most 8.0
-  it does nothing else, not kept, 20 at once: 70267 answers, 0 wrong; ms at the middle 1.92, 19 of 20 within 4.93, 99 of 100 within 7.44, at the most 31.6
-  it does nothing else, kept, 1 at once: 2992 answers, 0 wrong; ms at the middle 2.54, 19 of 20 within 3.11, 99 of 100 within 4.63, at the most 63.9
-  it does nothing else, kept, 20 at once: 23883 answers, 0 wrong; ms at the middle 5.96, 19 of 20 within 9.20, 99 of 100 within 16.91, at the most 209.8
-  it computes on all processors, not kept, 1 at once: 28696 answers, 0 wrong; ms at the middle 0.25, 19 of 20 within 0.35, 99 of 100 within 0.43, at the most 18.3
-  it computes on all processors, not kept, 20 at once: 65927 answers, 0 wrong; ms at the middle 2.00, 19 of 20 within 5.50, 99 of 100 within 8.35, at the most 57.5
-  it computes on all processors, kept, 1 at once: 1741 answers, 0 wrong; ms at the middle 4.12, 19 of 20 within 6.93, 99 of 100 within 9.21, at the most 124.2
-  it computes on all processors, kept, 20 at once: 18332 answers, 0 wrong; ms at the middle 7.47, 19 of 20 within 12.28, 99 of 100 within 34.00, at the most 517.0
-  it computes on all processors, not kept, 1 at once: 19253 answers, 0 wrong; ms at the middle 0.26, 19 of 20 within 1.04, 99 of 100 within 1.41, at the most 17.4
-  it computes on all processors, not kept, 20 at once: 66235 answers, 0 wrong; ms at the middle 2.00, 19 of 20 within 5.46, 99 of 100 within 8.21, at the most 67.4
-  it computes on all processors, kept, 1 at once: 1757 answers, 0 wrong; ms at the middle 4.07, 19 of 20 within 6.74, 99 of 100 within 8.94, at the most 117.7
-  it computes on all processors, kept, 20 at once: 18107 answers, 0 wrong; ms at the middle 7.65, 19 of 20 within 12.15, 99 of 100 within 32.91, at the most 512.6
-  it computes on all processors, not kept, 1 at once: 18378 answers, 0 wrong; ms at the middle 0.26, 19 of 20 within 1.03, 99 of 100 within 1.30, at the most 21.2
-  it computes on all processors, not kept, 20 at once: 71239 answers, 0 wrong; ms at the middle 1.94, 19 of 20 within 4.73, 99 of 100 within 7.03, at the most 84.6
-  it computes on all processors, kept, 1 at once: 1695 answers, 0 wrong; ms at the middle 4.22, 19 of 20 within 6.93, 99 of 100 within 10.13, at the most 108.6
-  it computes on all processors, kept, 20 at once: 17808 answers, 0 wrong; ms at the middle 7.80, 19 of 20 within 12.79, 99 of 100 within 34.10, at the most 483.4
-In numbers: answers: 712471; wrong: 0; quiet not kept 1 ms: 0.23; quiet not kept 20 ms: 1.95; quiet kept 1 ms: 2.45; quiet kept 20 ms: 5.85; busy not kept 1 ms: 0.26; busy not kept 20 ms: 2.00; busy kept 1 ms: 4.12; busy kept 20 ms: 7.65
+  it does nothing else, not kept, 1 at once: 32375 answers, 0 wrong; ms at the middle 0.22, 19 of 20 within 0.35, 99 of 100 within 0.42, at the most 3.1
+  it does nothing else, not kept, 20 at once: 67322 answers, 0 wrong; ms at the middle 1.96, 19 of 20 within 5.38, 99 of 100 within 8.13, at the most 17.5
+  it does nothing else, kept, 1 at once: 3169 answers, 0 wrong; ms at the middle 2.31, 19 of 20 within 3.10, 99 of 100 within 4.74, at the most 67.3
+  it does nothing else, kept, 20 at once: 24687 answers, 0 wrong; ms at the middle 5.63, 19 of 20 within 8.96, 99 of 100 within 17.23, at the most 450.5
+  it does nothing else, not kept, 1 at once: 32547 answers, 0 wrong; ms at the middle 0.22, 19 of 20 within 0.34, 99 of 100 within 0.42, at the most 9.0
+  it does nothing else, not kept, 20 at once: 69386 answers, 0 wrong; ms at the middle 1.94, 19 of 20 within 5.04, 99 of 100 within 7.64, at the most 27.7
+  it does nothing else, kept, 1 at once: 3105 answers, 0 wrong; ms at the middle 2.39, 19 of 20 within 3.02, 99 of 100 within 4.10, at the most 104.7
+  it does nothing else, kept, 20 at once: 24429 answers, 0 wrong; ms at the middle 5.74, 19 of 20 within 8.92, 99 of 100 within 19.73, at the most 292.4
+  it does nothing else, not kept, 1 at once: 32389 answers, 0 wrong; ms at the middle 0.22, 19 of 20 within 0.35, 99 of 100 within 0.44, at the most 7.8
+  it does nothing else, not kept, 20 at once: 69087 answers, 0 wrong; ms at the middle 1.93, 19 of 20 within 5.11, 99 of 100 within 7.88, at the most 29.6
+  it does nothing else, kept, 1 at once: 3001 answers, 0 wrong; ms at the middle 2.55, 19 of 20 within 3.09, 99 of 100 within 4.45, at the most 68.4
+  it does nothing else, kept, 20 at once: 24094 answers, 0 wrong; ms at the middle 5.87, 19 of 20 within 8.94, 99 of 100 within 15.23, at the most 284.7
+  it computes on all processors, not kept, 1 at once: 11263 answers, 0 wrong; ms at the middle 0.66, 19 of 20 within 1.25, 99 of 100 within 2.06, at the most 20.1
+  it computes on all processors, not kept, 20 at once: 67296 answers, 0 wrong; ms at the middle 1.96, 19 of 20 within 5.35, 99 of 100 within 8.27, at the most 85.6
+  it computes on all processors, kept, 1 at once: 1577 answers, 0 wrong; ms at the middle 4.80, 19 of 20 within 7.11, 99 of 100 within 10.63, at the most 120.4
+  it computes on all processors, kept, 20 at once: 18370 answers, 0 wrong; ms at the middle 7.67, 19 of 20 within 11.63, 99 of 100 within 35.25, at the most 421.4
+  it computes on all processors, not kept, 1 at once: 9173 answers, 0 wrong; ms at the middle 0.88, 19 of 20 within 1.28, 99 of 100 within 2.65, at the most 24.1
+  it computes on all processors, not kept, 20 at once: 68397 answers, 0 wrong; ms at the middle 1.97, 19 of 20 within 5.18, 99 of 100 within 7.67, at the most 80.8
+  it computes on all processors, kept, 1 at once: 1795 answers, 0 wrong; ms at the middle 4.01, 19 of 20 within 6.55, 99 of 100 within 9.10, at the most 121.3
+  it computes on all processors, kept, 20 at once: 18634 answers, 0 wrong; ms at the middle 7.47, 19 of 20 within 11.59, 99 of 100 within 33.74, at the most 474.6
+  it computes on all processors, not kept, 1 at once: 10886 answers, 0 wrong; ms at the middle 0.67, 19 of 20 within 1.07, 99 of 100 within 1.26, at the most 21.5
+  it computes on all processors, not kept, 20 at once: 67662 answers, 0 wrong; ms at the middle 1.99, 19 of 20 within 5.21, 99 of 100 within 7.92, at the most 87.4
+  it computes on all processors, kept, 1 at once: 1650 answers, 0 wrong; ms at the middle 4.39, 19 of 20 within 7.00, 99 of 100 within 10.32, at the most 153.7
+  it computes on all processors, kept, 20 at once: 18222 answers, 0 wrong; ms at the middle 7.57, 19 of 20 within 12.48, 99 of 100 within 30.72, at the most 389.6
+In numbers: answers: 680516; wrong: 0; quiet not kept 1 ms: 0.22; quiet not kept 20 ms: 1.94; quiet kept 1 ms: 2.39; quiet kept 20 ms: 5.74; busy not kept 1 ms: 0.67; busy not kept 20 ms: 1.97; busy kept 1 ms: 4.39; busy kept 20 ms: 7.57
