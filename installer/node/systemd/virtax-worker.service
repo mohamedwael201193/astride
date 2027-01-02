@@ -9,6 +9,8 @@ StartLimitIntervalSec=0
 OOMScoreAdjust=-900
 Type=simple
 Environment=VIRTAX_LOG=info
+# What is freed goes back to the server: a large block by itself, and not into a pool that the C library keeps for each thread.
+Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=4194304 MALLOC_TRIM_THRESHOLD_=16777216
 EnvironmentFile=/usr/share/virtax/guest/manifest
 EnvironmentFile=/etc/virtax/worker.env
 RuntimeDirectory=virtax/vmm
