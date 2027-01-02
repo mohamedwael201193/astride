@@ -151,7 +151,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
 
 - **Losses that cost nothing.** Every line of every program was held against a run without a loss.
   - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
-  - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.3 to 7.4 s, and went on<!--/-->.
+  - One killed: <!--lost-->30 losses: 30 cost nothing. Open connections were silent for 0.4 to 1.5 s, and went on<!--/-->.
   - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing, 2 of them not in every way as they should be (2× it answered only after 4 s). Open connections were silent for 0.2 to 1.2 s, and went on<!--/-->.
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.3 to 0.5 s, and went on<!--/-->.
 - **A home that can be left.** With `vx node drain` the machine moves off its home while it runs. Both of the servers that one began on
@@ -325,7 +325,7 @@ disk](worker/vmm/src/vm/halves/disk.rs) what others hold, before they may show a
 |---|---|
 | The order of memory between processors of all servers | <!--order-->3,545,600 turns, 0 outcomes that x86 forbids<!--/--> |
 | Processors sent over and fetched back all the time | <!--moves-->6 machines, 18,927 processors moved, 0.7 billion additions counted twice, 0 machines not as they should be<!--/--> |
-| Files confirmed with fsync as servers that lend died | <!--files-->6,140 files it had confirmed, 0 lost<!--/--> |
+| Files confirmed with fsync as servers that lend died | <!--files-->9,006 files it had confirmed, 0 lost<!--/--> |
 | A word written all over the memory, looked for on the wire | <!--secret-->307,194 packets, the word in 0 of them<!--/--> |
 | New machines one after another | <!--soak-->19 machines, 57 jobs, 0 stood still<!--/--> |
 
