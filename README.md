@@ -160,7 +160,7 @@ answer after it. Meanwhile the servers are lost, one after another.
 <sub><a href="docs/readme/draw">Drawn</a> from the raw file. <a href="https://astride-vm.vercel.app/play#printer">The
 site</a> prints a receipt for each of these losses.</sub>
 
-## Four days, build by build
+## Build by build
 
 Each build was made to fail, and what it has shown is true of that build. Every number stands under its own in
 [the ledger](worker/try/halves/results/LEDGER.md), with the raw files and the runs that failed. Together:
@@ -288,6 +288,19 @@ the pool and the cluster's vote. So [one other server follows it](worker/bin/src
 too much memory to be worth sending, so all eight were at home and the reset took nothing away. The recorder now writes down where each engine is, and
 the ten games shown here were played with [an engine that computes in little memory](worker/try/plug/engine.c).
 
+**11. A lender holds the memory of a machine that is not its own.** So whoever broke out of any machine on it would have had that too: a vmm ran as root.
+Each vmm gives that up now [before it has a second thread](worker/vmm/src/jail.rs). It has a user of its own, sees seven devices, the storage server's socket and what machines start from, may
+reach no port but those of its halves, and [the host module](worker/kernel/c/bound.c) lets it touch the memory of its own machine alone. Then no machine could be lent a processor any
+more: lending had used powers of root that nobody had written down. Each of them has a narrow way through now. A [drill](worker/vmm/tests/jail.rs) tries every attack as root first, as one that fails there
+too would prove nothing.
+
+**12. The machine was back, and its clients still waited.** Linux waits twice as long each time that it has asked in vain, so a client sat in silence for the better part of a second after the
+machine ran again. It is the router before a lost host that may say so, and here nobody was left to. So the machine says it itself: [our guest module](guest/kernel/c/peers.c) tells
+each client by ICMP, before anything else runs, and TCP asks again at once, as [RFC 6069](https://www.rfc-editor.org/rfc/rfc6069) has it. The clients run unchanged.
+
+**13. No server has room for the whole machine, and one of them may still die.** What the lost one held has to be at home already, and home is too small for it. So home [puts on its
+disk](worker/vmm/src/vm/halves/disk.rs) what others hold, before they may show anything of it. The first time that a server was lost so, home waited for the thread that puts memory away, and that thread for home.
+
 ## What was done to break it
 
 | Tried | Came of it |
@@ -357,7 +370,7 @@ git clone https://github.com/mohamedwael201193/astride && cd astride
 ```
 
 `./try-it` takes one x86-64 server with KVM, Linux 6.17 or later, 4 processors, 16 GB of memory and `sudo`. The halves are processes there, not
-servers. The same runs [on every push](.github/workflows/halves.yml). And [by hand](.github/workflows/losses.yml):
+servers. The same runs [on every push](.github/workflows/halves.yml), but for one test that a fresh runner has too much room for. And [by hand](.github/workflows/losses.yml):
 <!--on-github-->20 runners of GitHub with 7 kinds of processor killed a half 6,000 times: 1,044,400,044 numbers were written to a device and read back meanwhile, 0 wrong<!--/--> ([their lines](worker/try/halves/results/on-github/losses.txt)).
 
 ## Built in the hackathon
@@ -372,7 +385,8 @@ is in its commits; those of the first two days were split afterwards.
 | Cluster | Lend: who, how many processors, how much memory, and again after every change |
 | `vx`, API, SDKs | `vx machine lend`, and the same in TypeScript, Python and Rust |
 | Worker, storage | Follow a machine from another server, save by save, and have it go on there |
-| Guest | Choose which threads go away, and keep time there |
+| vmm | Run in a jail: not as root, no files of its server, no port but its halves', no memory but its machine's |
+| Guest | Choose which threads go away, and keep time there; have the clients ask again at once after a loss |
 
 ## Prior work
 
@@ -389,5 +403,5 @@ that moment, and is taken whole from what its home has.
 ## Licence
 
 It is based on virtax 0.1.30, by [Boxd](https://boxd.sh), under [its licences](LICENSE), which this fork keeps. With which build each result was made
-stands [above](#four-days-build-by-build), and in the head of each file.
+stands [above](#build-by-build), and in the head of each file.
 [REUSE.toml](REUSE.toml) says which one is for which file.
