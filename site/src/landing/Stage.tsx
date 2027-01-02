@@ -103,9 +103,9 @@ export function Stage() {
       if (scrollY < innerHeight * 0.55 && !document.hidden) sources.current.source.goes(dt);
     };
     raf = requestAnimationFrame(goes);
-    // One question to the real servers, and nothing is said of them if it is not answered well.
+    // One question to the real servers, where the page was published with a way to them. Nothing is said of them if it is not answered well.
     let gone = false;
-    void isLive().then((one) => gone || setLive(one));
+    if (import.meta.env.DEV || import.meta.env.VITE_LIVE) void isLive().then((one) => gone || setLive(one));
     return () => {
       gone = true;
       cancelAnimationFrame(raf);

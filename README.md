@@ -39,6 +39,8 @@ really reset in nine of them. Which plug, and when, is up to you.
 | A machine larger than any of its servers, and one of them lost | <!--larger-->a machine of 11.6 GiB on servers of 7.7 lost one of them 4 times while 9.3 GiB of it were filled and read: it went on 4 times, 0 words wrong, and was silent for 6.70 s at the longest<!--/--> | [larger.txt](worker/try/halves/results/larger.txt) |
 | Every loss between separate servers, all builds | <!--history-in-short-->3,284 losses, 917,790,904 orders confirmed, 0 wrong, 0 connections broken<!--/--> | [the ledger](worker/try/halves/results/LEDGER.md) |
 
+Every number here is counted from the file beside it. Where that was made with an earlier build, [the list below](#build-by-build) names it.
+
 virtax's own [comparison with vSphere](https://virtax.dev/blog/virtax-vs-vmware/) names what speaks for the other side: that it "survives a host failure without dropping a connection". On this fork a machine of
 virtax does that too, with one command, over plain TCP.
 
@@ -189,8 +191,6 @@ write the same memory, as a database's do, and it can be far slower than one ser
 [Its limits](HALVES.md#its-limits) are measured too.
 
 <!--programs-in-short-->Of 23 programs, [named before they were run](worker/try/halves/programs), 4 gained on 4 servers (build 429626d3), 4 stayed within 5%, 13 were slower and 2 failed. The best was openssl with 3.56 times what one server did, the worst openblas with 0.10 times what one server did ([all of them](worker/try/halves/results/earlier-builds/429626d3/programs.txt))<!--/-->.
-
-<!--programs-untold-->What they do where nobody tells them how many threads to begin is being measured on this build<!--/-->.
 
 Nobody tells the machine what to send away. It decides by itself for each thread, ten times a second:
 
