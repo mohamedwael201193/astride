@@ -148,7 +148,7 @@ def keeps(given, machine, goes_on=False, outside=False, rehearse=False):
     return Holds(machine, given.each_s, goes_on, outside, rehearse)
 
 
-BY_CLUSTER = "\nThe cluster itself keeps the machine: `vx machine keep --hold --by-cluster` tells it to and ends. Nothing runs for it after that but the three control nodes, and the home that is lost has one of them."
+BY_CLUSTER = "\nThe cluster itself keeps the machine: `vx machine keep --hold --by-cluster` tells it to and ends. Nothing runs for it after that but the control nodes, which are on three of these servers."
 
 
 def middle(all_):
