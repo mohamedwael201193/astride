@@ -183,8 +183,13 @@ class Client:
         machine.begins(ASKS, address)
 
     def seen(self):
-        out, _ = self.machine.do("cat", "/seen")
-        return json.loads(out) if out.startswith("{") else {"confirmed": 0, "wrong": 0, "silences": [], "ended": None}
+        """What the client has seen so far. One that is not read has not seen nothing: it is asked again, and that is said."""
+        for _ in range(20):
+            out, _ = self.machine.do("cat", "/seen")
+            if out.startswith("{"):
+                return json.loads(out)
+            time.sleep(0.5)
+        raise Stops(f"what the client saw is not read: {out.strip()[-200:]}")
 
     def goes_on(self, many, seconds, why):
         """Waits until so many more numbers are confirmed."""
