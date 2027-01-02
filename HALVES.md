@@ -343,6 +343,10 @@ Where it goes on, its memory is there before it is needed: the server that follo
 point only what changed since the one before has to come (`worker/bin/src/work/ahead.rs`). It is a
 copy and no more: where it would take more than half of what the server has left there is none, and the memory comes from the pool then.
 
+Nor do its clients wait longer than they must. Each of them has asked in vain meanwhile, and TCP waits twice as long after each time. So as soon as the machine runs
+it tells every client that it has a connection with, by ICMP, that the way to it was lost. TCP takes that for the reason of the silence, takes its last doubling back and asks again
+at once ([RFC 6069](https://www.rfc-editor.org/rfc/rfc6069); `guest/kernel/c/peers.c`). A client that had not asked in vain makes nothing of it, and no connection ends by it.
+
 What was written to the disks since virtax last made a layer of them goes with the point, as long as it is no more than 3 MiB, and is put on the copies
 of the disks before the machine runs. What a machine is shown of its release, 12 MB that never change, lies beside the first point, which stays.
 
