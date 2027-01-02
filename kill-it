@@ -12,7 +12,8 @@
 #   1. the machine's home dies, with `vx machine keep --hold` on. The machine has to go on with the same boot of its
 #      kernel, the same connection, and no confirmed number missing.
 #   2. a server that lends it processors dies. The same has to hold.
-#   3. as a control, its home dies with nobody keeping it. This time the connection has to end.
+#   3. as a control, its home dies with nobody keeping it. This time nothing more may be confirmed on the connection, and
+#      the machine has to start anew once that server has its power back.
 #
 # It ends with 0 only if all three are as they should be. It takes x86-64 with /dev/kvm (a virtual machine that may make
 # some of its own will do), 4 processors, 11 GB of free memory, 20 GB of disk, QEMU, Python 3.11 or later, openssl and ssh. Nothing is

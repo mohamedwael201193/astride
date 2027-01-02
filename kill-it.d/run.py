@@ -108,6 +108,7 @@ def story(vx, servers, given, holds=lambda where: None):
     client.goes_on(50, 60, "it does not go on")
     client.begins_to_listen()
     home.loses_power()
+    lost = time.monotonic()
     says(f"{home.name}, ITS HOME, HAS NO POWER")
     time.sleep(20)
     still = client.seen()["confirmed"]
@@ -117,9 +118,16 @@ def story(vx, servers, given, holds=lambda where: None):
     deaths.is_back(home, vx, given.patience)
     machine.answers(300, "the machine does not start again on its home")
     anew = machine.boot() != boot
-    ended = until(300, lambda: client.seen()["ended"], "the connection does not end")
-    says(f"the machine {'started anew, another boot' if anew else 'HAS THE SAME BOOT'}, and the connection ended: {ended}. Silent for {client.silence():.0f} s")
-    found.append(("its home died, not kept", silent and anew, f"connection ended, another boot, silent for {client.silence():.0f} s: as it is without `keep`"))
+    # Nobody in the new boot knows the client's connection. It may hear so at its next try, which comes later each time, or not for
+    # a long while: what counts is that no number was confirmed on it from the loss until the machine ran again, and none after.
+    with contextlib.suppress(Stops):
+        until(20, lambda: client.seen()["ended"], "it is open still, and nobody answers on it")
+    now = client.seen()
+    silent = silent and now["confirmed"] == still
+    how = f"ended: {now['ended']}" if now["ended"] else "has nobody who answers on it"
+    waited = time.monotonic() - lost
+    says(f"the machine {'started anew, another boot' if anew else 'HAS THE SAME BOOT'}, and the client's connection {how}. {'No number was confirmed' if silent else 'A NUMBER WAS CONFIRMED'} in the {waited:.0f} s since the loss")
+    found.append(("its home died, not kept", silent and anew, f"another boot, and the connection {how}: no number confirmed in {waited:.0f} s, as it is without `keep`" if silent and anew else f"{'another' if anew else 'THE SAME'} boot, {'no number' if silent else 'A NUMBER'} confirmed since the loss"))
 
     if too_soon:
         says(f"{too_soon} times a server that was well was taken for dead: that is not counted as a loss")
