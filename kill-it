@@ -7,18 +7,19 @@
 #
 # The servers are virtual machines of QEMU, each with a Linux of its own, and this fork's public release is installed on them as on any
 # others. A client on the third server has one connection open to a program in the machine, which confirms a number
-# once it is on the disk. Then, each with `kill -9` of a server's QEMU, so that nothing is written out or said first:
+# once it is on the disk. A server loses its power by `kill -9` of its QEMU, so that nothing is written out or said first. Then:
 #
 #   1. the machine's home dies, with `vx machine keep --hold` on. The machine has to go on with the same boot of its
 #      kernel, the same connection, and no confirmed number missing.
 #   2. a server that lends it processors dies. The same has to hold.
-#   3. as a control, its home dies with nobody keeping it. This time nothing more may be confirmed on the connection, and
+#   3. the machine moves to another server while it runs, with `vx machine move`. The same has to hold, and it has to arrive.
+#   4. as a control, its home dies with nobody keeping it. This time nothing more may be confirmed on the connection, and
 #      the machine has to start anew once that server has its power back.
 #
 # It takes about a quarter of an hour on 4 processors, the install the longest part of it. How long each step took once on a
 # runner of GitHub's is in worker/try/halves/results/on-github/kill-it.txt.
 #
-# It ends with 0 only if all three are as they should be, and the client heard again within 30 seconds of the first two losses.
+# It ends with 0 only if all four are as they should be, and the client never waited 30 seconds in the first three.
 # It takes x86-64 with /dev/kvm (a virtual machine that may make
 # some of its own will do), 4 processors, 11 GB of free memory, 20 GB of disk, QEMU, Python 3.11 or later, openssl and ssh. Nothing is
 # installed on this computer and no file of yours is touched: all of it is in ~/.cache/kill-it, where the downloads stay for the next time. It takes

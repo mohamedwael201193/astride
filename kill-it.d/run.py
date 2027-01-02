@@ -26,8 +26,17 @@ def says(what):
     print(f"[{time.monotonic() - BEGAN:5.0f} s] {what}", flush=True)
 
 
+def sums_up(found, too_soon):
+    if too_soon:
+        says(f"{'once' if too_soon == 1 else f'{too_soon} times'} a server that was well was taken for dead: that is not counted as a loss")
+    print()
+    for what, good, how in found:
+        print(f"  {'as it should be' if good else 'NOT AS IT SHOULD BE'}   {what + ':':26}{how}")
+    return all(good for _, good, _ in found)
+
+
 def story(vx, servers, given, holds=lambda where: None):
-    """One machine and one connection through two losses, then the same without `keep`. What came of each, for the end."""
+    """One machine and one connection through two losses and a move, then a loss without `keep`. What came of each, for the end."""
     one, two, three = servers
     disk = vx.asked("disk", "from-image", "docker.io/library/python:3.13-slim", "--name", "python", seconds=300)["id"]
     vx("disk", "wait", disk, seconds=600)
@@ -112,9 +121,35 @@ def story(vx, servers, given, holds=lambda where: None):
     says(f"it runs on, on {machine.home().name}: {'the same boot of its kernel' if same else 'ANOTHER BOOT'}, the same connection, silent for {silence:.2f} s. {now['confirmed']} confirmed, {before['confirmed']} of them before the loss, {lacks} missing. Its programs computed {lines} lines since they began, {wrong} wrong")
     found.append(("one that lends died", same and not lacks and not now["wrong"] and not wrong and silence < SILENT_MOST, f"connection open, same boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing, {lines} lines computed, {wrong} wrong"))
 
-    # As it is without `keep`.
+    # Nothing dies here: it moves to another server while it runs.
     says(f"{lends.name} has its power back")
     deaths.is_back(lends, vx, given.patience)
+    until(180, lambda: vx.asked("node", "get", lends.name).get("health") == "alive", f"the cluster does not take {lends.name} for alive again", 1)
+    client.goes_on(20, given.patience, "it does not go on")
+    away, lent = machine.has_some_away(home, 20), list(machine.lent())
+    before = client.begins_to_listen()
+    says(f"$ vx machine move {machine.id} --to {lends.name} --wait        (from {home.name}, with its programs computing and the connection open. {deaths.at_the(away if lent else [], machine.servers[lent[0]] if lent else None)})")
+    said, end = vx.tried("machine", "move", machine.id, "--to", lends.name, "--wait", seconds=given.patience)
+    # Where it is, as the cluster has it, and not as the command says.
+    now_on, arrived = machine.home(), end == 0 and machine.home() is lends
+    machine.computes(False)
+    now = client.goes_on(20, given.patience, "the client does not hear from it again", lambda: client.seen()["ended"])
+    silence, same, ended = client.silence(), machine.boot() == boot, now["ended"]
+    lacks = deaths.missing(machine, now["confirmed"])
+    lines, wrong = machine.computed()
+    came = f"{'the same boot of its kernel' if same else 'ANOTHER BOOT'}, {'the same connection' if not ended else f'THE CONNECTION ENDED: {ended}'}, its longest silence {silence:.2f} s by the client's own clock. {now['confirmed']} confirmed, {before['confirmed']} of them before, {lacks} missing. Its programs computed {lines} lines since they began, {wrong} wrong"
+    if arrived:
+        says(f"it runs on {now_on.name} now: {came}")
+    else:
+        why = " ".join(said.split())[-300:] or f"no answer within {given.patience} s"
+        says(f"IT DID NOT MOVE and is on {now_on.name}. `vx machine move` ended with {end}: {why}. This release does not move a running machine here. {came}")
+    found.append(("it moved while it ran", arrived and same and not ended and not lacks and not now["wrong"] and not wrong and silence < SILENT_MOST, f"{'' if arrived else 'THE MOVE DID NOT COME ABOUT; '}connection {'open' if not ended else 'ENDED'}, {'same' if same else 'ANOTHER'} boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing, {lines} lines computed, {wrong} wrong"))
+    if ended:
+        found.append(("its home died, not kept", False, "not tried, as there is no connection left to try it with"))
+        return sums_up(found, too_soon)
+
+    # As it is without `keep`.
+    home = machine.home()
     says("as a control, the same machine with nobody to keep it")
     client.goes_on(20, given.patience, "it does not go on")
     client.begins_to_listen()
@@ -141,12 +176,7 @@ def story(vx, servers, given, holds=lambda where: None):
     says(f"the machine {'started anew, another boot' if anew else 'HAS THE SAME BOOT'}, and the client's connection {how}. {'No number was confirmed' if silent else 'A NUMBER WAS CONFIRMED'} in the {waited:.0f} s since the loss, by the client's own clock")
     found.append(("its home died, not kept", silent and anew, f"another boot, and the connection {how}: no number confirmed in {waited:.0f} s, as it is without `keep`" if silent and anew else f"{'another' if anew else 'THE SAME'} boot, {'no number' if silent else 'A NUMBER'} confirmed since the loss"))
 
-    if too_soon:
-        says(f"{'once' if too_soon == 1 else f'{too_soon} times'} a server that was well was taken for dead: that is not counted as a loss")
-    print()
-    for what, good, how in found:
-        print(f"  {'as it should be' if good else 'NOT AS IT SHOULD BE'}   {what + ':':26}{how}")
-    return all(good for _, good, _ in found)
+    return sums_up(found, too_soon)
 
 
 def taken_away(work):
