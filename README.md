@@ -135,10 +135,10 @@ it](worker/try/halves/results/reset.txt), line by line.
 
 ## What it gives
 
-Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.09 to 0.19 ms<!--/--> apart, and held against the best of them alone:
+Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 processors each, <!--ping-->0.08 to 0.10 ms<!--/--> apart, and held against the best of them alone:
 
-- **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->3.87 times (1.95 times on 2 physical servers)<!--/--> the work done once it is spread, and
-  <!--speed-->3.49 times (1.84 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->4.4 s<!--/--> that takes.
+- **Processors.** A machine larger than any server. Our own test program gets <!--speed-after-the-ramp-->4.30 times (1.95 times on 2 physical servers)<!--/--> the work done once it is spread, and
+  <!--speed-->3.64 times (1.84 times on 2 physical servers)<!--/--> in a run of 30 seconds with the <!--ramp-->8.9 s<!--/--> that takes.
 
 - **Losses that cost nothing.** Every line of every program was held against a run without a loss.
   - One of four servers reset: <!--reset-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 0.9 s, and went on<!--/-->.
@@ -174,7 +174,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `postgres`, `speed`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `lost-kernel`, `lost-two`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `reset`, `safe`, `secret`, `soak` with build bf902120; `held`, `known-home`, `postgres`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 
