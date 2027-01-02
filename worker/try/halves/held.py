@@ -124,7 +124,7 @@ def leader():
 def leads(home, every):
     """Has the control node on the home lead the cluster before the machine is kept: another one that leads is started again
     until it is the home's. On which server each of them is, by its name."""
-    nodes = {one["name"]: one["at"].split(":")[0] for one in asked("node", "list")["members"] if one["kind"] == "control"}
+    nodes = {one["name"]: one["at"].split(":")[0] for one in asked("node", "list")["controls"]}
     if len(nodes) < 3:
         raise Stops("with fewer than three control nodes the cluster is gone with the one that leads")
     has = {name: next(one for one in every if at in one.do("hostname -I", 10)[0].split()) for name, at in nodes.items()}
