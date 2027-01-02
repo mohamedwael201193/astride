@@ -32,14 +32,15 @@ while True:
 # What it has seen is in a file of its own, a whole one at any moment. Silences under a twentieth of a second are not listed.
 ASKS = f"""
 import json, os, socket, sys, time
-did = dict(confirmed=0, wrong=0, silences=[], ended=None)
+did = dict(confirmed=0, last_at=0, wrong=0, silences=[], ended=None)
 def says():
     with open("/seen.new", "w") as file:
         json.dump(did, file)
     os.rename("/seen.new", "/seen")
 c = socket.create_connection((sys.argv[1], {PORT}), 60)
 c.setsockopt(6, 1, 1)
-c.settimeout(None)
+# Once it hears nothing for so long, all that it knows is written down.
+c.settimeout(0.2)
 last = said = time.monotonic()
 try:
     while True:
@@ -47,13 +48,20 @@ try:
         c.sendall(n)
         got = b""
         while len(got) < 8:
-            more = c.recv(8 - len(got))
+            try:
+                more = c.recv(8 - len(got))
+            except TimeoutError:
+                if said < last:
+                    says()
+                    said = time.monotonic()
+                continue
             if not more:
                 raise OSError("the other side closed it")
             got += more
         now = time.monotonic()
         did["wrong"] += got != n
         did["confirmed"] += 1
+        did["last_at"] = now
         if now - last > 0.05:
             did["silences"].append(round(now - last, 3))
             # Written down at once, so that what came before a loss is there before it.
@@ -218,8 +226,21 @@ class Client:
         self.heard = len(now["silences"])
         return now
 
+    def is_ahead_by(self):
+        """By how much the client's clock is ahead of this computer's. What is said is more by the time that it takes to ask, never less."""
+        began = time.monotonic()
+        out, end = self.machine.do("python3", "-c", "import time; print(time.monotonic())")
+        if end:
+            raise Stops(f"the client's clock is not read: {out.strip()[-200:]}")
+        return float(out) - began
+
     def silence(self):
         return max(self.seen()["silences"][self.heard:], default=0)
+
+
+def heard_after(seen, moment):
+    """Whether a number was confirmed after that moment of the client's own clock, which it notes with each."""
+    return seen["last_at"] > moment
 
 
 def missing(machine, confirmed):
