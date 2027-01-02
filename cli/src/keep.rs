@@ -71,6 +71,9 @@ const BETWEEN: Duration = Duration::from_secs(2);
 /// On a machine whose worker is to hold back what it sends until another server has what the
 /// machine was at then.
 const HELD: &str = "kept-held";
+/// On one whose connections to the world leave by the worker that follows it
+/// (`virtax_cluster::rules::LEAVES_BY_IT`).
+const OUTSIDE: &str = "kept-outside";
 /// What the worker of a machine that is held back says once its run has ended there, as when its
 /// server was reset or its vmm was killed (`worker/bin/src/work/unseen.rs`): it does not start it
 /// again from its disks.
@@ -126,6 +129,12 @@ pub struct Keep {
         help = "hold back what it sends to other servers until one of them has written down what the machine was at then: connections live through the loss of its home, and each answer waits some milliseconds for that"
     )]
     pub hold: bool,
+    #[arg(
+        long,
+        requires = "hold",
+        help = "have the connections that it opens to the world from now on leave by the server that follows it: they live through the loss of its home too, and end if that other server is lost"
+    )]
+    pub outside: bool,
 }
 
 fn seconds(said: &str) -> Result<f64, String> {
@@ -217,6 +226,7 @@ struct Keeper {
     out: Out,
     every: Duration,
     hold: bool,
+    outside: bool,
     once: bool,
     /// The machine that is kept now: another one each time that it went on.
     now: Mutex<MachineId>,
@@ -741,7 +751,7 @@ impl Keeper {
             .iter()
             .filter(|(key, _)| ![FROM, GOES, AT].contains(&key.as_str()))
             // Nobody takes points of it after this: nothing is to wait for one.
-            .filter(|(key, _)| !(self.once && *key == HELD))
+            .filter(|(key, _)| !(self.once && [HELD, OUTSIDE].contains(&key.as_str())))
         {
             new = new.label(key, value);
         }
@@ -791,15 +801,22 @@ impl Keeper {
     async fn holds(&self, machine: MachineId, hold: bool) -> Result<(), virtax::Error> {
         let handle = self.client.machine(machine);
         let labels = handle.get().await?.labels;
-        if labels.contains_key(HELD) == hold {
+        let outside = hold && self.outside;
+        if labels.contains_key(HELD) == hold && labels.contains_key(OUTSIDE) == outside {
             return Ok(());
         }
         let mut update = handle.update();
-        for (key, value) in labels.iter().filter(|(key, _)| *key != HELD) {
+        for (key, value) in labels
+            .iter()
+            .filter(|(key, _)| ![HELD, OUTSIDE].contains(&key.as_str()))
+        {
             update = update.label(key, value);
         }
         if hold {
             update = update.label(HELD, "yes");
+        }
+        if outside {
+            update = update.label(OUTSIDE, "yes");
         }
         update.await.map(drop)
     }
@@ -938,6 +955,7 @@ impl Keep {
             out,
             every: Duration::from_secs_f64(self.every()),
             hold: self.hold,
+            outside: self.outside,
             once: self.once,
             now: Mutex::new(machine),
         }

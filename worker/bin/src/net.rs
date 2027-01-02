@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 
 use virtax_cluster::proto as cluster;
@@ -376,7 +377,66 @@ pub fn routes(
         replies: replies(state, &workers, this),
         public: Vec::new(),
         connected: connected(state),
+        leaves_by: leaves_by(state, this, &workers),
+        went_on: went_on(state),
     }
+}
+
+/// The addresses of a machine's nets of the cluster.
+fn addresses(machine: &virtax_cluster::proto::Placed) -> impl Iterator<Item = Ipv4Addr> {
+    let devices = machine.shape.iter().flat_map(|shape| &shape.devices);
+    devices.filter_map(|device| match &device.kind {
+        Some(model::device::Kind::Net(net)) if matches!(scope_of(net), Some(Scope::Cluster)) => {
+            address(net.address.as_deref()?)
+        }
+        _ => None,
+    })
+}
+
+/// The machines here whose connections to the outside leave by the worker that follows them, as
+/// whoever keeps them asked for it.
+fn leaves_by(
+    state: &virtax_cluster::state::State,
+    this: &NodeName,
+    workers: &[(&str, Ipv4Addr, HostKind)],
+) -> BTreeMap<Ipv4Addr, Ipv4Addr> {
+    use virtax_cluster::rules::{FOLLOWED_BY, HELD_BACK, LEAVES_BY_IT};
+    state
+        .table::<virtax_cluster::state::Machines>()
+        .in_order()
+        .filter(|machine| machine.on.as_deref() == Some(this.0.as_str()))
+        .filter(|machine| {
+            [HELD_BACK, LEAVES_BY_IT]
+                .iter()
+                .all(|label| machine.labels.contains_key(*label))
+        })
+        .filter_map(|machine| {
+            let by = machine
+                .labels
+                .get(FOLLOWED_BY)
+                .filter(|by| **by != this.0)?;
+            let (_, underlay, _) = workers.iter().find(|(name, _, _)| name == by)?;
+            Some((machine, *underlay))
+        })
+        .flat_map(|(machine, underlay)| addresses(machine).map(move |address| (address, underlay)))
+        .collect()
+}
+
+/// The machines that go on in the place of another one, each by its address.
+fn went_on(state: &virtax_cluster::state::State) -> BTreeMap<Ipv4Addr, String> {
+    state
+        .table::<virtax_cluster::state::Machines>()
+        .in_order()
+        .filter_map(|machine| {
+            Some((
+                machine,
+                machine.labels.get(virtax_cluster::rules::GOES_ON_FROM)?,
+            ))
+        })
+        .flat_map(|(machine, before)| {
+            addresses(machine).map(move |address| (address, before.clone()))
+        })
+        .collect()
 }
 
 fn net_address(state: &virtax_cluster::state::State, machine: &str, net: &str) -> Option<Ipv4Addr> {

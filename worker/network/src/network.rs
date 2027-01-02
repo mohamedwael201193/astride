@@ -31,7 +31,7 @@ pub const TUNNEL: &str = "virtax-net-tun";
 pub const DEVICE: &str = "virtax-net0";
 pub const FABRIC_TUNNEL: &str = "virtax-net-fab";
 
-const MAPS: [&str; 40] = [
+const MAPS: [&str; 41] = [
     names::NAMES_DEVICES,
     names::NAMES_SCOPES,
     names::NETS,
@@ -59,6 +59,7 @@ const MAPS: [&str; 40] = [
     names::ENTERED,
     names::OPENED,
     names::LEFT,
+    names::LEAVES_BY,
     names::EGRESS,
     names::SEEN,
     names::CONFIG,
@@ -935,6 +936,7 @@ impl Network {
             let there = match name {
                 names::NETS => count::<Address, maps::Net>(&mut self.ebpf, name)?,
                 names::EGRESS => count::<Address, maps::Egress>(&mut self.ebpf, name)?,
+                names::LEAVES_BY => count::<Address, Address>(&mut self.ebpf, name)?,
                 names::HOSTS => count::<Address, maps::Host>(&mut self.ebpf, name)?,
                 names::SERVICES => count::<Address, u8>(&mut self.ebpf, name)?,
                 names::SCOPED_NETS => count::<maps::Scoped, maps::Net>(&mut self.ebpf, name)?,
@@ -1762,7 +1764,7 @@ impl Network {
             .chain(routes.services.iter().copied())
             .map(|address| (address.octets(), 1))
             .collect();
-        self.forget_the_hosts_tracking(&routes.nets, &routes.held, &mut nets);
+        self.forget_the_hosts_tracking(routes, &mut nets);
         bring(&mut self.ebpf, names::NETS, &nets, entries::replaces)?;
         let own: Vec<NetRoute> = routes
             .nets
@@ -1867,6 +1869,17 @@ impl Network {
             warn!(path = %path.display(), error = %error, "the last owner of each address is not kept for the next start: a change of owner while the program is not running would not be seen then");
         }
         bring(&mut self.ebpf, names::EGRESS, &egresses, entries::always)?;
+        let leaves_by: HashMap<Address, Address> = routes
+            .leaves_by
+            .iter()
+            .map(|(machine, worker)| (machine.octets(), worker.octets()))
+            .collect();
+        bring(
+            &mut self.ebpf,
+            names::LEAVES_BY,
+            &leaves_by,
+            entries::always,
+        )?;
         bring(&mut self.ebpf, names::HOSTS, &hosts, entries::always)?;
         bring(
             &mut self.ebpf,
@@ -2014,6 +2027,7 @@ impl Network {
         self.written = vec![
             (names::NETS, nets.len()),
             (names::EGRESS, egresses.len()),
+            (names::LEAVES_BY, leaves_by.len()),
             (names::HOSTS, hosts.len()),
             (names::SERVICES, services.len()),
             (names::SCOPED_NETS, scoped.len()),
@@ -2127,8 +2141,7 @@ impl Network {
     /// `nets`, said loudly, and is tried again at the next pass.
     fn forget_the_hosts_tracking(
         &mut self,
-        routes: &[NetRoute],
-        held: &[Ipv4Addr],
+        routes: &Routes,
         nets: &mut HashMap<Address, maps::Net>,
     ) {
         // Only where the host translates its machines' connections to the
@@ -2139,15 +2152,19 @@ impl Network {
             return;
         }
         let owned: HashMap<Ipv4Addr, &str> = routes
+            .nets
             .iter()
             .filter(|net| net.scope == Scope::Cluster && !net.owner.is_empty())
             .map(|net| (net.address, net.owner.as_str()))
             .collect();
         for (address, owner) in &owned {
+            // One that goes on as the machine before it goes on with its
+            // connections.
+            let before = routes.went_on.get(address);
             if self
                 .last_owners
                 .get(address)
-                .is_some_and(|last| last != owner)
+                .is_some_and(|last| last != owner && before != Some(last))
             {
                 self.tracking_to_forget.insert(*address);
             }
@@ -2164,9 +2181,10 @@ impl Network {
         // through a worker's restart, and a connected network's machine in
         // the block is a machine as any other.
         let spared: BTreeSet<Ipv4Addr> = routes
+            .nets
             .iter()
             .map(|net| net.address)
-            .chain(held.iter().copied())
+            .chain(routes.held.iter().copied())
             .collect();
         let forgotten = crate::conntrack::forget(|address| {
             to_forget.contains(&address)

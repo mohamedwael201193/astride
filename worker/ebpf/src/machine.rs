@@ -221,6 +221,7 @@ fn route(
     }
     if let Some(flow) = &flow {
         let flags = packet.tcp_flags();
+        maps::leaves_anew(flow, packet.opens());
         if let Some(worker) = maps::left_behind(flow, flags) {
             return Decision::Wrap {
                 remote: worker,

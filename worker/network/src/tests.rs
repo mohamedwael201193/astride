@@ -645,6 +645,8 @@ fn a_tap_carries_its_net_and_untap_takes_it_all_away() {
 fn routes(first: &TapName) -> Routes {
     Routes {
         held: Vec::new(),
+        leaves_by: [].into(),
+        went_on: [].into(),
         nets: vec![
             NetRoute {
                 scope: crate::Scope::Cluster,
@@ -6478,6 +6480,119 @@ fn an_address_another_machine_has_now_takes_the_hosts_tracking_of_its_connection
             "another machine has the address: the old one's tracking is gone"
         );
         assert!(tracks(THIS), "another address keeps its own");
+    });
+}
+
+/// A machine that goes on in the place of another one, under its address, has
+/// what the host tracks of that one's connections: it goes on with them. One that
+/// says it goes on from a third has not, nor has whoever gets the address next.
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn a_machine_that_goes_on_as_another_has_the_hosts_tracking_of_its_connections() {
+    if cannot_track() {
+        return;
+    }
+    isolated("tracking-went-on", |settings| {
+        let settings = as_a_worker(settings);
+        let address = Ipv4Addr::new(10, 0, 5, 11);
+        let lo = system::index("lo").expect("lo");
+        Netlink::open()
+            .expect("a netlink socket")
+            .add_address(lo, address)
+            .expect("the machine's address here");
+        let mut network = Network::open(settings).expect("the network opens");
+        let goes_on = |owner: &str, from: &str| Routes {
+            went_on: [(address, from.to_owned())].into(),
+            ..owned_by(owner, address)
+        };
+        tracked_from(address, Ipv4Addr::LOCALHOST);
+        for routes in [
+            owned_by("machine-a", address),
+            // The one before it is removed first, as two cannot have one address.
+            routes_with_no_nets(),
+            goes_on("machine-b", "machine-a"),
+            goes_on("machine-b", "machine-a"),
+            goes_on("machine-c", "machine-b"),
+        ] {
+            network.apply(&routes).expect("applied");
+            assert!(tracks(address), "it goes on with its connections");
+        }
+        network
+            .apply(&goes_on("machine-d", "machine-a"))
+            .expect("applied");
+        assert!(!tracks(address), "machine-d did not go on from machine-c");
+    });
+}
+
+/// Where a machine's connections leave by the worker that follows it, each that it opens from
+/// then on does, for as long as it lasts, and no other: not one that it had before, not
+/// one of a port that a public port points at, and not those of a machine beside it. Once
+/// that is over, those that began so still leave there.
+#[test]
+#[ignore = "needs CAP_NET_ADMIN and CAP_BPF: ./check runs it with sudo"]
+fn what_a_followed_machine_opens_to_the_outside_leaves_by_the_worker_that_follows_it() {
+    isolated("leaves-by", |settings| {
+        // The host forwards, as a worker's does, and has a way to the outside:
+        // without them no machine opens anything there.
+        sh("echo 1 > /proc/sys/net/ipv4/ip_forward
+            ip link add vx-lvs0 type veth peer name vx-lvs1
+            ip link set vx-lvs0 up
+            ip link set vx-lvs1 up
+            ip address add 192.0.2.1/24 dev vx-lvs0
+            ip route add default via 192.0.2.2");
+        let mut network = Network::open(settings).expect("the network opens");
+        let machine = Ipv4Addr::new(10, 1, 2, 3);
+        let name = tap("vx-leaves");
+        network
+            .tap(&name, crate::Scope::Cluster, machine)
+            .expect("the tap");
+        let mut asked = routes(&name);
+        network.apply(&asked).expect("applied");
+        let mut queue = system::queue(&name).expect("a queue of the tap");
+        carries(&mut network.netlink, &name);
+        let web = Ipv4Addr::new(203, 0, 113, 7);
+        let mut sends = |frame: Vec<u8>| {
+            use std::io::Write;
+            queue.write_all(&frame).expect("the machine sends");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let tcp = |port, flags| tcp_frame((machine, port), (web, 443), flags);
+        let leave = |network: &mut Network| -> Vec<u16> {
+            let known = network.connections(machine).expect("the connections");
+            let there = known.outside.iter().filter(|one| one.card_of == OTHER);
+            let mut ports: Vec<u16> = there.map(|one| one.flow.machine_port).collect();
+            ports.sort_unstable();
+            ports
+        };
+
+        sends(tcp(41_000, SYN));
+        assert_eq!(leave(&mut network), [0; 0], "nobody follows it yet");
+
+        asked.leaves_by = [(machine, OTHER)].into();
+        network.apply(&asked).expect("applied");
+        sends(tcp(41_000, ACK));
+        sends(tcp(41_001, ACK));
+        assert_eq!(
+            leave(&mut network),
+            [0; 0],
+            "one that it had goes on as it was, and a segment that opens nothing is no new one"
+        );
+        sends(tcp(42_000, SYN));
+        sends(tcp(42_000, ACK));
+        sends(udp_frame((machine, 42_001), (web, 53), b"who"));
+        assert_eq!(leave(&mut network), [42_000, 42_001]);
+
+        asked.leaves_by.clear();
+        network.apply(&asked).expect("applied");
+        sends(tcp(42_000, ACK));
+        sends(tcp(43_000, SYN));
+        assert_eq!(
+            leave(&mut network),
+            [42_000, 42_001],
+            "what began there ends there, and what is new leaves from here"
+        );
+        sends(tcp(42_000, RST));
+        assert_eq!(leave(&mut network), [42_001], "one that is reset is over");
     });
 }
 

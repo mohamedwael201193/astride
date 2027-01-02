@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
@@ -215,6 +216,14 @@ pub struct Routes {
     /// the start's sweep of the host's tracking spares them, so that a
     /// worker's restart takes no machine's connections.
     pub held: Vec<Ipv4Addr>,
+    /// The machines here whose new connections to the outside leave by
+    /// another worker, by their addresses: that worker's address between the
+    /// hosts.
+    pub leaves_by: BTreeMap<Ipv4Addr, Ipv4Addr>,
+    /// The machines that went on from a point of another one in its place, by
+    /// their addresses, and which that was. What the host tracks of that
+    /// one's connections is theirs.
+    pub went_on: BTreeMap<Ipv4Addr, String>,
 }
 
 impl Routes {
@@ -237,6 +246,8 @@ impl Routes {
             && self.public == other.public
             && self.connected == other.connected
             && self.held == other.held
+            && self.leaves_by == other.leaves_by
+            && self.went_on == other.went_on
     }
 }
 

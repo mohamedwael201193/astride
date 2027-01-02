@@ -305,6 +305,15 @@ pub const HELD_BACK: &str = "kept-held";
 /// answered since its last point is there, and nowhere else, so it goes on there.
 pub const FOLLOWED_BY: &str = "kept-at";
 
+/// The label of such a machine whose new connections to the world leave by the worker that follows it
+/// (`vx machine keep --hold --outside`): that one translates them, and has them still once the
+/// machine goes on there.
+pub const LEAVES_BY_IT: &str = "kept-outside";
+
+/// The label of a machine that goes on from a point of another one in its place, and has its
+/// address: which one that was.
+pub const GOES_ON_FROM: &str = "kept-from";
+
 /// The label of the point of such a machine that has beside it what the machine was shown of its
 /// release. It stays as long as others of that machine do, which have only its name.
 pub const SHOWS_ALL: &str = "kept-first";

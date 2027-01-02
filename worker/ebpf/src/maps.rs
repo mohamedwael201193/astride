@@ -164,6 +164,13 @@ static OPENED: LruHashMap<FlowKey, u64> = LruHashMap::pinned(most::FLOWS, 0);
 #[map(name = "VIRTAX_LEFT")]
 static LEFT: LruHashMap<FlowKey, Left> = LruHashMap::pinned(most::LEFT, 0);
 
+/// The machines here whose new connections to the outside leave by another
+/// worker, each with that worker's address between the hosts: one that
+/// follows the machine, and where it goes on if this worker dies.
+#[map(name = "VIRTAX_LEAVES_BY")]
+static LEAVES_BY: HashMap<Address, Address> =
+    HashMap::pinned(most::LEAVES_BY, BPF_F_NO_PREALLOC);
+
 #[map(name = "VIRTAX_EGRESS")]
 static EGRESS: HashMap<Address, Egress> = HashMap::pinned(most::NETS, BPF_F_NO_PREALLOC);
 
@@ -737,6 +744,46 @@ pub fn answered(key: &FlowKey, flags: u8) -> bool {
         unsafe { state.write_volatile(next) };
     }
     true
+}
+
+/// Room for what [`leaves_anew`] notes, off the stack.
+#[map(name = "VIRTAX_LEAVES_ROOM")]
+static LEAVES_ROOM: PerCpuArray<Left> = PerCpuArray::with_max_entries(1, 0);
+
+/// How long a connection that leaves by another worker is known from its
+/// beginning on: a month. The map lets go of those unused for longest before.
+const LEAVES_FOR: u64 = 2_592_000_000_000_000;
+
+/// Notes a flow that a machine opens now as one that it left behind at the
+/// worker that follows the machine, if its connections are to leave there.
+/// One of a port that a public port points at stays: what is answered
+/// from there is told from it here.
+///
+/// A program of its own, as the one that asks has little of the stack left.
+#[inline(never)]
+pub fn leaves_anew(key: &FlowKey, opens: bool) {
+    let Some(worker) = LEAVES_BY.get_ptr(&key.machine) else {
+        return;
+    };
+    let is_new = match key.protocol {
+        protocol::TCP => opens,
+        _ => LEFT.get_ptr(key).is_none() && OPENED.get_ptr(key).is_none(),
+    };
+    if !is_new || published(key) {
+        return;
+    }
+    let Some(left) = LEAVES_ROOM.get_ptr_mut(0) else {
+        return;
+    };
+    // SAFETY: the room is this processor's alone while the program runs, and
+    // the pointer is the map's only value; `worker` is the map's value for
+    // this machine, four bytes which the worker writes whole. bpf_ktime_get_ns
+    // has no preconditions.
+    let _ = unsafe {
+        (*left).worker = *worker;
+        (*left).until = bpf_ktime_get_ns() + LEAVES_FOR;
+        LEFT.insert(key, &*left, u64::from(BPF_ANY))
+    };
 }
 
 pub fn left_behind(key: &FlowKey, flags: u8) -> Option<Address> {

@@ -470,6 +470,7 @@ pub mod names {
     pub const ENTERED: &str = "VIRTAX_ENTERED";
     pub const OPENED: &str = "VIRTAX_OPENED";
     pub const LEFT: &str = "VIRTAX_LEFT";
+    pub const LEAVES_BY: &str = "VIRTAX_LEAVES_BY";
     pub const EGRESS: &str = "VIRTAX_EGRESS";
     pub const SEEN: &str = "VIRTAX_SEEN";
     pub const CONFIG: &str = "VIRTAX_CONFIG";
@@ -524,6 +525,7 @@ pub mod most {
     pub const OWN_SHARE: u64 = 8_192;
     pub const DIRECTLY: u32 = 16_384;
     pub const LEFT: u32 = 65_536;
+    pub const LEAVES_BY: u32 = 1_024;
     pub const BY_NODES: u32 = 1_048_576;
     pub const WIDE: u32 = 1_024;
     pub const SCOPES: u32 = 4_096;
