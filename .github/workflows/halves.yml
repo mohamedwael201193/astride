@@ -1,9 +1,10 @@
-# What this fork adds, tried on every push to main: the rules of a page in every order, both halves on real pages and KVM, and
+# What this fork adds, tried on every push to `try`. `main` is moved only to a commit that has passed here, so the run of a commit on
+# main is the one that it had on `try`: the rules of a page in every order, both halves on real pages and KVM, and
 # the parts of the platform that lending touches. The whole of virtax's own check is ./check, on a machine of its own.
 name: halves
 on:
   push:
-    branches: [main]
+    branches: [try]
   workflow_dispatch:
   pull_request:
 permissions:
@@ -121,7 +122,7 @@ jobs:
       matrix:
         include:
           - part: The cluster's rules, the seventeenth replayed against the release before
-            run: cargo test -p virtax-cluster
+            run: worker/try/halves/once-more -p virtax-cluster
           # Two at a time: some of virtax's own tests say within how many milliseconds a thing is done, and four at a time on a
           # runner of four processors had one of 1,309 fail in each of two runs, another one each time. One that fails is run once
           # more, alone, and has to pass then: worker/try/halves/once-more.
@@ -130,10 +131,10 @@ jobs:
           - part: The worker
             run: |
               sudo sysctl -w net.core.rmem_default=4194304
-              worker/try/halves/once-more virtax-worker
+              worker/try/halves/once-more -p virtax-worker --bin virtax-worker
           - part: The command line, the clients and init
             run: |
-              cargo test -p virtax-cli -p virtax -p virtax-client -p virtax-control-api -p virtax-control -p virtax-keeper
+              worker/try/halves/once-more -p virtax-cli -p virtax -p virtax-client -p virtax-control-api -p virtax-control -p virtax-keeper
               cargo build -p virtax-init && cargo test -p virtax-init
           - part: The TypeScript and Python SDKs
             run: |

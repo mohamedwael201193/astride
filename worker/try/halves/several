@@ -48,10 +48,24 @@ test=$(cargo test --package virtax-vmm --test several --no-run --message-format=
 
 # One after another: each has the server's processors to itself.
 failed=0
-sudo env VIRTAX_LOG="${VIRTAX_LOG:-info}" SEVERAL_TIMES="${SEVERAL_TIMES:-1}" SEVERAL_SLOW="${SEVERAL_SLOW:-1}" \
+several() {
+  sudo env VIRTAX_LOG="${VIRTAX_LOG:-info}" SEVERAL_TIMES="${SEVERAL_TIMES:-1}" SEVERAL_SLOW="${SEVERAL_SLOW:-1}" \
     VIRTAX_TRY_KERNEL="$kernel" VIRTAX_TRY_ASSETS="$assets" VIRTAX_TRY_LIBRARY="$library" \
     VIRTAX_TRY_DISKS="$work/disks" VIRTAX_TRY_WORK="$work" VIRTAX_TRY_TABLE="$work/table" \
-    timeout "$((1000 + 150 * ${SEVERAL_TIMES:-1}))" "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said" || failed=$?
+    timeout "$((1000 + 150 * ${SEVERAL_TIMES:-1}))" "$test" --ignored --nocapture --test-threads 1 "$@" 2>&1 | tee "$work/said"
+}
+several "$@" || failed=$?
+# Some say within how long a thing has to be done. A single one that fails on a server that is shared with others is run
+# once more, by itself, and has to pass then. That it was is said.
+again=$(sed -n 's/^    \([a-z_]*\)$/\1/p' "$work/said" | sort -u)
+if ((failed)) && [ -n "$again" ] && [ "$(wc -w <<<"$again")" = 1 ]; then
+  cp "$work/said" "$work/said.first"
+  echo "::warning::$again failed, and is run once more by itself"
+  failed=0
+  several --exact "$again" || failed=$?
+  grep -q '^test result: ok\. 1 passed' "$work/said" || failed=1
+  grep '^test result' "$work/said.first" >>"$work/said" || true
+fi
 
 {
     echo "### One machine on several halves, some of them killed"

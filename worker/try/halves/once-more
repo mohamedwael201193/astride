@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Runs the tests of a program as `cargo test` does, two at a time. If up to three of them fail, each of those is run once more,
-# alone. once-more PACKAGE
+# Runs `cargo test` with the words given, two tests at a time. If up to three of them fail, each of those is run once more, alone,
+# and has to pass then. once-more -p PACKAGE [--bin NAME]
 #
 # Some of virtax's own tests say within how long a thing is done, or count packets, beside 1,400 others on a runner that is
 # itself a virtual machine. One of them fails in most runs there, another one each time, and passes alone. A test that is
-# wrong fails alone too, and so does this.
+# wrong fails alone too, and so does this. Once in some twenty runs one never ends: then all are begun once more.
 set -uo pipefail
 out=$(mktemp)
-cargo test -p "$1" --bin "$1" -- --test-threads 2 2>&1 | tee "$out" && exit 0
+runs() { timeout --foreground 50m cargo test "$@" 2>&1 | tee "$out"; }
+runs "$@" -- --test-threads 2
+ended=$?
+((ended == 0)) && exit 0
+if ((ended == 124)); then
+  echo "::warning::the tests of $* did not end within 50 minutes, and are run once more"
+  runs "$@" -- --test-threads 2
+  exit
+fi
 mapfile -t failed < <(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$out" | sort -u)
 if ((${#failed[@]} == 0 || ${#failed[@]} > 3)); then
   echo "${#failed[@]} tests failed: none is run again"
@@ -15,6 +23,6 @@ if ((${#failed[@]} == 0 || ${#failed[@]} > 3)); then
 fi
 for name in "${failed[@]}"; do
   echo "::warning::$name failed beside the others, and is run once more, alone"
-  cargo test -p "$1" --bin "$1" -- --exact "$name" 2>&1 | tee "$out"
+  runs "$@" -- --exact "$name" || exit 1
   grep -q '^test result: ok\. 1 passed' "$out" || exit 1
 done

@@ -522,7 +522,7 @@ What was measured has its raw file beside it here. The other numbers on this pag
 | The death of a home, in TLA+: nobody has heard what the machine that goes on does not know. 8 planted mistakes found, of which four had been ours | [`Kept.tla`](worker/try/halves/tla/Kept.tla) |
 | A loss at every point of what home is told, 36 planted mistakes found; every three short programs with two losses with `--ignored` | `... halves::kept_model` |
 | Halves on real pages, processors and stand-ins on KVM | `... halves -- --ignored`, as root, with the host module |
-| A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and on every push by `.github/workflows/halves.yml` |
+| A real Linux on three halves in one server, some of them killed, each check with a control that has to fail | `worker/try/halves/several`, and for each commit before it comes to main by `.github/workflows/halves.yml` |
 | The cluster's old states and logs still give the same state | `cargo test -p virtax-cluster` |
 | Mistakes planted in the code one at a time, each must be found | `worker/try/halves/mistakes` |
 | What virtax asks of its host module before a release: 145 tests on a kernel as Ubuntu ships it, 114 of them on the module that a server builds from the package | `worker/kernel/try/gate`, `release/module-passed` |

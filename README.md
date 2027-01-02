@@ -17,7 +17,7 @@ the next: every program goes on where it was. The picture is a recording, one of
 really reset in nine of them. Which plug, and when, is up to you.
 
 <p>
-  <a href="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml"><img src="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml/badge.svg?branch=main" height="28" alt="The check that kills halves of a real Linux on every push"></a>
+  <a href="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml"><img src="https://github.com/mohamedwael201193/astride/actions/workflows/halves.yml/badge.svg?branch=try" height="28" alt="The check that kills halves of a real Linux, which each commit passes before it comes to main"></a>
   <img src="docs/readme/badge-kvm.svg" height="28" alt="Stock KVM">
   <img src="docs/readme/badge-tcp.svg" height="28" alt="Plain TCP">
   <img src="docs/readme/badge-linux.svg" height="28" alt="x86-64, Linux 6.17 or later">
@@ -96,10 +96,19 @@ with `--label kept-by-cluster=hold` is [kept from its beginning](site/src/docs/t
 
 <!--held-->20 homes were taken away for good with 80 connections open to the machine, kept by the cluster itself: all of them went on. Of 139,915 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.64 s at the middle, and the last one within 0.75 s, 1.25 s at the most, with what it says first at its new home waiting for yet another server as well. While it was kept so an answer took 36.2 ms at the middle, 5.3 without that, and 19 of 20 came within 107.8 ms, and the machine was on several servers 67% of the time. On 2 physical servers: 10 homes were taken away for good, their power cut, with 40 connections open to the machine: all of them went on. Of 81,432 answers 0 were wrong, and 0 writes that a client saw confirmed were missing. After the loss the first client was answered again within 0.35 s at the middle, and the last one within 0.49 s, 0.56 s at the most. While it was kept so an answer took 53.3 ms at the middle, 5.9 without that, and 19 of 20 came within 145.6 ms, and the machine was on several servers 64% of the time<!--/-->.
 
-One run is not explained for certain. With a build before this one two writes that clients had seen confirmed [were written down as missing](worker/try/halves/results/not-passed/held-on-6503d89b.txt), once. Every home since had none missing. We believe that our tool read a file
+One run is not explained for certain. With a build before this one two writes that clients had seen confirmed [were written down as missing](worker/try/halves/results/not-passed/held-on-6503d89b.txt), once. <!--homes-->Since then a machine went on without its home 70 times on this build, with 669,116 writes or transactions that somebody outside had seen confirmed, and 0 were missing<!--/-->. We believe that our tool read a file
 that the machine had refused to give, and repaired that, but it is [an inference](worker/try/halves/FAULTS.md).
 
-What it costs: <!--answers-->An answer of a machine that does nothing else took 2.39 ms at the middle while it was kept and 0.22 without that, and 5.74 ms with twenty clients at once; with all of its processors computing 4.39 ms, and 0.67 without<!--/-->.
+**What it costs**, an answer at the middle:
+
+| | Not kept | Kept |
+|---|---|---|
+| One client, the machine does nothing else | <!--answers:quiet not kept 1 ms-->0.22<!--/--> ms | <!--answers:quiet kept 1 ms-->2.39<!--/--> ms |
+| Twenty clients at once | <!--answers:quiet not kept 20 ms-->1.94<!--/--> ms | <!--answers:quiet kept 20 ms-->5.74<!--/--> ms |
+| One client, while programs compute on every processor | <!--answers:busy not kept 1 ms-->0.67<!--/--> ms | <!--answers:busy kept 1 ms-->4.39<!--/--> ms |
+| The same, and the answer has to be on the disk first | <!--held:not kept an answer after ms-->5.3<!--/--> ms | <!--held:an answer after ms middle-->36.2<!--/--> ms |
+
+Beside that the follower needs room for the machine, and 384 MB of its disk. [More on the price](site/src/docs/text/keep.md#what-it-costs).
 
 And a home that is only cut off for a while, and comes back? <!--silent-->5 homes lost nothing and were only heard of by nobody for a while: 5 times the machine went on elsewhere, 0 of 77,424 answers were wrong, 0 confirmed writes missing, and when that home was heard again it ran the machine no more<!--/-->.
 
@@ -404,7 +413,7 @@ git clone https://github.com/mohamedwael201193/astride && cd astride
 ```
 
 `./try-it` takes one x86-64 server with KVM, Linux 6.17 or later, 4 processors, 16 GB of memory and `sudo`. The halves are processes there, not
-servers. The same runs [on every push](.github/workflows/halves.yml), but for one test that a fresh runner has too much room for. And [by hand](.github/workflows/losses.yml):
+servers. The same runs [for each commit before it comes to main](.github/workflows/halves.yml), but for one test that a fresh runner has too much room for. And [by hand](.github/workflows/losses.yml):
 <!--on-github-->20 runners of GitHub with 7 kinds of processor killed a half 6,000 times: 1,044,400,044 numbers were written to a device and read back meanwhile, 0 wrong<!--/--> ([their lines](worker/try/halves/results/on-github/losses.txt)).
 
 ## Built in the hackathon
