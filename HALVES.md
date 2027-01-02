@@ -304,7 +304,7 @@ vx machine keep MACHINE --hold
 ```
 
 A connection ends with its home for one reason: the other side has heard something that whoever goes on does not know. So nobody is told
-before somebody else knows it. One other server **follows** the machine: the first that lends to it, or else the one with the most memory
+before somebody else knows it. One other server **follows** the machine: the first that lends to it and surely has room for all of it, or else the one with the most memory
 left. What the machine sends to other servers waits at its home, in a queue of the kernel's made for this (`sch_plug`;
 `worker/network/src/held_back.rs`), until that server has on its disk what the machine was at when it sent it.
 
