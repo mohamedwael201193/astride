@@ -238,6 +238,11 @@ const ORDER_FREE: &[(&str, &str, &str)] = &[
         "pass",
         "the leader's renewals of certificates, each on its own",
     ),
+    (
+        "control/bin/src/elsewhere.rs",
+        "homes",
+        "a set of the addresses of the homes of kept machines",
+    ),
 ];
 
 /// The type an ordered kind's field names: `members` is `Members`.
