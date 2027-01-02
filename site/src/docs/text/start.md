@@ -79,10 +79,18 @@ Now reset its home as well. The machine goes on elsewhere, with its connections 
 
 ## Without two servers
 
-One server is enough to see a loss. A real Linux runs on three halves, some of them are killed, and each check stands beside a control that has to fail. The halves are processes there, and not servers.
+One Linux computer with KVM is enough to see a home die. This begins three servers in QEMU on it, installs the fork on them as on any others, and takes the power of the machine's home while a connection is open. As a control it does the same with nobody keeping the machine.
 
 ```sh
 git clone https://github.com/mohamedwael201193/astride && cd astride
+./kill-it
+```
+
+It takes 4 processors, 11 GB of free memory, 20 GB of disk and about a quarter of an hour. Nothing is installed on that computer.
+
+To look inside the engine instead: A real Linux runs on three halves, some of them are killed, and each check stands beside a control that has to fail. The halves are processes there, and not servers.
+
+```sh
 ./try-it
 ```
 
