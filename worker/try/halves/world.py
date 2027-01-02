@@ -80,6 +80,8 @@ def once(say, every, number, given):
         until(120, lambda: looks(home, machine).get("lenders", 0) >= 1, "nobody lends to it", 0.3)
         machine.do("python3", "-c", "import sys; open('/program.py', 'w').write(sys.argv[1])", SAYS)
         begins = lambda name: machine.do("sh", "-c", f"setsid python3 /program.py {given.outside} {name} > /said.{name} 2>&1 < /dev/null &")
+        # It answers once it listens.
+        heard()
         begins(0)
         until(30, lambda: 0 in heard(), "the computer outside hears nothing of the machine", 0.5)
         boot, address = machine.boot(), machine.address()
