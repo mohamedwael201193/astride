@@ -15,7 +15,7 @@ from pathlib import Path
 
 import cluster
 import deaths
-from servers import IMAGE, IMAGE_SUM, Ends, Seeds, Server, Stops, fetched, free_port, ssh_config, store, until
+from servers import IMAGE, IMAGE_SUM, Ends, Seeds, Server, Stops, fetched, free_port, ssh_config, store, switch, until
 
 BEGAN = time.monotonic()
 
@@ -32,11 +32,12 @@ def story(vx, servers, given, holds=lambda where: None):
     says("an ordinary image is a disk in the pool")
     network = vx.asked("network", "create", "--name", "between")["id"]
     small = deaths.made(vx, servers, disk, network, "client", 1, "256M", three, False)
-    machine = deaths.made(vx, servers, disk, network, "counts", 2 * given.cpus, "512M", one, True)
+    # Small, as it has to fit twice: another server needs room for the machine and for the point that it goes on from.
+    machine = deaths.made(vx, servers, disk, network, "counts", 2 * given.cpus, "256M", one, True)
     machine.is_lent_by(two, 300)
     says(f"a machine of {machine.cpus} processors runs. Its home is {one.name}, which has {given.cpus}, and {two.name} lends it {machine.lent()[two.name]}")
     machine.begins(deaths.COUNTS)
-    machine.computes()
+    machine.has_programs()
     boot = machine.boot()
     until(60, lambda: machine.do("python3", "-c", f"import socket; socket.create_connection(('127.0.0.1', {deaths.PORT}), 2)")[1] == 0, "the program in the machine does not listen")
     client = deaths.Client(small, machine.address())
@@ -53,25 +54,27 @@ def story(vx, servers, given, holds=lambda where: None):
         home = machine.home()
         lends = other[home.name]
         machine.is_lent_by(lends, 300)
+        led = deaths.leader(vx)
+        before = client.begins_to_listen()
         says(f"$ vx machine keep {machine.id} --hold        (on {three.name})")
         kept = deaths.Kept(vx, machine)
         until(180, kept.is_ready, "no point of it is ready", 1)
         client.goes_on(20, 120, "it does not go on as it is kept")
-        led = deaths.leader(vx)
-        away = machine.has_some_away(20)
-        before = client.begins_to_listen()
+        away = machine.has_some_away(home, 10, kept.is_over)
         if not kept.is_over():
             break
         too_soon += 1
         if too_soon > given.too_soon:
-            raise Stops(f"{too_soon} times a server that is well said nothing for a tenth of a second and was taken for dead: this computer has too much to do for three servers")
+            raise Stops(f"{too_soon} times a server that is well was not heard for a tenth of a second and was taken for dead: this computer has too much to do for three servers")
         machine = kept.went_on(5).answers(120, "the machine that went on does not answer")
+        machine.computes(False)
         now = client.goes_on(20, 120, "the client does not hear from it again")
-        says(f"{home.name} IS WELL, but said nothing for a tenth of a second and was taken for dead: the machine went on, on {machine.home().name}, with the same connection ({now['confirmed']} confirmed). That is no loss of power, so once more from there")
+        says(f"{home.name} IS WELL, but was not heard for a tenth of a second and was taken for dead: the machine went on, on {machine.home().name}, with the same connection ({now['confirmed']} confirmed). That is no loss of power, so once more from there")
     home.loses_power()
     says(f"{home.name}, ITS HOME, HAS NO POWER: kill -9 of its QEMU. {deaths.at_the(away, lends)}. {led} led the cluster{', and was on it' if led[-1] == home.name[-1] else ''}")
     machine = kept.went_on(180)
     machine.answers(120, "the machine that went on does not answer")
+    machine.computes(False)
     now = client.goes_on(50, 120, "the client does not hear from it again")
     silence, same = client.silence(), machine.boot() == boot
     lacks = deaths.missing(machine, now["confirmed"])
@@ -85,11 +88,12 @@ def story(vx, servers, given, holds=lambda where: None):
     machine.is_lent_by(lends, 300)
     says(f"{lends.name} works again, and now it lends the machine {machine.lent()[lends.name]} processors")
     client.goes_on(50, 60, "it does not go on as it is lent processors")
-    away = machine.has_some_away(20)
     client.begins_to_listen()
+    away = machine.has_some_away(home, 20)
     lends.loses_power()
     says(f"{lends.name}, WHICH LENDS, HAS NO POWER. {deaths.at_the(away, lends)}")
-    until(120, lambda: machine.look().get("lenders") == 0, "its home does not see that the lender is gone", 1)
+    until(120, lambda: machine.look(home).get("lenders") == 0, "its home does not see that the lender is gone", 1)
+    machine.computes(False)
     now = client.goes_on(50, 120, "the client does not hear from it again")
     silence, same = client.silence(), machine.boot() == boot
     lacks = deaths.missing(machine, now["confirmed"])
@@ -186,7 +190,9 @@ def main():
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kill-it", "-f", str(work / "key")], check=True)
         port = free_port()
         authority, seeds = store(work, ending, port), Seeds(ending)
-        Server.lan_port = free_port()
+        Server.lines = tempfile.mkdtemp(prefix="kill-it-")
+        ending.all.append(lambda: shutil.rmtree(Server.lines, ignore_errors=True))
+        switch(work, Server.lines, ending)
         servers += [Server(number, work, seeds, ending, given.memory, given.cpus, port, authority) for number in (1, 2, 3)]
         ssh_config(work, servers)
         for one in servers:
@@ -212,6 +218,8 @@ def main():
         return 0 if good else 1
     except Stops as why:
         says(f"IT STOPS: {why}")
+        with contextlib.suppress(KeyboardInterrupt):
+            holds("over")
         return 2
     except KeyboardInterrupt:
         says("interrupted")

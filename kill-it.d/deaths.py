@@ -66,10 +66,10 @@ says()
 
 
 # One program for each processor, in its own memory: a line for so many steps of arithmetic, each from the one before. So a
-# processor or a page that is not what it was shows in every line after it.
+# processor or a page that is not what it was shows in every line after it. They compute while there is a file /compute.
 STEPS = 1_000_000
 CHAIN = ("$| = 1; use integer; my ($x, $n) = ($ARGV[0], 0); "
-         f"while (1) {{ for (1 .. {STEPS}) {{ $x = ($x * 1103515245 + 12345) & 0x7fffffff }} $n++; print \"$n $x\\n\" }}")
+         f"while (1) {{ select(undef, undef, undef, 0.2) while !-e \"/compute\"; for (1 .. {STEPS}) {{ $x = ($x * 1103515245 + 12345) & 0x7fffffff }} $n++; print \"$n $x\\n\" }}")
 
 
 def chain(seed, lines):
@@ -96,7 +96,10 @@ class Machine:
         if end:
             raise Stops(f"a program does not begin in the machine: {out.strip()[-300:]}")
 
-    def computes(self):
+    def computes(self, on):
+        self.do("touch" if on else "rm", "/compute")
+
+    def has_programs(self):
         for seed in range(1, self.cpus + 1):
             self.do("sh", "-c", f"setsid perl -e '{CHAIN}' {seed} > /var/tmp/chain.{seed} 2>&1 < /dev/null &")
 
@@ -113,10 +116,12 @@ class Machine:
             wrong += sum(one != two for one, two in zip(found, chain(seed, len(found))))
         return lines, wrong
 
-    def has_some_away(self, seconds):
-        """What `halves look` says on the home, once processors are at a lender, or after so long what it says then."""
+    def has_some_away(self, home, seconds, is_over=lambda: False):
+        """Has its programs compute, and says what `halves look` says on its home once processors are at a lender, or
+        after so long what it says then."""
+        self.computes(True)
         end = time.monotonic() + seconds
-        while not (now := self.look().get("away", [])) and time.monotonic() < end:
+        while not (now := self.look(home).get("away", [])) and time.monotonic() < end and not is_over():
             time.sleep(0.1)
         return now
 
@@ -139,8 +144,8 @@ class Machine:
     def lent(self):
         return {one["by"]: one["cpus"] for one in self.state().get("lent") or []}
 
-    def look(self):
-        out, _ = self.home().do(f"sudo halves look {self.id}", 15)
+    def look(self, home=None):
+        out, _ = (home or self.home()).do(f"sudo halves look {self.id}", 15)
         return json.loads(out) if out.startswith("{") else {}
 
     def is_lent_by(self, server, seconds):

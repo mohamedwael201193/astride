@@ -127,6 +127,9 @@ class Seeds:
 
 
 class Server:
+    # Where the connections and the switch are found: a short path, as a socket needs one.
+    lines = None
+
     def __init__(self, number, work, seeds, ending, memory, cpus, store_port, authority):
         self.number, self.name, self.work, self.ending = number, f"server-{number}", work, ending
         self.at, self.control_at = f"{LAN}.{20 + number}", f"{LAN}.{10 + number}"
@@ -161,12 +164,12 @@ class Server:
             "-drive", f"file={disk},if=virtio,cache=writeback,discard=unmap", "-display", "none", "-serial", f"file:{self.log}", "-monitor", "none",
             "-smbios", f"type=1,serial=ds=nocloud;s=http://10.0.2.2:{self.seeds.port}/{self.name}/",
             "-netdev", f"user,id=net1,hostfwd=tcp:127.0.0.1:{self.ssh_port}-:22", "-device", card(1),
-            # A network between them that takes no right on this computer: every packet to one group, on the loopback alone.
-            "-netdev", f"socket,id=net2,mcast=230.77.{os.getuid() % 250}.1:{self.lan_port},localaddr=127.0.0.1", "-device", card(2),
+            "-netdev", f"stream,id=net2,server=off,addr.type=unix,addr.path={self.lines}/switch", "-device", f"{card(2)},host_mtu=9000",
         ], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=(self.work / f"{self.name}.qemu").open("w"))
 
     def words(self, command):
-        return ["ssh", "-F", str(self.work / "ssh_config"), self.name, command]
+        # One connection for all that is asked of a server, as each new one takes it a good part of a second.
+        return ["ssh", "-F", str(self.work / "ssh_config"), "-o", "ControlMaster=auto", "-o", "ControlPersist=yes", "-o", f"ControlPath={self.lines}/%n", self.name, command]
 
     def do(self, command, seconds=30, check=False):
         try:
@@ -193,6 +196,8 @@ class Server:
         with contextlib.suppress(FileNotFoundError, ProcessLookupError):
             os.kill(int(self.pid.read_text()), signal.SIGKILL)
         self.process.wait(20)
+        # Nothing answers on it any more, and the server that comes back is another to it.
+        subprocess.run([*self.words("")[:-2], "-O", "exit", self.name], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         return at
 
 
@@ -217,6 +222,13 @@ Host *
     wrapper = work / "bin" / "ssh"
     wrapper.write_text(f'#!/bin/sh\nexec {real} -F {shlex.quote(str(work / "ssh_config"))} "$@"\n')
     wrapper.chmod(0o755)
+
+
+def switch(work, lines, ending):
+    began = ending.process(["python3", str(Path(__file__).parent / "switch.py"), f"{lines}/switch"], stderr=(work / "switch.log").open("w"))
+    until(20, lambda: Path(f"{lines}/switch").exists() or began.poll() is not None, "the switch does not listen", 0.1)
+    if began.poll() is not None:
+        raise Stops(f"the switch ended: {(work / 'switch.log').read_text()[-300:]}")
 
 
 def store(work, ending, port):
