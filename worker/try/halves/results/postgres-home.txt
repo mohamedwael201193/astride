@@ -1,0 +1,33 @@
+# 2027-01-02 01:26:56 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.17
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.14
+# there and back, ms: worker-0 worker-1 0.075, worker-0 worker-2 0.073, worker-0 worker-3 0.073, worker-1 worker-2 0.072, worker-1 worker-3 0.069, worker-2 worker-3 0.087
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
+# no other machine of the cluster runs
+# made by: worker/try/halves/measure postgres-home --times 10 --each-s 2 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/postgres-home.txt
+
+PostgreSQL as its own project ships it runs in a machine that is on several servers and is kept with
+`vx machine keep --hold`. pgbench, which comes with it, moves money between accounts over sixteen connections from a machine on
+another server. Beside them one more client has begun a transaction, written a row in it, and not said that it is to
+count. In the middle of that the machine's home is gone for good, and the machine goes on at another server.
+
+What a client saw confirmed has to be there: as many rows as pgbench counted, and the sums of all accounts, tellers,
+branches and rows one number. No connection may break, and the transaction that was open all the time is ended after the
+loss, by the same client on the same connection. Then PostgreSQL's own programs look through every table, index and
+checksum. Each round has a new machine.
+
+A point every 2 s.
+
+  1: worker-1 is gone for good 22 s after it began, with 2 of the machine's 4 processors at other servers. It went on at worker-0: 25,200 transactions confirmed, none for 4 s at the longest; 25,200 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  2: worker-1 is gone for good 21 s after it began, with 0 of the machine's 4 processors at other servers. It went on at worker-0: 25,180 transactions confirmed, none for 3 s at the longest; 25,180 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  3: worker-1 is gone for good 27 s after it began, with 2 of the machine's 4 processors at other servers. It went on at worker-0: 13,154 transactions confirmed, none for 4 s at the longest; 13,154 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  4: worker-1 is gone for good 18 s after it began, with 0 of the machine's 4 processors at other servers. It went on at worker-0: 18,916 transactions confirmed, none for 6 s at the longest; 18,916 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  5: worker-1 is gone for good 28 s after it began, with 2 of the machine's 4 processors at other servers. It went on at worker-0: 13,114 transactions confirmed, none for 4 s at the longest; 13,114 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  6: worker-1 is gone for good 21 s after it began, with 2 of the machine's 4 processors at other servers. It went on at worker-0: 17,465 transactions confirmed, none for 3 s at the longest; 17,465 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  7: worker-1 is gone for good 16 s after it began, with 2 of the machine's 4 processors at other servers. It went on at worker-0: 24,816 transactions confirmed, none for 3 s at the longest; 24,816 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  8: worker-1 is gone for good 22 s after it began, with 0 of the machine's 4 processors at other servers. It went on at worker-0: 24,127 transactions confirmed, none for 4 s at the longest; 24,127 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  9: worker-1 is gone for good 25 s after it began, with 2 of the machine's 4 processors at other servers. It went on at worker-0: 13,071 transactions confirmed, none for 6 s at the longest; 13,071 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+  10: worker-1 is gone for good 19 s after it began, with 2 of the machine's 4 processors at other servers. It went on at worker-0: 13,435 transactions confirmed, none for 5 s at the longest; 13,435 rows, all sums are one, 0 connections broken, 0 failed, the transaction that was open ended as it should, the same start of the database, pg_amcheck and pg_checksums: nothing wrong
+In numbers: homes lost: 10; right after a loss: 10; confirmed transactions: 188478; rows: 188478; connections broken: 0; open transactions ended: 10; not a transaction for s most: 6; tps middle: 271; processors away: 14; control: found; servers: 4
