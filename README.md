@@ -103,7 +103,7 @@ What it costs: <!--answers-->An answer of a machine that does nothing else took 
 
 And a home that is only cut off for a while, and comes back? <!--silent-->5 homes lost nothing and were only heard of by nobody for a while: 5 times the machine went on elsewhere, 0 of 77,424 answers were wrong, 0 confirmed writes missing, and when that home was heard again it ran the machine no more<!--/-->.
 
-And if the control node that leads the cluster was on the home? <!--leads-->The control node that led the cluster was on the home each time that a machine began to be kept, and had handed the lead to another server when that home was taken away: 40 of 40 connections went on over 10 homes, 0 of 136,128 answers were wrong, 0 confirmed writes missing, and the last client was answered again after 0.50 s at the middle, 0.86 s at the most<!--/-->.
+And if the control node that leads the cluster was on the home? <!--leads-->The control node that led the cluster was on the home each time that a machine began to be kept, and had handed the lead to another server when that home was taken away: 40 of 40 connections went on over 10 homes, 0 of 45,781 answers were wrong, 0 confirmed writes missing, and the last client was answered again after 0.92 s at the middle, 1.49 s at the most<!--/-->.
 
 <!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and nothing outside of them had a hand in it, and answered 34.1 s after the loss at the middle. Of 19,838 writes that a client saw confirmed 0 were missing<!--/-->.
 
