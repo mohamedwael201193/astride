@@ -1,36 +1,36 @@
-# 2027-01-01 15:20:32 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.30
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.22
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.15
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.01
-# there and back, ms: worker-0 worker-1 0.109, worker-0 worker-2 0.123, worker-0 worker-3 0.094, worker-1 worker-2 0.096, worker-1 worker-3 0.082, worker-2 worker-3 0.112
-# worker/vmm is the git tree 6503d89bf292; virtax-vmm has the sha256 1406eddbb79f3e50, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# 2027-01-02 00:39:44 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.27
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.11
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.10
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.05
+# there and back, ms: worker-0 worker-1 0.206, worker-0 worker-2 0.118, worker-0 worker-3 0.181, worker-1 worker-2 0.141, worker-1 worker-3 0.132, worker-2 worker-3 0.156
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure refused --out results/made.txt
 
-The cluster runs these builds: worker-0 053ffcd3094e39e1 (rules 5 to 18), worker-1 053ffcd3094e39e1 (rules 5 to 18), worker-2 053ffcd3094e39e1 (rules 5 to 18), worker-3 053ffcd3094e39e1 (rules 5 to 18)
+The cluster runs these builds: worker-0 301176cb8716231e (rules 5 to 18), worker-1 301176cb8716231e (rules 5 to 18), worker-2 301176cb8716231e (rules 5 to 18), worker-3 301176cb8716231e (rules 5 to 18)
 A machine that fits is asked for as the control, one with the processors of 4 servers, one with more memory than any server has, and one with both.
 
 control, it fits:
 $ vx machine create DISK --cpus 2 --memory 1024M ...
-ID: mch_84f49fd59196a38570fe
-        Name: asked-46827692
+ID: mch_caabdbc1e9ed1607ec28
+        Name: asked-949620465
         Kind: oci
 Architecture: x86-64
        Phase: stopped → running
       Worker: worker-0
   Processors: 2 of at most 2
       Memory: 1 GiB of at most 1 GiB
-     Devices: boot  block  dsk_7311c6a0255531a1f02c
-              eth0  net  net_171643b55610d451ad81  10.64.0.2  out: everything
+     Devices: boot  block  dsk_0a7227d3f8a00d74142f
+              eth0  net  net_2a073fc0985be6fb15e9  10.64.0.2  out: everything
      Command: sleep infinity
    Variables: PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 exit 0
 
 more processors than any server:
 $ vx machine create DISK --cpus 8 --memory 1024M ...
-ID: mch_64254053a2ca66f0222e
-        Name: asked-655363346
+ID: mch_1da13387db62eed01521
+        Name: asked-145731453
         Kind: oci
 Architecture: x86-64
        Phase: stopped → running
@@ -38,33 +38,33 @@ Architecture: x86-64
   Processors: 8 of at most 8
         Lent: 2 on worker-1, 2 on worker-2, 2 on worker-3
       Memory: 1 GiB of at most 1 GiB
-     Devices: boot  block  dsk_0221f8718aad4f9e9371
-              eth0  net  net_171643b55610d451ad81  10.64.0.2  out: everything
+     Devices: boot  block  dsk_e191966dd078f53558cf
+              eth0  net  net_2a073fc0985be6fb15e9  10.64.0.2  out: everything
      Command: sleep infinity
    Variables: PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 exit 0
 
 more memory than any server:
 $ vx machine create DISK --cpus 2 --memory 9915M ...
-ID: mch_0a619bd9d1c07038760f
-        Name: asked-821395920
+ID: mch_0b6254fac93e78436c43
+        Name: asked-306025419
         Kind: oci
 Architecture: x86-64
        Phase: stopped → running
       Worker: worker-0
   Processors: 2 of at most 2
-        Lent: 1 with 4.8 GiB on worker-1
+        Lent: 1 with 5.1 GiB on worker-1
       Memory: 9.7 GiB of at most 9.7 GiB
-     Devices: boot  block  dsk_90891e4140a1bb8b4c24
-              eth0  net  net_171643b55610d451ad81  10.64.0.2  out: everything
+     Devices: boot  block  dsk_e5834742c13ba92a6035
+              eth0  net  net_2a073fc0985be6fb15e9  10.64.0.2  out: everything
      Command: sleep infinity
    Variables: PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 exit 0
 
 more of both:
 $ vx machine create DISK --cpus 8 --memory 9915M ...
-ID: mch_6d5e4c624333af4fbd59
-        Name: asked-108906091
+ID: mch_0c67127d1a6814acbbdf
+        Name: asked-1048961514
         Kind: oci
 Architecture: x86-64
        Phase: stopped → running
@@ -72,8 +72,8 @@ Architecture: x86-64
   Processors: 8 of at most 8
         Lent: 2 with 2.4 GiB on worker-1, 2 with 2.4 GiB on worker-2, 2 with 2.4 GiB on worker-3
       Memory: 9.7 GiB of at most 9.7 GiB
-     Devices: boot  block  dsk_63dfaec7938f70c5e4d1
-              eth0  net  net_171643b55610d451ad81  10.64.0.2  out: everything
+     Devices: boot  block  dsk_772b4adc1a46aa79a76b
+              eth0  net  net_2a073fc0985be6fb15e9  10.64.0.2  out: everything
      Command: sleep infinity
    Variables: PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 exit 0
