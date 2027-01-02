@@ -264,7 +264,12 @@ class Kept:
         last = (out.strip().splitlines() or [""])[-1]
         if self.program.returncode or not last.startswith("{"):
             raise Stops(f"`vx machine keep` ended with {self.program.returncode}: {out.strip()[-400:]}")
-        return self.machine.as_now(json.loads(last)["now"])
+        self.now = self.machine.as_now(json.loads(last)["now"])
+        return self.now
+
+    def lets_go(self, seconds):
+        """It has ended, as it was told to once the machine went on."""
+        return self.now
 
 
 class KeptByCluster:
@@ -275,8 +280,10 @@ class KeptByCluster:
 
     def __init__(self, vx, machine):
         self.vx, self.machine = vx, machine
-        # It ends once another server follows the machine. One that is kept already, after a server was taken for dead, is no fault.
-        vx("machine", "keep", machine.id, "--hold", "--by-cluster", seconds=240)
+        # It ends once another server follows the machine, or as the machine went on already, under another name of its own.
+        out, end = vx.tried("machine", "keep", machine.id, "--hold", "--by-cluster", seconds=240)
+        if end and not self.other():
+            raise Stops(f"the cluster does not keep the machine: {out.strip()[-300:]}")
 
     def other(self):
         all_ = self.vx.tried("machine", "list", "--json")[0]
@@ -292,12 +299,24 @@ class KeptByCluster:
         return True
 
     def went_on(self, seconds):
-        """The machine that it is now, kept no more: so it stays this one while it is looked at."""
-        def is_let_go():
-            other = self.other()
-            return other if other and not self.vx.tried("machine", "keep", other, "--let-go")[1] else None
+        return self.machine.as_now(until(seconds, self.other, "the cluster did not have it go on", 0.2))
 
-        return self.machine.as_now(until(seconds, is_let_go, "the cluster did not have it go on", 0.2))
+    def lets_go(self, seconds):
+        """The machine that it is now, kept no more: so it stays this one while it is looked at. Only once the client heard from
+        it again, as it is the cluster's keeper that lets its answers out."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            now = self.other()
+            if not now or self.vx.tried("machine", "keep", now, "--let-go")[1]:
+                time.sleep(0.5)
+                continue
+            # The control node that kept it takes the rest off. If the lead went to another one just then, that one never had it: it is told anew.
+            for _ in range(30):
+                if not any(label.startswith("kept-held") for label in self.machine.as_now(now).state().get("labels") or {}):
+                    return self.machine.as_now(now)
+                time.sleep(0.5)
+            self.vx.tried("machine", "keep", now, "--hold", "--by-cluster", seconds=240)
+        raise Stops(f"the cluster keeps it still (waited {seconds} s)")
 
 
 def keeps(vx, machine):

@@ -15,7 +15,11 @@
 #   3. as a control, its home dies with nobody keeping it. This time nothing more may be confirmed on the connection, and
 #      the machine has to start anew once that server has its power back.
 #
-# It ends with 0 only if all three are as they should be. It takes x86-64 with /dev/kvm (a virtual machine that may make
+# It takes about a quarter of an hour on 4 processors, the install the longest part of it. How long each step took once on a
+# runner of GitHub's is in worker/try/halves/results/on-github/kill-it.txt.
+#
+# It ends with 0 only if all three are as they should be, and the client heard again within 30 seconds of the first two losses.
+# It takes x86-64 with /dev/kvm (a virtual machine that may make
 # some of its own will do), 4 processors, 11 GB of free memory, 20 GB of disk, QEMU, Python 3.11 or later, openssl and ssh. Nothing is
 # installed on this computer and no file of yours is touched: all of it is in ~/.cache/kill-it, where the downloads stay for the next time. It takes
 # sudo only if you may not open /dev/kvm yourself, and says so first. Ctrl-C ends it and takes its servers away.

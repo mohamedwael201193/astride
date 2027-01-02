@@ -18,6 +18,8 @@ import deaths
 from servers import IMAGE, IMAGE_SUM, Ends, Seeds, Server, Stops, fetched, free_port, ssh_config, store, switch, until
 
 BEGAN = time.monotonic()
+# The cluster itself calls a server dead after so many seconds. A client that hears nothing for longer has gained nothing.
+SILENT_MOST = 30
 
 
 def says(what):
@@ -73,20 +75,22 @@ def story(vx, servers, given, holds=lambda where: None):
         too_soon += 1
         if too_soon > given.too_soon:
             raise Stops(f"{too_soon} times a server that is well was taken for dead: this computer has too much to do for three servers")
-        machine = kept.went_on(given.patience).answers(given.patience, "the machine that went on does not answer")
-        machine.computes(False)
+        kept.went_on(given.patience)
         now = client.goes_on(20, given.patience, "the client does not hear from it again")
+        machine = kept.lets_go(given.patience).answers(given.patience, "the machine that went on does not answer")
+        machine.computes(False)
         says(f"{home.name} IS WELL, and was taken for dead all the same: the machine went on, on {machine.home().name}, with the same connection ({now['confirmed']} confirmed). That is no loss of power, so once more from there")
     home.loses_power()
     says(f"{home.name}, ITS HOME, HAS NO POWER: kill -9 of its QEMU. {deaths.at_the(away, lends)}. {led} led the cluster{', and was on it' if led[-1] == home.name[-1] else ''}")
-    machine = kept.went_on(180)
-    machine.answers(120, "the machine that went on does not answer")
-    machine.computes(False)
+    kept.went_on(180)
     now = client.goes_on(20, given.patience, "the client does not hear from it again")
-    silence, same = client.silence(), machine.boot() == boot
+    silence = client.silence()
+    machine = kept.lets_go(given.patience).answers(given.patience, "the machine that went on does not answer")
+    machine.computes(False)
+    same = machine.boot() == boot
     lacks = deaths.missing(machine, now["confirmed"])
     says(f"it went on, on {machine.home().name}: {'the same boot of its kernel' if same else 'ANOTHER BOOT'}, the same connection, silent for {silence:.2f} s. {now['confirmed']} confirmed, {before['confirmed']} of them before the loss, {lacks} missing")
-    found.append(("its home died, kept", same and not lacks and not now["wrong"], f"connection open, same boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing"))
+    found.append(("its home died, kept", same and not lacks and not now["wrong"] and silence < SILENT_MOST, f"connection open, same boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing"))
 
     # One that lends: the server that was the home, once it is back.
     lends, home = home, machine.home()
@@ -106,7 +110,7 @@ def story(vx, servers, given, holds=lambda where: None):
     lacks = deaths.missing(machine, now["confirmed"])
     lines, wrong = machine.computed()
     says(f"it runs on, on {machine.home().name}: {'the same boot of its kernel' if same else 'ANOTHER BOOT'}, the same connection, silent for {silence:.2f} s. {now['confirmed']} confirmed, {before['confirmed']} of them before the loss, {lacks} missing. Its programs computed {lines} lines since they began, {wrong} wrong")
-    found.append(("one that lends died", same and not lacks and not now["wrong"] and not wrong, f"connection open, same boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing, {lines} lines computed, {wrong} wrong"))
+    found.append(("one that lends died", same and not lacks and not now["wrong"] and not wrong and silence < SILENT_MOST, f"connection open, same boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing, {lines} lines computed, {wrong} wrong"))
 
     # As it is without `keep`.
     says(f"{lends.name} has its power back")
@@ -137,7 +141,7 @@ def story(vx, servers, given, holds=lambda where: None):
     found.append(("its home died, not kept", silent and anew, f"another boot, and the connection {how}: no number confirmed in {waited:.0f} s, as it is without `keep`" if silent and anew else f"{'another' if anew else 'THE SAME'} boot, {'no number' if silent else 'A NUMBER'} confirmed since the loss"))
 
     if too_soon:
-        says(f"{too_soon} times a server that was well was taken for dead: that is not counted as a loss")
+        says(f"{'once' if too_soon == 1 else f'{too_soon} times'} a server that was well was taken for dead: that is not counted as a loss")
     print()
     for what, good, how in found:
         print(f"  {'as it should be' if good else 'NOT AS IT SHOULD BE'}   {what + ':':26}{how}")
