@@ -56,6 +56,8 @@ try:
         did["confirmed"] += 1
         if now - last > 0.05:
             did["silences"].append(round(now - last, 3))
+            # Written down at once, so that what came before a loss is there before it.
+            said = 0
         last = now
         if now - said > 0.2:
             says()
@@ -201,10 +203,10 @@ class Client:
             time.sleep(0.5)
         raise Stops(f"what the client saw is not read: {out.strip()[-200:]}")
 
-    def goes_on(self, many, seconds, why):
-        """Waits until so many more numbers are confirmed."""
+    def goes_on(self, many, seconds, why, is_over=lambda: False):
+        """Waits until so many more numbers are confirmed, or until something else is over."""
         began = self.seen()["confirmed"]
-        return until(seconds, lambda: (now := self.seen())["ended"] is None and now["confirmed"] >= began + many and now, lambda: f"{why}: {self.says()}", 0.5)
+        return until(seconds, lambda: (now := self.seen()) and (now["ended"] is None and now["confirmed"] >= began + many or is_over()) and now, lambda: f"{why}: {self.says()}", 0.5)
 
     def says(self):
         now = self.seen()

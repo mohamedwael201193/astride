@@ -54,19 +54,26 @@ def story(vx, servers, given, holds=lambda where: None):
         home = machine.home()
         lends = other[home.name]
         machine.is_lent_by(lends, 300)
-        led = deaths.leader(vx)
-        before = client.begins_to_listen()
         kept = deaths.keeps(vx, machine)
         says(f"$ vx machine keep {machine.id} {kept.says}        (on {three.name})")
-        until(180, kept.is_ready, "no point of it is ready", 1)
-        client.goes_on(20, given.patience, "it does not go on as it is kept")
-        away = machine.has_some_away(home, 10, kept.is_over)
+        away = []
+        try:
+            until(180, kept.is_ready, "no point of it is ready", 1)
+            client.goes_on(20, given.patience, "it does not go on as it is kept", kept.is_over)
+            away = machine.has_some_away(home, 20, kept.is_over)
+        except Stops:
+            # The machine that was asked may have been gone by then, as it went on elsewhere.
+            if not kept.is_over():
+                raise
+        led = deaths.leader(vx)
+        # From here on, and not from before: as `keep` begins, answers wait for the first points, and that is not the loss.
+        before = client.begins_to_listen()
         if not kept.is_over():
             break
         too_soon += 1
         if too_soon > given.too_soon:
             raise Stops(f"{too_soon} times a server that is well was taken for dead: this computer has too much to do for three servers")
-        machine = kept.went_on(5).answers(120, "the machine that went on does not answer")
+        machine = kept.went_on(given.patience).answers(given.patience, "the machine that went on does not answer")
         machine.computes(False)
         now = client.goes_on(20, given.patience, "the client does not hear from it again")
         says(f"{home.name} IS WELL, and was taken for dead all the same: the machine went on, on {machine.home().name}, with the same connection ({now['confirmed']} confirmed). That is no loss of power, so once more from there")
@@ -88,8 +95,8 @@ def story(vx, servers, given, holds=lambda where: None):
     machine.is_lent_by(lends, 300)
     says(f"{lends.name} works again, and now it lends the machine {machine.lent()[lends.name]} processors")
     client.goes_on(20, given.patience, "it does not go on as it is lent processors")
-    client.begins_to_listen()
     away = machine.has_some_away(home, 20)
+    before = client.begins_to_listen()
     lends.loses_power()
     says(f"{lends.name}, WHICH LENDS, HAS NO POWER. {deaths.at_the(away, lends)}")
     until(120, lambda: machine.look(home).get("lenders") == 0, "its home does not see that the lender is gone", 1)
@@ -98,7 +105,7 @@ def story(vx, servers, given, holds=lambda where: None):
     silence, same = client.silence(), machine.boot() == boot
     lacks = deaths.missing(machine, now["confirmed"])
     lines, wrong = machine.computed()
-    says(f"it runs on, on {machine.home().name}: {'the same boot of its kernel' if same else 'ANOTHER BOOT'}, the same connection, silent for {silence:.2f} s. {now['confirmed']} confirmed, {lacks} missing. Its programs computed {lines} lines since they began, {wrong} wrong")
+    says(f"it runs on, on {machine.home().name}: {'the same boot of its kernel' if same else 'ANOTHER BOOT'}, the same connection, silent for {silence:.2f} s. {now['confirmed']} confirmed, {before['confirmed']} of them before the loss, {lacks} missing. Its programs computed {lines} lines since they began, {wrong} wrong")
     found.append(("one that lends died", same and not lacks and not now["wrong"] and not wrong, f"connection open, same boot, silent for {silence:.2f} s, {now['confirmed']} confirmed, {lacks} missing, {lines} lines computed, {wrong} wrong"))
 
     # As it is without `keep`.
