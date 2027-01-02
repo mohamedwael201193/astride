@@ -247,7 +247,7 @@ nobody has heard may go on without a word of its server. What is decided there i
 | [`guest/kernel/c/split.c`](guest/kernel/c/split.c) | Which threads leave, when, and what goes with them |
 | [`worker/kernel/zig/Apart.zig`](worker/kernel/zig/Apart.zig) | The host's side: a page that is elsewhere is waited for, on KVM as it ships |
 | [`cluster/src/apply/lent.rs`](cluster/src/apply/lent.rs) | Who lends to whom, and again after every change |
-| [`work/mirror.rs`](worker/bin/src/work/mirror.rs), [`followed.rs`](worker/bin/src/followed.rs), [`network/src/held_back.rs`](worker/network/src/held_back.rs), [`cli/src/keep.rs`](cli/src/keep.rs) | The home's death with connections open |
+| [`work/mirror.rs`](worker/bin/src/work/mirror.rs), [`followed.rs`](worker/bin/src/followed.rs), [`network/src/held_back.rs`](worker/network/src/held_back.rs), [`keeper`](keeper/src/lib.rs), [`control/kept.rs`](control/bin/src/kept.rs) | The home's death with connections open |
 | [HALVES.md](HALVES.md) | The whole design in one document, with its limits |
 
 ## What was hard, and how it was solved
@@ -318,6 +318,10 @@ each client by ICMP, before anything else runs, and TCP asks again at once, as [
 
 **15. No server has room for the whole machine, and one of them may still die.** What the lost one held has to be at home already, and home is too small for it. So home [puts on its
 disk](worker/vmm/src/vm/halves/disk.rs) what others hold, before they may show anything of it. The first time that a server was lost so, home waited for the thread that puts memory away, and that thread for home.
+
+**16. Who watches over the machine may die too, or be wrong.** At first a command of ours did it, which somebody had to keep running. Now it is the control node that leads, and the next one after it. What it knows is in the cluster
+and nowhere else, so the next one goes on in the middle of a move. And on a computer with too much to do, one late answer was enough for it to take a home that was well for dead. We saw it only when the packets of both ends were laid side by side: the time of its
+own questions to the cluster had counted as the home's silence. Now [five knocks](keeper/src/lib.rs) have to go unanswered, each with all of its time.
 
 ## What was done to break it
 
