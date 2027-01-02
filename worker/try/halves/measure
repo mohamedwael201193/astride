@@ -25,6 +25,8 @@ of itself is from there (`told` puts them into the README).
     jail       what somebody in a vmm could do to the server and its neighbours
     postgres-home  a database whose home is lost, with a transaction open
     held       the same with connections open to it, which go on: vx machine keep --hold
+    world      the home is lost with connections open that the machine itself made to
+               a computer outside: vx machine keep --hold --outside
     answers    what an answer takes of a machine that is kept so, and of one that is not
     goes-back  the same with points of it taken: the machine goes on from the last one, on another home
     replaced   every server under a running machine is replaced by another
@@ -73,6 +75,7 @@ from pathlib import Path
 import beside
 import goes_back
 import bank
+import world
 import drill
 import held
 import quiet
@@ -1093,7 +1096,7 @@ def disk(given):
 
 
 ALONE = {"rules": rules, "mistakes": mistakes}
-WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "known": known.known, "postgres": postgres.postgres, "postgres-home": bank.bank, "jail": drill.jail, "home": home.home, "goes-back": goes_back.goes_back, "held": held.held, "answers": quiet.answers, "beside": beside.beside, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
+WORDS = {"refused": refused, "speed": speed, "daily": daily, "ordinary": ordinary, "order": order, "moves": moves, "soak": soak, "lost": lost, "reset": reset, "replaced": replaced.replaced, "known": known.known, "postgres": postgres.postgres, "postgres-home": bank.bank, "jail": drill.jail, "home": home.home, "goes-back": goes_back.goes_back, "held": held.held, "answers": quiet.answers, "world": world.world, "beside": beside.beside, "waits": waits.waits, "safe": safe, "memory": memory, "secret": secret,
          "programs": programs, "asked": asked_of, "flight": flight}
 # What takes every server away is asked for from a computer that is none of them.
 OUTSIDE = {"together": together.together}
@@ -1112,6 +1115,8 @@ def main():
     words.add_argument("--primes", action="store_true", help="goes-back: Debian's primesieve counts to 10^12, in place of our own programs")
     words.add_argument("--each-s", type=float, default=60, help="goes-back, held, together: how long from one point to the next")
     words.add_argument("--silent", type=float, default=0, help="held: the home loses nothing and only says nothing to anybody for so many seconds, and is back")
+    words.add_argument("--leads", action="store_true", help="held: the control node that leads the cluster is on the home when the machine begins to be kept (it takes three)")
+    words.add_argument("--outside", help="world: the address of a computer that is none of the servers, which this one reaches by ssh")
     words.add_argument("--kept-on", action="store_true", help="held: keep the machine that went on as well")
     words.add_argument("--rounds", type=int, default=3, help="speed, programs")
     words.add_argument("--seconds", type=int, default=30, help="speed: how long the programs compute")

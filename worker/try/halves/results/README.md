@@ -12,6 +12,7 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
 | `home`, `replaced`, `goes-back` | The home is lost; the home is left; the home is gone for good, and the machine goes on from its last point |
 | `held`, `held-on`, `held-silent`, `held-leads` | The home is taken away for good with clients connected and numbers that they saw confirmed on the disk; `held-on`: the machine that went on is kept as well, so its first answers wait too; `held-silent`: the home is only cut off, and comes back; `held-leads`: the control node that leads the cluster is lost with it |
+| `world` | The same, and the connections are those that the machine itself made to a computer that is no part of the cluster (`vx machine keep --hold --outside`) |
 | `postgres-home` | PostgreSQL's home is taken away for good while 16 clients work and a transaction is open |
 | `answers` | What one small answer takes of a kept machine, quiet and busy, and of the same machine not kept |
 | `jail` | What somebody who has taken over a vmm could try: each thing as root, as every vmm ran before, and in the jail (`worker/vmm/tests/jail.rs`) |

@@ -91,9 +91,9 @@ class Holds(Kept):
     """The product, as whoever has such a machine would run it. Nothing of its work is done here. With `goes_on` it
     keeps the machine that went on too, so what that one says first waits for another server as well."""
 
-    def __init__(self, machine, every, goes_on=False):
+    def __init__(self, machine, every, goes_on=False, outside=False):
         self.machine, self.began, self.goes_on = machine, time.time(), goes_on
-        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", "--every", f"{every:g}", *([] if goes_on else ["--once"]), "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if goes_on else subprocess.PIPE, text=True)
+        self.program = subprocess.Popen(["vx", "machine", "keep", machine.id, "--hold", *(["--outside"] if outside else []), "--every", f"{every:g}", *([] if goes_on else ["--once"]), "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if goes_on else subprocess.PIPE, text=True)
 
     def went_on(self, seconds):
         if not self.goes_on:
@@ -108,19 +108,23 @@ def middle(all_):
     return sorted(all_)[len(all_) // 2]
 
 
+def leader():
+    """The control node that leads the cluster, by its name."""
+    said = asked("cluster", "leader")["leader"]
+    return said["name"] if isinstance(said, dict) else said
+
+
 def leads(home, every):
-    """Has the control node on the home lead the cluster, so that both are lost at once: another one that leads is started again
-    until it is the home's. What that one is called."""
+    """Has the control node on the home lead the cluster before the machine is kept: another one that leads is started again
+    until it is the home's. On which server each of them is, by its name."""
     nodes = {one["name"]: one["at"].split(":")[0] for one in asked("node", "list")["members"] if one["kind"] == "control"}
     if len(nodes) < 3:
         raise Stops("with fewer than three control nodes the cluster is gone with the one that leads")
     has = {name: next(one for one in every if at in one.do("hostname -I", 10)[0].split()) for name, at in nodes.items()}
     for _ in range(40):
-        leader = asked("cluster", "leader")["leader"]
-        leader = leader["name"] if isinstance(leader, dict) else leader
-        if has[leader] is home:
-            return leader
-        has[leader].do("sudo systemctl restart virtax-control", 30)
+        if has[leader()] is home:
+            return has
+        has[leader()].do("sudo systemctl restart virtax-control", 30)
         time.sleep(4)
     raise Stops(f"the control node on {home.name} does not come to lead")
 
@@ -164,6 +168,7 @@ def once(say, every, number, given, reference):
         asks = client.start("python3", "/program.py", address)
         # What an answer takes with nobody to keep the machine.
         time.sleep(6)
+        controls = leads(home, every) if getattr(given, "leads", False) else None
         kept = Holds(machine, given.each_s, getattr(given, "kept_on", False))
         until(60, kept.ready, "no point of it is ready", 0.2)
         time.sleep(4)
@@ -179,6 +184,9 @@ def once(say, every, number, given, reference):
         if given.cut:
             home.do(AWAY, 20)
         silent = getattr(given, "silent", 0)
+        if controls:
+            led = leader()
+            say(f"  {led} leads the cluster, and is on {controls[led].name}{', the home that is lost now' if controls[led] is home else '. It was on the home when the machine began to be kept'}.")
         at = cut(home, given, SILENT.format(silent) if silent else GONE)
         went, taken_at = kept.went_on(240)
         other = as_it_is(machine, went)

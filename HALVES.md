@@ -367,7 +367,7 @@ What it costs, and where it ends:
   for the save, the save for the disk, and the disk for the second loss. The machine ends after two minutes then. That was read out of the code; no run has met it, nor the ten in which [two were
   lost at once](worker/try/halves/results/lost-two.txt).
 - Whoever is on the same server as the machine hears it at once, and is lost with it. What the home sends out by its own address, to
-  somebody outside the cluster, does not wait either.
+  somebody outside the cluster, does not wait either, unless [it leaves by another server](#the-connections-that-it-opens-to-the-world).
 - A home that is cut off is not a dead one, and may run its machine on. Nothing that it says is heard: no save is said to be there, so its queue
   stays shut. If no point has been taken for a minute the queue is opened, as nobody seems to keep the machine any more, but only once the
   cluster's leader has said that the machine is still this worker's. What waits of a machine that went on elsewhere is dropped.
@@ -378,6 +378,33 @@ What it costs, and where it ends:
 - It needs `tc` and the kernel's modules `sch_prio`, `sch_plug` and `cls_flower` on the home, and one worker holds back fifteen machines. Without them, and for the
   sixteenth, `vx machine get` says that what the machine sends does not wait. It is kept all the same: it goes on from its last point, once the cluster is sure that its home is dead, and
   its connections may end.
+
+### The connections that it opens to the world
+
+```sh
+vx machine keep MACHINE --hold --outside
+```
+
+What a machine says to a computer outside the cluster goes out by the address of a server, and the kernel of that server knows which answers are the machine's. That server is its home,
+so these connections end with it, though the machine goes on. With `--outside` each connection that the machine opens from then on leaves by the server that
+follows it. That one translates it, and it is where the machine goes on.
+
+- virtax has half of this. After a live move a machine's connections go on through the worker that it left: the programs in the kernel note them there
+  and wrap each packet for it. Here each new one is noted so as it is opened, with the worker that follows the machine in the place of the one that it left
+  (`leaves_anew` in `worker/ebpf/src/maps.rs`).
+- So it goes through the tunnel, and waits there like everything else that the machine sends to another server: no computer outside hears what the follower does not know.
+- When another machine gets an address, a worker has its kernel forget all connections of the one that had it. A machine that goes on is a new one to the cluster, and has the
+  address of the one that it was. It says which one that was, and its connections stay (`forget_the_hosts_tracking` in `worker/network/src/network.rs`).
+- It ends where the follower does: if that server is lost, these connections end, though the machine lives. That is why it is asked for, and not the rule. Those that the machine
+  had before, and those from a port that a public port points at, leave by its home as ever. After a loss those that went on leave by the new home, so a second loss ends them.
+
+### Who agrees that the home is dead
+
+The cluster has to agree to all of this, and it agrees through one control node that leads. If that one was on the home, another one has to be chosen first, which virtax does after one to two seconds
+of silence. So a control node that leads looks once in a second whether its server is the home of a machine that is kept so, or follows one, and offers the lead to another one on a server that is
+needed less, while nothing is wrong (`control/bin/src/elsewhere.rs`). In a test with three of them, and changes proposed all the while, that takes some hundredths of a second and no change is lost.
+Nothing rests on it but time: who leads is decided by Raft as ever. A server is known by its address, so give a control node and a worker on one server the same one. One offer that
+came to nothing is made again after ten seconds, then after twenty, and so on. With a single control node on the home, nobody is left to agree: put it elsewhere, or have three.
 
 ## More memory than any server has
 

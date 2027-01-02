@@ -248,6 +248,20 @@ def answers():
             f"with all of its processors computing {every['busy kept 1 ms']} ms, and {every['busy not kept 1 ms']} without")
 
 
+def leads():
+    """The home lost that had the control node that leads on it when the machine began to be kept."""
+    every = numbers("held-leads")
+    return (f"The control node that led the cluster was on the home each time that a machine began to be kept, and had handed the lead to another server when that home was taken away: {every['connections went on']} of {every['connections open']} connections went on over {every['homes lost']} homes, "
+            f"{every['answers wrong']} of {many(every['answers'])} answers were wrong, {every['confirmed missing']} confirmed writes missing, and the last client was answered again after {every['all heard again after s middle']} s at the middle, {every['all heard again after s most']} s at the most")
+
+
+def world():
+    """Connections that the machine opened itself, to a computer outside."""
+    every = numbers("world")
+    return (f"{every['homes lost']} homes were taken away for good with {every['connections open']} connections open that the machine had made to a computer outside: {every['connections went on']} of them went on, {many(every['numbers heard'])} numbers were heard there, {every['not in their place']} of them missing, twice or out of their place, "
+            f"and that computer heard nothing for {every['longest silence s middle']} s at the middle, {every['longest silence s most']} s at the most")
+
+
 def silent():
     """A home that is only cut off, and comes back."""
     every = numbers("held-silent")
@@ -538,7 +552,7 @@ NUMBERS = {
     "programs": both("programs", programs, TABLE), "rounds": rounds, "servers": servers, "ping": trips,
     **{name: both(name, lambda name=name: lost(name)) for name in ("lost", "lost-kernel", "lost-two", "lost-flood", "lost-held", "lost-everywhere", "reset")},
     "daily": both("daily", daily, TABLE), "curve": both("curve", curve, TABLE), "loss": loss, "home": both("home", home), "replaced": both("replaced", replaced),
-    "goes-back": both("goes-back", goes_back), "held": both("held", held), "jail": jail, "larger": larger, "postgres-home": postgres_home, "answers": answers, "silent": silent, "together": together, "together-in-short": together_in_short, "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
+    "goes-back": both("goes-back", goes_back), "held": both("held", held), "jail": jail, "leads": leads, "world": world, "larger": larger, "postgres-home": postgres_home, "answers": answers, "silent": silent, "together": together, "together-in-short": together_in_short, "keep": both("goes-back", keep), "known": both("known", known), "known-home": known_home, "postgres": both("postgres", postgres), "history": history, "history-in-short": history_in_short, "held-in-short": both("held", held_in_short), "postgres-speed": both("postgres", postgres_speed), "beside": both("beside", beside),
     "safe": lambda: f"{number('safe', 'counts percent')}% of the time while programs compute, {number('safe', 'kernel percent')}% while they are in the kernel most of the time",
     "memory": both("memory", memory), "ordinary": ordinary, "on-github": on_github, "programs-in-short": programs_in_short, "programs-untold": programs_untold, "builds": builds,
     "asked": both("asked", lambda: f"{number('asked', 'done')} of {number('asked', 'asked')} done, {number('asked', 'refused')} refused, {number('asked', 'not as they should be')} not as they should be"),

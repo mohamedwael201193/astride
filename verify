@@ -324,6 +324,10 @@ class Checks:
             self.goes_back(path)
         for path in self.files("held"):
             self.held(path)
+        for path in self.files("held-leads"):
+            self.held(path)
+        for path in self.files("world"):
+            self.world(path)
         for path in self.files("together"):
             self.together(path)
         for path in self.files("known"):
@@ -405,6 +409,21 @@ class Checks:
                          "first heard again after s middle": f"{sorted(float(one[9]) for one in ones)[len(ones) // 2]:.2f}", "all heard again after s middle": f"{sorted(float(one[10]) for one in ones)[len(ones) // 2]:.2f}",
                          "all heard again after s most": f"{max(float(one[10]) for one in ones):.2f}", "waited s middle": f"{middle(14):.1f}", "waited s most": f"{max(float(one[14]) for one in ones):.1f}", "processors away": total(2), "spread percent middle": f"{middle(3):.0f}"})
         self.say(f"  {self.called(path)}: {len(ones)} homes gone for good with {total(4)} connections open, of which {total(11)} went on, {total(12):,} answers, each home with its line")
+
+    def world(self, path):
+        """Homes gone for good with connections open that the machine made itself: each has a line, and the sums are of these."""
+        text = path.read_text(encoding="utf-8")
+        ones = re.findall(r"^  (\d+): (\S+) is gone for good, with (\d+) connections open from the machine to a computer outside, which saw them come from [\d., ]+\. The machine went on at (\S+), (with the same boot of its kernel and the same address|NOT THE SAME)\. "
+                          r"(\d+) of them went on: (\d+) numbers heard there, (\d+) of them after that, (\d+) missing, twice or out of their place, silent for ([\d.]+) s at the longest; files of the machine without one that was heard: (\d+)\. The one that was made before (ended|WENT ON AS WELL)\.$", text, re.M)
+        if not self.holds(bool(ones), f"{self.called(path)}: does not say what came of each home"):
+            return
+        self.holds([int(one[0]) for one in ones] == list(range(1, len(ones) + 1)), f"{self.called(path)}: its homes are not numbered one after another")
+        for number, gone, _, on, *_ in ones:
+            self.holds(gone != on, f"{self.called(path)}: {number}: the machine went on at {on}, which is gone")
+        total, silent = lambda at: sum(int(one[at]) for one in ones), sorted(float(one[9]) for one in ones)
+        self.sums(path, {"homes lost": len(ones), "connections open": total(2), "connections went on": total(5), "numbers heard": total(6), "heard after the loss": total(7), "not in their place": total(8), "files without one": total(10),
+                         "longest silence s middle": f"{silent[len(silent) // 2]:.2f}", "longest silence s most": f"{silent[-1]:.2f}", "control": "ended each time" if all(one[11] == "ended" for one in ones) else "DID NOT END"})
+        self.say(f"  {self.called(path)}: {len(ones)} homes gone for good with {total(2)} connections open that the machine had made itself, of which {total(5)} went on, each home with its line")
 
     def together(self, path):
         """All servers lost at once: each time has a line, and the sums are of these."""

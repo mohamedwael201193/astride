@@ -63,6 +63,26 @@ EnvironmentFile=/etc/virtax/keeper.env
 Restart=always
 ```
 
+## And those that it opens itself
+
+A machine also calls others: an API, a database somewhere else. Those connections leave by the address of its home, and end with it. With `--outside` each one that the machine opens from then on leaves by the server that follows it, which is where the machine goes on:
+
+```sh
+vx machine keep "$M" --hold --outside
+```
+
+{{world}}.
+
+If the server that follows it is lost, these connections end, though the machine lives. So ask for it where the machine calls more than it is called.
+
+## Who agrees that the home is dead
+
+The control nodes do, and one of them leads. The lead leaves a server as soon as that is the home of a machine that is kept so. So both are not lost at once.
+
+{{leads}}.
+
+Have three control nodes, and give one that is on the same server as a worker the same address.
+
 ## What it costs
 
 - **Time for each answer.** One to another server waits until what changed is written down there. The numbers above say how long that is.
@@ -72,7 +92,7 @@ Restart=always
 ## Where it ends
 
 - Whoever is on the same server as the machine hears it at once, and is lost with it.
-- What the home sends out by its own address, to somebody outside the cluster, does not wait.
+- What the home sends out by its own address, to somebody outside the cluster, does not wait, unless it is kept with `--outside`.
 - One worker holds back fifteen machines. What a sixteenth sends does not wait, and `vx machine get` says so: it goes on once the cluster is sure that its home is dead, and its connections may end.
 - If the home and the server that follows the machine are both lost for good, it does not go on by itself.
 - If no point has been taken for a minute the queue is opened, as nobody seems to keep the machine any more.
