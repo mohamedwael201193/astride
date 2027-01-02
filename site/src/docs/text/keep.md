@@ -95,7 +95,7 @@ Have three control nodes, on three servers. With a single one on the home, nobod
 
 - **Time for each answer.** One to another server waits until what changed is written down there. The numbers above say how long that is.
 - **Work.** The machine is held still for some milliseconds each time that it sends something. One that only computes is not held for that. Every two seconds a point goes into the pool.
-- **Room.** Another server needs room for the machine, and 256 MB of its disk for what it writes down.
+- **Room.** Another server needs room for the machine, and 384 MB of its disk for what it writes down.
 
 ## Where it ends
 

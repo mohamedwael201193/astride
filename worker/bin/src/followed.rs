@@ -31,9 +31,9 @@ pub mod rules;
 pub use rules::Place;
 use rules::Takes;
 
-/// How many files a journal has, and how large each is.
-const FILES: usize = 8;
-const FILE: u64 = 32 << 20;
+/// How many files a journal has, and how large each is: more than one save may have.
+const FILES: usize = 4;
+const FILE: u64 = 96 << 20;
 /// What a write to the disk itself is a multiple of.
 const BLOCK: usize = 4096;
 const MARK: &[u8; 8] = b"vx-saves";
@@ -646,32 +646,32 @@ mod tests {
                 is_whole: was.is_empty(),
                 ..Save::default()
             };
-            save.pages = vec![written(seq * 4096, &vec![seq as u8; 9 << 20])];
+            save.pages = vec![written(seq * 4096, &vec![seq as u8; 27 << 20])];
             save.encode_to_vec()
         };
         // Three to a file: thirty are more than all files have.
         let state = |seq: u64| vec![seq as u8; 500];
-        for seq in 1..=60u64 {
+        for seq in 1..=30u64 {
             let was = if seq == 1 { Vec::new() } else { state(seq - 1) };
             let payload = big(seq, &was, &state(seq));
             followed
-                .takes("mch_1", at(1, seq), seq.saturating_sub(10), &payload)
+                .takes("mch_1", at(1, seq), seq.saturating_sub(2), &payload)
                 .expect("there is room");
         }
         let mut refused = None;
-        for seq in 61..=100u64 {
+        for seq in 31..=60u64 {
             let payload = big(seq, &state(seq - 1), &state(seq));
-            if followed.takes("mch_1", at(1, seq), 50, &payload).is_err() {
+            if followed.takes("mch_1", at(1, seq), 28, &payload).is_err() {
                 refused = Some(seq);
                 break;
             }
         }
         let refused = refused.expect("it is full once nothing goes");
         let since = followed
-            .since("mch_1", Some(at(1, 50)))
+            .since("mch_1", Some(at(1, 28)))
             .expect("read")
             .expect("some");
-        assert_eq!(since.saves, refused - 1 - 50);
+        assert_eq!(since.saves, refused - 1 - 28);
         assert_eq!(since.state, Some(state(refused - 1)));
     }
 }

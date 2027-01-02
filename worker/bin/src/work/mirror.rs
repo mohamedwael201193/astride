@@ -48,8 +48,14 @@ const SAVES_WITHIN: Duration = Duration::from_millis(400);
 const BEGINS_WITHIN: Duration = Duration::from_secs(30);
 /// How soon it is tried again after it failed.
 const AGAIN: Duration = Duration::from_secs(2);
-/// The most of its memory that one save carries. More goes with a point.
-const PAGES_MOST: u64 = 24 << 20;
+/// How soon after a save that came to nothing: the next point is to find it followed, as what it
+/// sends waits for one after that.
+const SOON: Duration = Duration::from_millis(100);
+/// The most of its memory that one save carries. More goes with a point, and that is seconds: a
+/// machine whose lent processors have all come home at once has that much to say.
+const PAGES_MOST: u64 = 80 << 20;
+/// Room for so many of them is kept for the next save.
+const ROOM_KEPT: usize = 24 << 20;
 const CHUNK: usize = 1 << 20;
 /// The journal of a machine that is gone stays for this long at the least.
 const KEPT_QUIET: Duration = Duration::from_secs(600);
@@ -66,6 +72,12 @@ const READ_BY_MORE: usize = 1 << 19;
 const KNOWN_MOST: usize = 1 << 15;
 /// After so many saves it is said what they took.
 const SAYS_EACH: u64 = 10_000;
+
+/// How long the worker that follows it may take to say that it has a save of so many bytes: it
+/// writes them to its disk first, at 64 MB in a second at the least.
+fn says_within(bytes: u64) -> Duration {
+    SAYS_WITHIN + Duration::from_micros(bytes / 64)
+}
 
 #[derive(Default)]
 pub(crate) struct Mirrors(Mutex<BTreeMap<MachineId, Arc<Mirror>>>);
@@ -448,7 +460,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
 
     /// Sees to one machine for as long as it is here and another worker is to follow it.
     async fn saves_on(self: &Arc<Self>, id: &MachineId, mirror: &Arc<Mirror>) {
-        let (mut looked, mut failed) = (None::<Instant>, None::<Instant>);
+        let (mut looked, mut waits_until) = (None::<Instant>, Instant::now());
         let (mut counted, mut rests_until, mut saved) = (0, Instant::now(), Instant::now());
         loop {
             // Whoever talks with it asks again as soon as it has an answer: that is looked for at once.
@@ -462,13 +474,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 let Some(to) = self.follower_of(id) else {
                     return;
                 };
-                if failed.is_some_and(|since| since.elapsed() < AGAIN) {
+                if Instant::now() < waits_until {
                     continue;
                 }
                 let begun = self.looks_round(id, mirror, &to).await;
                 if let Err(error) = begun {
                     self.saves_no_more(id, mirror, &error).await;
-                    failed = Some(Instant::now());
+                    waits_until = Instant::now() + AGAIN;
                 }
             }
             if !mirror.is_live.load(Ordering::Acquire) {
@@ -498,7 +510,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 }
                 Err(error) => {
                     self.saves_no_more(id, mirror, &error).await;
-                    failed = Some(Instant::now());
+                    waits_until = Instant::now() + SOON;
                 }
             }
         }
@@ -660,14 +672,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             disks,
             ends,
         };
-        let (place, mut says) = self.sends(id, &mut saves, changed).await?;
+        let (place, mut says, bytes) = self.sends(id, &mut saves, changed).await?;
         let until_sent = began.elapsed();
         // Whoever holds it still next has to find it running.
         holds.went_on().await?;
         saves.holds = Some(holds);
         drop(saves);
         let said = says.wait_for(|said| is_there(*said, place));
-        match tokio::time::timeout(SAYS_WITHIN, said).await {
+        match tokio::time::timeout(says_within(bytes), said).await {
             Ok(Ok(_)) => {}
             Ok(Err(_)) => bail!("the worker that follows it takes no save any more"),
             Err(_) => bail!("the worker that follows it does not say that it has a save"),
@@ -773,6 +785,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             // The vmm says meanwhile what it is at, and that takes longer.
             let began = Instant::now();
             let pages = known.differ(&runs);
+            if known.room.len() > ROOM_KEPT {
+                known.room = Vec::new();
+            }
             Ok((pages, known, bytes, listed, read, began.elapsed()))
         });
         let volumes: Vec<_> = saves
@@ -824,13 +839,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         Ok((pages, got, ends))
     }
 
-    /// Sends what changed as the next save: where that is, and where it is said to be there.
+    /// Sends what changed as the next save: where that is, where it is said to be there, and how
+    /// many bytes it has.
     async fn sends(
         &self,
         id: &MachineId,
         saves: &mut Saves,
         changed: Changed,
-    ) -> anyhow::Result<(Place, watch::Receiver<Option<Place>>)> {
+    ) -> anyhow::Result<(Place, watch::Receiver<Option<Place>>, u64)> {
         let agreed = self.parts.cluster.agreed();
         let needed = saves.needed(|point| agreed.points.get(point).is_some_and(|one| one.ready));
         let is_whole = std::mem::take(&mut saves.sends_whole);
@@ -859,12 +875,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 part: part.to_vec(),
                 last: number + 1 == pieces,
             };
-            let sent = tokio::time::timeout(SAYS_WITHIN, there.sends.send(chunk)).await;
+            let within = says_within(bytes.len() as u64);
+            let sent = tokio::time::timeout(within, there.sends.send(chunk)).await;
             sent.context("the worker that follows it takes nothing")?
                 .ok()
                 .context("the worker that follows it takes no save any more")?;
         }
-        Ok((place, there.says.clone()))
+        Ok((place, there.says.clone(), bytes.len() as u64))
     }
 
     /// What is saved of the machine, if it is followed: as long as somebody has this, no save
