@@ -417,6 +417,8 @@ put_away = { file = "/var/lib/virtax/put-away", size = "16GiB" }
   disk alone.
 - **The home needs memory of its own beside that:** some 160 MiB for each server that lends, twice. Without a `keep` in `put_away` virtax leaves a server 2 GiB, which was too
   little on one of 8: the kernel ended the vmm there. With `keep = "4GiB"` it ran. And the storage server wants 20 GiB of the same disk free beside the file.
+- **Leave `keep` and `put_away` as they are while such a machine runs.** Its vmm learns both as it starts. If the worker is given a larger `keep` later, home goes on putting memory away
+  for the old one and the machine all but stands still. We found this on the last day and left the build as it was measured; a machine that starts after the change is well.
 - **If the file is ever full,** whoever needs a page that has no room waits until there is some, for as long as that takes: that is why the room is reckoned before.
 - The file is for the loss of the others. If home itself loses its power the machine starts again from its disks, as ever.
 

@@ -11,7 +11,10 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `flight` | What its processors did, looked at from outside every tenth of a second while one server is lost and another takes its place |
 | `lost`, `lost-*`, `reset`, `marathon/` | Servers that lend are lost while programs run |
 | `home`, `replaced`, `goes-back` | The home is lost; the home is left; the home is gone for good, and the machine goes on from its last point |
-| `held`, `held-on` | The home is taken away for good with clients connected and numbers that they saw confirmed on the disk; `held-on`: the machine that went on is kept as well, so its first answers wait too |
+| `held`, `held-on`, `held-silent`, `held-leads` | The home is taken away for good with clients connected and numbers that they saw confirmed on the disk; `held-on`: the machine that went on is kept as well, so its first answers wait too; `held-silent`: the home is only cut off, and comes back; `held-leads`: the control node that leads the cluster is lost with it |
+| `postgres-home` | PostgreSQL's home is taken away for good while 16 clients work and a transaction is open |
+| `answers` | What one small answer takes of a kept machine, quiet and busy, and of the same machine not kept |
+| `jail` | What somebody who has taken over a vmm could try: each thing as root, as every vmm ran before, and in the jail (`worker/vmm/tests/jail.rs`) |
 | `together` | The same, and every server loses its memory at the same moment |
 | `games.jsonl.gz` | Ten games of chess against a machine on four servers, ten looks a second, a server reset in nine of them (`worker/try/plug/record`) |
 | `known` | A number that everybody can look up, counted by Debian's own program while a server is lost: reset, or, in `metal`, without power |
@@ -20,7 +23,7 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `over-nvme/` | Three of the same questions with the pool on a raw NVMe namespace over TCP, in place of a bucket: [how](over-nvme/README.md) |
 | `metal/` | The same questions, asked of two physical servers: [what these are](metal/hardware.md) |
 | `beside` | Two machines on the same servers, and a server lost under both |
-| `memory` | A machine with more memory than any server |
+| `memory`, `larger` | A machine with more memory than any server; `larger`: and one of its servers is lost |
 | `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |
 
 **Real programs:** one that did not run to its end somewhere is named as failed at the end of its file.
