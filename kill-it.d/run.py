@@ -41,7 +41,7 @@ def story(vx, servers, given, holds=lambda where: None):
     boot = machine.boot()
     until(60, lambda: machine.do("python3", "-c", f"import socket; socket.create_connection(('127.0.0.1', {deaths.PORT}), 2)")[1] == 0, "the program in the machine does not listen")
     client = deaths.Client(small, machine.address())
-    client.goes_on(50, 60, "no number is confirmed")
+    client.goes_on(20, given.patience, "no number is confirmed")
     says(f"a client on {three.name} has one connection to it, and sends a number once the one before is on the machine's disk: {client.says()}")
     holds("lent")
     found = []
@@ -59,7 +59,7 @@ def story(vx, servers, given, holds=lambda where: None):
         kept = deaths.keeps(vx, machine)
         says(f"$ vx machine keep {machine.id} {kept.says}        (on {three.name})")
         until(180, kept.is_ready, "no point of it is ready", 1)
-        client.goes_on(20, 120, "it does not go on as it is kept")
+        client.goes_on(20, given.patience, "it does not go on as it is kept")
         away = machine.has_some_away(home, 10, kept.is_over)
         if not kept.is_over():
             break
@@ -68,14 +68,14 @@ def story(vx, servers, given, holds=lambda where: None):
             raise Stops(f"{too_soon} times a server that is well was taken for dead: this computer has too much to do for three servers")
         machine = kept.went_on(5).answers(120, "the machine that went on does not answer")
         machine.computes(False)
-        now = client.goes_on(20, 120, "the client does not hear from it again")
+        now = client.goes_on(20, given.patience, "the client does not hear from it again")
         says(f"{home.name} IS WELL, and was taken for dead all the same: the machine went on, on {machine.home().name}, with the same connection ({now['confirmed']} confirmed). That is no loss of power, so once more from there")
     home.loses_power()
     says(f"{home.name}, ITS HOME, HAS NO POWER: kill -9 of its QEMU. {deaths.at_the(away, lends)}. {led} led the cluster{', and was on it' if led[-1] == home.name[-1] else ''}")
     machine = kept.went_on(180)
     machine.answers(120, "the machine that went on does not answer")
     machine.computes(False)
-    now = client.goes_on(50, 120, "the client does not hear from it again")
+    now = client.goes_on(20, given.patience, "the client does not hear from it again")
     silence, same = client.silence(), machine.boot() == boot
     lacks = deaths.missing(machine, now["confirmed"])
     says(f"it went on, on {machine.home().name}: {'the same boot of its kernel' if same else 'ANOTHER BOOT'}, the same connection, silent for {silence:.2f} s. {now['confirmed']} confirmed, {before['confirmed']} of them before the loss, {lacks} missing")
@@ -87,14 +87,14 @@ def story(vx, servers, given, holds=lambda where: None):
     deaths.is_back(lends, vx, given.patience)
     machine.is_lent_by(lends, 300)
     says(f"{lends.name} works again, and now it lends the machine {machine.lent()[lends.name]} processors")
-    client.goes_on(50, 60, "it does not go on as it is lent processors")
+    client.goes_on(20, given.patience, "it does not go on as it is lent processors")
     client.begins_to_listen()
     away = machine.has_some_away(home, 20)
     lends.loses_power()
     says(f"{lends.name}, WHICH LENDS, HAS NO POWER. {deaths.at_the(away, lends)}")
     until(120, lambda: machine.look(home).get("lenders") == 0, "its home does not see that the lender is gone", 1)
     machine.computes(False)
-    now = client.goes_on(50, 120, "the client does not hear from it again")
+    now = client.goes_on(20, given.patience, "the client does not hear from it again")
     silence, same = client.silence(), machine.boot() == boot
     lacks = deaths.missing(machine, now["confirmed"])
     lines, wrong = machine.computed()
@@ -105,7 +105,7 @@ def story(vx, servers, given, holds=lambda where: None):
     says(f"{lends.name} has its power back")
     deaths.is_back(lends, vx, given.patience)
     says("as a control, the same machine with nobody to keep it")
-    client.goes_on(50, 60, "it does not go on")
+    client.goes_on(20, given.patience, "it does not go on")
     client.begins_to_listen()
     home.loses_power()
     lost = time.monotonic()
@@ -154,7 +154,7 @@ def free_mib():
 
 def main():
     words = argparse.ArgumentParser(prog="kill-it", add_help=True, usage="kill-it [options]")
-    words.add_argument("--version", default="0.1.29-astride.2", help="the release of this fork that is installed (%(default)s)")
+    words.add_argument("--version", default="latest", help="the release of this fork that is installed (%(default)s)")
     words.add_argument("--releases", default=cluster.RELEASES, help=argparse.SUPPRESS)
     words.add_argument("--local", type=Path, metavar="DIR", help="once that is installed, put this build in its place: a directory with virtax-worker, virtax-vmm, virtax-control, halves, vx, bzImage, virtax_guest.ko, guest-init/ and kmod/")
     words.add_argument("--memory", type=int, metavar="MIB", help="of the two servers that the machine runs on (3584, or less if less is free, and 3072 at the least); the third, with the client, has 2432")
@@ -195,6 +195,8 @@ def main():
     try:
         says(f"three servers on this computer, {given.cpus} processors each, with {given.memory}, {given.memory} and {third} MiB of memory; its logs are in {work}")
         image = fetched(IMAGE, IMAGE_SUM, given.cache / "ubuntu-26.04.img")
+        if given.version == "latest":
+            given.version = cluster.latest(given.releases)
         cluster.programs(work, given.cache, given.version, given.releases)
         says(f"a Linux for them, and the release {given.version} of this fork: each is the file whose sum is written down")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kill-it", "-f", str(work / "key")], check=True)

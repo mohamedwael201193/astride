@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import tarfile
+import urllib.parse
 import urllib.request
 
 from servers import LAN, Stops, fetched, until
@@ -19,6 +20,15 @@ def sums(url):
             return {name.lstrip("*"): of for of, name in (line.split() for line in said.read().decode().splitlines() if line.strip())}
     except OSError as why:
         raise Stops(f"{url}/SHA256SUMS is not fetched: {why}") from why
+
+
+def latest(releases):
+    """Which release is the newest: the address that `latest` leads to ends with its name."""
+    try:
+        with urllib.request.urlopen(f"{releases.removesuffix('/download')}/latest", timeout=60) as said:
+            return urllib.parse.unquote(said.geturl()).rsplit("/", 1)[-1]
+    except OSError as why:
+        raise Stops(f"which release is the newest is not known: {why}") from why
 
 
 def programs(work, cache, version, releases):
