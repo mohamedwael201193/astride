@@ -114,6 +114,8 @@ And a home that is only cut off for a while, and comes back? <!--silent-->5 home
 
 And if the control node that leads the cluster was on the home? <!--leads-->The control node that led the cluster was on the home each time that a machine began to be kept, and had handed the lead to another server when that home was taken away: 40 of 40 connections went on over 10 homes, 0 of 45,781 answers were wrong, 0 confirmed writes missing, and the last client was answered again after 0.92 s at the middle, 1.49 s at the most<!--/-->.
 
+What it costs: <!--answers-->An answer of a machine that does nothing else took 2.39 ms at the middle while it was kept and 0.22 without that, and 5.74 ms with twenty clients at once; with all of its processors computing 4.39 ms, and 0.67 without<!--/-->.
+
 <!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and nothing outside of them had a hand in it, and answered 34.1 s after the loss at the middle. Of 19,838 writes that a client saw confirmed 0 were missing<!--/-->.
 
 **Three files to read:** [`rules.rs`](worker/bin/src/followed/rules.rs), who may go on and when; [`mirror.rs`](worker/bin/src/work/mirror.rs), one save and what waits for it;
@@ -165,7 +167,7 @@ Measured on <!--servers-->4<!--/--> virtual servers of Google Cloud with 2 proce
   - One killed, with the kernel busy all the time: <!--lost-kernel-->10 losses: 10 cost nothing. Open connections were silent for 0.2 to 0.7 s, and went on<!--/-->.
   - Two killed at the same moment: <!--lost-two-->10 losses: 10 cost nothing. Open connections were silent for 0.5 to 1.9 s, and went on<!--/-->.
 - **A home that can be left.** With `vx node drain` the machine moves off its home while it runs. Both of the servers that one began on
-  were left like that, and then reset: <!--replaced-->5 of 5 machines ran on with neither of the two servers they began on; the longest silence of an open connection was 0.26 s<!--/-->.
+  were left like that, and then reset: <!--replaced-->5 of 5 machines ran on with neither of the two servers they began on; the longest silence of an open connection was 0.24 s<!--/-->.
 - **Room:** <!--memory-->a machine of 11.6 GiB on servers of 7.7: 9.3 GiB of it were written and read back, 3 times over, 0 words wrong. The first write goes at 0.23 GiB/s: this is for room, not for speed<!--/-->.
 
 ## Hour after hour
@@ -193,7 +195,7 @@ Each build was made to fail, and what it has shown is true of that build. Every 
 | Halves in one server | 14,633 | 697,211,336 | 0 | 0 |
 <!--/-->
 
-<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `asked`, `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `memory`, `moves`, `order`, `ordinary`, `replaced`, `safe`, `secret`, `soak` with build bf902120; `known-home`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
+<!--builds-->These are of an earlier vmm until they are measured again: `over-nvme/held`, `over-nvme/known`, `over-nvme/lost` with build 6503d89b; `metal/goes-back` with build 9dbd8a9c; `beside`, `daily`, `flight`, `goes-back`, `home`, `lost-everywhere`, `lost-flood`, `lost-held`, `memory`, `moves`, `order`, `ordinary`, `safe`, `secret`, `soak` with build bf902120; `known-home`, `metal/held`, `metal/known`, `metal/postgres`, `metal/programs`, `metal/speed` with build e631a80a. All others were made with the one that is here<!--/-->.
 
 What went wrong on the way, why, and the commit that repaired it: [FAULTS.md](worker/try/halves/FAULTS.md). Whole runs that did not pass are kept [beside the others](worker/try/halves/results/not-passed).
 

@@ -1,10 +1,10 @@
-# 2026-12-31 13:08:01 UTC, on 4 servers
-# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
-# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.17
-# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.04
-# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.03
-# there and back, ms: worker-0 worker-1 0.172, worker-0 worker-2 0.132, worker-0 worker-3 0.183, worker-1 worker-2 0.152, worker-1 worker-3 0.177, worker-2 worker-3 0.137
-# worker/vmm is the git tree bf902120; virtax-vmm has the sha256 517464d2c9ce2ab2, the host module the srcversion 7B16A3A72260F98A3B21D6E, on every server
+# 2027-01-02 14:00:17 UTC, on 4 servers
+# worker-0, the home: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.29
+# worker-1: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.28
+# worker-2: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# worker-3: 2 processors of an AMD EPYC 9B45, 7.7 GiB, Linux 7.0.0-1022-gcp, AVIC N, load before 0.02
+# there and back, ms: worker-0 worker-1 0.062, worker-0 worker-2 0.090, worker-0 worker-3 0.081, worker-1 worker-2 0.101, worker-1 worker-3 0.078, worker-2 worker-3 0.124
+# worker/vmm is the git tree 6cb3244d7411; virtax-vmm has the sha256 ca19882cbea75b9a, the host module the srcversion 26FDADE34A361B53054F6A5, on every server
 # no other machine of the cluster runs
 # made by: worker/try/halves/measure replaced --times 5 --stop-others --after 'bash /home/boxd/after-reset.sh' --out results/replaced.txt
 
@@ -20,45 +20,45 @@ home is moved before its power goes, not after.
 
 The programs, on this server itself, in no machine: 1200 rounds each, 2400 lines.
 round 1: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
-     10 s  worker-2 is drained, and another lends in its place: 0.8 s; the connection's longest silence 0.10 s
+     10 s  worker-2 is drained, and another lends in its place: 0.5 s; the connection's longest silence 0.10 s
      19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.10 s
-     29 s  worker-1 is drained, and the machine moves away from it: 6.2 s; the connection's longest silence 0.16 s
-     38 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.11 s
-     38 s  it is on worker-0, worker-3: NONE of the servers it began on
-  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
-  37736 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
-round 2: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
-     10 s  worker-2 is drained, and another lends in its place: 0.8 s; the connection's longest silence 0.11 s
-     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.10 s
-     29 s  worker-1 is drained, and the machine moves away from it: 6.4 s; the connection's longest silence 0.21 s
-     38 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.11 s
-     38 s  it is on worker-0, worker-3: NONE of the servers it began on
-  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
-  37617 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
-round 3: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
-     10 s  worker-2 is drained, and another lends in its place: 0.6 s; the connection's longest silence 0.11 s
-     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.11 s
-     26 s  worker-1 is drained, and the machine moves away from it: 3.8 s; the connection's longest silence 0.17 s
-     35 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.11 s
-     35 s  it is on worker-0, worker-3: NONE of the servers it began on
-  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
-  38756 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
-round 4: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
-     10 s  worker-2 is drained, and another lends in its place: 1.0 s; the connection's longest silence 0.11 s
-     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.10 s
-     26 s  worker-1 is drained, and the machine moves away from it: 3.4 s; the connection's longest silence 0.17 s
-     35 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.11 s
-     35 s  it is on worker-0, worker-3: NONE of the servers it began on
-  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
-  40730 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
-round 5: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
-     10 s  worker-2 is drained, and another lends in its place: 0.8 s; the connection's longest silence 0.12 s
-     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.11 s
-     27 s  worker-1 is drained, and the machine moves away from it: 4.5 s; the connection's longest silence 0.26 s
-     36 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.10 s
+     27 s  worker-1 is drained, and the machine moves away from it: 4.6 s; the connection's longest silence 0.24 s
+     36 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.11 s
      36 s  it is on worker-0, worker-3: NONE of the servers it began on
   the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
-  42470 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
+  55184 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
+round 2: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
+     10 s  worker-2 is drained, and another lends in its place: 0.6 s; the connection's longest silence 0.11 s
+     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.10 s
+     25 s  worker-1 is drained, and the machine moves away from it: 2.6 s; the connection's longest silence 0.22 s
+     34 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.10 s
+     34 s  it is on worker-0, worker-3: NONE of the servers it began on
+  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
+  53075 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
+round 3: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
+     10 s  worker-2 is drained, and another lends in its place: 0.6 s; the connection's longest silence 0.11 s
+     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.10 s
+     29 s  worker-1 is drained, and the machine moves away from it: 6.6 s; the connection's longest silence 0.14 s
+     38 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.10 s
+     38 s  it is on worker-0, worker-3: NONE of the servers it began on
+  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
+  49049 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
+round 4: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
+     10 s  worker-2 is drained, and another lends in its place: 0.8 s; the connection's longest silence 0.10 s
+     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.10 s
+     26 s  worker-1 is drained, and the machine moves away from it: 2.7 s; the connection's longest silence 0.19 s
+     35 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.10 s
+     35 s  it is on worker-0, worker-3: NONE of the servers it began on
+  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
+  49200 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
+round 5: it begins at worker-1 and is lent a processor by worker-2; the others have no part of it
+     10 s  worker-2 is drained, and another lends in its place: 0.6 s; the connection's longest silence 0.11 s
+     19 s  worker-2 is reset: 5.0 s; the connection's longest silence 0.10 s
+     28 s  worker-1 is drained, and the machine moves away from it: 5.7 s; the connection's longest silence 0.21 s
+     37 s  worker-1 is reset: 5.0 s; the connection's longest silence 0.10 s
+     37 s  it is on worker-0, worker-3: NONE of the servers it began on
+  the programs said 2400 lines, 0 of them other than with no server replaced; the connection never broke, 0 numbers out of turn;
+  47906 files confirmed, 0 missing, 0 differ; the machine's kernel is the same boot and logged 0 faults
 
 5 rounds: 5 times the machine ran on with none of the servers it began on, and nothing of it was lost.
-In numbers: rounds: 5; whole: 5; not as they should be: 0; servers replaced: 10; files confirmed: 197309; longest silence as it moves s: 0.26; middle silence as it moves s: 0.17; longest silence otherwise s: 0.12
+In numbers: rounds: 5; whole: 5; not as they should be: 0; servers replaced: 10; files confirmed: 254414; longest silence as it moves s: 0.24; middle silence as it moves s: 0.21; longest silence otherwise s: 0.11
