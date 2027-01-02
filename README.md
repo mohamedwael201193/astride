@@ -30,7 +30,7 @@ really reset in nine of them. Which plug, and when, is up to you.
 |---|---|---|
 | The home itself lost for good, with connections open | <!--held-in-short-->80 of 80 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.75 s at the middle. On 2 physical servers: 40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.49 s at the middle<!--/--> | [How](#the-home-dies-too) |
 | Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 34.1 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
-| A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
+| A machine of 8 processors where no server has as many | virtax 0.1.30 as released refuses it on servers of 4, this fork runs it on servers of 2 | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
 | A long count, faster than any one server | <!--known:without a loss s middle-->35.6<!--/--> s on four servers, <!--known:alone s-->130.5<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
 | A server reset in the middle of it | done in <!--known:with a loss s middle-->45.0<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
 | Somebody breaks out of a machine into its vmm | <!--jail-->Of 31 things that somebody in a vmm could try, 31 work as root, as every vmm ran before, and 0 in the jail that each vmm enters here; the machine beside it runs on<!--/--> | [jail.txt](worker/try/halves/results/jail.txt), [how](HALVES.md#what-a-vmm-may-do-beside-that) |
@@ -140,13 +140,13 @@ Being spread is no gain for a database, whose processes all write the same memor
 
 ## See it
 
-Four servers of two processors each. [Virtax as it is released](worker/try/halves/results/refused.txt), and then [this
-fork](worker/try/halves/results/made.txt), asked for the same machine:
+The same machine, asked of [virtax 0.1.30 as it is released](worker/try/halves/results/refused.txt) on two servers of four processors each, and
+of [this fork](worker/try/halves/results/made.txt) on four servers of two:
 
 ```console
 $ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
 error: no worker has room for the machine
-  why: every worker lacks processors: worker-0 has 2 processors and the machine needs 8; ...
+  why: every worker lacks processors: worker-0 has 4 processors and the machine needs 8; worker-1 has 4 processors and the machine needs 8
 ```
 ```console
 $ vx machine create "$DEBIAN" --cpus 8 --memory 1024M ...
