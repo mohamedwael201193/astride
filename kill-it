@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# One command on one computer: three servers, a machine that runs over two of them, and its home loses its power.
+#
+#   ./kill-it                  all of it
+#   ./kill-it --local DIR      with a build of yours in place of the public release
+#   ./kill-it --help           what else there is
+#
+# The servers are virtual machines of QEMU, each with a Linux of its own, and this fork's public release is installed on them as on any
+# others. A client on the third server has one connection open to a program in the machine, which confirms a number
+# once it is on the disk. Then, each with `kill -9` of a server's QEMU, so that nothing is written out or said first:
+#
+#   1. the machine's home dies, with `vx machine keep --hold` on. The machine has to go on with the same boot of its
+#      kernel, the same connection, and no confirmed number missing.
+#   2. a server that lends it processors dies. The same has to hold.
+#   3. as a control, its home dies with nobody keeping it. This time nothing more may be confirmed on the connection, and
+#      the machine has to start anew once that server has its power back.
+#
+# It ends with 0 only if all three are as they should be. It takes x86-64 with /dev/kvm (a virtual machine that may make
+# some of its own will do), 4 processors, 11 GB of free memory, 20 GB of disk, QEMU, Python 3.11 or later, openssl and ssh. Nothing is
+# installed on this computer and no file of yours is touched: all of it is in ~/.cache/kill-it, where the downloads stay for the next time. It takes
+# sudo only if you may not open /dev/kvm yourself, and says so first. Ctrl-C ends it and takes its servers away.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+no() { echo "kill-it: $*" >&2; exit 2; }
+case " $* " in *" --help "* | *" -h "*) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"; exec python3 "$here/kill-it.d/run.py" --help ;; esac
+[ "$(uname -sm)" = "Linux x86_64" ] || no "this is $(uname -sm), and it takes Linux on x86-64"
+[ -e /dev/kvm ] || no "there is no /dev/kvm: turn on virtualization, or nested virtualization, for this computer"
+grep -qs '^[Y1]' /sys/module/kvm_{intel,amd}/parameters/nested || no "a virtual machine here may not make some of its own: nested=1 for the module kvm_intel or kvm_amd"
+for one in qemu-system-x86_64:qemu-system-x86 qemu-img:qemu-utils python3:python3 openssl:openssl ssh:openssh-client ssh-keygen:openssh-client; do
+    command -v "${one%:*}" >/dev/null || no "there is no ${one%:*}: sudo apt install ${one#*:}"
+done
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || no "this is $(python3 --version), and it takes 3.11 or later"
+if ! { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }; then
+    sudo -n true 2>/dev/null || no "you may not open /dev/kvm: sudo usermod -aG kvm $USER, and log in again"
+    echo "You may not open /dev/kvm, so QEMU is begun with sudo, and given that right and no other. It runs as you."
+fi
+exec python3 -u "$here/kill-it.d/run.py" "$@"

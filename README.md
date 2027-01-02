@@ -53,6 +53,7 @@ ours](worker/try/halves/FAULTS.md), and [every run of every build](worker/try/ha
 | one minute | [Kill it](https://astride-vm.vercel.app): a recorded machine, whose servers were really reset |
 | five minutes | [`rules.rs`](worker/bin/src/followed/rules.rs), who may go on after a home's death |
 | ten minutes, no server | `./verify` counts the numbers on this page again from the raw files. `./verify --control` tampers with them, and has to be caught |
+| a quarter of an hour, one Linux computer with KVM | `./kill-it` begins three servers in QEMU, installs this fork on them, and takes the power of the machine's home with a connection open. The connection goes on. Without `keep`, as a control, it does not. [GitHub ran it](worker/try/halves/results/on-github/kill-it.txt) in nine minutes |
 | half an hour, one server | `./try-it`: a real Linux on three halves, some of them killed |
 | an evening, two servers | [Run it](#run-it), and pull a plug |
 

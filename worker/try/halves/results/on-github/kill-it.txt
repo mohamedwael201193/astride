@@ -1,0 +1,28 @@
+# 2 January 2027: .github/workflows/kill-it.yml on one of GitHub's own runners, with the release 0.1.30-astride.1 of this fork, whose keeper is a command that runs:
+# https://github.com/mohamedwael201193/astride/actions/runs/53281661793
+# ./kill-it begins three servers in QEMU on that one computer, which is a virtual machine itself. So the silences are those of
+# machines three levels deep on 4 processors, and not of servers: results/held.txt has those. Unchanged, line by line:
+[    0 s] three servers on this computer, 2 processors each, with 3584, 3584 and 2432 MiB of memory; its logs are in /home/runner/.cache/kill-it/run-irx3ybw6
+[    6 s] a Linux for them, and the release 0.1.30-astride.1 of this fork: each is the file whose sum is written down
+[   47 s] three servers run, each with Linux 7.0.0-48-generic of its own
+[   47 s] $ ./virtax-install up cluster.toml
+[  257 s] it is installed: three control nodes, three workers, and a pool for the disks outside of all of them
+[  266 s] an ordinary image is a disk in the pool
+[  299 s] a machine of 4 processors runs. Its home is server-1, which has 2, and server-2 lends it 2
+[  308 s] a client on server-3 has one connection to it, and sends a number once the one before is on the machine's disk: 28 confirmed, open
+[  308 s] $ vx machine keep mch_bba6cf380aad18792bba --hold        (on server-3)
+[  327 s] server-1, ITS HOME, HAS NO POWER: kill -9 of its QEMU. A moment before, `halves look` said that processors 2, 3 were at server-2. ctl-2 led the cluster
+[  353 s] it went on, on server-2: the same boot of its kernel, the same connection, silent for 3.31 s. 133 confirmed, 65 of them before the loss, 0 missing
+[  353 s] server-1 has its power back
+[  382 s] server-1 works again, and now it lends the machine 2 processors
+[  396 s] server-1, WHICH LENDS, HAS NO POWER. A moment before, `halves look` said that processors 2, 3 were at server-1
+[  413 s] it runs on, on server-2: the same boot of its kernel, the same connection, silent for 1.51 s. 690 confirmed, 644 of them before the loss, 0 missing. Its programs computed 100 lines since they began, 0 wrong
+[  413 s] server-1 has its power back
+[  439 s] as a control, the same machine with nobody to keep it
+[  442 s] server-2, ITS HOME, HAS NO POWER
+[  467 s] after 25 s the client has heard nothing. server-2 has its power back, as the machine waits for that server
+[  522 s] the machine started anew, another boot, and the client's connection has nobody who answers on it. No number was confirmed in the 80 s since the loss
+
+  as it should be   its home died, kept:      connection open, same boot, silent for 3.31 s, 133 confirmed, 0 missing
+  as it should be   one that lends died:      connection open, same boot, silent for 1.51 s, 690 confirmed, 0 missing, 100 lines computed, 0 wrong
+  as it should be   its home died, not kept:  another boot, and the connection has nobody who answers on it: no number confirmed in 80 s, as it is without `keep`
