@@ -29,7 +29,7 @@ really reset in nine of them. Which plug, and when, is up to you.
 | Asked of it | What came of it | See for yourself |
 |---|---|---|
 | The home itself lost for good, with connections open | <!--held-in-short-->80 of 80 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.75 s at the middle. On 2 physical servers: 40 of 40 connections went on, 0 answers wrong, 0 confirmed writes missing; its clients were answered again within 0.49 s at the middle<!--/--> | [How](#the-home-dies-too) |
-| Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 23.0 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
+| Every server at the same moment | <!--together-in-short-->10 of 10 times it went on, 0 answers wrong, 0 confirmed writes missing; every client was answered again after 34.1 s at the middle, with the servers' own start in it<!--/--> | [together.txt](worker/try/halves/results/together.txt) |
 | A machine of 8 processors where every server has 2 | virtax as released refuses it, this fork runs it | [refused](worker/try/halves/results/refused.txt), [made](worker/try/halves/results/made.txt) |
 | A long count, faster than any one server | <!--known:without a loss s middle-->35.6<!--/--> s on four servers, <!--known:alone s-->130.5<!--/--> s on one | [known.txt](worker/try/halves/results/known.txt) |
 | A server reset in the middle of it | done in <!--known:with a loss s middle-->45.0<!--/--> s, the right number <!--known:right after a loss-->10<!--/--> times of <!--known:servers lost-->10<!--/--> | the same file |
@@ -105,7 +105,7 @@ And a home that is only cut off for a while, and comes back? <!--silent-->5 home
 
 And if the control node that leads the cluster was on the home? <!--leads-->The control node that led the cluster was on the home each time that a machine began to be kept, and had handed the lead to another server when that home was taken away: 40 of 40 connections went on over 10 homes, 0 of 136,128 answers were wrong, 0 confirmed writes missing, and the last client was answered again after 0.50 s at the middle, 0.86 s at the most<!--/-->.
 
-<!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and answered 23.0 s after the loss at the middle. Of 47,418 writes that a client saw confirmed 0 were missing<!--/-->.
+<!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and answered 34.1 s after the loss at the middle. Of 19,838 writes that a client saw confirmed 0 were missing<!--/-->.
 
 **Three files to read:** [`rules.rs`](worker/bin/src/followed/rules.rs), who may go on and when; [`mirror.rs`](worker/bin/src/work/mirror.rs), one save and what waits for it;
 [`held_back.rs`](worker/network/src/held_back.rs), the kernel's queue in which the machine's words wait.
