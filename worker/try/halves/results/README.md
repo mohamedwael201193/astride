@@ -27,6 +27,9 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `memory`, `larger` | A machine with more memory than any server; `larger`: and one of its servers is lost |
 | `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |
 
+**Which worker:** the files name the vmm. The worker and the control nodes changed once more on 2 January, for `held-leads` and `world`: `jail`, `answers`, `held-on`, `held-silent`, `known`, `lost`, `postgres-home`, `together` and `speed` are from the hours before, on a cluster
+with one control node. All after them are from the build that is here, with three.
+
 **Real programs:** one that did not run to its end somewhere is named as failed at the end of its file.
 
 **The servers** are virtual ones of Google Cloud, so KVM is nested in them. What was set on them beside this fork is in

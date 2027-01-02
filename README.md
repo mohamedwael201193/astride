@@ -85,7 +85,7 @@ vx machine keep "$M" --hold
 ```
 
 One other server follows the machine. What the machine sends waits at its home, for some milliseconds, until that server has written down what the whole
-machine was at when it sent it. So no other server, and nobody who comes in through one, has ever heard anything that is known at the home only. (What the machine sends out into the world by its home's own address [does not wait](HALVES.md#with-its-connections-open).) When the home is silent for 0.1 seconds, the machine goes on
+machine was at when it sent it. So no other server, and nobody who comes in through one, has ever heard anything that is known at the home only. (What it sends out into the world by its home's own address does not wait, and those connections end with the home. With `--outside` [they live too](HALVES.md#the-connections-that-it-opens-to-the-world).) When the home is silent for 0.1 seconds, the machine goes on
 from there on the other one, **with the same kernel, the same address and the connections that were open.** `vx machine keep --hold --label keep=yes` is a
 [service for all that have a label](site/src/docs/text/keep.md#keep-them-all-for-good).
 
@@ -291,17 +291,25 @@ the pool and the cluster's vote. So [one other server follows it](worker/bin/src
 too much memory to be worth sending, so all eight were at home and the reset took nothing away. The recorder now writes down where each engine is, and
 the ten games shown here were played with [an engine that computes in little memory](worker/try/plug/engine.c).
 
-**11. A lender holds the memory of a machine that is not its own.** So whoever broke out of any machine on it would have had that too: a vmm ran as root.
+**11. A machine calls others too.** What it opens to the world goes out by the address of its home, which alone knows whose the answers are. So those connections were lost with the home, whatever else was saved.
+virtax has half of an answer: after a live move a machine's connections go on through the worker that it left. With `--outside` [each new connection](worker/ebpf/src/maps.rs) is noted as it is opened as one that was left behind already,
+at the server that follows the machine. That one translates it, nobody outside hears what it does not know, and it is where the machine goes on. The hard part was to forget: a worker drops all connections of an
+address that another machine gets, as it must, and a machine that goes on is another one. Now it says [which one it was](worker/network/src/network.rs).
+
+**12. Whoever has to agree may die as well.** The cluster agrees through one control node that leads, and if that was on the home, a second or two go by until another one is chosen. So [the lead leaves](control/bin/src/elsewhere.rs) the home of a
+machine that is kept so, before anything is wrong. Our first rule for that knew a server by its address, passed every test, and could never have worked: virtax refuses a cluster in which two nodes share one. The first real cluster with three of them said so.
+
+**13. A lender holds the memory of a machine that is not its own.** So whoever broke out of any machine on it would have had that too: a vmm ran as root.
 Each vmm gives that up now [before it has a second thread](worker/vmm/src/jail.rs). It has a user of its own, sees seven devices, the storage server's socket and what machines start from, may
 reach no port but those of its halves, and [the host module](worker/kernel/c/bound.c) lets it touch the memory of its own machine alone. Then no machine could be lent a processor any
 more: lending had used powers of root that nobody had written down. Each of them has a narrow way through now. A [drill](worker/vmm/tests/jail.rs) tries every attack as root first, as one that fails there
 too would prove nothing.
 
-**12. The machine was back, and its clients still waited.** Linux waits twice as long each time that it has asked in vain, so a client sat in silence for the better part of a second after the
+**14. The machine was back, and its clients still waited.** Linux waits twice as long each time that it has asked in vain, so a client sat in silence for the better part of a second after the
 machine ran again. It is the router before a lost host that may say so, and here nobody was left to. So the machine says it itself: [our guest module](guest/kernel/c/peers.c) tells
 each client by ICMP, before anything else runs, and TCP asks again at once, as [RFC 6069](https://www.rfc-editor.org/rfc/rfc6069) has it. The clients run unchanged.
 
-**13. No server has room for the whole machine, and one of them may still die.** What the lost one held has to be at home already, and home is too small for it. So home [puts on its
+**15. No server has room for the whole machine, and one of them may still die.** What the lost one held has to be at home already, and home is too small for it. So home [puts on its
 disk](worker/vmm/src/vm/halves/disk.rs) what others hold, before they may show anything of it. The first time that a server was lost so, home waited for the thread that puts memory away, and that thread for home.
 
 ## What was done to break it
@@ -350,7 +358,7 @@ ssh worker-1 'echo b | sudo tee /proc/sysrq-trigger'                        # a 
 sudo halves look "$M"                                                       # on the home: the machine runs on
 ```
 
-`vx machine keep "$M" --hold`, on any computer but the home, has the machine go on if the home dies. `vx machine lend "$M" 2` lends to one that runs already.
+`vx machine keep "$M" --hold`, on any computer but the home, has the machine go on if the home dies, and with `--outside` the connections that it opens to the world as well. `vx machine lend "$M" 2` lends to one that runs already.
 
 ## Ask an agent
 
@@ -385,7 +393,8 @@ is in its commits; those of the first two days were split afterwards.
 |---|---|
 | Host module | Take a page from a running machine and have it waited for, with KVM as it ships |
 | vmm | Let one processor leave while the others run, and go on with it at home if it never comes back |
-| Cluster | Lend: who, how many processors, how much memory, and again after every change |
+| Cluster | Lend: who, how many processors, how much memory, and again after every change; the lead leaves a home that it is needed for |
+| Network | Hold back what a kept machine says until another server knows it; have what it opens to the world live through the loss of its home |
 | `vx`, API, SDKs | `vx machine lend`, and the same in TypeScript, Python and Rust |
 | Worker, storage | Follow a machine from another server, save by save, and have it go on there |
 | vmm | Run in a jail: not as root, no files of its server, no port but its halves', no memory but its machine's |
