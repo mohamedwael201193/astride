@@ -55,13 +55,15 @@ export function Asks() {
         box={box}
         foot={
           <>
-            What both printed on {many(made.build.servers)} virtual servers, {day(made.build.day)}. <Raw file="worker/try/halves/results/made.txt" />
+            What both printed. virtax: {many(refused.build.servers)} virtual servers of {many(refused.build.each)} processors, {day(refused.build.day)}.{' '}
+            <Raw file="worker/try/halves/results/refused.txt" /> This fork: {many(made.build.servers)} of {many(made.build.each)}, {day(made.build.day)}.{' '}
+            <Raw file="worker/try/halves/results/made.txt" />
           </>
         }
       >
         <div className="asks">
           <div className="asks__two">
-            <Printed name="virtax 0.1.29, as released" of={refused.lines[0]!} lines={answers(refused.lines)} t={t} from={0.2} />
+            <Printed name="virtax 0.1.30, as released" of={refused.lines[0]!} lines={answers(refused.lines)} t={t} from={0.2} />
             <Printed name="this fork" of={made.lines[0]!} lines={answers(made.lines)} t={t} from={SECOND - (FIRST - 1.9)} />
           </div>
           <Flat of={of} says={here ? `A drawing: one machine on ${many(here)} servers` : 'A drawing: servers, and no machine on them'} home={here ? 0 : -1} />
