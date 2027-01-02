@@ -105,7 +105,7 @@ And a home that is only cut off for a while, and comes back? <!--silent-->5 home
 
 And if the control node that leads the cluster was on the home? <!--leads-->The control node that led the cluster was on the home each time that a machine began to be kept, and had handed the lead to another server when that home was taken away: 40 of 40 connections went on over 10 homes, 0 of 136,128 answers were wrong, 0 confirmed writes missing, and the last client was answered again after 0.50 s at the middle, 0.86 s at the most<!--/-->.
 
-<!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and answered 34.1 s after the loss at the middle. Of 19,838 writes that a client saw confirmed 0 were missing<!--/-->.
+<!--together-->All four servers lost their memory at the same moment, 10 times. Each time the machine went on by itself once they were back, in the middle of what it did, and nothing outside of them had a hand in it, and answered 34.1 s after the loss at the middle. Of 19,838 writes that a client saw confirmed 0 were missing<!--/-->.
 
 **Three files to read:** [`rules.rs`](worker/bin/src/followed/rules.rs), who may go on and when; [`mirror.rs`](worker/bin/src/work/mirror.rs), one save and what waits for it;
 [`held_back.rs`](worker/network/src/held_back.rs), the kernel's queue in which the machine's words wait.

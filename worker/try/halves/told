@@ -490,7 +490,7 @@ def together():
     """Every server at the same moment."""
     every = numbers("together")
     whole = every["went on"] == every["all servers lost"]
-    return (f"All four servers lost their memory at the same moment, {every['all servers lost']} times. {'Each time' if whole else every['went on'] + ' times'} the machine went on by itself once they were back, in the middle of what it did, "
+    return (f"All four servers lost their memory at the same moment, {every['all servers lost']} times. {'Each time' if whole else every['went on'] + ' times'} the machine went on by itself once they were back, in the middle of what it did{', and nothing outside of them had a hand in it' if ' --by-cluster' in text('together') else ''}, "
             f"and answered {every['served again after s middle']} s after the loss at the middle. Of {many(every['answers'])} writes that a client saw confirmed {many(every['confirmed missing'])} were missing")
 
 

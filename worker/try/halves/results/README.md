@@ -27,8 +27,9 @@ numbers at its end. `./verify` at the root of the repository counts those number
 | `memory`, `larger` | A machine with more memory than any server; `larger`: and one of its servers is lost |
 | `order`, `moves`, `secret`, `safe`, `asked`, `soak`, `waits` | The order of memory, processors sent and fetched, what is on the wire, what else is asked of such a machine |
 
-**Which worker:** the files name the vmm, which is the same in all that are of this build. The worker and the control nodes changed after some of them, on 2 January: the connections to the world, the lead that leaves a home, and saves that carry more.
-`made`, `jail`, `answers`, `held-on`, `held-silent`, `known`, `lost`, `postgres-home`, `together`, `speed`, `postgres` and `larger` are from the hours before, the first eight of them on a cluster with one control node. All others are from the build that is here, with three.
+**Which worker and which control node:** the files name the vmm, which is the same in all that are of this build. The rest changed beside it on 2 January: first the connections to the world, the lead that leaves a home, and saves that carry more, then the cluster as the keeper of a machine.
+`held`, `together`, `world` and `held-leads` have the cluster as the keeper where their first lines say `--by-cluster`. `held-on`, `held-silent`, `held-rehearse`, `postgres-home` and `lost` are from the hours before that, with the command as the keeper and the same worker. `made`, `jail`, `known`, `speed`, `postgres` and `larger` are
+from the night before, on a cluster with one control node: nobody keeps a machine in them. All others came after.
 
 **Real programs:** one that did not run to its end somewhere is named as failed at the end of its file.
 
